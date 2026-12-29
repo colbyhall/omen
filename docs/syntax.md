@@ -1,0 +1,385 @@
+# Syntax
+
+## Decided
+
+### Functions are values
+
+Functions are declared by binding a function expression to a name.
+
+```zig
+const foo = fn() bool {
+    return true;
+};
+```
+
+The return type follows the parameters, with no arrow, and is always written, even
+when it is `void`.
+
+`fn` without a body is a function type.
+
+```zig
+const Callback = fn(i32) bool;
+```
+
+### No closures
+
+Functions never capture. Using a runtime local from an enclosing function is a
+compile error. Globals and comptime-known values, such as an enclosing
+`comptime T: type`, are allowed. To carry data along, pass a struct with a
+method.
+
+```zig
+const ByDistance = struct {
+    origin: Point,
+
+    const less = fn(self: ByDistance, a: Point, b: Point) bool {
+        return dist(self.origin, a) < dist(self.origin, b);
+    };
+};
+
+sort(Point, points, ByDistance.{ .origin = origin });
+```
+
+### No parens around conditions
+
+`if`, `while`, `for` and `switch` take their operand without parens. Braces are
+always required on `if`, `while` and `for` bodies.
+
+### No pipe captures
+
+There is no `|x|` syntax. Names are introduced by `const` or `var`, by the names
+before `in` in a `for`, or by a pattern.
+
+```zig
+if const .some(user) = find(id) { greet(user); }
+while const .some(line) = lines.next() { parse(line); }
+for shape, i in shapes, 0.. { draw(shape, i); }
+```
+
+`if const` and `while const` take a pattern, so they work with any union:
+`if const .circle(r) = shape { }`.
+
+### `switch`
+
+The keyword is `switch`, with patterns in the style of Rust's `match`.
+
+In patterns:
+
+- A bare name compares against an existing value.
+- A name inside a payload introduces a new variable.
+- `_` matches anything.
+- `'0'..='9'` matches a range, including both ends.
+- The payload can be left out when it isn't needed: `.err` means `.err(_)`.
+
+```zig
+switch T { u32 => a(), _ => b() }                // compares T to u32
+switch shape { .circle(r) => a(r), _ => b() }    // r is new
+```
+
+`return`, `break` and `continue` are statements, not expressions, so
+`const x = return 5;` is an error. A `switch` arm can still be one of them without
+braces.
+
+```zig
+switch token {
+    .number(n) => use(n),
+    .space => continue,
+    .end => return .none,
+}
+```
+
+### Labeled `switch`
+
+`continue :label value` jumps back to the top of a labeled `switch` with a new
+value. An arm that doesn't `continue` ends it. The value can carry data, as in
+`continue :state .retry(attempts + 1)`.
+
+```zig
+var i: usize = 0;
+state: switch State.integer {
+    .integer => switch char_at(src, i) {
+        '0'..='9' => { i += 1; continue :state .integer; },
+        '.' => { i += 1; continue :state .fraction; },
+        _ => {},
+    },
+    .fraction => switch char_at(src, i) {
+        '0'..='9' => { i += 1; continue :state .fraction; },
+        _ => {},
+    },
+}
+```
+
+### Typed literals use a dot
+
+`Point.{ .x = 1 }`, or `.{ .x = 1 }` when the type is inferred.
+
+### Keywords as names
+
+A name that clashes with a keyword is written `@"struct"` everywhere, as in Zig,
+including after a dot: `info.@"struct"`.
+
+### Logical operators
+
+`&&`, `||` and `!`. There are no `and` / `or` keywords. `&&` and `||` skip the
+right side when the left side decides the result.
+
+### Operator precedence
+
+Tightest first:
+
+1. `*` `/` `%`
+2. `+` `-` `++`
+3. `<<` `>>`
+4. `&`
+5. `^`
+6. `|`
+7. `==` `!=` `<` `<=` `>` `>=`
+8. `&&`
+9. `||`
+
+The wrapping and saturating forms, such as `+%` and `*|`, sit with their plain
+operator. Unlike C, `a & b == c` means `(a & b) == c`.
+
+Comparisons can't be chained: `a == b == c` is an error.
+
+### Integer overflow
+
+As in Zig. `+` traps on overflow in safe builds, `+%` wraps, and `+|` stops at the
+largest value. The same goes for `-` and `*`.
+
+### Casting
+
+Number conversions that cannot lose anything are automatic, such as `u8` to
+`u32`. Every other number conversion is written `@cast(T, x)`, always with the
+type.
+
+```zig
+const x = @cast(f32, count) * scale;
+const small = @cast(u8, total);     // traps in safe builds if it doesn't fit
+const whole = @cast(i32, 3.7);      // 3
+```
+
+Riskier conversions have their own names:
+
+- `@truncate(T, x)` drops the high bits.
+- `@bitCast(T, x)` reinterprets the bits.
+- `@ptrCast(*T, p)` changes a pointer's type.
+
+### Block values
+
+A block's value is its last expression, when that expression has no trailing
+semicolon. With a semicolon it is a statement and the block has no value.
+
+```zig
+const price = if is_member {
+    const discount = lookup_discount(user);
+    base - discount
+} else {
+    base
+};
+```
+
+Function bodies are the exception: they always use an explicit `return`.
+
+```zig
+const add = fn(a: i32, b: i32) i32 {
+    return a + b;
+};
+```
+
+Labeled `break :label value` remains available for producing a block's value
+early.
+
+A block that always leaves, through `return`, `break`, `continue` or
+`@compileError`, is allowed wherever a value of any type is expected.
+
+### Semicolons after blocks
+
+`if`, `while`, `for`, `switch` and blocks need no semicolon when they stand alone
+as statements. As part of a larger statement, that statement still needs one.
+
+```zig
+if ready { start(); }
+const x = if ready { 1 } else { 2 };
+```
+
+### Generics
+
+Generics work as in Zig: `comptime T: type` for types passed explicitly and
+`anytype` for types taken from the argument. There is no constraint syntax.
+Functions that need to restrict a type check it at the top of the body and call
+`@compileError`.
+
+```zig
+const require_ordered = fn(comptime T: type) void {
+    switch @typeInfo(T) {
+        .int(_) | .float(_) => {},
+        _ => @compileError(@typeName(T) ++ " is not ordered"),
+    }
+};
+
+const max = fn(a: anytype, b: @TypeOf(a)) @TypeOf(a) {
+    comptime require_ordered(@TypeOf(a));
+    return if a > b { a } else { b };
+};
+```
+
+### `comptime for`
+
+`comptime for` unrolls a loop at compile time. It replaces Zig's `inline for`.
+
+### Errors
+
+Errors are ordinary `union(enum)` types. There are no error sets and no `E!T`
+syntax. A function that can fail returns a union.
+
+```zig
+const ParseError = union(enum) {
+    unexpected_token: struct { line: u32, found: Token },
+    unexpected_eof,
+};
+
+const ParseResult = union(enum) {
+    ok: Ast,
+    err: ParseError,
+};
+```
+
+### Optionals
+
+`?T` is shorthand for `std.Option(T)`, an ordinary library union.
+
+```zig
+const Option = fn(comptime T: type) type {
+    return union(enum) { some: T, none };
+};
+```
+
+Only the type has a shorthand. Values are always written `.some(x)` and `.none`,
+and nothing is wrapped automatically. There is no `orelse`.
+
+### Pointers are never null
+
+A `*T` always points at something. A pointer that may be missing is `?*T`, which
+is stored as a single pointer with null meaning `.none`, so it matches a C
+pointer. The language has no `null`.
+
+```zig
+const find = fn(list: *List, id: u32) ?*Node {
+    var next = list.head;
+    while const .some(node) = next {
+        if node.id == id { return .some(node); }
+        next = node.next;
+    }
+    return .none;
+};
+
+const .some(node) = find(list, 7) else { return; };
+```
+
+### Pointers, slices and arrays
+
+As in Zig.
+
+```zig
+const p: *Player = &player;             // p.hp works directly, p.* is the whole value
+const view: *const Player = &player;    // read-only
+const grid: [4]u8 = .{ 1, 2, 3, 4 };    // the size is part of the type
+const part: []const u8 = grid[1..3];    // pointer plus length, checked in safe builds
+```
+
+Array literals take their type from the name. `_` counts the items. There is no
+`[_]T.{ ... }` form.
+
+```zig
+const inputs: [_][]const u8 = .{ "1 + 2", "3 * 4" };
+```
+
+### Binding by pointer
+
+`*` before a new name in a `for` or a pattern makes it a pointer to the original
+instead of a read-only copy.
+
+```zig
+for *enemy in enemies { enemy.hp -= 1; }
+
+switch shape {
+    .circle(*r) => { r.* *= 2; },
+    _ => {},
+}
+```
+
+### Files and imports
+
+As in Zig. A file is a struct, and `@import` returns it. Declarations are private
+to their file unless marked `pub`.
+
+```zig
+const std = @import("std");
+
+pub const parse = fn(src: []const u8) Result(Ast, ParseError) { ... };
+```
+
+### Unwrapping with `else`
+
+`const <pattern> = expr else <pattern> { };` unwraps one variant and handles the
+rest. It works with any union. Leaving out the second pattern covers everything
+the first one didn't match. The `else` body must leave the scope.
+
+```zig
+const .ok(ast) = parse(src) else .err(e) { return .err(e); };
+const .connected(session) = connect(addr) else { return; };
+```
+
+### Passing failures up with `try`
+
+`try(<pattern>) expr` evaluates to the payload of the named variant. Any other
+variant is returned from the function. It is an expression and works with any
+union.
+
+```zig
+const ast = try(.ok) parse(src);
+
+// same as
+const .ok(ast) = parse(src) else .err(e) { return .err(e); };
+```
+
+- Other variants are returned by name, so the function's return type needs a
+  variant with the same name and payload type. Otherwise it is a compile error.
+- Nothing is converted. When the payload types differ, use `else`.
+- It counts as a return, so `defer(<pattern>)` runs.
+
+There is no `catch`; `switch` and `else` cover it.
+
+### Cleanup
+
+Cleanup is manual and visible. `defer` runs an expression, an assignment or a
+block when the scope exits. There are no destructors and no move semantics.
+
+```zig
+depth += 1;
+defer depth -= 1;
+```
+
+`defer(<pattern>) stmt;` runs only when the function returns a value matching
+the pattern. The value tested is always the function's return value, so it works
+with any return type: optionals, `Result`, or any other union.
+
+```zig
+const make_node = fn(gpa: Allocator, src: []const u8) ?*Node {
+    const node = gpa.create(Node);
+    defer(.none) gpa.destroy(node);
+
+    if src.len == 0 { return .none; }   // node is destroyed
+    return .some(node);                 // node is kept
+};
+```
+
+Both forms run together in reverse order. Reaching the end of a block or using
+`break` does not trigger the pattern form.
+
+The statement after a plain `defer` cannot start with `(`; wrap it in braces.
+
+## Open
+
+- Language name and file extension. `.lang` is a placeholder.

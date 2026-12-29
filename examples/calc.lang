@@ -1,0 +1,284 @@
+// Evaluates arithmetic such as "2 * (3 + 4)".
+//
+// Nothing can compile this yet. It exists to try out the syntax in
+// docs/syntax.md. The std names are assumed, and running out of memory aborts.
+
+const std = @import("std");
+const print = std.debug.print;
+const Allocator = std.mem.Allocator;
+const Result = std.Result;
+
+// ---- A growable array ----
+
+const List = fn(comptime T: type) type {
+    return struct {
+        const Self = @This();
+
+        items: []T,
+        capacity: usize,
+
+        pub const empty = Self.{ .items = &.{}, .capacity = 0 };
+
+        pub const append = fn(self: *Self, gpa: Allocator, item: T) void {
+            if self.items.len == self.capacity { self.grow(gpa); }
+            self.items.len += 1;
+            self.items[self.items.len - 1] = item;
+        };
+
+        pub const deinit = fn(self: Self, gpa: Allocator) void {
+            gpa.free(self.items.ptr[0..self.capacity]);
+        };
+
+        const grow = fn(self: *Self, gpa: Allocator) void {
+            const capacity: usize = if self.capacity == 0 { 8 } else { self.capacity * 2 };
+            const memory = gpa.alloc(T, capacity);
+            for item, i in self.items, 0.. { memory[i] = item; }
+
+            gpa.free(self.items.ptr[0..self.capacity]);
+            self.items = memory[0..self.items.len];
+            self.capacity = capacity;
+        };
+    };
+};
+
+// ---- Tokens ----
+
+const Op = enum {
+    add,
+    sub,
+    mul,
+    div,
+
+    const precedence = fn(self: Op) u8 {
+        return switch self {
+            .add | .sub => 1,
+            .mul | .div => 2,
+        };
+    };
+
+    const apply = fn(self: Op, a: f64, b: f64) f64 {
+        return switch self {
+            .add => a + b,
+            .sub => a - b,
+            .mul => a * b,
+            .div => a / b,
+        };
+    };
+};
+
+const Token = union(enum) {
+    number: f64,
+    op: Op,
+    open,
+    close,
+};
+
+const LexError = union(enum) {
+    bad_character: struct { at: usize, found: u8 },
+    bad_number: usize,
+};
+
+const is_number_part = fn(c: u8) bool {
+    return switch c {
+        '0'..='9' | '.' => true,
+        _ => false,
+    };
+};
+
+const tokenize = fn(gpa: Allocator, src: []const u8) Result(List(Token), LexError) {
+    var tokens = List(Token).empty;
+    defer(.err) tokens.deinit(gpa);
+
+    var i: usize = 0;
+    while i < src.len {
+        const c = src[i];
+        const token: Token = switch c {
+            ' ' => { i += 1; continue; },
+            '+' => .op(.add),
+            '-' => .op(.sub),
+            '*' => .op(.mul),
+            '/' => .op(.div),
+            '(' => .open,
+            ')' => .close,
+            '0'..='9' => {
+                const start = i;
+                while i + 1 < src.len && is_number_part(src[i + 1]) { i += 1; }
+
+                const .some(value) = std.fmt.parse_float(f64, src[start..i + 1]) else {
+                    return .err(.bad_number(start));
+                };
+                .number(value)
+            },
+            _ => return .err(.bad_character(.{ .at = i, .found = c })),
+        };
+        tokens.append(gpa, token);
+        i += 1;
+    }
+    return .ok(tokens);
+};
+
+// ---- Parser ----
+
+const Expr = union(enum) {
+    number: f64,
+    negate: *Expr,
+    binary: struct { op: Op, left: *Expr, right: *Expr },
+};
+
+const ParseError = union(enum) {
+    unexpected_token: Token,
+    unexpected_end,
+    unclosed_paren,
+};
+
+// Nodes live in an arena, so nothing here frees them one by one.
+const Parser = struct {
+    arena: Allocator,
+    tokens: []const Token,
+    pos: usize = 0,
+
+    const parse = fn(self: *Parser) Result(*Expr, ParseError) {
+        const expr = try(.ok) self.parse_expr(1);
+        if const .some(token) = self.peek() { return .err(.unexpected_token(token)); }
+        return .ok(expr);
+    };
+
+    const parse_expr = fn(self: *Parser, min_precedence: u8) Result(*Expr, ParseError) {
+        var left = try(.ok) self.parse_operand();
+        while const .some(.op(op)) = self.peek() {
+            if op.precedence() < min_precedence { break; }
+            self.pos += 1;
+
+            const right = try(.ok) self.parse_expr(op.precedence() + 1);
+            left = self.create(.binary(.{ .op = op, .left = left, .right = right }));
+        }
+        return .ok(left);
+    };
+
+    const parse_operand = fn(self: *Parser) Result(*Expr, ParseError) {
+        const .some(token) = self.peek() else { return .err(.unexpected_end); };
+        self.pos += 1;
+
+        return switch token {
+            .number(n) => .ok(self.create(.number(n))),
+            .op(.sub) => {
+                const operand = try(.ok) self.parse_operand();
+                .ok(self.create(.negate(operand)))
+            },
+            .open => {
+                const inner = try(.ok) self.parse_expr(1);
+                const .some(.close) = self.peek() else { return .err(.unclosed_paren); };
+                self.pos += 1;
+                .ok(inner)
+            },
+            _ => .err(.unexpected_token(token)),
+        };
+    };
+
+    const peek = fn(self: *const Parser) ?Token {
+        if self.pos == self.tokens.len { return .none; }
+        return .some(self.tokens[self.pos]);
+    };
+
+    const create = fn(self: *Parser, value: Expr) *Expr {
+        const expr = self.arena.create(Expr);
+        expr.* = value;
+        return expr;
+    };
+};
+
+// ---- Evaluation ----
+
+const CalcError = union(enum) {
+    lex: LexError,
+    parse: ParseError,
+    divide_by_zero,
+};
+
+const eval = fn(expr: *const Expr) Result(f64, CalcError) {
+    return switch expr.* {
+        .number(n) => .ok(n),
+        .negate(operand) => {
+            const value = try(.ok) eval(operand);
+            .ok(-value)
+        },
+        .binary(b) => {
+            const left = try(.ok) eval(b.left);
+            const right = try(.ok) eval(b.right);
+            if b.op == .div && right == 0 { return .err(.divide_by_zero); }
+            .ok(b.op.apply(left, right))
+        },
+    };
+};
+
+const calculate = fn(gpa: Allocator, src: []const u8) Result(f64, CalcError) {
+    const .ok(tokens) = tokenize(gpa, src) else .err(e) { return .err(.lex(e)); };
+    defer tokens.deinit(gpa);
+
+    var arena = std.heap.Arena.init(gpa);
+    defer arena.deinit();
+
+    var parser = Parser.{ .arena = arena.allocator(), .tokens = tokens.items };
+    const .ok(expr) = parser.parse() else .err(e) { return .err(.parse(e)); };
+    return eval(expr);
+};
+
+// ---- Output ----
+
+const report = fn(e: CalcError) void {
+    switch e {
+        .lex(.bad_character(c)) => print("unexpected '{c}' at {d}\n", .{ c.found, c.at }),
+        .lex(.bad_number(at)) => print("bad number at {d}\n", .{at}),
+        .parse(.unexpected_token(token)) => print("unexpected {any}\n", .{token}),
+        .parse(.unexpected_end) => print("unexpected end of input\n", .{}),
+        .parse(.unclosed_paren) => print("missing ')'\n", .{}),
+        .divide_by_zero => print("divided by zero\n", .{}),
+    }
+};
+
+// Prints the fields of any struct. The loop is unrolled at compile time.
+const dump = fn(value: anytype) void {
+    const T = @TypeOf(value);
+    const .@"struct"(info) = @typeInfo(T) else {
+        @compileError("dump needs a struct, got " ++ @typeName(T));
+    };
+    comptime for field in info.fields {
+        print("{s} = {any}\n", .{ field.name, @field(value, field.name) });
+    }
+};
+
+const Summary = struct {
+    passed: u32 = 0,
+    failed: u32 = 0,
+    percent: f64 = 0,
+};
+
+pub const main = fn() void {
+    const gpa = std.heap.default;
+    const inputs: [_][]const u8 = .{
+        "1 + 2 * 3",
+        "2 * (3 + 4)",
+        "10 / 4 - -1",
+        "8 / (2 - 2)",
+        "4 + $",
+        "(1 + 2",
+    };
+
+    var summary = Summary.{};
+    for src in inputs {
+        print("{s} => ", .{src});
+        switch calculate(gpa, src) {
+            .ok(value) => {
+                summary.passed += 1;
+                print("{d}\n", .{value});
+            },
+            .err(e) => {
+                summary.failed += 1;
+                report(e);
+            },
+        }
+    }
+
+    summary.percent = @cast(f64, summary.passed) / @cast(f64, inputs.len) * 100;
+    dump(summary);
+};
