@@ -1,0 +1,33 @@
+// Prints the first Fibonacci numbers, worked out two ways.
+//
+// @print is a stand-in until there is a standard library.
+
+const count: u32 = 15;
+
+const fib_slow = fn(n: u32) u64 {
+    return if n < 2 { n } else { fib_slow(n - 1) + fib_slow(n - 2) };
+};
+
+const fib_fast = fn(n: u32) u64 {
+    var a: u64 = 0;
+    var b: u64 = 1;
+    var i: u32 = 0;
+    while i < n {
+        const next = a + b;
+        a = b;
+        b = next;
+        i += 1;
+    }
+    return a;
+};
+
+pub const main = fn() void {
+    var i: u32 = 0;
+    while i < count {
+        const n = fib_slow(i);
+        if n != fib_fast(i) { return; }
+        @print(n);
+        i += 1;
+    }
+    @print(fib_fast(90));
+};

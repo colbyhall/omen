@@ -380,6 +380,24 @@ Both forms run together in reverse order. Reaching the end of a block or using
 
 The statement after a plain `defer` cannot start with `(`; wrap it in braces.
 
+## Proposed
+
+Chosen while writing the type checker, not yet confirmed.
+
+- A value can't be silently dropped. `half(3);` is an error if `half` returns
+  something; `_ = half(3);` ignores it.
+- A variable needs a type when only a literal gives it one: `var x: i32 = 1;`, not
+  `var x = 1;`. A `const` with a known value doesn't: `const x = 1;`.
+- An inner block can reuse a name from outside it. The same block can't declare a
+  name twice.
+- Operands and arguments run from left to right.
+- `/` on integers rounds toward zero, and `%` takes the sign of the left side.
+- A shift amount can be any integer type. Shifting by the full width or more
+  traps, and `<<` drops bits that don't fit.
+
+`@print(x)` prints one number or `bool`. It is a stand-in until there is a
+standard library.
+
 ## Open
 
 - Language name and file extension. `.lang` is a placeholder.

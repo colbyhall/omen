@@ -1,0 +1,5 @@
+const f = fn(x: u8) u8 { return x - 1; };
+pub const main = fn() void {
+    @print(f(0));
+};
+//! integer overflow

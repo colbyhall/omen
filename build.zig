@@ -28,5 +28,60 @@ pub fn build(b: *std.Build) void {
     tests.root_module.addAnonymousImport("calc.lang", .{
         .root_source_file = b.path("examples/calc.lang"),
     });
-    b.step("test", "Run the tests").dependOn(&b.addRunArtifact(tests).step);
+    const test_step = b.step("test", "Run the tests");
+    test_step.dependOn(&b.addRunArtifact(tests).step);
+
+    // Whole programs, compiled and run. What each should print is in comments.
+    for (sourceFiles(b, "tests/run")) |path| {
+        const program = addProgram(b, exe, path);
+        program.expectStdErrEqual("");
+        program.expectStdOutEqual(expectedOutput(b, path));
+        test_step.dependOn(&program.step);
+    }
+    for (sourceFiles(b, "tests/panic")) |path| {
+        const program = addProgram(b, exe, path);
+        const source = readFile(b, path);
+        const message = source[std.mem.indexOf(u8, source, "//! ").? + 4 ..];
+        program.expectStdErrMatch(b.fmt("panic: {s}", .{message}));
+        program.expectExitCode(1);
+        test_step.dependOn(&program.step);
+    }
+}
+
+fn addProgram(b: *std.Build, exe: *std.Build.Step.Compile, path: []const u8) *std.Build.Step.Run {
+    const run = b.addRunArtifact(exe);
+    run.addArg("run");
+    run.addFileArg(b.path(path));
+    run.setCwd(b.path("."));
+    return run;
+}
+
+fn sourceFiles(b: *std.Build, directory: []const u8) []const []const u8 {
+    const io = b.graph.io;
+    var paths: std.ArrayList([]const u8) = .empty;
+    var dir = b.build_root.handle.openDir(io, directory, .{ .iterate = true }) catch @panic("can't open tests");
+    defer dir.close(io);
+    var files = dir.iterate();
+    while (files.next(io) catch @panic("can't list tests")) |file| {
+        if (!std.mem.endsWith(u8, file.name, ".lang")) continue;
+        paths.append(b.allocator, b.pathJoin(&.{ directory, file.name })) catch @panic("OOM");
+    }
+    return paths.items;
+}
+
+fn readFile(b: *std.Build, path: []const u8) []const u8 {
+    return b.build_root.handle.readFileAlloc(b.graph.io, path, b.allocator, .unlimited) catch @panic("can't read test");
+}
+
+/// `//= 1 2` means that the program prints 1 and then 2, on separate lines.
+fn expectedOutput(b: *std.Build, path: []const u8) []const u8 {
+    var output: std.ArrayList(u8) = .empty;
+    var parts = std.mem.splitSequence(u8, readFile(b, path), "//= ");
+    _ = parts.next();
+    while (parts.next()) |part| {
+        const end = std.mem.indexOfScalar(u8, part, '\n') orelse part.len;
+        var values = std.mem.splitScalar(u8, part[0..end], ' ');
+        while (values.next()) |value| output.print(b.allocator, "{s}\n", .{value}) catch @panic("OOM");
+    }
+    return output.items;
 }

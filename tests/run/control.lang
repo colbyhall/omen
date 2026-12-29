@@ -1,0 +1,93 @@
+var calls: i32 = 0;
+
+const say = fn(x: i32) i32 {
+    @print(x);
+    calls += 1;
+    return x;
+};
+
+const yes = fn(x: i32) bool {
+    return say(x) > 0;
+};
+
+const is_even = fn(n: u32) bool {
+    return if n == 0 { true } else { is_odd(n - 1) };
+};
+const is_odd = fn(n: u32) bool {
+    return if n == 0 { false } else { is_even(n - 1) };
+};
+
+const sign = fn(x: i32) i32 {
+    if x > 0 { return 1; } else if x < 0 { return -1; }
+    return 0;
+};
+
+const find = fn(limit: i32) i32 {
+    var i: i32 = 0;
+    while true {
+        i += 1;
+        if i * i > limit { return i; }
+    }
+};
+
+pub const main = fn() void {
+    // Operands run from left to right, whatever C does.
+    @print(say(1) - say(2) * say(3)); //= 1 2 3 -5
+    var x: i32 = 1;
+    @print(x + { x = 10; x } + x); //= 21
+    x += { x = 100; 1 };
+    @print(x); //= 11
+
+    // The right side only runs when it matters.
+    @print(yes(0) && yes(1)); //= 0 false
+    @print(yes(1) || yes(2)); //= 1 true
+    @print(yes(1) && { x = 5; x == 5 }); //= 1 true
+
+    @print(is_even(10)); //= true
+    @print(sign(-9) + sign(0) + sign(4) * 10); //= 9
+    @print(find(50)); //= 8
+
+    const grade: i32 = if x > 9 { 1 } else if x > 4 { 2 } else { 3 };
+    @print(grade); //= 2
+
+    // Labels.
+    const picked: i32 = pick: {
+        if x == 5 { break :pick 7; }
+        say(99) + 1
+    };
+    @print(picked); //= 7
+
+    var i: i32 = 0;
+    outer: while i < 5 {
+        i += 1;
+        var j: i32 = 0;
+        while j < 5 {
+            j += 1;
+            if j == 2 { continue :outer; }
+            if i == 3 { break :outer; }
+            @print(i * 10 + j); //= 11 21
+        }
+    }
+    @print(i); //= 3
+
+    // A condition with statements in it runs every time around.
+    var k: i32 = 0;
+    while { k += 1; k < 4 } {
+        if k == 2 { continue; }
+        @print(k); //= 1 3
+    }
+
+    // Names can be reused in an inner block.
+    const y = 1;
+    if true {
+        const y = 2;
+        @print(y); //= 2
+    }
+    @print(y); //= 1
+
+    // Functions can be declared inside functions, and don't clash with C.
+    const int = fn(double: i32) i32 { return double * 2; };
+    @print(int(21)); //= 42
+    _ = say(8); //= 8
+    @print(calls); //= 7
+};

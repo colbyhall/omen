@@ -1,16 +1,24 @@
 const std = @import("std");
 const Io = std.Io;
+const Allocator = std.mem.Allocator;
 const Tokenizer = @import("tokenizer.zig").Tokenizer;
 const parser = @import("parser.zig");
 const dump = @import("dump.zig");
+const checker = @import("checker.zig");
+const c = @import("c.zig");
 
 const usage =
     \\usage: lang <command> <file>
     \\
-    \\  tokens  print the file's tokens
-    \\  parse   print the file's syntax tree
+    \\  run     compile the file and run it
+    \\  build   compile the file to lang-out/
+    \\  c       print the generated C
+    \\  parse   print the syntax tree
+    \\  tokens  print the tokens
     \\
 ;
+
+const Command = enum { run, build, c, parse, tokens };
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -22,12 +30,10 @@ pub fn main(init: std.process.Init) !u8 {
     defer err.flush() catch {};
 
     const args = try init.minimal.args.toSlice(arena);
-    const Command = enum { tokens, parse };
-    const command = if (args.len == 3) std.meta.stringToEnum(Command, args[1]) else null;
-    if (command == null) {
+    const command = (if (args.len == 3) std.meta.stringToEnum(Command, args[1]) else null) orelse {
         try err.writeAll(usage);
         return 2;
-    }
+    };
 
     const path = args[2];
     const limit: Io.Limit = .limited(std.math.maxInt(u32));
@@ -40,29 +46,89 @@ pub fn main(init: std.process.Init) !u8 {
     var out_writer: Io.File.Writer = .initStreaming(.stdout(), io, &out_buffer);
     const out = &out_writer.interface;
 
-    switch (command.?) {
-        .tokens => {
-            var tokenizer: Tokenizer = .{ .source = source };
-            while (true) {
-                const token = tokenizer.next();
-                try out.print("{t} {s}\n", .{ token.tag, token.text(source) });
-                if (token.tag == .eof) break;
-            }
-        },
-        .parse => {
-            var diagnostic: parser.Diagnostic = undefined;
-            const tree = parser.parse(arena, source, &diagnostic) catch |e| switch (e) {
-                error.OutOfMemory => return e,
-                error.ParseFailed => {
-                    try printDiagnostic(err, path, source, diagnostic);
-                    return 1;
-                },
-            };
-            try dump.file(out, tree);
-        },
+    if (command == .tokens) {
+        var tokenizer: Tokenizer = .{ .source = source };
+        while (true) {
+            const token = tokenizer.next();
+            try out.print("{t} {s}\n", .{ token.tag, token.text(source) });
+            if (token.tag == .eof) break;
+        }
+        try out.flush();
+        return 0;
     }
-    try out.flush();
-    return 0;
+
+    var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
+    if (command == .parse) {
+        var diagnostic: parser.Diagnostic = undefined;
+        const tree = parser.parse(arena, source, &diagnostic) catch |e| switch (e) {
+            error.OutOfMemory => return e,
+            error.ParseFailed => {
+                try printDiagnostic(err, path, source, diagnostic);
+                return 1;
+            },
+        };
+        try dump.file(out, tree);
+        try out.flush();
+        return 0;
+    }
+
+    const generated = try compileToC(arena, path, source, &diagnostics) orelse {
+        for (diagnostics.items) |diagnostic| try printDiagnostic(err, path, source, diagnostic);
+        return 1;
+    };
+    if (command == .c) {
+        try out.writeAll(generated);
+        try out.flush();
+        return 0;
+    }
+
+    const name = std.fs.path.stem(path);
+    const c_path = try std.fmt.allocPrint(arena, "lang-out/{s}.c", .{name});
+    const exe_path = try std.fmt.allocPrint(arena, "lang-out/{s}", .{name});
+    try Io.Dir.cwd().createDirPath(io, "lang-out");
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = c_path, .data = generated });
+
+    // `-ffp-contract=off` stops C from changing how decimals are rounded.
+    const cc = [_][]const u8{ "cc", "-std=c11", "-O1", "-w", "-ffp-contract=off", "-o", exe_path, c_path, "-lm" };
+    const cc_status = runProgram(io, &cc) catch |e| {
+        try err.print("can't run the C compiler 'cc': {t}\n", .{e});
+        return 1;
+    };
+    if (cc_status != 0) {
+        try err.print("the C compiler rejected {s}; this is a bug in lang\n", .{c_path});
+        return 1;
+    }
+    if (command == .build) return 0;
+    return try runProgram(io, &.{exe_path});
+}
+
+/// Returns the exit code, using the shell's convention for signals.
+fn runProgram(io: Io, argv: []const []const u8) !u8 {
+    var child = try std.process.spawn(io, .{ .argv = argv });
+    return switch (try child.wait(io)) {
+        .exited => |code| code,
+        .signal => |signal| 128 +| @as(u8, @truncate(@intFromEnum(signal))),
+        else => 1,
+    };
+}
+
+/// Returns null after adding to `diagnostics` if the program has mistakes.
+pub fn compileToC(
+    arena: Allocator,
+    path: []const u8,
+    source: []const u8,
+    diagnostics: *std.ArrayList(parser.Diagnostic),
+) error{OutOfMemory}!?[]const u8 {
+    var diagnostic: parser.Diagnostic = undefined;
+    const tree = parser.parse(arena, source, &diagnostic) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.ParseFailed => {
+            try diagnostics.append(arena, diagnostic);
+            return null;
+        },
+    };
+    const program = try checker.check(arena, tree, diagnostics) orelse return null;
+    return try c.generate(arena, program, path, source);
 }
 
 fn printDiagnostic(w: *Io.Writer, path: []const u8, source: []const u8, diagnostic: parser.Diagnostic) !void {
@@ -74,7 +140,7 @@ fn printDiagnostic(w: *Io.Writer, path: []const u8, source: []const u8, diagnost
     try w.print("{s}:{d}:{d}: error: {s}\n", .{ path, line_number, start - line_start + 1, diagnostic.message });
     try w.print("    {s}\n    ", .{source[line_start..line_end]});
     // Keep tabs so the marker lines up.
-    for (source[line_start..start]) |c| try w.writeByte(if (c == '\t') '\t' else ' ');
+    for (source[line_start..start]) |char| try w.writeByte(if (char == '\t') '\t' else ' ');
     const end = @min(diagnostic.span.end, line_end);
     try w.splatByteAll('^', @max(1, end -| start));
     try w.writeByte('\n');
@@ -83,4 +149,5 @@ fn printDiagnostic(w: *Io.Writer, path: []const u8, source: []const u8, diagnost
 test {
     _ = @import("tokenizer.zig");
     _ = @import("parser_test.zig");
+    _ = @import("checker_test.zig");
 }
