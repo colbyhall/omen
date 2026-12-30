@@ -1,0 +1,271 @@
+// Files and folders. A path is relative to where the program was started, unless
+// it starts with '/'.
+
+const array_list = @import("array_list.lang");
+const fmt = @import("fmt.lang");
+const io = @import("io.lang");
+const mem = @import("mem.lang");
+const os = @import("os.lang");
+const std = @import("std.lang");
+const Allocator = mem.Allocator;
+
+pub const Error = os.Error;
+pub const Kind = os.Kind;
+pub const Info = os.Info;
+
+const Result = fn(comptime T: type) type {
+    return std.Result(T, Error);
+};
+
+pub const Entry = struct {
+    // Without the folder that it is in.
+    name: []u8,
+    // Links aren't followed here, but `info` does.
+    kind: Kind,
+};
+
+// ---- Whole files and folders ----
+
+// Everything in a file. Free it with the same allocator.
+pub const read = fn(gpa: Allocator, path: []const u8) Result([]u8) {
+    const file = try(.ok) File.open(path, .reading);
+    defer file.close();
+    const info = try(.ok) file.info();
+    var bytes: array_list.ArrayList(u8) = .empty;
+    defer(.err(_)) bytes.deinit(gpa);
+    // The size is only a hint: the file can change, and some don't have one. With
+    // one more byte the end is found without getting more memory.
+    bytes.reserve(gpa, @cast(usize, info.size) + 1);
+    while true {
+        bytes.reserve(gpa, 1);
+        const part = try(.ok) file.read(bytes.items.ptr[bytes.items.len..bytes.capacity]);
+        if part.len == 0 { break; }
+        bytes.items.len += part.len;
+    }
+    return .ok(bytes.to_slice(gpa));
+};
+
+// Creates the file, or replaces what is in it.
+pub const write = fn(path: []const u8, bytes: []const u8) Result(void) {
+    const file = try(.ok) File.open(path, .writing);
+    defer file.close();
+    return file.write(bytes);
+};
+
+// Creates a folder and the ones that it is in. It is fine if they exist.
+pub const make_path = fn(path: []const u8) Result(void) {
+    if path.len == 0 { return .err(.not_found); }
+    var end: usize = 0;
+    while end < path.len {
+        while end < path.len && path[end] == '/' { end += 1; }
+        while end < path.len && path[end] != '/' { end += 1; }
+        const part = path[0..end];
+        if const .err(problem) = os.make_directory(part) {
+            // Which error there is for a folder that exists depends on the disk.
+            const .ok(existing) = info(part) else { return .err(problem); };
+            if existing.kind != .directory {
+                return .err(if end == path.len { .already_exists } else { .not_directory });
+            }
+        }
+    }
+    return .ok;
+};
+
+// What is in a folder, sorted by name. Free it with `free_list`.
+pub const list = fn(gpa: Allocator, path: []const u8) Result([]Entry) {
+    const directory = try(.ok) os.Directory.open(path);
+    defer directory.close();
+    var entries: array_list.ArrayList(Entry) = .empty;
+    defer(.err(_)) free_list(gpa, entries.to_slice(gpa));
+    while const .some(entry) = try(.ok) directory.next() {
+        const name = gpa.alloc(u8, entry.name.len);
+        mem.copy(u8, name, entry.name);
+        entries.append(gpa, .{ .name = name, .kind = entry.kind });
+    }
+    sort(entries.items);
+    return .ok(entries.to_slice(gpa));
+};
+
+pub const free_list = fn(gpa: Allocator, entries: []Entry) void {
+    for entry in entries { gpa.free(entry.name); }
+    gpa.free(entries);
+};
+
+// About what a link points to, if it is one.
+pub const info = fn(path: []const u8) Result(Info) {
+    return os.path_info(path);
+};
+
+// Moves a file or folder. A file that is already at `to` is replaced.
+pub const rename = fn(from: []const u8, to: []const u8) Result(void) {
+    return os.rename(from, to);
+};
+
+// Deletes a file, a link or an empty folder.
+pub const remove = fn(path: []const u8) Result(void) {
+    return os.remove(path);
+};
+
+// ---- An open file ----
+
+pub const File = struct {
+    // The number that the system has for it.
+    handle: i32,
+
+    pub const stdin: File = .{ .handle = os.stdin };
+    pub const stdout: File = .{ .handle = os.stdout };
+    pub const stderr: File = .{ .handle = os.stderr };
+
+    pub const Mode = packed struct(u32) {
+        read: bool = false,
+        write: bool = false,
+        // Always write at the end.
+        append: bool = false,
+        // Make the file if it doesn't exist.
+        create: bool = false,
+        // Throw away what is in it.
+        truncate: bool = false,
+        // Together with `create`: an error if it already exists.
+        exclusive: bool = false,
+
+        pub const reading: Mode = .{ .read = true };
+        pub const writing: Mode = .{ .write = true, .create = true, .truncate = true };
+        pub const appending: Mode = .{ .write = true, .append = true, .create = true };
+    };
+
+    pub const open = fn(path: []const u8, mode: Mode) Result(File) {
+        if !mode.read && !mode.write { @panic("a file has to be opened to read or to write"); }
+        if !mode.write && (mode.append || mode.create || mode.truncate) {
+            @panic("'append', 'create' and 'truncate' need 'write'");
+        }
+        if mode.exclusive && !mode.create { @panic("'exclusive' needs 'create'"); }
+        const handle = try(.ok) os.open(path, .{
+            .read = mode.read,
+            .write = mode.write,
+            .append = mode.append,
+            .create = mode.create,
+            .truncate = mode.truncate,
+            .exclusive = mode.exclusive,
+        });
+        return .ok(.{ .handle = handle });
+    };
+
+    // To be sure that everything is on the disk, call `sync` first.
+    pub const close = fn(self: File) void { os.close(self.handle); };
+
+    // Reads what there is, up to the size of the buffer, and returns that part of
+    // it. It is empty at the end of the file.
+    pub const read = fn(self: File, buffer: []u8) Result([]u8) {
+        // So that a question is there before the program waits for the answer.
+        if self.handle == os.stdin { io.flush(); }
+        const count = try(.ok) os.read(self.handle, buffer);
+        return .ok(buffer[0..count]);
+    };
+
+    // Writes all of it.
+    pub const write = fn(self: File, bytes: []const u8) Result(void) {
+        // What was printed before has to come first.
+        if self.handle == os.stdout || self.handle == os.stderr { io.flush(); }
+        return os.write(self.handle, bytes);
+    };
+
+    // Continues at this many bytes from the start.
+    pub const seek = fn(self: File, position: u64) Result(void) {
+        return os.seek(self.handle, position);
+    };
+
+    pub const info = fn(self: File) Result(Info) {
+        return os.info(self.handle);
+    };
+
+    // Waits until everything is on the disk.
+    pub const sync = fn(self: File) Result(void) {
+        return os.sync(self.handle);
+    };
+
+    pub const writer = fn(self: File) Writer { return .{ .file = self }; };
+};
+
+// Collects small pieces, so that they are written together. The last ones are
+// only written by `flush`.
+pub const Writer = struct {
+    file: File,
+    // The first error. Nothing is written after that.
+    failed: ?Error = .none,
+    used: usize = 0,
+    buffer: [4096]u8 = @splat(0),
+
+    // See `fmt.write` for the format.
+    pub const print = fn(self: *Writer, comptime format: []const u8, args: anytype) void {
+        fmt.write(self, format, args);
+    };
+
+    pub const add = fn(self: *Writer, bytes: []const u8) void {
+        if bytes.len > self.buffer.len - self.used {
+            self.write_buffer();
+            if bytes.len > self.buffer.len {
+                self.write_now(bytes);
+                return;
+            }
+        }
+        mem.copy(u8, self.buffer[self.used..self.used + bytes.len], bytes);
+        self.used += bytes.len;
+    };
+
+    // Returns the first error since the start, if there was one.
+    pub const flush = fn(self: *Writer) Result(void) {
+        self.write_buffer();
+        return if const .some(problem) = self.failed { .err(problem) } else { .ok };
+    };
+
+    const write_buffer = fn(self: *Writer) void {
+        self.write_now(self.buffer[0..self.used]);
+        self.used = 0;
+    };
+
+    const write_now = fn(self: *Writer, bytes: []const u8) void {
+        if const .some(_) = self.failed { return; }
+        if const .err(problem) = self.file.write(bytes) { self.failed = .some(problem); }
+    };
+};
+
+// ---- Sorting ----
+
+const is_before = fn(a: Entry, b: Entry) bool {
+    const len = if a.name.len < b.name.len { a.name.len } else { b.name.len };
+    for i in 0..len {
+        if a.name[i] != b.name[i] { return a.name[i] < b.name[i]; }
+    }
+    return a.name.len < b.name.len;
+};
+
+// A heap sort, which stays fast in the worst case and needs no memory.
+const sort = fn(entries: []Entry) void {
+    var start = entries.len / 2;
+    while start > 0 {
+        start -= 1;
+        sift_down(entries, start);
+    }
+    var end = entries.len;
+    while end > 1 {
+        end -= 1;
+        const largest = entries[0];
+        entries[0] = entries[end];
+        entries[end] = largest;
+        sift_down(entries[0..end], 0);
+    }
+};
+
+// Moves an entry down until the ones below it come before it.
+const sift_down = fn(entries: []Entry, start: usize) void {
+    var parent = start;
+    while parent * 2 + 1 < entries.len {
+        var child = parent * 2 + 1;
+        if child + 1 < entries.len && is_before(entries[child], entries[child + 1]) { child += 1; }
+        if !is_before(entries[parent], entries[child]) { return; }
+        const entry = entries[parent];
+        entries[parent] = entries[child];
+        entries[child] = entry;
+        parent = child;
+    }
+};

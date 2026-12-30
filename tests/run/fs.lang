@@ -1,0 +1,261 @@
+// `std.fs`, in a new folder that is removed at the end.
+const std = @import("std");
+const fs = std.fs;
+const print = std.io.print;
+const Allocator = std.mem.Allocator;
+
+const mkdtemp = extern fn(template: [*]u8) ?[*]u8;
+const chmod = extern fn(path: [*]const u8, mode: u16) i32;
+const symlink = extern fn(to: [*]const u8, path: [*]const u8) i32;
+
+// Where the files of this test are.
+const Place = struct {
+    gpa: Allocator,
+    root: []const u8,
+
+    const at = fn(self: Place, name: []const u8) []const u8 {
+        return std.fmt.alloc(self.gpa, "{s}/{s}", .{ self.root, name });
+    };
+};
+
+const whole_files = fn(place: Place) void {
+    const path = place.at("notes.txt");
+    print("{any}\n", .{fs.read(place.gpa, path)});
+    //== .err(.not_found)
+    print("{any} {any}\n", .{ fs.write(path, "one\ntwo\n"), show(fs.read(place.gpa, path)) });
+    //== .ok 8
+    // This replaces all of it.
+    print("{any} {any}\n", .{ fs.write(path, "three"), show(fs.read(place.gpa, path)) });
+    //== .ok 5
+    print("{any} {any}\n", .{ fs.write(path, ""), show(fs.read(place.gpa, path)) });
+    //== .ok 0
+
+    // Larger than any buffer, with every byte in it.
+    const large = place.gpa.alloc(u8, 300000);
+    for *byte, i in large, 0.. { byte.* = @truncate(u8, i * 7 + i / 256); }
+    print("{any}\n", .{fs.write(path, large)});
+    //== .ok
+    const .ok(copy) = fs.read(place.gpa, path) else { @panic("can't read this file"); };
+    print("{any}\n", .{std.mem.eql(u8, copy, large)});
+    //== true
+};
+
+const show = fn(result: std.Result([]u8, fs.Error)) usize {
+    const .ok(bytes) = result else { return 999; };
+    return bytes.len;
+};
+
+const folders = fn(place: Place) void {
+    print("{any} {any}\n", .{ fs.make_path(place.at("a/b//c/")), fs.make_path(place.at("a/b/c")) });
+    //== .ok .ok
+    print("{any} {any}\n", .{ kind_of(place.at("a/b/c")), kind_of(place.at("a/b/d")) });
+    //== .some(.directory) .none
+
+    const names: [_][]const u8 = .{ "b", "a10", "a1", "a", "Z", "a2", "\xc3\xa9" };
+    for name in names {
+        const .ok = fs.write(place.at(std.fmt.alloc(place.gpa, "a/b/c/{s}", .{name})), name) else {
+            @panic("can't write this file");
+        };
+    }
+    print("{d}\n", .{symlink("a10\0".ptr, std.c.string(place.gpa, place.at("a/b/c/link")).ptr)});
+    //== 0
+    const .ok(entries) = fs.list(std.heap.default, place.at("a/b/c")) else { @panic("can't list this folder"); };
+    defer fs.free_list(std.heap.default, entries);
+    for entry in entries { print("{s} {any}\n", .{ entry.name, entry.kind }); }
+    //== Z .file
+    //== a .file
+    //== a1 .file
+    //== a10 .file
+    //== a2 .file
+    //== b .file
+    //== link .link
+    //== é .file
+    // `info` follows the link.
+    print("{any}\n", .{kind_of(place.at("a/b/c/link"))});
+    //== .some(.file)
+
+    print("{any}\n", .{fs.make_path(place.at("empty"))});
+    //== .ok
+    const .ok(none) = fs.list(place.gpa, place.at("empty")) else { return; };
+    print("{d}\n", .{none.len});
+    //== 0
+
+    // Moving a folder takes everything along.
+    print("{any}\n", .{fs.rename(place.at("a/b"), place.at("moved"))});
+    //== .ok
+    print("{d}\n", .{show(fs.read(place.gpa, place.at("moved/c/a10")))});
+    //== 3
+    // A file that is there is replaced.
+    print("{any}\n", .{fs.rename(place.at("moved/c/a10"), place.at("moved/c/b"))});
+    //== .ok
+    print("{d} {any}\n", .{ show(fs.read(place.gpa, place.at("moved/c/b"))), kind_of(place.at("moved/c/a10")) });
+    //== 3 .none
+};
+
+const kind_of = fn(path: []const u8) ?fs.Kind {
+    const .ok(info) = fs.info(path) else { return .none; };
+    return .some(info.kind);
+};
+
+const errors = fn(place: Place) void {
+    const folder = place.at("moved");
+    const file = place.at("notes.txt");
+    print("{any} {any}\n", .{ fs.read(place.gpa, folder), fs.write(folder, "") });
+    //== .err(.is_directory) .err(.is_directory)
+    print("{any} {any}\n", .{ fs.list(place.gpa, file), fs.list(place.gpa, place.at("no")) });
+    //== .err(.not_directory) .err(.not_found)
+    print("{any} {any}\n", .{ fs.make_path(file), fs.make_path(place.at("notes.txt/more")) });
+    //== .err(.already_exists) .err(.not_directory)
+    print("{any} {any}\n", .{ fs.remove(folder), fs.remove(place.at("no")) });
+    //== .err(.not_empty) .err(.not_found)
+    print("{any} {any} {any}\n", .{ fs.make_path(""), fs.write("", ""), fs.info("") });
+    //== .err(.not_found) .err(.not_found) .err(.not_found)
+    // C would only see what is before the zero.
+    print("{any}\n", .{fs.info(place.at("notes.txt\0.png"))});
+    //== .err(.other(22))
+    var long: [5000]u8 = @splat('a');
+    print("{any}\n", .{if const .err(.other(_)) = fs.info(&long) { true } else { false }});
+    //== true
+
+    const closed = place.at("closed");
+    print("{any} {d}\n", .{ fs.write(closed, "x"), chmod(std.c.string(place.gpa, closed).ptr, 0) });
+    //== .ok 0
+    print("{any}\n", .{fs.read(place.gpa, closed)});
+    //== .err(.no_permission)
+};
+
+const open_files = fn(place: Place) void {
+    const path = place.at("log");
+    if const .err(problem) = add_lines(path) { print("{any}\n", .{problem}); }
+    if const .err(problem) = add_lines(path) { print("{any}\n", .{problem}); }
+    const .ok(text) = fs.read(place.gpa, path) else { return; };
+    print("{s}", .{text});
+    //== n = 1
+    //== n = 2
+    //== n = 1
+    //== n = 2
+
+    if const .err(problem) = parts(path) { print("{any}\n", .{problem}); }
+    //== n = |1.n |= 2.|n = |1.n |= 2.| end
+    //== 1.n =
+    //== 24 .file true
+
+    // Read and write, without changing the rest.
+    const .ok(file) = fs.File.open(path, .{ .read = true, .write = true }) else { return; };
+    defer file.close();
+    print("{any} {any} {any}\n", .{ file.seek(4), file.write("7"), file.sync() });
+    //== .ok .ok .ok
+    const start = start_of(file);
+    print("{s}\n", .{start[0..]});
+    //== n = 7
+
+    const once: fs.File.Mode = .{ .write = true, .create = true, .exclusive = true };
+    print("{any}\n", .{fs.File.open(path, once)});
+    //== .err(.already_exists)
+};
+
+const start_of = fn(file: fs.File) [5]u8 {
+    var buffer: [5]u8 = @splat(' ');
+    const .ok = file.seek(0) else { return buffer; };
+    const .ok(_) = file.read(&buffer) else { return buffer; };
+    return buffer;
+};
+
+const add_lines = fn(path: []const u8) std.Result(void, fs.Error) {
+    const file = try(.ok) fs.File.open(path, .appending);
+    defer file.close();
+    var out = file.writer();
+    out.print("n = {d}\n", .{1});
+    out.print("n = {d}\n", .{2});
+    return out.flush();
+};
+
+const parts = fn(path: []const u8) std.Result(void, fs.Error) {
+    const file = try(.ok) fs.File.open(path, .reading);
+    defer file.close();
+    var buffer: [4]u8 = @splat(0);
+    while true {
+        const part = try(.ok) file.read(&buffer);
+        if part.len == 0 { break; }
+        for *byte in part { if byte.* == '\n' { byte.* = '.'; } }
+        print("{s}|", .{part});
+    }
+    print(" end\n", .{});
+    try(.ok) file.seek(4);
+    const part = try(.ok) file.read(&buffer);
+    part[1] = '.';
+    print("{s}", .{part});
+    print("=\n", .{});
+    const info = try(.ok) file.info();
+    // Later than 2020.
+    print("{d} {any} {any}\n", .{ info.size, info.kind, info.modified > 1577836800000000000 });
+    return .ok;
+};
+
+const writers = fn(place: Place) void {
+    const path = place.at("large");
+    const .ok(file) = fs.File.open(path, .writing) else { return; };
+    var out = file.writer();
+    var expected: std.ArrayList(u8) = .empty;
+    const line: [5000]u8 = @splat('x');
+    for i in 0..3000 {
+        out.print("{d},", .{i});
+        expected.append_slice(place.gpa, std.fmt.alloc(place.gpa, "{d},", .{i}));
+        if i % 1000 == 0 {
+            // Doesn't fit in the buffer.
+            out.add(&line);
+            expected.append_slice(place.gpa, &line);
+        }
+    }
+    print("{any}\n", .{out.flush()});
+    //== .ok
+    file.close();
+    const .ok(text) = fs.read(place.gpa, path) else { return; };
+    print("{any}\n", .{std.mem.eql(u8, text, expected.items)});
+    //== true
+
+    // The first error stays until `flush`.
+    const .ok(wrong) = fs.File.open(path, .reading) else { return; };
+    defer wrong.close();
+    var broken = wrong.writer();
+    broken.print("lost\n", .{});
+    broken.add(&line);
+    broken.print("lost too\n", .{});
+    print("{any} {any}\n", .{ broken.flush(), broken.flush() });
+    //== .err(.other(9)) .err(.other(9))
+
+    // The same order as they are written in.
+    print("first\n", .{});
+    //== first
+    const .ok = fs.File.stdout.write("second\n") else { return; };
+    //== second
+    print("third\n", .{});
+    //== third
+};
+
+const remove_all = fn(place: Place) void {
+    const names: [_][]const u8 = .{
+        "moved/c/Z", "moved/c/a", "moved/c/a1", "moved/c/a2", "moved/c/b", "moved/c/link", "moved/c/\xc3\xa9",
+        "moved/c",   "moved",     "a",          "empty",      "notes.txt", "closed",       "log",
+        "large",     "",
+    };
+    for name in names {
+        if const .err(problem) = fs.remove(place.at(name)) { print("{s}: {any}\n", .{ name, problem }); }
+    }
+    print("{any}\n", .{kind_of(place.root)});
+    //== .none
+};
+
+const main = fn() void {
+    var arena: std.heap.Arena = .init(std.heap.default);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const .some(root) = mkdtemp(std.c.string(gpa, "/tmp/lang-fs-XXXXXX").ptr) else { @panic("can't make a folder"); };
+    const place = Place.{ .gpa = gpa, .root = std.c.text(root) };
+    whole_files(place);
+    folders(place);
+    errors(place);
+    open_files(place);
+    writers(place);
+    remove_all(place);
+};

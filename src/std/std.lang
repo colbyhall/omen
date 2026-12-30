@@ -3,6 +3,7 @@
 pub const c = @import("c.lang");
 pub const debug = @import("debug.lang");
 pub const fmt = @import("fmt.lang");
+pub const fs = @import("fs.lang");
 pub const hash = @import("hash.lang");
 pub const heap = @import("heap.lang");
 pub const io = @import("io.lang");

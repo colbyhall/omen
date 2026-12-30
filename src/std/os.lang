@@ -2,12 +2,36 @@
 // is different on another system belongs here.
 
 const builtin = @import("builtin");
+const std = @import("std.lang");
+
+const Result = fn(comptime T: type) type {
+    return std.Result(T, Error);
+};
 
 pub const stdin: i32 = 0;
 pub const stdout: i32 = 1;
 pub const stderr: i32 = 2;
 
+// Apple's older processors have these under a second name, for numbers of files
+// that need 64 bits. The first name is a different function.
+const wide = if builtin.os == .macos && builtin.arch == .x86_64 { "$INODE64" } else { "" };
+
 const system = struct {
+    const read = extern fn(handle: i32, bytes: [*]u8, count: usize) isize;
+    const close = extern fn(handle: i32) i32;
+    const lseek = extern fn(handle: i32, position: i64, from: i32) i64;
+    const fsync = extern fn(handle: i32) i32;
+    const fcntl = extern fn(handle: i32, command: i32) i32;
+    const fstat = extern("fstat" ++ wide) fn(handle: i32, info: *Stat) i32;
+    const stat = extern("stat" ++ wide) fn(path: [*]const u8, info: *Stat) i32;
+    const fstatat = extern("fstatat" ++ wide) fn(folder: i32, path: [*]const u8, info: *Stat, flags: i32) i32;
+    const rename = extern fn(from: [*]const u8, to: [*]const u8) i32;
+    const remove = extern fn(path: [*]const u8) i32;
+    const mkdir = extern fn(path: [*]const u8, permissions: u32) i32;
+    const opendir = extern("opendir" ++ wide) fn(path: [*]const u8) ?*void;
+    const readdir = extern("readdir" ++ wide) fn(folder: *void) ?*const Listed;
+    const closedir = extern fn(folder: *void) i32;
+    const dirfd = extern fn(folder: *void) i32;
     const write = extern fn(handle: i32, bytes: [*]const u8, count: usize) isize;
     const isatty = extern fn(handle: i32) i32;
     const exit = extern fn(code: i32) void;
@@ -25,19 +49,319 @@ const system = struct {
 // A call was stopped by a signal before it did anything.
 const interrupted = 4;
 
-// Writes all of it. Returns false if that didn't work.
-pub const write = fn(handle: i32, bytes: []const u8) bool {
+// Some systems don't take more than this at once.
+const largest_part = 0x40000000;
+
+const part_of = fn(len: usize) usize { return if len < largest_part { len } else { largest_part }; };
+
+// Writes all of it.
+pub const write = fn(handle: i32, bytes: []const u8) Result(void) {
     var rest = bytes;
     while rest.len > 0 {
-        const count = system.write(handle, rest.ptr, rest.len);
+        const count = system.write(handle, rest.ptr, part_of(rest.len));
         if count > 0 {
             rest = rest[@cast(usize, count)..];
-        } else if count == 0 || system.errno().* != interrupted {
-            return false;
+        } else if count == 0 {
+            return .err(.other(input_output));
+        } else if system.errno().* != interrupted {
+            return .err(last_error());
         }
     }
-    return true;
+    return .ok;
 };
+
+// Reads what there is, and returns how much. That is 0 at the end.
+pub const read = fn(handle: i32, buffer: []u8) Result(usize) {
+    while true {
+        const count = system.read(handle, buffer.ptr, part_of(buffer.len));
+        if count >= 0 { return .ok(@cast(usize, count)); }
+        if system.errno().* != interrupted { return .err(last_error()); }
+    }
+};
+
+// ---- Errors ----
+
+pub const Error = union(enum) {
+    not_found,
+    no_permission,
+    already_exists,
+    is_directory,
+    not_directory,
+    not_empty,
+    no_space,
+    too_many_open,
+    // The number that the system has for it.
+    other: i32,
+};
+
+const input_output = 5;
+const invalid = 22;
+const name_too_long = switch builtin.os { .macos => 63, .linux => 36 };
+const not_empty = switch builtin.os { .macos => 66, .linux => 39 };
+const over_quota = switch builtin.os { .macos => 69, .linux => 122 };
+
+// Why the last call didn't work.
+const last_error = fn() Error {
+    const number = system.errno().*;
+    if number == not_empty { return .not_empty; }
+    if number == over_quota { return .no_space; }
+    return switch number {
+        2 => .not_found,
+        // Not allowed, not permitted, or on a disk that can only be read.
+        1 | 13 | 30 => .no_permission,
+        17 => .already_exists,
+        21 => .is_directory,
+        20 => .not_directory,
+        28 => .no_space,
+        // By this program, or by all of them.
+        24 | 23 => .too_many_open,
+        _ => .other(number),
+    };
+};
+
+const check = fn(result: i64) Result(void) {
+    return if result < 0 { .err(last_error()) } else { .ok };
+};
+
+// ---- Files ----
+
+pub const Mode = struct { read: bool, write: bool, append: bool, create: bool, truncate: bool, exclusive: bool };
+
+const Flags = struct { append: i32, create: i32, truncate: i32, exclusive: i32, close_in_child: i32 };
+
+const flags: Flags = switch builtin.os {
+    .macos => .{ .append = 0x8, .create = 0x200, .truncate = 0x400, .exclusive = 0x800, .close_in_child = 0x1000000 },
+    .linux => .{ .append = 0x400, .create = 0x40, .truncate = 0x200, .exclusive = 0x80, .close_in_child = 0x80000 },
+};
+
+pub const open = fn(path: []const u8, mode: Mode) Result(i32) {
+    var buffer: PathBuffer = @splat(0);
+    const name = try(.ok) terminated(&buffer, path);
+    var bits: i32 = flags.close_in_child;
+    if mode.write { bits |= if mode.read { 2 } else { 1 }; }
+    if mode.append { bits |= flags.append; }
+    if mode.create { bits |= flags.create; }
+    if mode.truncate { bits |= flags.truncate; }
+    if mode.exclusive { bits |= flags.exclusive; }
+    while true {
+        const handle = open_with(name, bits, everyone_can_write);
+        if handle >= 0 { return .ok(handle); }
+        if system.errno().* != interrupted { return .err(last_error()); }
+    }
+};
+
+// The system takes away what the user doesn't want others to do.
+const everyone_can_write = 0x1b6;
+const everyone_can_enter = 0x1ff;
+
+// In C, `open` takes any number of arguments. On Apple's own processors, those
+// that aren't always there go on the stack, which here is after the first eight.
+// Everywhere else they are passed like the others.
+const open_with = if builtin.os == .macos && builtin.arch == .aarch64 {
+    struct {
+        const open = extern fn(
+            path: [*]const u8, bits: i32,
+            _: usize, _: usize, _: usize, _: usize, _: usize, _: usize,
+            permissions: u32,
+        ) i32;
+        pub const call = fn(path: [*]const u8, bits: i32, permissions: u32) i32 {
+            return open(path, bits, 0, 0, 0, 0, 0, 0, permissions);
+        };
+    }.call
+} else {
+    extern("open") fn(path: [*]const u8, bits: i32, permissions: u32) i32
+};
+
+// Nothing can be done if this doesn't work, and the handle is gone either way.
+pub const close = fn(handle: i32) void { _ = system.close(handle); };
+
+// Continues at this many bytes from the start.
+pub const seek = fn(handle: i32, position: u64) Result(void) {
+    if position > 0x7fffffffffffffff { return .err(.other(invalid)); }
+    return check(system.lseek(handle, @cast(i64, position), 0));
+};
+
+// Waits until everything is on the disk.
+pub const sync = fn(handle: i32) Result(void) {
+    // On macOS, `fsync` doesn't wait for the disk itself. Not every disk can do
+    // this.
+    if builtin.os == .macos {
+        const full_sync = 51;
+        if system.fcntl(handle, full_sync) == 0 { return .ok; }
+    }
+    while true {
+        if system.fsync(handle) == 0 { return .ok; }
+        if system.errno().* != interrupted { return .err(last_error()); }
+    }
+};
+
+// ---- Paths ----
+
+// C wants a zero at the end. No system takes longer paths than this.
+const PathBuffer = [4096]u8;
+
+const terminated = fn(buffer: *PathBuffer, path: []const u8) Result([*]const u8) {
+    if path.len >= buffer.len { return .err(.other(name_too_long)); }
+    for char, i in path, 0.. {
+        // C would only see what is before it.
+        if char == 0 { return .err(.other(invalid)); }
+        buffer[i] = char;
+    }
+    buffer[path.len] = 0;
+    return .ok(buffer[0..].ptr);
+};
+
+pub const rename = fn(from: []const u8, to: []const u8) Result(void) {
+    var from_buffer: PathBuffer = @splat(0);
+    var to_buffer: PathBuffer = @splat(0);
+    const old = try(.ok) terminated(&from_buffer, from);
+    const new = try(.ok) terminated(&to_buffer, to);
+    return check(system.rename(old, new));
+};
+
+// A file, a link or an empty folder.
+pub const remove = fn(path: []const u8) Result(void) {
+    var buffer: PathBuffer = @splat(0);
+    return check(system.remove(try(.ok) terminated(&buffer, path)));
+};
+
+pub const make_directory = fn(path: []const u8) Result(void) {
+    var buffer: PathBuffer = @splat(0);
+    return check(system.mkdir(try(.ok) terminated(&buffer, path), everyone_can_enter));
+};
+
+// ---- What a file is ----
+
+pub const Kind = enum { file, directory, link, other };
+
+pub const Info = struct {
+    kind: Kind,
+    // In bytes. This only means something for a file.
+    size: u64,
+    // Nanoseconds since the start of 1970.
+    modified: i64,
+};
+
+const Time = struct { seconds: i64, nanoseconds: i64 };
+
+// `struct stat`, field by field.
+const Stat = switch builtin.os {
+    .macos => struct {
+        device: i32, mode: u16, links: u16, number: u64, user: u32, group: u32, special: i32,
+        accessed: Time, modified: Time, changed: Time, born: Time,
+        size: i64, blocks: i64, block_size: i32, flags: u32, generation: u32, spare: [5]u32,
+    },
+    .linux => switch builtin.arch {
+        .x86_64 => struct {
+            device: u64, number: u64, links: u64, mode: u32, user: u32, group: u32, special: u64,
+            size: i64, block_size: i64, blocks: i64,
+            accessed: Time, modified: Time, changed: Time, spare: [3]i64,
+        },
+        .aarch64 => struct {
+            device: u64, number: u64, mode: u32, links: u32, user: u32, group: u32, special: u64, unused: u64,
+            size: i64, block_size: i32, also_unused: i32, blocks: i64,
+            accessed: Time, modified: Time, changed: Time, spare: [2]u32,
+        },
+    },
+};
+
+// Room for one of those.
+const StatBuffer = [@sizeOf(Stat) / 8]u64;
+
+const kind_of = fn(mode: u32) Kind {
+    return switch mode & 0xf000 {
+        0x8000 => .file,
+        0x4000 => .directory,
+        0xa000 => .link,
+        _ => .other,
+    };
+};
+
+const describe = fn(stat: *const Stat) Info {
+    return .{
+        .kind = kind_of(stat.mode),
+        .size = if stat.size < 0 { 0 } else { @cast(u64, stat.size) },
+        // The limits are far from any real date.
+        .modified = stat.modified.seconds *| 1000000000 +| stat.modified.nanoseconds,
+    };
+};
+
+pub const info = fn(handle: i32) Result(Info) {
+    var buffer: StatBuffer = @splat(0);
+    const stat = @ptrCast(*Stat, &buffer);
+    try(.ok) check(system.fstat(handle, stat));
+    return .ok(describe(stat));
+};
+
+// About what a link points to, if it is one.
+pub const path_info = fn(path: []const u8) Result(Info) {
+    var buffer: PathBuffer = @splat(0);
+    const name = try(.ok) terminated(&buffer, path);
+    var stat_buffer: StatBuffer = @splat(0);
+    const stat = @ptrCast(*Stat, &stat_buffer);
+    try(.ok) check(system.stat(name, stat));
+    return .ok(describe(stat));
+};
+
+// ---- What is in a folder ----
+
+pub const Entry = struct {
+    // Only until the next one.
+    name: []const u8,
+    // Links aren't followed.
+    kind: Kind,
+};
+
+// `struct dirent`. Only as much of the name is there as it needs.
+const Listed = switch builtin.os {
+    .macos => struct { number: u64, position: u64, size: u16, name_len: u16, kind: u8, name: [1024]u8 },
+    .linux => struct { number: u64, position: i64, size: u16, kind: u8, name: [256]u8 },
+};
+
+pub const Directory = struct {
+    handle: *void,
+
+    pub const open = fn(path: []const u8) Result(Directory) {
+        var buffer: PathBuffer = @splat(0);
+        const .some(handle) = system.opendir(try(.ok) terminated(&buffer, path)) else { return .err(last_error()); };
+        return .ok(.{ .handle = handle });
+    };
+
+    pub const close = fn(self: Directory) void { _ = system.closedir(self.handle); };
+
+    // In no particular order. `.none` at the end.
+    pub const next = fn(self: Directory) Result(?Entry) {
+        while true {
+            // This is the only way to tell an error from the end.
+            system.errno().* = 0;
+            const .some(listed) = system.readdir(self.handle) else {
+                return if system.errno().* == 0 { .ok(.none) } else { .err(last_error()) };
+            };
+            const pointer = listed.name[0..].ptr;
+            const name = std.c.text(pointer);
+            if std.mem.eql(u8, name, ".") || std.mem.eql(u8, name, "..") { continue; }
+            const kind: Kind = switch listed.kind {
+                8 => .file,
+                4 => .directory,
+                10 => .link,
+                // Not every disk says what it is.
+                0 => self.kind_by_name(pointer),
+                _ => .other,
+            };
+            return .ok(.some(.{ .name = name, .kind = kind }));
+        }
+    };
+
+    const kind_by_name = fn(self: Directory, name: [*]const u8) Kind {
+        const do_not_follow = switch builtin.os { .macos => 0x20, .linux => 0x100 };
+        var buffer: StatBuffer = @splat(0);
+        const stat = @ptrCast(*Stat, &buffer);
+        if system.fstatat(system.dirfd(self.handle), name, stat, do_not_follow) != 0 { return .other; }
+        return kind_of(stat.mode);
+    };
+};
+
+// ---- Memory ----
 
 // What `malloc` gives without being asked, on every system we know.
 pub const usual_alignment = 16;
@@ -61,6 +385,8 @@ const bytes_of = fn(memory: ?*void) ?[*]u8 {
     const .some(pointer) = memory else { return .none; };
     return .some(@ptrCast([*]u8, pointer));
 };
+
+// ---- The program ----
 
 pub const is_terminal = fn(handle: i32) bool { return system.isatty(handle) == 1; };
 

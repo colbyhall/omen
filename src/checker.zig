@@ -959,8 +959,9 @@ pub const Checker = struct {
         const source = expr.kind.extern_;
         const symbol = if (source.name) |given| try self.knownString(given) else name orelse
             return self.fail(expr.span, "this needs its name in C, as in 'extern(\"puts\") fn'", .{});
+        // C compilers allow '$', and Apple uses it.
         const is_valid = for (symbol, 0..) |char, i| {
-            if (!std.ascii.isAlphanumeric(char) and char != '_' or i == 0 and std.ascii.isDigit(char)) break false;
+            if (!std.ascii.isAlphanumeric(char) and char != '_' and char != '$' or i == 0 and std.ascii.isDigit(char)) break false;
         } else symbol.len > 0;
         if (!is_valid) return self.fail(if (source.name) |given| given.span else expr.span, "'{s}' can't be a name in C", .{symbol});
 

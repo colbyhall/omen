@@ -20,6 +20,7 @@ const std_files = std.StaticStringMap([]const u8).initComptime(.{
     .{ std_directory ++ "/float.lang", @embedFile("std/float.lang") },
     .{ std_directory ++ "/float_table.lang", @embedFile("std/float_table.lang") },
     .{ std_directory ++ "/fmt.lang", @embedFile("std/fmt.lang") },
+    .{ std_directory ++ "/fs.lang", @embedFile("std/fs.lang") },
     .{ std_directory ++ "/hash.lang", @embedFile("std/hash.lang") },
     .{ std_directory ++ "/hash_map.lang", @embedFile("std/hash_map.lang") },
     .{ std_directory ++ "/heap.lang", @embedFile("std/heap.lang") },

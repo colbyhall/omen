@@ -421,6 +421,7 @@ test "mistakes with C functions" {
     try expectErrors(main ++ "const f = extern fn(x: []const u8) void;", &.{.{ "[]const u8", "C has no slices; pass '.ptr' and '.len' instead of []const u8" }});
     try expectErrors(main ++ "const f = extern fn(x: [4]u8) void;", &.{.{ "[4]u8", "C can't take an array itself; pass a pointer instead of [4]u8" }});
     try expectErrors(main ++ "const f = extern fn() ?i32;", &.{.{ "?i32", "C doesn't know ?i32; only an optional pointer or function works" }});
+    try expectOk(main ++ "const f = extern(\"stat$INODE64\") fn() void;");
     try expectErrors(main ++ "const f = extern(\"a b\") fn() void;", &.{.{ "\"a b\"", "'a b' can't be a name in C" }});
     try expectErrors(main ++ "const s: struct { f: fn() void } = .{ .f = extern fn() void };", &.{.{ "extern fn() void", "this needs its name in C, as in 'extern(\"puts\") fn'" }});
     try expectErrors(main ++ "const f = extern fn() i32; const x = f();", &.{.{ "f()", "'f' is a C function, so it only works when the program runs" }});

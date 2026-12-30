@@ -783,6 +783,42 @@ The standard library so far:
 - `std.HashMapWith(K, V, Context)` is the same with your own `pub` functions
   `hash(key: K) u64` and `eql(a: K, b: K) bool` in `Context`. `std.hash.of(x)` and
   `std.hash.eql(T, a, b)` are what `HashMap` uses.
+- `std.fs` has files and folders. Everything that can fail returns a
+  `Result(T, fs.Error)`. Paths are relative to where the program was started.
+
+  ```zig
+  const text = try(.ok) fs.read(gpa, "notes.txt");
+  defer gpa.free(text);
+
+  try(.ok) fs.make_path("out/logs");
+  try(.ok) fs.write("out/copy.txt", text);      // creates or replaces it
+  ```
+
+  - `list(gpa, path)` is what is in a folder, sorted by name, each with a `name`
+    and a `kind`. `free_list(gpa, entries)` frees it.
+  - `info(path)` has the `kind`, `size` and `modified` time, in nanoseconds since
+    the start of 1970.
+  - `rename(from, to)` replaces a file that is already there. `remove(path)`
+    deletes a file or an empty folder.
+- `fs.File` is an open file, for large ones or to add to one. How to open it is a
+  packed struct: `.reading`, `.writing` and `.appending`, or your own, like
+  `.{ .read = true, .write = true }`.
+
+  ```zig
+  const file = try(.ok) fs.File.open("log.txt", .appending);
+  defer file.close();
+
+  var out = file.writer();
+  out.print("{s}: {d}\n", .{ name, score });
+  try(.ok) out.flush();
+  ```
+
+  - `read(buffer)` returns the part of the buffer that it filled, which is empty
+    at the end. `write(bytes)` always writes all of it. It also has `seek`,
+    `info` and `sync`.
+  - A `writer()` collects small pieces. It remembers the first error, which
+    `flush` returns. Without `flush` the last pieces are lost.
+  - `File.stdin`, `File.stdout` and `File.stderr` are always open.
 - `std.c.string(gpa, text)` copies text with a zero at the end, for C.
   `std.c.text(pointer)` is the text up to the zero. A string that is written out
   can end with its own: `"rb\0".ptr`.

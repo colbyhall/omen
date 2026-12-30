@@ -1,0 +1,6 @@
+const std = @import("std");
+const main = fn() void {
+    const .ok(file) = std.fs.File.open("missing", .{}) else { return; };
+    file.close();
+};
+//! a file has to be opened to read or to write
