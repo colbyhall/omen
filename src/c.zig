@@ -355,6 +355,11 @@ const Generator = struct {
             .array => |array| {
                 if (array.len == 0) return "{ 0 }";
                 if (value == .bytes) return self.format("{{ {s} }}", .{try quoted(a, value.bytes)});
+                if (value == .repeat) {
+                    if (isZero(value)) return "{ 0 }";
+                    const item = try self.initializer(array.child, value.repeat.item.*);
+                    return self.format("{{ {{ [0 ... {d}] = {s} }} }}", .{ array.len - 1, item });
+                }
                 try text.appendSlice(a, "{ { ");
                 for (value.aggregate) |item| try text.print(a, "{s}, ", .{try self.initializer(array.child, item)});
                 try text.appendSlice(a, "} }");
@@ -648,6 +653,13 @@ const Generator = struct {
                 return self.format("(({s}){{ .tag = {s}, .as.{s} = {s} }})", .{
                     t, try self.tag(container, variant.index), try self.fieldName(container, variant.index), value,
                 });
+            },
+            .splat => |operand| {
+                const value = try self.save(operand.type, try self.expr(operand));
+                const saved = try self.temporary();
+                try self.line("{s} {s};", .{ t, saved });
+                try self.line("for (uint64_t i = 0; i < {d}; i++) {s}.items[i] = {s};", .{ node.type.array.len, saved, value });
+                return saved;
             },
             .matches => unreachable, // Only used as a condition.
             .concat, .compile_error => unreachable, // Only while compiling.
@@ -1191,6 +1203,20 @@ fn hasAddress(node: *const Node) bool {
     };
 }
 
+/// Whether C's `{ 0 }` makes this value. False if in doubt.
+fn isZero(value: typed.Value) bool {
+    return switch (value) {
+        .int => |int| int == 0,
+        .float => |float| @as(u64, @bitCast(float)) == 0,
+        .bool => |b| !b,
+        .repeat => |r| r.count == 0 or isZero(r.item.*),
+        .aggregate => |items| for (items) |item| {
+            if (!isZero(item)) break false;
+        } else true,
+        else => false,
+    };
+}
+
 /// Whether there is an enum in a value of this type. Unions don't count, since
 /// C has no way to make one.
 fn hasEnum(t: Type) bool {
@@ -1211,7 +1237,7 @@ fn hasEnum(t: Type) bool {
 fn hasEffects(node: *const Node) bool {
     return switch (node.kind) {
         .constant, .local, .global => false,
-        .widen, .cast, .truncate, .negate, .not, .bit_not => |operand| hasEffects(operand),
+        .widen, .cast, .truncate, .negate, .not, .bit_not, .splat => |operand| hasEffects(operand),
         .arithmetic, .compare, .logical => |binary| hasEffects(binary.left) or hasEffects(binary.right),
         .if_ => |if_| hasEffects(if_.condition) or hasEffects(if_.then) or
             (if_.else_ != null and hasEffects(if_.else_.?)),

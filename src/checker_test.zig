@@ -101,6 +101,11 @@ test "constants" {
     try expectBodyError("const E = enum { x = 300 }; return @cast(u8, E.x);", "@cast(u8, E.x)", "300 doesn't fit in u8");
     try expectBodyError("const E = enum { x }; return @cast(E, d);", "@cast(E, d)", "an enum converts to and from whole numbers, not from f64 to E");
     try expectBodyError("const E = enum { x }; return @cast(f32, E.x);", "@cast(f32, E.x)", "an enum converts to and from whole numbers, not from E to f32");
+    try expectBodyError("const x = @splat(0);", "@splat(0)", "'@splat' needs to know what it fills, as in 'const a: [4]u8 = @splat(0)'");
+    try expectBodyError("const x: []const u8 = @splat(0);", "@splat(0)", "'@splat' fills an array, but this should be []const u8");
+    try expectBodyError("const x: [4]u8 = @splat(300);", "300", "300 doesn't fit in u8");
+    try expectBodyError("const x = comptime { var y: [9000000]u8 = @splat(0); y[0] };", "@splat(0)", "this array is too large to change while compiling");
+    try expectBodyError("var x: i32 = 1; return switch a { 1 => x = 2, _ => 3 };", "x = 2", "expected i32, but this has no value");
     try expectBodyError("return @cast(u8, -1);", "@cast(u8, -1)", "-1 doesn't fit in u8");
     try expectBodyError("return b << 8;", "8", "can't shift u8 by 8 bits");
     try expectBodyError("return 1 << a;", "1", "this number needs a type, as in '@cast(u32, 1)'");

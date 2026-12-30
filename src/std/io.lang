@@ -22,7 +22,7 @@ pub const write_all = fn(stream: Stream, bytes: []const u8) void {
 pub const Writer = struct {
     stream: Stream,
     used: usize = 0,
-    buffer: [256]u8 = mem.filled(u8, 256, 0),
+    buffer: [256]u8 = @splat(0),
 
     pub const add = fn(self: *Writer, bytes: []const u8) void {
         if bytes.len > self.buffer.len - self.used {

@@ -71,6 +71,18 @@ In patterns:
 - `'0'..='9'` matches a range, including both ends.
 - The payload can be left out when it isn't needed: `.err` means `.err(_)`.
 
+An arm is an expression, `return`, `break`, `continue`, an assignment or a block.
+All but the block end at the comma:
+
+```zig
+switch key {
+    .left => speed = -1,
+    .right => speed = 1,
+    .escape => return,
+    _ => {},
+}
+```
+
 ```zig
 switch T { u32 => a(), _ => b() }                // compares T to u32
 switch shape { .circle(r) => a(r), _ => b() }    // r is new
@@ -302,6 +314,14 @@ Array literals take their type from the name. `_` counts the items. There is no
 
 ```zig
 const inputs: [_][]const u8 = .{ "1 + 2", "3 * 4" };
+```
+
+`@splat(x)` fills an array with one value, which is worked out once. The type has
+to be known from where it goes. There is no `undefined`.
+
+```zig
+var buffer: [16]u8 = @splat(0);
+var bricks: [rows][columns]bool = @splat(@splat(true));
 ```
 
 ### Binding by pointer
@@ -582,7 +602,7 @@ The standard library so far:
 - `std.c.string(gpa, text)` copies text with a zero at the end, for C.
   `std.c.text(pointer)` is the text up to the zero. A string that is written out
   can end with its own: `"rb\0".ptr`.
-- `std.mem` also has `eql`, `copy` and `filled`.
+- `std.mem` also has `eql` and `copy`.
 
 Not in the compiler yet: names inside `a | b` patterns, `*name` in a labeled
 `switch`, unions without `(enum)`, `comptime var` and `@bitCast`.

@@ -501,13 +501,16 @@ const Parser = struct {
     }
 
     /// `=> return x` is short for `=> { return x; }`, and the tree is the same.
+    /// So is `=> x = y`.
     fn parseArmBody(self: *Parser) Error!*Expr {
-        switch (self.peek()) {
-            .kw_return, .kw_break, .kw_continue => {},
-            else => return self.parseExpr(),
-        }
         const from = self.start();
-        return self.wrapStatement(from, try self.parseLeave());
+        switch (self.peek()) {
+            .kw_return, .kw_break, .kw_continue => return self.wrapStatement(from, try self.parseLeave()),
+            else => {},
+        }
+        const body = try self.parseExpr();
+        if (!isAssignment(self.peek())) return body;
+        return self.wrapStatement(from, try self.parseAssign(body));
     }
 
     /// A block holding one statement, for short forms that leave out the braces.

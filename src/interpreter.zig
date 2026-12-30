@@ -25,7 +25,7 @@ const max_steps = 2_000_000;
 /// The value of an expression. It is an error if that depends on something
 /// that is only known once the program runs.
 pub fn run(checker: *Checker, node: *const Node) Error!Value {
-    var interpreter: Interpreter = .{ .checker = checker };
+    var interpreter: Interpreter = .{ .checker = checker, .at = node.span };
     const value = interpreter.eval(node) catch |e| switch (e) {
         error.Jump => return checker.fail(node.span, "this runs while compiling, so it can't leave the code around it", .{}),
         else => |other| return other,
@@ -52,13 +52,16 @@ fn checkResult(checker: *Checker, span: Span, t: Type, value: Value, depth: u32)
                 return checker.fail(span, "what this points to can't change after compiling, so it has to be '{s}' instead of {f}", .{ wanted, t });
             }
             if (slice.array.value == .bytes) return;
+            if (slice.array.value == .repeat) return checkResult(checker, span, p.child, slice.array.value.repeat.item.*, depth + 1);
             const start: usize = @intCast(slice.start);
             for (slice.array.value.aggregate[start..][0..@intCast(slice.len)]) |item| {
                 try checkResult(checker, span, p.child, item, depth + 1);
             }
         },
-        .array => |a| if (value == .aggregate) for (value.aggregate) |item| {
-            try checkResult(checker, span, a.child, item, depth + 1);
+        .array => |a| switch (value) {
+            .aggregate => |items| for (items) |item| try checkResult(checker, span, a.child, item, depth + 1),
+            .repeat => |r| if (r.count > 0) try checkResult(checker, span, a.child, r.item.*, depth + 1),
+            else => {},
         },
         .container => |c| switch (value) {
             .aggregate => |items| for (c.fields, items) |field, item| {
@@ -81,7 +84,9 @@ const Interpreter = struct {
     base: usize = 0,
     /// What still has to run when the blocks being run are left.
     defers: std.ArrayList(typed.Defer) = .empty,
-    steps: u32 = 0,
+    steps: u64 = 0,
+    /// What is running, for errors.
+    at: Span,
     jump: Jump = undefined,
 
     const Variable = struct { local: *const typed.Local, value: *Value };
@@ -98,6 +103,7 @@ const Interpreter = struct {
     }
 
     fn step(self: *Interpreter, span: Span) Error!void {
+        self.at = span;
         self.steps += 1;
         if (self.steps > max_steps) return self.fail(span, "this takes too long to run while compiling", .{});
     }
@@ -108,12 +114,20 @@ const Interpreter = struct {
         return self.checker.create(value);
     }
 
-    /// Copies everything except what pointers and slices point to.
+    /// Copies everything except what pointers and slices point to. Every item of
+    /// an array gets a place of its own.
     fn copy(self: *Interpreter, value: Value) Error!Value {
         switch (value) {
             .aggregate => |items| {
                 const copies = try self.checker.arena.alloc(Value, items.len);
                 for (items, copies) |item, *slot| slot.* = try self.copy(item);
+                return .{ .aggregate = copies };
+            },
+            .repeat => |r| {
+                self.steps +|= r.count;
+                if (self.steps > max_steps) return self.fail(self.at, "this array is too large to change while compiling", .{});
+                const copies = try self.checker.arena.alloc(Value, @intCast(r.count));
+                for (copies) |*slot| slot.* = try self.copy(r.item.*);
                 return .{ .aggregate = copies };
             },
             .variant => |v| {
@@ -162,7 +176,11 @@ const Interpreter = struct {
                 var start: u64 = 0;
                 var len: u64 = undefined;
                 var array: Value = undefined;
-                const base = (try self.place(i.base)).*;
+                const base_place = try self.place(i.base);
+                // Something could change through the result, unless this is a
+                // known value that is only read.
+                if (base_place.* == .repeat and i.base.kind != .constant) base_place.* = try self.copy(base_place.*);
+                const base = base_place.*;
                 if (i.base.type != .array) {
                     start = base.slice.start;
                     // A `[*]T` doesn't know, but going past the array is wrong.
@@ -183,6 +201,7 @@ const Interpreter = struct {
     fn itemAt(self: *Interpreter, array: Value, index: u64) Error!*Value {
         // A string never changes, so a copy is as good as the original.
         if (array == .bytes) return self.create(array.item(@intCast(index)));
+        if (array == .repeat) return self.create(try self.copy(array.repeat.item.*));
         return &array.aggregate[@intCast(index)];
     }
 
@@ -216,6 +235,10 @@ const Interpreter = struct {
                 for (elements) |element| items[element.index] = try self.eval(element.value);
                 return .{ .aggregate = items };
             },
+            .splat => |operand| return .{ .repeat = .{
+                .item = try self.create(try self.eval(operand)),
+                .count = t.array.len,
+            } },
             .variant => |variant| return .{ .variant = .{
                 .index = variant.index,
                 .payload = if (variant.payload) |payload| try self.create(try self.eval(payload)) else null,
@@ -223,6 +246,8 @@ const Interpreter = struct {
             .to_const => |operand| return self.eval(operand),
             .array_to_slice => |operand| {
                 const array = (try self.eval(operand)).pointer;
+                const is_known = operand.kind == .constant or operand.kind == .address and operand.kind.address.kind == .constant;
+                if (array.* == .repeat and !(is_known and operand.type.pointer.is_const)) array.* = try self.copy(array.*);
                 const child = operand.type.pointer.child;
                 return .{ .slice = .{
                     .array = try self.checker.create(typed.Constant{ .type = child, .value = array.* }),
@@ -389,7 +414,11 @@ const Interpreter = struct {
 
     fn runStatement(self: *Interpreter, statement: typed.Statement) JumpError!void {
         switch (statement) {
-            .declare => |d| try self.declare(d.local, try self.eval(d.value)),
+            .declare => |d| {
+                const value = try self.eval(d.value);
+                self.at = d.value.span;
+                try self.declare(d.local, value);
+            },
             .unwrap => |u| {
                 const value = try self.place(u.operand);
                 if (try self.match(u.pattern, value)) return;
@@ -409,7 +438,9 @@ const Interpreter = struct {
                     return;
                 }
                 const target = try self.place(a.target);
-                store(target, try self.copy(try self.eval(a.value)));
+                const value = try self.eval(a.value);
+                self.at = a.value.span;
+                store(target, try self.copy(value));
             },
             .expression => |node| _ = try self.eval(node),
             .return_ => |node| return self.leave(.{ .target = null, .value = if (node) |n| try self.eval(n) else .void }),

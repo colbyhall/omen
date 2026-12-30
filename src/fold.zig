@@ -88,9 +88,10 @@ pub fn same(a: Value, b: Value) bool {
     switch (a) {
         // NaN has to equal itself here, and 0 and -0 differ.
         .float => |value| return @as(u64, @bitCast(value)) == @as(u64, @bitCast(b.float)),
-        .aggregate, .bytes => {
+        .aggregate, .bytes, .repeat => {
             const len = a.len();
             if (len != b.len()) return false;
+            if (a == .repeat and b == .repeat) return len == 0 or same(a.repeat.item.*, b.repeat.item.*);
             for (0..len) |i| if (!same(a.item(i), b.item(i))) return false;
             return true;
         },

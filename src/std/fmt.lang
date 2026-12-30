@@ -166,7 +166,7 @@ const write_digits = fn(writer: anytype, value: u64, comptime base: u64) void {
 };
 
 const write_float = fn(writer: anytype, value: anytype) void {
-    var buffer = comptime mem.filled(u8, 32, 0);
+    var buffer: [32]u8 = @splat(0);
     const len = @runtime("float_text", buffer[0..].ptr, value, @TypeOf(value) == f32);
     writer.add(buffer[0..len]);
 };

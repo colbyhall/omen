@@ -1833,7 +1833,7 @@ pub const Checker = struct {
         args: []const *ast.Expr,
         expected: ?Type,
     ) Error!*Node {
-        if (callee_source.kind == .builtin) return self.checkBuiltin(span, callee_source.kind.builtin, args);
+        if (callee_source.kind == .builtin) return self.checkBuiltin(span, callee_source.kind.builtin, args, expected);
         switch (callee_source.kind) {
             .variant => |name| {
                 const t = expected orelse return self.fail(callee_source.span, "the type of '.{s}' isn't known here", .{name});
@@ -2661,7 +2661,7 @@ pub const Checker = struct {
         } };
     }
 
-    fn checkBuiltin(self: *Checker, span: Span, name: []const u8, args: []const *ast.Expr) Error!*Node {
+    fn checkBuiltin(self: *Checker, span: Span, name: []const u8, args: []const *ast.Expr, expected: ?Type) Error!*Node {
         if (std.mem.eql(u8, name, "This")) {
             if (args.len != 0) return self.fail(span, "'@This' takes no arguments", .{});
             var scope: ?*Scope = self.scope;
@@ -2676,6 +2676,7 @@ pub const Checker = struct {
             cast,
             truncate,
             ptrCast,
+            splat,
             print,
             panic,
             TypeOf,
@@ -2692,7 +2693,7 @@ pub const Checker = struct {
             return self.fail(span, "'@{s}' is unknown or not supported by the compiler yet", .{name});
         const count: usize = switch (builtin) {
             .cast, .truncate, .ptrCast, .field, .variant => 2,
-            .import, .print, .panic, .TypeOf, .typeName, .typeInfo, .sizeOf, .alignOf, .tagName, .compileError => 1,
+            .import, .splat, .print, .panic, .TypeOf, .typeName, .typeInfo, .sizeOf, .alignOf, .tagName, .compileError => 1,
         };
         if (args.len != count) return self.fail(span, "'@{s}' takes {d} argument(s), found {d}", .{ name, count, args.len });
 
@@ -2734,6 +2735,17 @@ pub const Checker = struct {
                 return self.intConstant(span, Type.usize_, if (builtin == .sizeOf) layout.size else layout.alignment);
             },
             .ptrCast => return self.checkPtrCast(span, try self.typeValue(args[0]), try self.checkExpr(args[1], null)),
+            .splat => {
+                const t = expected orelse
+                    return self.fail(span, "'@splat' needs to know what it fills, as in 'const a: [4]u8 = @splat(0)'", .{});
+                if (t != .array) return self.fail(span, "'@splat' fills an array, but this should be {f}", .{t});
+                const value = try self.checkAs(args[0], t.array.child);
+                if (value.type == .noreturn) return value;
+                if (value.constant()) |known| {
+                    return self.constant(span, t, .{ .repeat = .{ .item = try self.create(known), .count = t.array.len } });
+                }
+                return self.node(span, t, .{ .splat = value });
+            },
             .tagName => return self.checkTagName(span, try self.checkExpr(args[0], null)),
             .variant => return self.checkVariantOf(span, try self.checkExpr(args[0], null), try self.knownString(args[1])),
             .print, .cast, .truncate => {},

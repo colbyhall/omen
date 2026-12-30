@@ -20,6 +20,7 @@ pub fn addValue(checker: *Checker, value: typed.Value, functions: *Functions) Er
     switch (value) {
         .function => |f| try functions.put(checker.arena, f, {}),
         .aggregate => |items| for (items) |item| try addValue(checker, item, functions),
+        .repeat => |r| try addValue(checker, r.item.*, functions),
         .variant => |v| if (v.payload) |payload| try addValue(checker, payload.*, functions),
         .pointer => |target| try addValue(checker, target.*, functions),
         .slice => |s| try addValue(checker, s.array.value, functions),
@@ -45,6 +46,7 @@ fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void
         .widen,
         .array_to_slice,
         .to_const,
+        .splat,
         .cast,
         .truncate,
         .negate,

@@ -192,6 +192,8 @@ pub const Value = union(enum) {
     aggregate: []Value,
     /// An array of `u8`, from a string.
     bytes: []const u8,
+    /// An array with the same item everywhere, from `@splat`.
+    repeat: struct { item: *Value, count: u64 },
     variant: struct { index: u32, payload: ?*Value = null },
     pointer: *Value,
     /// The first `len` items after `start` of a constant array. For a `[*]T`,
@@ -202,18 +204,20 @@ pub const Value = union(enum) {
         return switch (value) {
             .aggregate => |values| values.len,
             .bytes => |bytes| bytes.len,
+            .repeat => |r| @intCast(r.count),
             else => unreachable,
         };
     }
 
     pub fn isArray(value: Value) bool {
-        return value == .aggregate or value == .bytes;
+        return value == .aggregate or value == .bytes or value == .repeat;
     }
 
     pub fn item(value: Value, index: usize) Value {
         return switch (value) {
             .aggregate => |values| values[index],
             .bytes => |bytes| .{ .int = bytes[index] },
+            .repeat => |r| r.item.*,
             else => unreachable,
         };
     }
@@ -286,6 +290,8 @@ pub const Node = struct {
         /// Fields in the order they are written, which is the order they run.
         aggregate: []const Element,
         variant: struct { index: u32, payload: ?*Node },
+        /// An array with this value everywhere.
+        splat: *Node,
 
         /// To a type that can hold every value of the old one.
         widen: *Node,

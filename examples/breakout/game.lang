@@ -42,12 +42,12 @@ pub const Game = struct {
     lives: u32 = 3,
     score: u32 = 0,
     left: u32 = rows * columns,
-    bricks: [rows][columns]bool = std.mem.filled([columns]bool, rows, std.mem.filled(bool, columns, true)),
+    bricks: [rows][columns]bool = @splat(@splat(true)),
     // The middle of each.
     paddle: f32 = width / 2,
     ball: Vector = .{ .x = width / 2, .y = 430 },
     speed: Vector = .{},
-    sparks: [160]Spark = std.mem.filled(Spark, 160, .{}),
+    sparks: [160]Spark = @splat(.{}),
     next_spark: usize = 0,
     random: u32 = 2463534242,
 
@@ -59,7 +59,7 @@ pub const Game = struct {
                 self.state = .playing;
             },
             .playing => {},
-            .won | .lost => { self.* = .{ .random = self.random }; },
+            .won | .lost => self.* = .{ .random = self.random },
         }
     };
 
@@ -78,7 +78,7 @@ pub const Game = struct {
         }
 
         switch self.state {
-            .ready => { self.ball = .{ .x = self.paddle, .y = paddle_y - ball_size }; },
+            .ready => self.ball = .{ .x = self.paddle, .y = paddle_y - ball_size },
             // In small steps, so that the ball can't jump over anything.
             .playing => for _ in 0..4 { if self.state == .playing { self.move_ball(seconds / 4); } },
             .won | .lost => {},
@@ -196,7 +196,7 @@ pub const Game = struct {
         for i in 0..self.lives {
             window.fill(.{ .x = 612 - @cast(f32, i) * 18, .y = 18, .w = 10, .h = 10 }, white);
         }
-        var buffer: [16]u8 = std.mem.filled(u8, 16, 0);
+        var buffer: [16]u8 = @splat(0);
         if const .some(score) = std.fmt.into(&buffer, "{d}\0", .{self.score}) { window.write(16, 16, 2, score, white); }
 
         const message: []const u8 = switch self.state {

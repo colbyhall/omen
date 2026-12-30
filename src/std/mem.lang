@@ -94,12 +94,3 @@ pub const eql = fn(comptime T: type, a: []const T, b: []const T) bool {
 pub const copy = fn(comptime T: type, to: []T, from: []const T) void {
     for *slot, item in to, from { slot.* = item; }
 };
-
-// An array with the same value everywhere.
-pub const filled = fn(comptime T: type, comptime count: usize, comptime value: T) [count]T {
-    if count == 0 { return .{}; }
-    if count == 1 { return .{value}; }
-    const half = comptime filled(T, count / 2, value);
-    const rest = comptime filled(T, count - count / 2, value);
-    return half ++ rest;
-};

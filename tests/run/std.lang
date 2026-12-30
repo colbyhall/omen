@@ -125,7 +125,7 @@ const Lines = struct {
 };
 
 const into_memory = fn() void {
-    var buffer: [8]u8 = std.mem.filled(u8, 8, '-');
+    var buffer: [8]u8 = @splat('-');
     print("{any}\n", .{std.fmt.into(&buffer, "{d}+{s}", .{ -12, "abc" })});
     //== .some("-12+abc")
     print("{s}\n", .{buffer[0..]});
@@ -193,7 +193,7 @@ const main = fn() void {
     const mem = std.mem;
     print("{any} {any} {any}\n", .{ mem.eql(u8, "ab", "ab"), mem.eql(u8, "ab", "ac"), mem.eql(u8, "ab", "a") });
     //== true false false
-    var to = comptime mem.filled(i32, 3, 9);
+    var to: [3]i32 = @splat(9);
     mem.copy(i32, to[1..], &.{ 1, 2 });
     print("{any}\n", .{to});
     //== .{ 9, 1, 2 }

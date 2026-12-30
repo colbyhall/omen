@@ -138,7 +138,7 @@ pub const main = fn() void {
     // Changing what a pattern found.
     var token = Token.pair(.{ .a = 1, .b = 2 });
     switch token {
-        .pair(*p) => { p.a = 10; },
+        .pair(*p) => p.a = 10,
         _ => {},
     }
     if const .pair(*p) = token { p.b += 1; }

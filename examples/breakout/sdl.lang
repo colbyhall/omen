@@ -117,7 +117,7 @@ const RawEvent = struct {
     raw: u16 = 0,
     is_down: bool = false,
     is_repeat: bool = false,
-    rest: [90]u8 = std.mem.filled(u8, 90, 0),
+    rest: [90]u8 = @splat(0),
 };
 
 comptime {

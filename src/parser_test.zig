@@ -117,6 +117,13 @@ test "try, defer and else" {
     );
 }
 
+test "an arm can be an assignment" {
+    const same = "  (switch x\n    (== 1 => (block\n      (= y 2)))\n    (_ => (block\n      (+= (field y z) 3))))";
+    try expectBody("switch x { 1 => y = 2, _ => y.z += 3 }", same);
+    try expectBody("switch x { 1 => { y = 2; }, _ => { y.z += 3; } }", same);
+    try expectError("const f = fn() void { switch x { 1 => y = 2; } };", "", "expected ','");
+}
+
 test "defer can take an assignment" {
     try expectBody("defer a.b -= 1;", "  (defer (block\n    (-= (field a b) 1)))");
     try expectBody("defer { a.b -= 1; }", "  (defer (block\n    (-= (field a b) 1)))");
