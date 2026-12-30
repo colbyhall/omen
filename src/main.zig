@@ -28,7 +28,8 @@ const usage =
     \\'--' goes to the program. 'lang test std' tests the standard library.
     \\
     \\'--target' is for 'c'. A system is like 'aarch64-macos' or 'x86_64-linux', and
-    \\this one if it is left out.
+    \\this one if it is left out. '--bare' is for 'c' too. It leaves out what the standard
+    \\library adds to every program, such as the messages when a check fails.
     \\
 ;
 
@@ -65,8 +66,14 @@ pub fn main(init: std.process.Init) !u8 {
     };
     var rest = args[2..];
     var target: Target = .host;
-    if (std.mem.eql(u8, rest[0], "--target")) {
-        if (rest.len < 3) {
+    var is_bare = false;
+    while (rest.len > 1 and std.mem.startsWith(u8, rest[0], "--")) {
+        if (command == .c and std.mem.eql(u8, rest[0], "--bare")) {
+            is_bare = true;
+            rest = rest[1..];
+            continue;
+        }
+        if (!std.mem.eql(u8, rest[0], "--target") or rest.len < 3) {
             try err.writeAll(usage);
             return 2;
         }
@@ -121,7 +128,7 @@ pub fn main(init: std.process.Init) !u8 {
         return 0;
     }
 
-    var files: Files = .{ .arena = arena, .context = &io, .read = readFile, .target = target, .for_tests = command == .@"test" };
+    var files: Files = .{ .arena = arena, .context = &io, .read_program = readFile, .target = target, .for_tests = command == .@"test", .is_bare = is_bare };
     if (try files.add(path, source) == null) {
         try err.print("{s} is too big\n", .{path});
         return 1;

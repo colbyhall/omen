@@ -35,7 +35,10 @@ const BitsOf = fn(comptime T: type) type {
 
 // Uses as few digits as it takes to read back the same number, and of those the
 // ones that are closest to it.
-pub const write = fn(buffer: *[32]u8, value: anytype) []u8 {
+//
+// Very large and small numbers get an exponent, such as `1.5e30`. With
+// `has_exponent` all of them do.
+pub const write = fn(buffer: *[32]u8, value: anytype, has_exponent: bool) []u8 {
     const T = @TypeOf(value);
     const layout = comptime layout_of(T);
     const bits: u64 = @bitCast(BitsOf(T), value);
@@ -50,7 +53,7 @@ pub const write = fn(buffer: *[32]u8, value: anytype) []u8 {
     }
     if is_negative { text.add("-"); }
     if exponent == 0 && fraction == 0 {
-        text.add("0");
+        text.add(if has_exponent { "0e0" } else { "0" });
         return buffer[0..text.len];
     }
     const digits = if exponent == 0 {
@@ -60,7 +63,7 @@ pub const write = fn(buffer: *[32]u8, value: anytype) []u8 {
         const is_uneven = fraction == 0 && exponent > 1;
         shortest(fraction | 1 << layout.fraction_bits, layout.lowest + @cast(i64, exponent) - 1, is_uneven)
     };
-    text.add_digits(&digits);
+    text.add_digits(&digits, has_exponent);
     return buffer[0..text.len];
 };
 
@@ -157,10 +160,9 @@ const Text = struct {
         self.len += 1;
     };
 
-    // Very large and small numbers get an exponent, such as `1.5e30`.
-    const add_digits = fn(self: *Text, digits: *const Digits) void {
+    const add_digits = fn(self: *Text, digits: *const Digits, has_exponent: bool) void {
         const exponent = digits.point - 1;
-        if exponent < -5 || exponent > 20 {
+        if has_exponent || exponent < -5 || exponent > 20 {
             self.add_char('0' + digits.items[0]);
             if digits.len > 1 { self.add("."); }
             for digit in digits.items[1..digits.len] { self.add_char('0' + digit); }
@@ -290,22 +292,22 @@ const estimate = fn(start: u64, power: i64, layout: Layout) ?u64 {
     const unused = 64 - bit_length(start);
     const factor = start << unused;
     const parts = &table.powers[@cast(usize, power - table.lowest)];
-    var product = multiply_wide(factor, parts[0]);
+    // This always fits, so there is nothing to check.
+    var product = @cast(u128, factor) *% parts[0];
     // Only what is below the bits that are needed decides about rounding. If the
     // rest of the power could change those, include it.
     const needed = layout.fraction_bits + 3;
     const mask = max_u64 >> needed;
-    if product.high & mask == mask {
-        const rest = multiply_wide(factor, parts[1]);
-        product.low +%= rest.high;
-        if product.low < rest.high { product.high += 1; }
-        if product.low == max_u64 { return .none; }
+    if @truncate(u64, product >> 64) & mask == mask {
+        product +%= @cast(u128, factor) *% parts[1] >> 64;
+        if @truncate(u64, product) == max_u64 { return .none; }
     }
+    const high = @truncate(u64, product >> 64);
 
     // One more bit than the number has.
-    const top = product.high >> 63;
+    const top = high >> 63;
     const shift = top + 64 - needed;
-    var whole = product.high >> shift;
+    var whole = high >> shift;
     // `power * log2(10)`, rounded down.
     const highest_bit = (power * 217706 >> 16) + 63 + @cast(i64, top) - @cast(i64, unused);
     var exponent = highest_bit - layout.lowest - layout.fraction_bits + 1;
@@ -319,8 +321,8 @@ const estimate = fn(start: u64, power: i64, layout: Layout) ?u64 {
         return .some((whole + whole % 2) >> 1);
     }
     // Exactly in the middle: go to the even one, instead of always up.
-    if product.low <= 1 && power >= layout.lowest_middle && power <= layout.highest_middle &&
-        whole % 4 == 1 && whole << shift == product.high
+    if @truncate(u64, product) <= 1 && power >= layout.lowest_middle && power <= layout.highest_middle &&
+        whole % 4 == 1 && whole << shift == high
     {
         whole -= 1;
     }
@@ -332,19 +334,6 @@ const estimate = fn(start: u64, power: i64, layout: Layout) ?u64 {
 };
 
 const max_u64: u64 = 0xffffffffffffffff;
-
-const Wide = struct { high: u64, low: u64 };
-
-const multiply_wide = fn(a: u64, b: u64) Wide {
-    const a_low = a & 0xffffffff;
-    const a_high = a >> 32;
-    const b_low = b & 0xffffffff;
-    const b_high = b >> 32;
-    const low = a_low * b_low;
-    const middle = a_high * b_low + (low >> 32);
-    const other = a_low * b_high + (middle & 0xffffffff);
-    return .{ .high = a_high * b_high + (middle >> 32) + (other >> 32), .low = other << 32 | low & 0xffffffff };
-};
 
 const powers_of_10: [23]f64 = .{
     1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
@@ -542,7 +531,7 @@ const Number = struct {
 // ---- Tests ----
 
 const text_of = fn(buffer: *[32]u8, bits: u64, comptime T: type) []u8 {
-    return write(buffer, @bitCast(T, @cast(BitsOf(T), bits)));
+    return write(buffer, @bitCast(T, @cast(BitsOf(T), bits)), false);
 };
 
 // Every way to read a number has to find the same one.
@@ -590,7 +579,7 @@ test "the ends of what there is" {
 test "as few digits as possible" {
     const expect_text = fn(value: f64, wanted: []const u8) void {
         var buffer: [32]u8 = @splat(0);
-        @expectEqual(write(&buffer, value), wanted);
+        @expectEqual(write(&buffer, value, false), wanted);
     };
     expect_text(0.0, "0");
     expect_text(0.1, "0.1");
@@ -621,16 +610,13 @@ test "numbers where the rest of a power of 10 changes the result" {
     }
 }
 
-test "bit_length and multiply_wide" {
+test "bit_length" {
     @expect(bit_length(0) == 0);
     for i in 0..64 {
         const power = @cast(u64, 1) << @cast(u64, i);
         @expect(bit_length(power) == i + 1);
         @expect(bit_length(power | power - 1) == i + 1);
     }
-    @expectEqual(multiply_wide(max_u64, max_u64), .{ .high = max_u64 - 1, .low = 1 });
-    @expectEqual(multiply_wide(1 << 32, 1 << 32), .{ .high = 1, .low = 0 });
-    @expectEqual(multiply_wide(3, 5), .{ .high = 0, .low = 15 });
 }
 
 test "large whole numbers" {
@@ -665,7 +651,7 @@ test "large whole numbers" {
 // What text becomes, written again.
 const expect_read = fn(comptime T: type, text: []const u8, wanted: []const u8) void {
     var buffer: [32]u8 = @splat(0);
-    @expectEqual(write(&buffer, read(T, text)), wanted);
+    @expectEqual(write(&buffer, read(T, text), false), wanted);
 };
 
 test "ways to write a number" {

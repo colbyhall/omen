@@ -1,0 +1,59 @@
+// Numbers with 128 bits.
+const largest: u128 = 340_282_366_920_938_463_463_374_607_431_768_211_455;
+const smallest: i128 = -170_141_183_460_469_231_731_687_303_715_884_105_728;
+
+const Size = enum(u128) { tiny = 1, huge = 1 << 100 };
+const Packed = packed struct(u128) { id: u64, delta: i32, is_new: bool };
+
+const id = fn(x: i128) i128 { return x; };
+const unsigned = fn(x: u128) u128 { return x; };
+
+const main = fn() void {
+    @print(largest); //= 340282366920938463463374607431768211455
+    @print(smallest); //= -170141183460469231731687303715884105728
+    @print(0xffffffffffffffffffffffffffffffff == largest); //= true
+
+    @print(id(-10_000_000_000) * 10_000_000_000); //= -100000000000000000000
+    @print(id(smallest) / 3); //= -56713727820156410577229101238628035242
+    @print(id(smallest) % 1000); //= -728
+    @print(id(smallest) >> 100); //= -134217728
+    @print(id(1) << 127); //= -170141183460469231731687303715884105728
+    @print(~unsigned(0) == largest); //= true
+    @print(unsigned(largest) +% 2); //= 1
+    @print(unsigned(largest) +| 2 == largest); //= true
+    @print(id(smallest) *| 2 == smallest); //= true
+    @print(id(smallest) *| -2); //= 170141183460469231731687303715884105727
+    @print(unsigned(largest) *% 3 == largest - 2); //= true
+    @print(id(-1) < 0 && unsigned(largest) > 0); //= true
+    @print(unsigned(largest) & 0xff << 64 | 5); //= 4703919738795935662085
+
+    // The same again, worked out while compiling.
+    const low = smallest;
+    @print(low / 3); //= -56713727820156410577229101238628035242
+    @print(low % 1000); //= -728
+    @print(low >> 100); //= -134217728
+    @print(largest *% 3 == largest - 2); //= true
+    @print(low *| -2); //= 170141183460469231731687303715884105727
+
+    @print(@cast(i128, @cast(i8, id(-5)))); //= -5
+    @print(@truncate(u64, unsigned(largest) - 1)); //= 18446744073709551614
+    @print(@cast(f64, unsigned(largest))); //= 3.402823669209385e38
+    @print(@cast(u128, @cast(f64, unsigned(1 << 100)))); //= 1267650600228229401496703205376
+
+    var sum: u128 = 0;
+    const start = unsigned(1 << 64);
+    for i in start..start + 3 { sum += i; }
+    @print(sum); //= 55340232221128654851
+
+    var size = Size.huge;
+    @print(@cast(u128, size)); //= 1267650600228229401496703205376
+    @print(@cast(Size, unsigned(1 << 100))); //= .huge
+    size = .tiny;
+    @print(switch @cast(u128, size) { 0..=0xffffffffffffffffffff => true, _ => false }); //= true
+
+    var bits: Packed = .{ .id = 7, .delta = -3, .is_new = true };
+    bits.delta -= 1;
+    @print(bits.delta); //= -4
+    @print(@bitCast(u128, bits)); //= 158456324954741698892249694215
+    @print(comptime @bitCast(u128, Packed.{ .id = 7, .delta = -4, .is_new = true })); //= 158456324954741698892249694215
+};

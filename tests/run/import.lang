@@ -15,4 +15,12 @@ const main = fn() void {
     @print(shapes.made); //= 7
     // A file can import itself.
     @print(@import("import.lang").answer); //= 42
+
+    const notes = @embedFile("import/notes.txt");
+    @print(notes.len); //= 27
+    @print(comptime notes[0..10]); //== first line
+    var i: usize = 0;
+    while notes[i] != '\n' { i += 1; }
+    @print(.{ .text = notes[i + 1..] }); //== .{ .text = "\"second\" \\ \t\x01é\n" }
+    @print(names.notes.len); //= 27
 };

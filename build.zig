@@ -163,6 +163,7 @@ fn addCommand(b: *std.Build, exe: *std.Build.Step.Compile, command: []const u8, 
     for ([_][]const u8{ "tests/run/import", "tests/run/import/more", "tests/panic/import", "tests/testing", "compiler" }) |directory| {
         for (sourceFiles(b, directory)) |file| run.addFileInput(b.path(file));
     }
+    run.addFileInput(b.path("tests/run/import/notes.txt"));
     return run;
 }
 

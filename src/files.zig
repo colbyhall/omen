@@ -26,6 +26,7 @@ const std_files = std.StaticStringMap([]const u8).initComptime(.{
     .{ std_directory ++ "/hash_map.lang", @embedFile("std/hash_map.lang") },
     .{ std_directory ++ "/heap.lang", @embedFile("std/heap.lang") },
     .{ std_directory ++ "/io.lang", @embedFile("std/io.lang") },
+    .{ std_directory ++ "/math.lang", @embedFile("std/math.lang") },
     .{ std_directory ++ "/mem.lang", @embedFile("std/mem.lang") },
     .{ std_directory ++ "/os.lang", @embedFile("std/os.lang") },
     .{ std_directory ++ "/panic.lang", @embedFile("std/panic.lang") },
@@ -64,12 +65,17 @@ pub const Location = struct { index: usize, line: usize, column: usize };
 pub const Files = struct {
     arena: Allocator,
     list: std.ArrayList(*const File) = .empty,
+    contents: std.StringHashMapUnmanaged(?[]const u8) = .empty,
     target: Target = .host,
     /// Whether the program is the tests instead of `main`.
     for_tests: bool = false,
+    /// Leaves out what std adds to every program: a failed check only stops the
+    /// program, without a message, and there is no `@typeInfo`. This is for
+    /// comparing this compiler with the one in compiler/.
+    is_bare: bool = false,
     /// Reads a file of the program. Returns null if it can't.
     context: *const anyopaque,
-    read: *const fn (context: *const anyopaque, arena: Allocator, path: []const u8) ?[]const u8,
+    read_program: *const fn (context: *const anyopaque, arena: Allocator, path: []const u8) ?[]const u8,
 
     /// Null if there is no room for more positions.
     pub fn add(files: *Files, path: []const u8, source: []const u8) error{OutOfMemory}!?*const File {
@@ -84,8 +90,15 @@ pub const Files = struct {
 
     pub fn load(files: *Files, path: []const u8) error{OutOfMemory}!?*const File {
         if (std.mem.eql(u8, path, builtin_path)) return files.add(path, try files.target.source(files.arena));
-        const source = stdSource(path) orelse files.read(files.context, files.arena, path) orelse return null;
-        return files.add(path, source);
+        return files.add(path, try files.read(path) orelse return null);
+    }
+
+    /// The same file is only read once.
+    pub fn read(files: *Files, path: []const u8) error{OutOfMemory}!?[]const u8 {
+        if (stdSource(path)) |source| return source;
+        const entry = try files.contents.getOrPut(files.arena, path);
+        if (!entry.found_existing) entry.value_ptr.* = files.read_program(files.context, files.arena, path);
+        return entry.value_ptr.*;
     }
 
     /// The path of `name` when imported from a file. The same file always gets
@@ -93,6 +106,11 @@ pub const Files = struct {
     pub fn resolve(files: *Files, from: *const File, name: []const u8) error{OutOfMemory}![]const u8 {
         if (std.mem.eql(u8, name, "std")) return std_path;
         if (std.mem.eql(u8, name, "builtin")) return builtin_path;
+        return files.resolvePath(from, name);
+    }
+
+    /// The same, for a file that isn't necessarily a program.
+    pub fn resolvePath(files: *Files, from: *const File, name: []const u8) error{OutOfMemory}![]const u8 {
         return std.fs.path.resolvePosix(files.arena, &.{ std.fs.path.dirnamePosix(from.path) orelse "", name });
     }
 

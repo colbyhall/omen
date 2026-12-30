@@ -1,0 +1,105 @@
+// Arithmetic on whole numbers that says when a result doesn't fit, instead of
+// stopping the program.
+
+// `a + b`, or none if it doesn't fit. `+%` and `+|` always give a result.
+pub const add = fn(a: anytype, b: @TypeOf(a)) ?@TypeOf(a) {
+    const result = a +% b;
+    // Without an overflow, only adding a negative number makes it smaller.
+    return if (result < a) == (b < 0) { .some(result) } else { .none };
+};
+
+pub const sub = fn(a: anytype, b: @TypeOf(a)) ?@TypeOf(a) {
+    const result = a -% b;
+    return if (result > a) == (b < 0) { .some(result) } else { .none };
+};
+
+pub const mul = fn(a: anytype, b: @TypeOf(a)) ?@TypeOf(a) {
+    const T = @TypeOf(a);
+    const info = comptime int_info(T);
+    if info.bits <= 64 {
+        const Wide = if info.signed { i128 } else { u128 };
+        const result = @cast(Wide, a) *% b;
+        return if result >= min_int(T) && result <= max_int(T) { .some(@truncate(T, result)) } else { .none };
+    }
+    if a == 0 { return .some(0); }
+    const result = a *% b;
+    if info.signed {
+        // The smallest number has no positive counterpart, so dividing it by -1
+        // would overflow too.
+        if a == -1 { return if b == min_int(T) { .none } else { .some(result) }; }
+    }
+    return if result / a == b { .some(result) } else { .none };
+};
+
+// The largest number that a type can hold.
+pub const max_int = fn(comptime T: type) T {
+    const info = int_info(T);
+    return if info.signed { ~min_int(T) } else { ~@cast(T, 0) };
+};
+
+pub const min_int = fn(comptime T: type) T {
+    const info = int_info(T);
+    return if info.signed { @cast(T, 1) << (info.bits - 1) } else { 0 };
+};
+
+const int_info = fn(comptime T: type) @TypeOf(@typeInfo(T)).Int {
+    const .int(info) = @typeInfo(T) else { @compileError("expected a type for whole numbers, not " ++ @typeName(T)); };
+    return info;
+};
+
+// ---- Tests ----
+
+test "every pair of small numbers" {
+    const check = fn(comptime T: type) void {
+        const low: i32 = min_int(T);
+        const high: i32 = max_int(T);
+        for a in low..high + 1 {
+            for b in low..high + 1 {
+                const wanted = fn(value: i32) ?T { return if value >= min_int(T) && value <= max_int(T) { .some(@cast(T, value)) } else { .none }; };
+                @expectEqual(add(@cast(T, a), @cast(T, b)), wanted(a + b));
+                @expectEqual(sub(@cast(T, a), @cast(T, b)), wanted(a - b));
+                @expectEqual(mul(@cast(T, a), @cast(T, b)), wanted(a * b));
+            }
+        }
+    };
+    check(i8);
+    check(u8);
+}
+
+test "the ends of every type" {
+    const signed: []const type = &.{ i8, i16, i32, i64, i128, isize };
+    comptime for T in signed {
+        const low = min_int(T);
+        const high = max_int(T);
+        @expect(low + high == -1);
+        @expectEqual(add(high, 1), .none);
+        @expectEqual(add(low, -1), .none);
+        @expectEqual(add(low, high), .some(-1));
+        @expectEqual(sub(low, 1), .none);
+        @expectEqual(sub(high, -1), .none);
+        @expectEqual(sub(@cast(T, 0), low), .none);
+        @expectEqual(mul(low, -1), .none);
+        @expectEqual(mul(@cast(T, -1), low), .none);
+        @expectEqual(mul(high, -1), .some(low + 1));
+        @expectEqual(mul(low / 2, 2), .some(low));
+        @expectEqual(mul(high / 2 + 1, 2), .none);
+        @expectEqual(mul(low, 0), .some(0));
+    }
+    const unsigned: []const type = &.{ u8, u16, u32, u64, u128, usize };
+    comptime for T in unsigned {
+        const high = max_int(T);
+        @expect(min_int(T) == 0 && high +% 1 == 0);
+        @expectEqual(add(high, 0), .some(high));
+        @expectEqual(add(high, 1), .none);
+        @expectEqual(sub(@cast(T, 0), 1), .none);
+        @expectEqual(sub(high, high), .some(0));
+        @expectEqual(mul(high / 2, 2), .some(high - 1));
+        @expectEqual(mul(high / 2 + 1, 2), .none);
+        @expectEqual(mul(high, high), .none);
+    }
+}
+
+test "while compiling" {
+    @expect(comptime add(@cast(u8, 200), 55) == .some);
+    @expect(comptime mul(@cast(i64, 1 << 62), 2) == .none);
+}

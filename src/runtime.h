@@ -3,6 +3,13 @@
 #include <stdint.h>
 #include <string.h>
 
+typedef __int128 rt_i128;
+typedef unsigned __int128 rt_u128;
+#define RT_U128(high, low) ((rt_u128)UINT64_C(high) << 64 | UINT64_C(low))
+#define RT_U128_MAX (~(rt_u128)0)
+#define RT_I128_MAX ((rt_i128)(RT_U128_MAX >> 1))
+#define RT_I128_MIN (-RT_I128_MAX - 1)
+
 // Where something is in the source: a file, a line and a column.
 typedef uint64_t rt_at;
 #define RT_AT(file, line, column) ((rt_at)(file) << 48 | (rt_at)(line) << 20 | (rt_at)(column))
@@ -35,13 +42,30 @@ static inline uint64_t rt_range_length(bool in_order, uint64_t length, rt_at at)
     return length;
 }
 
+static inline uint64_t rt_range_length_128(bool in_order, rt_u128 length, rt_at at) {
+    if (!in_order) rt_panic("this range ends before it starts", at);
+    if (length > UINT64_MAX) rt_panic("this range is too long", at);
+    return (uint64_t)length;
+}
+
 static inline void *rt_aligned(const void *pointer, uint64_t alignment, rt_at at) {
     if ((uintptr_t)pointer % alignment != 0) rt_panic("this pointer isn't aligned for its new type", at);
     return (void *)pointer;
 }
 
+#define RT_MUL(a, b, r) __builtin_mul_overflow(a, b, r)
+
+// The builtin needs a function that gcc's library doesn't have.
+static inline bool rt_mul_overflow_i128(rt_i128 a, rt_i128 b, rt_i128 *r) {
+    bool is_negative = (a < 0) != (b < 0);
+    rt_u128 size;
+    bool overflow = __builtin_mul_overflow(a < 0 ? -(rt_u128)a : (rt_u128)a, b < 0 ? -(rt_u128)b : (rt_u128)b, &size);
+    *r = (rt_i128)(is_negative ? -size : size);
+    return overflow || size > (rt_u128)RT_I128_MAX + is_negative;
+}
+
 // Checked arithmetic for one integer type.
-#define RT_INT(T, N, BITS, MIN, MAX)                                                               \
+#define RT_INT(T, N, BITS, MIN, MAX, MUL)                                                          \
     static inline T rt_add_##N(T a, T b, rt_at at) {                                               \
         T r;                                                                                       \
         if (__builtin_add_overflow(a, b, &r)) rt_panic("integer overflow", at);                    \
@@ -54,7 +78,7 @@ static inline void *rt_aligned(const void *pointer, uint64_t alignment, rt_at at
     }                                                                                              \
     static inline T rt_mul_##N(T a, T b, rt_at at) {                                               \
         T r;                                                                                       \
-        if (__builtin_mul_overflow(a, b, &r)) rt_panic("integer overflow", at);                    \
+        if (MUL(a, b, &r)) rt_panic("integer overflow", at);                    \
         return r;                                                                                  \
     }                                                                                              \
     static inline T rt_div_##N(T a, T b, rt_at at) {                                               \
@@ -69,7 +93,7 @@ static inline void *rt_aligned(const void *pointer, uint64_t alignment, rt_at at
     }                                                                                              \
     static inline T rt_addwrap_##N(T a, T b) { T r; (void)__builtin_add_overflow(a, b, &r); return r; } \
     static inline T rt_subwrap_##N(T a, T b) { T r; (void)__builtin_sub_overflow(a, b, &r); return r; } \
-    static inline T rt_mulwrap_##N(T a, T b) { T r; (void)__builtin_mul_overflow(a, b, &r); return r; } \
+    static inline T rt_mulwrap_##N(T a, T b) { T r; (void)MUL(a, b, &r); return r; } \
     static inline T rt_addsat_##N(T a, T b) {                                                      \
         T r;                                                                                       \
         return !__builtin_add_overflow(a, b, &r) ? r : b < 0 ? MIN : MAX;                          \
@@ -80,23 +104,23 @@ static inline void *rt_aligned(const void *pointer, uint64_t alignment, rt_at at
     }                                                                                              \
     static inline T rt_mulsat_##N(T a, T b) {                                                      \
         T r;                                                                                       \
-        return !__builtin_mul_overflow(a, b, &r) ? r : (a < 0) != (b < 0) ? MIN : MAX;             \
+        return !MUL(a, b, &r) ? r : (a < 0) != (b < 0) ? MIN : MAX;             \
     }                                                                                              \
     static inline T rt_shl_##N(T a, uint64_t n, rt_at at) {                                        \
         if (n >= BITS) rt_panic("shift by too many bits", at);                                     \
-        return (T)((uint64_t)a << n);                                                              \
+        return (T)((rt_u128)a << n);                                                               \
     }                                                                                              \
     static inline T rt_shr_##N(T a, uint64_t n, rt_at at) {                                        \
         if (n >= BITS) rt_panic("shift by too many bits", at);                                     \
         return (T)(a >> n);                                                                        \
     }                                                                                              \
-    static inline T rt_from_signed_##N(int64_t a, rt_at at) {                                      \
-        if (a < 0 ? a < (int64_t)MIN : (uint64_t)a > (uint64_t)MAX)                                \
+    static inline T rt_from_signed_##N(rt_i128 a, rt_at at) {                                      \
+        if (a < 0 ? a < (rt_i128)MIN : (rt_u128)a > (rt_u128)MAX)                                  \
             rt_panic("the number doesn't fit in " #N, at);                                         \
         return (T)a;                                                                               \
     }                                                                                              \
-    static inline T rt_from_unsigned_##N(uint64_t a, rt_at at) {                                   \
-        if (a > (uint64_t)MAX) rt_panic("the number doesn't fit in " #N, at);                      \
+    static inline T rt_from_unsigned_##N(rt_u128 a, rt_at at) {                                    \
+        if (a > (rt_u128)MAX) rt_panic("the number doesn't fit in " #N, at);                       \
         return (T)a;                                                                               \
     }                                                                                              \
     static inline T rt_from_float_##N(double a, rt_at at) {                                        \
@@ -107,16 +131,18 @@ static inline void *rt_aligned(const void *pointer, uint64_t alignment, rt_at at
         return (T)whole;                                                                           \
     }
 
-RT_INT(int8_t, i8, 8, INT8_MIN, INT8_MAX)
-RT_INT(int16_t, i16, 16, INT16_MIN, INT16_MAX)
-RT_INT(int32_t, i32, 32, INT32_MIN, INT32_MAX)
-RT_INT(int64_t, i64, 64, INT64_MIN, INT64_MAX)
-RT_INT(int64_t, isize, 64, INT64_MIN, INT64_MAX)
-RT_INT(uint8_t, u8, 8, 0, UINT8_MAX)
-RT_INT(uint16_t, u16, 16, 0, UINT16_MAX)
-RT_INT(uint32_t, u32, 32, 0, UINT32_MAX)
-RT_INT(uint64_t, u64, 64, 0, UINT64_MAX)
-RT_INT(uint64_t, usize, 64, 0, UINT64_MAX)
+RT_INT(int8_t, i8, 8, INT8_MIN, INT8_MAX, RT_MUL)
+RT_INT(int16_t, i16, 16, INT16_MIN, INT16_MAX, RT_MUL)
+RT_INT(int32_t, i32, 32, INT32_MIN, INT32_MAX, RT_MUL)
+RT_INT(int64_t, i64, 64, INT64_MIN, INT64_MAX, RT_MUL)
+RT_INT(int64_t, isize, 64, INT64_MIN, INT64_MAX, RT_MUL)
+RT_INT(uint8_t, u8, 8, 0, UINT8_MAX, RT_MUL)
+RT_INT(uint16_t, u16, 16, 0, UINT16_MAX, RT_MUL)
+RT_INT(uint32_t, u32, 32, 0, UINT32_MAX, RT_MUL)
+RT_INT(uint64_t, u64, 64, 0, UINT64_MAX, RT_MUL)
+RT_INT(uint64_t, usize, 64, 0, UINT64_MAX, RT_MUL)
+RT_INT(rt_i128, i128, 128, RT_I128_MIN, RT_I128_MAX, rt_mul_overflow_i128)
+RT_INT(rt_u128, u128, 128, 0, RT_U128_MAX, RT_MUL)
 
 // The same bits as another type, for '@bitCast'.
 static inline uint32_t rt_bits_f32(float x) { uint32_t y; memcpy(&y, &x, 4); return y; }

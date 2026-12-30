@@ -243,7 +243,7 @@ const Interpreter = struct {
             },
             .aggregate => |elements| {
                 if (t.backing() != null) {
-                    var whole: i128 = 0;
+                    var whole: typed.Whole = 0;
                     for (elements) |element| {
                         whole = fold.withBits(t.container.fields[element.index], whole, try self.eval(element.value));
                     }
@@ -275,7 +275,7 @@ const Interpreter = struct {
             },
             .widen => |operand| {
                 const value = try self.eval(operand);
-                return if (value == .int and t == .float) .{ .float = fold.roundTo(t, @floatFromInt(value.int)) } else value;
+                return if (value == .int and t == .float) .{ .float = fold.floatOf(t, value.int) } else value;
             },
             .cast => |operand| return self.checker.castValue(span, operand.type, t, try self.eval(operand)),
             .bit_cast => |operand| return self.checker.fromBits(span, t, fold.toBits(operand.type, try self.eval(operand))),
@@ -301,7 +301,7 @@ const Interpreter = struct {
                 if (a == .float) return .{ .float = fold.roundTo(t, fold.foldFloat(binary.op, a.float, b.float)) };
                 switch (binary.op) {
                     .slash, .percent => if (b.int == 0) return self.fail(binary.right.span, "division by zero", .{}),
-                    .less_less, .greater_greater => if (b.int < 0 or b.int >= @as(u16, if (t == .int) t.int.bits else 127)) {
+                    .less_less, .greater_greater => if (b.int < 0 or b.int >= @as(u16, if (t == .int) t.int.bits else 128)) {
                         return self.fail(binary.right.span, "can't shift {f} by {d} bits", .{ t, b.int });
                     },
                     else => {},
@@ -527,9 +527,9 @@ const Interpreter = struct {
         };
 
         const starts = try self.checker.arena.alloc(Value, inputs.len);
-        var length: ?i128 = null;
+        var length: ?typed.Whole = null;
         for (inputs, starts) |input, *start| {
-            var this_length: i128 = undefined;
+            var this_length: typed.Whole = undefined;
             switch (input.kind) {
                 .items => |items| {
                     start.* = try self.eval(items.slice);

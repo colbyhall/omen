@@ -230,7 +230,12 @@ Comparisons can't be chained: `a == b == c` is an error.
 ### Integer overflow
 
 As in Zig. `+` traps on overflow in safe builds, `+%` wraps, and `+|` stops at the
-largest value. The same goes for `-` and `*`.
+largest value. The same goes for `-` and `*`. `std.math.add(a, b)`, `sub` and `mul`
+are a `?T` that is `.none` if the result doesn't fit.
+
+Integers have 8, 16, 32, 64 or 128 bits, or the size of a pointer (`usize` and
+`isize`). A number that is only known while compiling can be as large as the
+largest `u128`, in either direction.
 
 ### Casting
 
@@ -719,6 +724,8 @@ Files:
   Files can import each other, and a file imported twice is the same type.
 - `@import("std")` is the standard library, which is part of the compiler. Only
   the parts that a program uses are checked.
+- `@embedFile("notes.txt")` is what a file holds, as a `[]const u8`. It becomes a
+  part of the program, and the path works as in `@import`.
 - `@import("builtin")` is what the compiler knows about this build: `os`, which is
   `.macos` or `.linux`, and `arch`, which is `.aarch64` or `.x86_64`. Code for
   another system doesn't end up in the program:
@@ -738,8 +745,9 @@ Files:
 Literals without a known type:
 
 - `.{ 1, "a" }` and `.{ .x = 1 }` get a struct type of their own when nothing
-  says what type to use. Whole numbers in them become `i64`, others `f64`. Two
-  with the same names and types have the same type.
+  says what type to use. Whole numbers in them become `i64`, or something larger
+  if they have to, others `f64`. Two with the same names and types have the same
+  type.
 - Without names it is a tuple: `t[0]` with a known index, and `t.len`.
 
 Memory:
@@ -769,8 +777,9 @@ The standard library so far:
   `std.tag(a) == std.tag(b)`. Its type is the enum `std.Tag(@TypeOf(x))`, which can be
   a key in a `HashMap`.
 - `std.debug.print` writes to stderr and `std.io.print` to stdout. Formats are
-  checked while compiling: `{s}` text, `{d}` numbers, `{x}` base 16, `{c}` a
-  character, and `{any}` anything, looking like the code that would make it.
+  checked while compiling: `{s}` text, `{d}` numbers, `{e}` decimal numbers that
+  always have an exponent, `{x}` base 16, `{c}` a character, and `{any}` anything,
+  looking like the code that would make it.
 - What goes to stdout is collected and written in large pieces: when there is
   enough of it, when the program ends or panics, and before anything goes to
   stderr. A terminal gets all of it right away. C has a buffer of its own, so call
@@ -858,6 +867,7 @@ The standard library so far:
 - `std.HashMapWith(K, V, Context)` is the same with your own `pub` functions
   `hash(key: K) u64` and `eql(a: K, b: K) bool` in `Context`. `std.hash.of(x)` and
   `std.hash.eql(T, a, b)` are what `HashMap` uses.
+- `std.math.max_int(T)` and `min_int(T)` are the ends of a type.
 - `std.algo` sorts, searches and compares. It takes slices, or pointers to arrays.
 
   ```zig

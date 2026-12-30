@@ -61,7 +61,7 @@ pub fn missing(arena: Allocator, t: Type, patterns: []const Pattern) Error!?[]co
 }
 
 /// The first number from `first` to `last` that is in none of the ranges.
-fn gap(arena: Allocator, patterns: []const Pattern, first: i128, last: i128) Error!?i128 {
+fn gap(arena: Allocator, patterns: []const Pattern, first: typed.Whole, last: typed.Whole) Error!?typed.Whole {
     const sorted = try arena.dupe(Pattern, patterns);
     std.mem.sort(Pattern, sorted, {}, struct {
         fn lessThan(_: void, a: Pattern, b: Pattern) bool {

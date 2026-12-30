@@ -4,7 +4,7 @@ const testing = @import("testing.lang");
 
 // ---- Writing ----
 
-const Kind = enum { any, text, number, character, hex };
+const Kind = enum { any, text, number, exponent, character, hex };
 
 const Piece = union(enum) {
     text: []const u8,
@@ -15,6 +15,7 @@ const Piece = union(enum) {
 //
 //   {s}    text
 //   {d}    a number
+//   {e}    a decimal number with an exponent, such as `1.5e3`
 //   {x}    a whole number in base 16
 //   {c}    one character, from a whole number that fits in a u8
 //   {any}  anything, looking like the code that would make it
@@ -115,6 +116,7 @@ const parse_kind = fn(name: []const u8) Kind {
     if eql(u8, name, "any") { return .any; }
     if eql(u8, name, "s") { return .text; }
     if eql(u8, name, "d") { return .number; }
+    if eql(u8, name, "e") { return .exponent; }
     if eql(u8, name, "c") { return .character; }
     if eql(u8, name, "x") { return .hex; }
     @compileError("unknown format '{" ++ name ++ "}'");
@@ -130,8 +132,12 @@ const write_value = fn(writer: anytype, comptime kind: Kind, value: anytype) voi
         },
         .number => switch info {
             .int(_) => write_int(writer, value, 10),
-            .float(_) => write_float(writer, value),
+            .float(_) => write_float(writer, value, false),
             _ => mismatch("d", T),
+        },
+        .exponent => switch info {
+            .float(_) => write_float(writer, value, true),
+            _ => mismatch("e", T),
         },
         .character => switch info {
             // `'a'` alone is an i64, so take every size.
@@ -151,32 +157,36 @@ const mismatch = fn(comptime kind: []const u8, comptime T: type) void {
 
 const write_int = fn(writer: anytype, value: anytype, comptime base: u64) void {
     const .int(info) = @typeInfo(@TypeOf(value)) else { @compileError("expected a whole number"); };
+    const U = Unsigned(info.bits);
     if info.signed {
         if value < 0 {
             writer.add("-");
             // The smallest number has no positive counterpart, so add 1 later.
-            write_digits(writer, @cast(u64, -(value + 1)) + 1, base);
+            write_digits(writer, @cast(U, -(value + 1)) + 1, base);
             return;
         }
     }
-    write_digits(writer, @cast(u64, value), base);
+    write_digits(writer, @cast(U, value), base);
 };
 
-const write_digits = fn(writer: anytype, value: u64, comptime base: u64) void {
+// Most numbers fit in 64 bits, which is a lot faster to divide.
+const Unsigned = fn(comptime bits: u16) type { return if bits > 64 { u128 } else { u64 }; };
+
+const write_digits = fn(writer: anytype, value: anytype, comptime base: u64) void {
     if value >= base { write_digits(writer, value / base, base); }
-    writer.add(&.{"0123456789abcdef"[value % base]});
+    writer.add(&.{"0123456789abcdef"[@cast(usize, value % base)]});
 };
 
-const write_float = fn(writer: anytype, value: anytype) void {
+const write_float = fn(writer: anytype, value: anytype, has_exponent: bool) void {
     var buffer: [32]u8 = @splat(0);
-    writer.add(float.write(&buffer, value));
+    writer.add(float.write(&buffer, value, has_exponent));
 };
 
 const write_any = fn(writer: anytype, value: anytype) void {
     const T = @TypeOf(value);
     switch @typeInfo(T) {
         .int(_) => write_int(writer, value, 10),
-        .float(_) => write_float(writer, value),
+        .float(_) => write_float(writer, value, false),
         .bool => writer.add(if value { "true" } else { "false" }),
         .slice(info) => {
             if info.child == u8 {
@@ -264,23 +274,22 @@ pub const parse_int = fn(comptime T: type, text: []const u8) ?T {
     const digits = if negative || text[0] == '+' { text[1..] } else { text };
     if digits.len == 0 { return .none; }
 
-    var value: u64 = 0;
+    const U = Unsigned(info.bits);
+    var value: U = 0;
     for c in digits {
         if c < '0' || c > '9' { return .none; }
-        const digit = @cast(u64, c - '0');
-        if value > (max_u64 - digit) / 10 { return .none; }
+        const digit: U = c - '0';
+        if value > (~@cast(U, 0) - digit) / 10 { return .none; }
         value = value * 10 + digit;
     }
 
-    const max = comptime @cast(u64, 0xffffffffffffffff) >> (64 - info.bits + if info.signed { 1 } else { 0 });
+    const max = comptime ~@cast(U, 0) >> (@sizeOf(U) * 8 - info.bits + if info.signed { 1 } else { 0 });
     if !negative { return if value <= max { .some(@cast(T, value)) } else { .none }; }
     if value == 0 { return .some(0); }
     if !info.signed || value - 1 > max { return .none; }
     // The smallest number has no positive counterpart.
-    return .some(@cast(T, -@cast(i64, value - 1) - 1));
+    return .some(-@cast(T, value - 1) - 1);
 };
-
-const max_u64: u64 = 0xffffffffffffffff;
 
 // Digits with an optional sign, fraction and exponent, such as `-1.5e3`.
 pub const parse_float = fn(comptime T: type, text: []const u8) ?T {
@@ -335,6 +344,9 @@ test "numbers" {
     expect_text("{d} {d} {d}", .{ 0, -20, 2.5 }, "0 -20 2.5");
     expect_text("{d}", .{@cast(u64, 18446744073709551615)}, "18446744073709551615");
     expect_text("{d}", .{@cast(i64, -9223372036854775807) - 1}, "-9223372036854775808");
+    expect_text("{d}", .{~@cast(u128, 0)}, "340282366920938463463374607431768211455");
+    expect_text("{d}", .{@cast(i128, 1) << 127}, "-170141183460469231731687303715884105728");
+    expect_text("{x}", .{@cast(u128, 1) << 100}, "10000000000000000000000000");
     expect_text("{x} {x} {x}", .{ 255, 0, @cast(i8, -128) }, "ff 0 -80");
     expect_text("{c}{c}", .{ 'o', @cast(u8, 'k') }, "ok");
 }
@@ -375,6 +387,10 @@ test "parse_int" {
     @expectEqual(parse_int(i64, "9223372036854775808"), .none);
     @expectEqual(parse_int(u64, "18446744073709551615"), .some(18446744073709551615));
     @expectEqual(parse_int(u64, "18446744073709551616"), .none);
+    @expectEqual(parse_int(i128, "-170141183460469231731687303715884105728"), .some(-170141183460469231731687303715884105728));
+    @expectEqual(parse_int(i128, "-170141183460469231731687303715884105729"), .none);
+    @expectEqual(parse_int(u128, "340282366920938463463374607431768211455"), .some(~@cast(u128, 0)));
+    @expectEqual(parse_int(u128, "340282366920938463463374607431768211456"), .none);
     @expectEqual(parse_int(i32, "+007"), .some(7));
     const wrong: [_][]const u8 = .{ "", "-", "+", "1 ", " 1", "1.0", "0x1", "--1", "a", "/", ":" };
     for text in wrong { @expectEqual(parse_int(i32, text), .none); }
@@ -402,6 +418,7 @@ test "pointers and floats" {
     const number: i32 = 1;
     expect_text("{any}", .{&number}, "*const i32");
     expect_text("{d} {d} {d} {d}", .{ 50.0, 1e21, @cast(f32, 0.1), 1e-7 }, "50 1e21 0.1 1e-7");
+    expect_text("{e} {e} {e} {e}", .{ 50.0, -1.25, 0.0, @cast(f32, 0.1) }, "5e1 -1.25e0 0e0 1e-1");
 }
 
 test "write to a type of your own" {

@@ -8,6 +8,7 @@ pub const fs = @import("fs.lang");
 pub const hash = @import("hash.lang");
 pub const heap = @import("heap.lang");
 pub const io = @import("io.lang");
+pub const math = @import("math.lang");
 pub const mem = @import("mem.lang");
 pub const process = @import("process.lang");
 pub const string = @import("string.lang");
@@ -29,15 +30,15 @@ pub const Option = fn(comptime T: type) type {
 // one, `@cast(E, number)` is shorter.
 pub const enum_from = fn(comptime E: type, number: anytype) ?E {
     const .@"enum"(info) = @typeInfo(E) else { @compileError("'enum_from' can't make " ++ @typeName(E)); };
-    const is_u64 = comptime switch @typeInfo(@TypeOf(number)) {
-        .int(from) => from.bits == 64 && !from.signed,
+    const is_u128 = comptime switch @typeInfo(@TypeOf(number)) {
+        .int(from) => from.bits == 128 && !from.signed,
         .comptime_int => false,
         _ => @compileError("'enum_from' takes a whole number, not " ++ @typeName(@TypeOf(number))),
     };
-    const value: i64 = if is_u64 {
+    const value: i128 = if is_u128 {
         // Variants with larger numbers aren't in `info`.
-        if number > 0x7fffffffffffffff { return .none; }
-        @cast(i64, number)
+        if number > 0x7fffffffffffffffffffffffffffffff { return .none; }
+        @cast(i128, number)
     } else {
         number
     };
@@ -54,7 +55,7 @@ pub const Tag = fn(comptime T: type) type {
         .@"union"(info) => {
             var fields: []const TypeInfo.EnumField = &.{};
             comptime for field, i in info.fields, 0.. {
-                fields = fields ++ &.{TypeInfo.EnumField.{ .name = field.name, .value = @cast(i64, i) }};
+                fields = fields ++ &.{TypeInfo.EnumField.{ .name = field.name, .value = i }};
             }
             return @Enum(info.tag, fields);
         },

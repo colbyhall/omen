@@ -4,6 +4,7 @@ const std = @import("std");
 const typed = @import("typed.zig");
 const Type = typed.Type;
 const Value = typed.Value;
+const Whole = typed.Whole;
 const Token = @import("tokenizer.zig").Token;
 
 /// Whether `to` can hold every value of `from`.
@@ -19,15 +20,15 @@ pub fn widens(from: Type, to: Type) bool {
     }
 }
 
-pub fn wrap(int: Type.Int, value: i128) i128 {
-    const mask = (@as(u128, 1) << @intCast(int.bits)) - 1;
-    const low: i128 = @intCast(@as(u128, @bitCast(value)) & mask);
-    return if (low > int.max()) low - (@as(i128, 1) << @intCast(int.bits)) else low;
+pub fn wrap(int: Type.Int, value: Whole) Whole {
+    const mask = (@as(u256, 1) << @intCast(int.bits)) - 1;
+    const low: Whole = @intCast(@as(u256, @bitCast(value)) & mask);
+    return if (low > int.max()) low - (@as(Whole, 1) << @intCast(int.bits)) else low;
 }
 
 /// The bits of a value, as a number that isn't negative.
-pub fn toBits(t: Type, value: Value) i128 {
-    const number: i128 = switch (value) {
+pub fn toBits(t: Type, value: Value) Whole {
+    const number: Whole = switch (value) {
         .bool => |b| return @intFromBool(b),
         .int => |int| int,
         .float => |float| return if (t.float == 32) @as(u32, @bitCast(@as(f32, @floatCast(float)))) else @as(u64, @bitCast(float)),
@@ -38,21 +39,28 @@ pub fn toBits(t: Type, value: Value) i128 {
 }
 
 /// The bits of one field, moved to the start.
-pub fn fieldBits(field: typed.Container.Field, whole: i128) i128 {
+pub fn fieldBits(field: typed.Container.Field, whole: Whole) Whole {
     return wrap(.{ .signed = false, .bits = field.type.bitCount().? }, whole >> @intCast(field.bit));
 }
 
 /// Where a field is in the whole.
-pub fn fieldMask(field: typed.Container.Field) i128 {
-    return ((@as(i128, 1) << @intCast(field.type.bitCount().?)) - 1) << @intCast(field.bit);
+pub fn fieldMask(field: typed.Container.Field) Whole {
+    return ((@as(Whole, 1) << @intCast(field.type.bitCount().?)) - 1) << @intCast(field.bit);
 }
 
-pub fn withBits(field: typed.Container.Field, whole: i128, value: Value) i128 {
+pub fn withBits(field: typed.Container.Field, whole: Whole, value: Value) Whole {
     return whole & ~fieldMask(field) | toBits(field.type, value) << @intCast(field.bit);
 }
 
 pub fn roundTo(t: Type, value: f64) f64 {
     return if (t == .float and t.float == 32) @as(f32, @floatCast(value)) else value;
+}
+
+/// The closest number of type `t`.
+pub fn floatOf(t: Type, value: Whole) f64 {
+    const size: u128 = @intCast(@abs(value));
+    const float: f64 = if (t == .float and t.float == 32) @as(f32, @floatFromInt(size)) else @floatFromInt(size);
+    return if (value < 0) -float else float;
 }
 
 pub fn foldFloat(op: Token.Tag, a: f64, b: f64) f64 {
@@ -91,7 +99,7 @@ pub fn holds(op: Token.Tag, order: std.math.Order) bool {
     };
 }
 
-pub fn bitNot(int: Type.Int, value: i128) i128 {
+pub fn bitNot(int: Type.Int, value: Whole) Whole {
     return if (int.signed) -value - 1 else int.max() - value;
 }
 

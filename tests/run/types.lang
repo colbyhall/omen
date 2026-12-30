@@ -100,7 +100,7 @@ const split = fn(comptime text: []const u8) []const EnumField {
     var start: usize = 0;
     for i in 0..text.len + 1 {
         if i < text.len && text[i] != ' ' { continue; }
-        fields = fields ++ &.{EnumField.{ .name = text[start..i], .value = @cast(i64, fields.len) - 1 }};
+        fields = fields ++ &.{EnumField.{ .name = text[start..i], .value = @cast(i128, fields.len) - 1 }};
         start = i + 1;
     }
     return fields;

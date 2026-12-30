@@ -62,7 +62,10 @@ pub const mix = fn(hash: u64, x: u64) u64 {
 const add = fn(hash: u64, value: anytype) u64 {
     const T = @TypeOf(value);
     switch @typeInfo(T) {
-        .int(info) => { return mix(hash, if info.signed { @truncate(u64, @cast(i64, value)) } else { @cast(u64, value) }); },
+        .int(info) => {
+            if info.bits > 64 { return mix(mix(hash, @truncate(u64, value)), @truncate(u64, value >> 64)); }
+            return mix(hash, if info.signed { @truncate(u64, @cast(i64, value)) } else { @cast(u64, value) });
+        },
         .bool => { return mix(hash, if value { 1 } else { 0 }); },
         .@"enum"(info) => { return add(hash, @cast(info.tag, value)); },
         .pointer(_) | .function(_) => {
@@ -80,7 +83,7 @@ const add = fn(hash: u64, value: anytype) u64 {
             return add(mix(hash, 1), payload);
         },
         .@"struct"(info) => {
-            if const .some(Int) = info.backing { return mix(hash, @bitCast(Int, value)); }
+            if const .some(Int) = info.backing { return add(hash, @bitCast(Int, value)); }
             var result = hash;
             comptime for field in info.fields { result = add(result, @field(value, field.name)); }
             return result;
@@ -133,6 +136,8 @@ test "numbers and simple values" {
     @expect(agree(@cast(i32, -1), -1, true));
     @expect(agree(@cast(i32, -1), 1, false));
     @expect(agree(true, false, false));
+    @expect(agree(@cast(u128, 1), 1, true));
+    @expect(agree(@cast(u128, 1), 1 | 1 << 64, false));
     @expect(agree(@cast(u8, 0), 1, false));
 }
 

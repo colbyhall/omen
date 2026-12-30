@@ -23,6 +23,7 @@ const files_ = @import("files.zig");
 const Allocator = std.mem.Allocator;
 const Span = ast.Span;
 const Type = typed.Type;
+const Whole = typed.Whole;
 const Value = typed.Value;
 const Node = typed.Node;
 const File = files_.File;
@@ -250,7 +251,8 @@ pub const Checker = struct {
     layouts: std.AutoHashMapUnmanaged(*const typed.Container, ?Layout) = .empty,
     used_layouts: std.ArrayList(typed.Layout) = .empty,
     /// The type of what `@typeInfo` returns.
-    type_info: *typed.Container = undefined,
+    /// Null for a bare program.
+    type_info: ?*typed.Container = null,
     next_id: u32 = 1,
 
     scope: *Scope = undefined,
@@ -562,6 +564,10 @@ pub const Checker = struct {
         return self.newFile((try self.files.load(path)).?);
     }
 
+    fn typeInfoType(self: *Checker, span: Span) Error!*typed.Container {
+        return self.type_info orelse self.fail(span, "a program compiled with '--bare' can't look into types", .{});
+    }
+
     /// Whether this is `lang test std`. Otherwise its tests don't run.
     fn testsStd(self: *const Checker) bool {
         return self.files.for_tests and self.files.list.items[0].isStd();
@@ -570,16 +576,18 @@ pub const Checker = struct {
     fn program(self: *Checker) Error!typed.Program {
         const file = self.files.list.items[0];
         self.scope = &self.root;
-        const builtins = try self.newFile((try self.files.add("<std>/builtin.lang", @embedFile("builtin.lang"))).?);
-        self.scope = self.sources.get(builtins.container).?.scope;
-        self.type_info = (try self.namespaceMember(.{ .start = 0, .end = 0 }, builtins, "TypeInfo")).constant().?.type.container;
-
-        var panics: typed.Panics = undefined;
-        inline for (@typeInfo(typed.Panics).@"struct".fields) |field| {
-            @field(panics, field.name) = (try self.stdMember("panic.lang", field.name)).constant().?.function;
+        var panics: ?typed.Panics = null;
+        var start: ?*typed.Function = null;
+        if (!self.files.is_bare) {
+            const builtins = try self.newFile((try self.files.add("<std>/builtin.lang", @embedFile("builtin.lang"))).?);
+            self.scope = self.sources.get(builtins.container).?.scope;
+            self.type_info = (try self.namespaceMember(.{ .start = 0, .end = 0 }, builtins, "TypeInfo")).constant().?.type.container;
+            panics = @as(typed.Panics, undefined);
+            inline for (@typeInfo(typed.Panics).@"struct".fields) |field| {
+                @field(panics.?, field.name) = (try self.stdMember("panic.lang", field.name)).constant().?.function;
+            }
+            start = (try self.stdMember("os.lang", "start")).constant().?.function;
         }
-
-        const start = (try self.stdMember("os.lang", "start")).constant().?.function;
         const testing: ?typed.Testing = if (!self.files.for_tests) null else .{
             .chosen = (try self.stdMember("testing.lang", "chosen")).constant().?.function,
             .finish = (try self.stdMember("testing.lang", "finish")).constant().?.function,
@@ -628,13 +636,13 @@ pub const Checker = struct {
         // be for use while compiling.
         var functions: std.AutoArrayHashMapUnmanaged(*typed.Function, void) = .empty;
         if (main) |function| try functions.put(self.arena, function, {});
-        try functions.put(self.arena, start, {});
+        if (start) |function| try functions.put(self.arena, function, {});
         if (testing) |t| {
             try functions.put(self.arena, t.chosen, {});
             try functions.put(self.arena, t.finish, {});
             for (self.tests.items) |t_| try functions.put(self.arena, t_.function, {});
         }
-        inline for (@typeInfo(typed.Panics).@"struct".fields) |field| try functions.put(self.arena, @field(panics, field.name), {});
+        if (panics) |p| inline for (@typeInfo(typed.Panics).@"struct".fields) |field| try functions.put(self.arena, @field(p, field.name), {});
         for (self.globals.items) |global| try verify.addValue(self, global.value, &functions);
         var next: usize = 0;
         while (next < functions.count()) : (next += 1) {
@@ -774,7 +782,7 @@ pub const Checker = struct {
         };
 
         var fields: std.ArrayList(typed.Container.Field) = .empty;
-        var next_value: i128 = 0;
+        var next_value: Whole = 0;
         var next_bit: u16 = 0;
         for (info.source.members) |member| {
             if (member != .field) continue;
@@ -837,7 +845,7 @@ pub const Checker = struct {
             container.tag = t.int;
         } else {
             // The smallest type that has room for every value.
-            for ([_][]const u8{ "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64" }) |name| {
+            for ([_][]const u8{ "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "u128", "i128" }) |name| {
                 container.tag = Type.named(name).?.int;
                 const fits = for (fields.items) |field| {
                     if (!container.tag.fits(field.tag_value)) break false;
@@ -1919,7 +1927,7 @@ pub const Checker = struct {
                     const value = std.fmt.parseFloat(f64, text) catch return self.fail(span, "'{s}' is not a valid number", .{text});
                     return self.constant(span, .comptime_float, .{ .float = value });
                 }
-                const value = std.fmt.parseInt(i128, text, 0) catch return self.fail(span, "this number is too big", .{});
+                const value = std.fmt.parseInt(u128, text, 0) catch return self.fail(span, "this number is too big", .{});
                 return self.constant(span, .comptime_int, .{ .int = value });
             },
             .char => |text| {
@@ -2178,10 +2186,7 @@ pub const Checker = struct {
             if (t == .int and !t.int.signed) return self.fail(span, "{f} can't be negative; use a signed type", .{t});
             if (operand.constant()) |known| switch (known) {
                 .float => |value| return self.constant(span, t, .{ .float = -value }),
-                .int => |value| {
-                    const result = std.math.negate(value) catch return self.fail(span, "this number is too big", .{});
-                    return self.intConstant(span, t, result);
-                },
+                .int => |value| return self.intConstant(span, t, -value),
                 else => unreachable,
             };
             try self.needsRuntimeType(operand);
@@ -2399,7 +2404,7 @@ pub const Checker = struct {
 
     fn aggregate(self: *Checker, span: Span, t: Type, total: usize, elements: []const Node.Element) Error!*Node {
         if (t.backing() != null) {
-            var whole: i128 = 0;
+            var whole: Whole = 0;
             for (elements) |element| {
                 whole = fold.withBits(t.container.fields[element.index], whole, element.value.constant() orelse break);
             } else return self.constant(span, t, .{ .int = whole });
@@ -2473,8 +2478,9 @@ pub const Checker = struct {
         tag: ?Type.Int,
         source: *const ast.Expr,
     ) Error!*Node {
-        try self.resolveFields(self.type_info, span);
-        const parts = self.type_info.fields[self.type_info.find(@tagName(kind)).?].type.container;
+        const type_info = try self.typeInfoType(span);
+        try self.resolveFields(type_info, span);
+        const parts = type_info.fields[type_info.find(@tagName(kind)).?].type.container;
         try self.resolveFields(parts, span);
         const fields = try self.checkAs(source, parts.fields[parts.fields.len - 1].type);
         if (fields.type == .noreturn) return fields;
@@ -2736,7 +2742,7 @@ pub const Checker = struct {
         if (base.type == .noreturn or index.type == .noreturn) return self.sequence(span, base, index);
         if (is_many) return self.node(span, base.type.many_pointer.child, .{ .index = .{ .base = base, .index = index } });
         const child = if (base.type == .array) base.type.array.child else base.type.slice.child;
-        const len: ?i128 = if (base.type == .array) base.type.array.len else if (base.constant()) |known| known.slice.len else null;
+        const len: ?Whole = if (base.type == .array) base.type.array.len else if (base.constant()) |known| known.slice.len else null;
         if (index.constant()) |known| if (len) |limit| {
             if (known.int >= limit) return self.fail(index.span, "there is no item {d}, since the length is {d}", .{ known.int, limit });
             const i: usize = @intCast(known.int);
@@ -2771,7 +2777,7 @@ pub const Checker = struct {
         }
         const base = try self.asSlice(items);
         if (base.constant()) |known| if (start.constant()) |first| {
-            const last: ?i128 = if (end) |e| (if (e.constant()) |v| v.int else null) else known.slice.len;
+            const last: ?Whole = if (end) |e| (if (e.constant()) |v| v.int else null) else known.slice.len;
             if (last) |after| {
                 if (first.int > after or after > known.slice.len) {
                     return self.fail(span, "{d}..{d} is outside a length of {d}", .{ first.int, after, known.slice.len });
@@ -3080,11 +3086,11 @@ pub const Checker = struct {
         sources: []const ast.Input,
         body: *const ast.Block,
     ) Error!*Node {
-        const Input = struct { type: Type, first: i128 = 0, items: ?Value = null };
+        const Input = struct { type: Type, first: Whole = 0, items: ?Value = null };
         const inputs = try self.arena.alloc(Input, sources.len);
-        var length: ?i128 = null;
+        var length: ?Whole = null;
         for (sources, names, inputs) |source, name, *input| {
-            var this_length: i128 = undefined;
+            var this_length: Whole = undefined;
             switch (source) {
                 .range => |range| {
                     if (name.by_pointer) return self.fail(range.start.span, "the numbers in a range have no address, so remove the '*'", .{});
@@ -3153,7 +3159,7 @@ pub const Checker = struct {
 
     /// What `@typeInfo` gives for a type. This follows builtin.lang.
     fn typeInfo(self: *Checker, span: Span, t: Type) Error!Value {
-        const info = self.type_info;
+        const info = try self.typeInfoType(span);
         try self.resolveFields(info, span);
         const name, const payload: ?[]const Value = switch (t) {
             .int => |int| .{ "int", &.{ .{ .bool = int.signed }, .{ .int = int.bits } } },
@@ -3196,7 +3202,7 @@ pub const Checker = struct {
                         continue;
                     }
                     const second: Value = if (c.kind == .@"union") .{ .type = field.type } else .{ .int = field.tag_value };
-                    if (second == .int and std.math.cast(i64, second.int) == null) {
+                    if (second == .int and std.math.cast(i128, second.int) == null) {
                         return self.unsupported(span, "information about enums with values this large is");
                     }
                     item.* = .{ .aggregate = try self.arena.dupe(Value, &.{ try self.string(field.name), second }) };
@@ -3237,6 +3243,7 @@ pub const Checker = struct {
             import,
             cast,
             truncate,
+            embedFile,
             bitCast,
             ptrCast,
             splat,
@@ -3262,12 +3269,17 @@ pub const Checker = struct {
             return self.fail(span, "'@{s}' is unknown or not supported by the compiler yet", .{name});
         const count: usize = switch (builtin) {
             .cast, .truncate, .bitCast, .ptrCast, .field, .variant, .Enum, .expectEqual => 2,
-            .import, .splat, .Struct, .Union, .print, .panic, .TypeOf, .typeName, .typeInfo, .sizeOf, .alignOf, .tag, .tagName, .compileError, .expect => 1,
+            .import, .embedFile, .splat, .Struct, .Union, .print, .panic, .TypeOf, .typeName, .typeInfo, .sizeOf, .alignOf, .tag, .tagName, .compileError, .expect => 1,
         };
         if (args.len != count) return self.fail(span, "'@{s}' takes {d} argument(s), found {d}", .{ name, count, args.len });
 
         switch (builtin) {
             .import => return self.constant(span, .type, .{ .type = try self.import(span, try self.knownString(args[0])) }),
+            .embedFile => {
+                const path = try self.files.resolvePath(self.scope.findFile(), try self.knownString(args[0]));
+                const text = try self.files.read(path) orelse return self.fail(span, "can't read '{s}'", .{path});
+                return self.constant(span, try self.stringType(), try self.string(text));
+            },
             .TypeOf => {
                 const value = try self.checkExpr(args[0], null);
                 if (value.type == .noreturn) return self.fail(value.span, "this never finishes, so it has no type", .{});
@@ -3279,7 +3291,7 @@ pub const Checker = struct {
             },
             .typeInfo => {
                 const t = try self.returnType(args[0]);
-                return self.constant(span, .{ .container = self.type_info }, try self.typeInfo(span, t));
+                return self.constant(span, .{ .container = try self.typeInfoType(span) }, try self.typeInfo(span, t));
             },
             .field => {
                 const base = try self.checkExpr(args[0], null);
@@ -3481,7 +3493,7 @@ pub const Checker = struct {
     }
 
     /// The value of type `t` with these bits, which aren't negative.
-    pub fn fromBits(self: *Checker, span: Span, t: Type, bits: i128) Error!Value {
+    pub fn fromBits(self: *Checker, span: Span, t: Type, bits: Whole) Error!Value {
         return switch (t) {
             .bool => .{ .bool = bits != 0 },
             .int => |int| .{ .int = fold.wrap(int, bits) },
@@ -3507,8 +3519,9 @@ pub const Checker = struct {
         const size = bitCastSize(to) orelse return self.fail(span, "'@bitCast' makes numbers and packed structs, not {f}", .{to});
         if (value.type == .comptime_int) {
             // A literal gets the size that is needed.
-            const known = value.constant().?.int;
-            value = try self.coerce(value, .{ .int = .{ .bits = size, .signed = known < 0 } });
+            const known = value.constant() orelse
+                return self.fail(value.span, "this number needs a type, since it's only known when the program runs", .{});
+            value = try self.coerce(value, .{ .int = .{ .bits = size, .signed = known.int < 0 } });
         } else if (value.type == .comptime_float) {
             if (size < 32) return self.fail(value.span, "a decimal number has 32 or 64 bits, but {f} has {d}", .{ to, size });
             value = try self.coerce(value, .{ .float = size });
@@ -3531,13 +3544,14 @@ pub const Checker = struct {
                     return self.fail(span, "no variant of {f} has the number {d}", .{ to, int });
                 }
                 if (to == .int) return self.intValue(span, to, int);
-                return .{ .float = fold.roundTo(to, @floatFromInt(int)) };
+                return .{ .float = fold.floatOf(to, int) };
             },
             .float => |float| {
                 if (to == .float) return .{ .float = fold.roundTo(to, float) };
                 const whole = @trunc(float);
-                if (!(@abs(whole) < 0x1p100)) return self.fail(span, "this doesn't fit in {f}", .{to});
-                return self.intValue(span, to, @intFromFloat(whole));
+                if (!(@abs(whole) < 0x1p128)) return self.fail(span, "this doesn't fit in {f}", .{to});
+                const size: Whole = @as(u128, @intFromFloat(@abs(whole)));
+                return self.intValue(span, to, if (whole < 0) -size else size);
             },
             else => unreachable,
         }
@@ -3584,7 +3598,7 @@ pub const Checker = struct {
             if (divides and b == .int and b.int == 0) return self.fail(right.span, "division by zero", .{});
             if (divides and t == .comptime_float and b.float == 0) return self.fail(right.span, "division by zero", .{});
             if (is_shift) {
-                const limit: i128 = if (t == .int) t.int.bits else 127;
+                const limit: Whole = if (t == .int) t.int.bits else 128;
                 if (b.int < 0 or b.int >= limit) return self.fail(right.span, "can't shift {f} by {d} bits", .{ t, b.int });
             }
             if (left.constant()) |a| {
@@ -3605,8 +3619,8 @@ pub const Checker = struct {
         return self.node(span, .noreturn, .{ .block = block });
     }
 
-    pub fn foldInt(self: *Checker, span: Span, op: Token.Tag, t: Type, a: i128, b: i128) Error!Value {
-        const wrapped: ?i128 = switch (op) {
+    pub fn foldInt(self: *Checker, span: Span, op: Token.Tag, t: Type, a: Whole, b: Whole) Error!Value {
+        const wrapped: ?Whole = switch (op) {
             .plus_percent => a +% b,
             .minus_percent => a -% b,
             .star_percent => a *% b,
@@ -3615,7 +3629,7 @@ pub const Checker = struct {
         };
         if (t == .int) {
             if (wrapped) |value| return .{ .int = fold.wrap(t.int, value) };
-            const saturated: ?i128 = switch (op) {
+            const saturated: ?Whole = switch (op) {
                 .plus_pipe => a +| b,
                 .minus_pipe => a -| b,
                 .star_pipe => a *| b,
@@ -3623,20 +3637,20 @@ pub const Checker = struct {
             };
             if (saturated) |value| return .{ .int = std.math.clamp(value, t.int.min(), t.int.max()) };
         }
-        const result: error{ Overflow, DivisionByZero }!i128 = switch (op) {
-            .plus, .plus_percent, .plus_pipe => std.math.add(i128, a, b),
-            .minus, .minus_percent, .minus_pipe => std.math.sub(i128, a, b),
-            .star, .star_percent, .star_pipe => std.math.mul(i128, a, b),
-            .slash => std.math.divTrunc(i128, a, b),
+        const result: error{ Overflow, DivisionByZero }!Whole = switch (op) {
+            .plus, .plus_percent, .plus_pipe => std.math.add(Whole, a, b),
+            .minus, .minus_percent, .minus_pipe => std.math.sub(Whole, a, b),
+            .star, .star_percent, .star_pipe => std.math.mul(Whole, a, b),
+            .slash => std.math.divTrunc(Whole, a, b),
             .percent => if (b == -1) 0 else @rem(a, b),
             .ampersand => a & b,
             .pipe => a | b,
             .caret => a ^ b,
-            .less_less => if (b < 127) std.math.mul(i128, a, @as(i128, 1) << @intCast(b)) else error.Overflow,
+            .less_less => std.math.mul(Whole, a, @as(Whole, 1) << @intCast(b)),
             .greater_greater => a >> @intCast(b),
             else => unreachable,
         };
-        return self.intValue(span, t, result catch return self.fail(span, "this number is too big", .{}));
+        return self.intValue(span, t, result catch typed.max_whole + 1);
     }
 
     fn compare(self: *Checker, span: Span, op: Token.Tag, left_: *Node, right_: *Node) Error!*Node {
@@ -3696,7 +3710,7 @@ pub const Checker = struct {
                 return self.intConstant(value.span, to, known.int);
             }
             if (known == .int and (to == .float or to == .comptime_float) and (from == .comptime_int or fold.widens(from, to))) {
-                return self.constant(value.span, to, .{ .float = fold.roundTo(to, @floatFromInt(known.int)) });
+                return self.constant(value.span, to, .{ .float = fold.floatOf(to, known.int) });
             }
             if (known == .float and to == .float and (from == .comptime_float or fold.widens(from, to))) {
                 return self.constant(value.span, to, .{ .float = fold.roundTo(to, known.float) });
@@ -3784,20 +3798,21 @@ pub const Checker = struct {
     fn withDefaultType(self: *Checker, value: *Node) Error!*Node {
         const default: Type = switch (value.type) {
             .comptime_float => Type.named("f64").?,
-            .comptime_int => if (value.constant() != null and value.constant().?.int > std.math.maxInt(i64))
-                Type.named("u64").?
-            else
-                Type.named("i64").?,
+            .comptime_int => for ([_][]const u8{ "i64", "u64", "i128", "u128" }) |name| {
+                const t = Type.named(name).?;
+                if (t.int.fits((value.constant() orelse break t).int)) break t;
+            } else Type.named("i128").?,
             else => return value,
         };
         return self.coerce(value, default);
     }
 
-    fn intConstant(self: *Checker, span: Span, t: Type, value: i128) Error!*Node {
+    fn intConstant(self: *Checker, span: Span, t: Type, value: Whole) Error!*Node {
         return self.constant(span, t, try self.intValue(span, t, value));
     }
 
-    pub fn intValue(self: *Checker, span: Span, t: Type, value: i128) Error!Value {
+    pub fn intValue(self: *Checker, span: Span, t: Type, value: Whole) Error!Value {
+        if (@abs(value) > typed.max_whole) return self.fail(span, "this number is too big", .{});
         if (t == .int and !t.int.fits(value)) return self.fail(span, "{d} doesn't fit in {f}", .{ value, t });
         return .{ .int = value };
     }

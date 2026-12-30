@@ -21,7 +21,7 @@ fn compileToC(
     source: []const u8,
     diagnostics: *std.ArrayList(parser.Diagnostic),
 ) !?[]const u8 {
-    var files: Files = .{ .arena = arena, .context = undefined, .read = readOther };
+    var files: Files = .{ .arena = arena, .context = undefined, .read_program = readOther };
     _ = try files.add(path, source);
     const generated = try @import("main.zig").compileToC(arena, &files, diagnostics) orelse return null;
     return generated.code;
@@ -109,6 +109,11 @@ test "constants" {
     try expectBodyError("const x = comptime { var y: [9000000]u8 = @splat(0); y[0] };", "@splat(0)", "this array is too large to change while compiling");
     try expectBodyError("var x: i32 = 1; return switch a { 1 => x = 2, _ => 3 };", "x = 2", "expected i32, but this has no value");
     try expectBodyError("return @cast(u8, -1);", "@cast(u8, -1)", "-1 doesn't fit in u8");
+    try expectBodyError("const x: u128 = -1;", "-1", "-1 doesn't fit in u128");
+    try expectBodyError("const x: i128 = 1 << 127;", "1 << 127", "170141183460469231731687303715884105728 doesn't fit in i128");
+    try expectBodyError("const x: u128 = 340282366920938463463374607431768211456;", "340282366920938463463374607431768211456", "this number is too big");
+    try expectBodyError("const x = 340282366920938463463374607431768211455 + 1;", "340282366920938463463374607431768211455 + 1", "this number is too big");
+    try expectBodyError("return 1 << 128;", "128", "can't shift a whole number by 128 bits");
     try expectBodyError("return b << 8;", "8", "can't shift u8 by 8 bits");
     try expectBodyError("return 1 << a;", "1", "this number needs a type, as in '@cast(u32, 1)'");
 }
@@ -381,6 +386,7 @@ test "imports" {
     try expectErrors(main ++ "const x = a.P.{ .x = 1 }; const y = x.secret();", &.{.{ "x.secret()", "'secret' is private to dir/a.lang, because it isn't 'pub'" }});
     try expectErrors(main ++ "const x = a.nope;", &.{.{ "a.nope", "a has nothing named 'nope'" }});
     try expectErrors(main ++ "const x = @import(\"nope.lang\");", &.{.{ "@import(\"nope.lang\")", "can't read 'nope.lang'" }});
+    try expectErrors(main ++ "const x = @embedFile(\"dir/nope.txt\");", &.{.{ "@embedFile(\"dir/nope.txt\")", "can't read 'dir/nope.txt'" }});
 }
 
 test "builtin" {
@@ -395,7 +401,7 @@ test "builtin" {
         .{ "x86_64-macos", "on_macos", "defined(__APPLE__)" },
     }, [_][]const u8{ "on_macos", "on_linux" }) |case, other| {
         var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
-        var files: Files = .{ .arena = arena.allocator(), .context = undefined, .read = readOther, .target = Target.parse(case[0]).? };
+        var files: Files = .{ .arena = arena.allocator(), .context = undefined, .read_program = readOther, .target = Target.parse(case[0]).? };
         _ = try files.add("test.lang", source);
         const generated = (try @import("main.zig").compileToC(arena.allocator(), &files, &diagnostics)).?.code;
         for (case[1..]) |text| try std.testing.expect(std.mem.indexOf(u8, generated, text) != null);
@@ -411,7 +417,7 @@ fn expectErrorElsewhere(source: []const u8, path: []const u8, message: []const u
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
-    var files: Files = .{ .arena = arena.allocator(), .context = undefined, .read = readOther };
+    var files: Files = .{ .arena = arena.allocator(), .context = undefined, .read_program = readOther };
     _ = try files.add("test.lang", source);
     try std.testing.expectEqual(null, try @import("main.zig").compileToC(arena.allocator(), &files, &diagnostics));
     try std.testing.expectEqual(1, diagnostics.items.len);
@@ -556,6 +562,7 @@ test "packed structs" {
         .{ "const x = @bitCast(u32, @cast(u8, 1));", "@bitCast(u32, @cast(u8, 1))", "u8 has 8 bits, but u32 has 32" },
         .{ "const x = @bitCast(bool, 1);", "@bitCast(bool, 1)", "'@bitCast' makes numbers and packed structs, not bool" },
         .{ "const x = @bitCast(u8, true);", "true", "'@bitCast' takes numbers and packed structs, not bool" },
+        .{ "const f = fn(a: bool) u8 { return @bitCast(u8, if a { 1 } else { 2 }); };", "if a { 1 } else { 2 }", "this number needs a type, since it's only known when the program runs" },
     };
     for (cases) |case| {
         const source = try std.fmt.allocPrint(std.testing.allocator, "{s} const main = fn() void {{ }};", .{case[0]});

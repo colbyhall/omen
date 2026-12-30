@@ -52,18 +52,25 @@ pub fn generate(arena: Allocator, program: typed.Program, files: *const Files) E
         try g.out.appendSlice(arena, body.items);
     }
     // What the runtime calls when a check fails.
-    inline for (.{
-        .{ "text", "const uint8_t *text, uint64_t length", "text, length" },
-        .{ "index", "uint64_t index, uint64_t length", "index, length" },
-        .{ "part", "uint64_t start, uint64_t end, uint64_t length", "start, end, length" },
-    }, .{ program.panics.message, program.panics.index, program.panics.part }) |kind, function| {
-        try g.out.print(arena, "\nstatic _Noreturn void rt_panic_{s}({s}, rt_at at) {{\n    {s}({s}, RT_PLACE(at));\n    __builtin_unreachable();\n}}\n", .{
-            kind[0], kind[1], try g.name(function.name, function.id), kind[2],
-        });
-    }
-    try g.out.print(arena, "\nint main(int count, char **arguments) {{\n    {s}(count, (void *)arguments);\n", .{
-        try g.name(program.start.name, program.start.id),
-    });
+    if (program.panics) |panics| {
+        inline for (.{
+            .{ "text", "const uint8_t *text, uint64_t length", "text, length" },
+            .{ "index", "uint64_t index, uint64_t length", "index, length" },
+            .{ "part", "uint64_t start, uint64_t end, uint64_t length", "start, end, length" },
+        }, .{ panics.message, panics.index, panics.part }) |kind, function| {
+            try g.out.print(arena, "\nstatic _Noreturn void rt_panic_{s}({s}, rt_at at) {{\n    {s}({s}, RT_PLACE(at));\n    __builtin_unreachable();\n}}\n", .{
+                kind[0], kind[1], try g.name(function.name, function.id), kind[2],
+            });
+        }
+    } else try g.out.appendSlice(arena,
+        \\
+        \\static _Noreturn void rt_panic_text(const uint8_t *text, uint64_t length, rt_at at) { __builtin_trap(); }
+        \\static _Noreturn void rt_panic_index(uint64_t index, uint64_t length, rt_at at) { __builtin_trap(); }
+        \\static _Noreturn void rt_panic_part(uint64_t start, uint64_t end, uint64_t length, rt_at at) { __builtin_trap(); }
+        \\
+    );
+    try g.out.appendSlice(arena, "\nint main(int count, char **arguments) {\n");
+    if (program.start) |start| try g.out.print(arena, "    {s}(count, (void *)arguments);\n", .{try g.name(start.name, start.id)});
     if (program.main) |main| try g.out.print(arena, "    {s}();\n", .{try g.name(main.name, main.id)});
     if (program.testing) |testing| {
         try g.out.print(arena, "    switch ({s}()) {{\n", .{try g.name(testing.chosen.name, testing.chosen.id)});
@@ -211,6 +218,7 @@ const Generator = struct {
                 16 => if (int.signed) "int16_t" else "uint16_t",
                 32 => if (int.signed) "int32_t" else "uint32_t",
                 64 => if (int.signed) "int64_t" else "uint64_t",
+                128 => if (int.signed) "rt_i128" else "rt_u128",
                 else => unreachable,
             },
             .float => |bits| return if (bits == 32) "float" else "double",
@@ -454,7 +462,9 @@ const Generator = struct {
         const field = t.container.fields[index];
         const count = field.type.bitCount().?;
         // Without a sign first, since that would fill the rest.
-        const bits = if (count == 1) value else try self.format("(uint{d}_t){s}", .{ count, value });
+        const bits = if (count == 1) value else try self.format("({s}){s}", .{
+            try self.cType(.{ .int = .{ .signed = false, .bits = count } }), value,
+        });
         return self.format("(({s}){s} << {d})", .{ try self.cType(t), bits, field.bit });
     }
 
@@ -468,6 +478,11 @@ const Generator = struct {
             .bool => |b| return if (b) "true" else "false",
             .int => |int| {
                 const info = t.int;
+                if (info.bits == 128) {
+                    // C has no way to write these down.
+                    const bits: u128 = @truncate(@as(u256, @bitCast(int)));
+                    return self.format("(({s})RT_U128({d}, {d}))", .{ try self.cType(t), bits >> 64, @as(u64, @truncate(bits)) });
+                }
                 if (!info.signed) {
                     if (info.bits == 64) return self.format("UINT64_C({d})", .{int});
                     return self.format("(({s}){d}u)", .{ try self.cType(t), int });
@@ -745,7 +760,7 @@ const Generator = struct {
                     .bool => return self.format("((bool)({s} & 1))", .{moved}),
                     .container => |c| if (c.kind == .@"enum") {
                         const number = try self.format("({s}){s}", .{ t, moved });
-                        return self.enumFrom(field.type, c.tag.signed, number, try self.position(node));
+                        return self.enumFrom(field.type, c.tag, number, try self.position(node));
                     },
                     else => {},
                 }
@@ -776,7 +791,7 @@ const Generator = struct {
                 const value = try self.expr(operand);
                 if (node.type == .float) return self.format("(({s}){s})", .{ t, value });
                 if (node.type.enumContainer() != null) {
-                    return self.enumFrom(node.type, operand.type.int.signed, value, try self.position(node));
+                    return self.enumFrom(node.type, operand.type.int, value, try self.position(node));
                 }
                 const from = switch (operand.type) {
                     .float => "float",
@@ -1085,8 +1100,11 @@ const Generator = struct {
                     start.* = try self.save(range.start.type, try self.expr(range.start));
                     const end_node = range.end orelse continue;
                     const end = try self.save(end_node.type, try self.expr(end_node));
-                    this_length = try self.format("rt_range_length({s} <= {s}, (uint64_t){s} - (uint64_t){s}, {s})", .{
-                        start.*, end, end, start.*, try self.position(range.start),
+                    const is_wide = range.start.type.int.bits == 128;
+                    const unsigned = if (is_wide) "rt_u128" else "uint64_t";
+                    this_length = try self.format("rt_range_length{s}({s} <= {s}, ({s}){s} - ({s}){s}, {s})", .{
+                        if (is_wide) "_128" else "",    start.*, end, unsigned, end, unsigned, start.*,
+                        try self.position(range.start),
                     });
                 },
             }
@@ -1118,12 +1136,10 @@ const Generator = struct {
     }
 
     /// The variant of an enum with the number `value`. Stops if there is none.
-    fn enumFrom(self: *Generator, t: Type, signed: bool, value: []const u8, at: []const u8) Error![]const u8 {
+    fn enumFrom(self: *Generator, t: Type, stored: Type.Int, value: []const u8, at: []const u8) Error![]const u8 {
         const container = t.container;
-        const from: Type = .{ .int = .{ .bits = 64, .signed = signed } };
-        const text = try self.format("{s}_from_{s}", .{
-            try self.name(container.name, container.id), if (signed) "signed" else "unsigned",
-        });
+        const from: Type = .{ .int = .{ .bits = @max(stored.bits, 64), .signed = stored.signed } };
+        const text = try self.format("{s}_from_{f}", .{ try self.name(container.name, container.id), from });
         const call = try self.format("{s}({s}, {s})", .{ text, value, at });
         if ((try self.enum_checks.getOrPut(self.arena, text)).found_existing) return call;
         const c_type = try self.cType(t);
@@ -1145,7 +1161,7 @@ const Generator = struct {
     fn checkedEnums(self: *Generator, t: Type, value: []const u8, at: []const u8) Error![]const u8 {
         if (!hasEnum(t)) return value;
         const container = t.container;
-        if (container.kind == .@"enum") return self.enumFrom(t, container.tag.signed, value, at);
+        if (container.kind == .@"enum") return self.enumFrom(t, container.tag, value, at);
         const text = try self.format("{s}_checked", .{try self.name(container.name, container.id)});
         const call = try self.format("{s}({s}, {s})", .{ text, value, at });
         if ((try self.enum_checks.getOrPut(self.arena, text)).found_existing) return call;
@@ -1166,7 +1182,7 @@ const Generator = struct {
                 try body.appendSlice(self.arena, "    }\n");
             },
             .container => |c| if (c.kind == .@"enum") {
-                try body.print(self.arena, "    {s};\n", .{try self.enumFrom(t, c.tag.signed, path, "at")});
+                try body.print(self.arena, "    {s};\n", .{try self.enumFrom(t, c.tag, path, "at")});
             } else for (c.fields, 0..) |field, i| {
                 try self.checkFields(body, field.type, try self.format("{s}.{s}", .{ path, try self.fieldName(c, i) }), depth);
             },

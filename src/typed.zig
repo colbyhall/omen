@@ -5,6 +5,11 @@ const std = @import("std");
 const ast = @import("ast.zig");
 const Token = @import("tokenizer.zig").Token;
 
+/// Has room for every `i128` and `u128`, and for what most operators make of them.
+pub const Whole = i256;
+/// The largest number without a type, either way.
+pub const max_whole = std.math.maxInt(u128);
+
 /// Two equal types are always the same value: pointers, slices, arrays and
 /// optionals are created once each, by the checker.
 pub const Type = union(enum) {
@@ -46,15 +51,15 @@ pub const Type = union(enum) {
         /// `usize` and `isize`. Only 64-bit targets are supported.
         is_size: bool = false,
 
-        pub fn min(int: Int) i128 {
-            return if (int.signed) -(@as(i128, 1) << @intCast(int.bits - 1)) else 0;
+        pub fn min(int: Int) Whole {
+            return if (int.signed) -(@as(Whole, 1) << @intCast(int.bits - 1)) else 0;
         }
 
-        pub fn max(int: Int) i128 {
-            return (@as(i128, 1) << @intCast(int.bits - @intFromBool(int.signed))) - 1;
+        pub fn max(int: Int) Whole {
+            return (@as(Whole, 1) << @intCast(int.bits - @intFromBool(int.signed))) - 1;
         }
 
-        pub fn fits(int: Int, value: i128) bool {
+        pub fn fits(int: Int, value: Whole) bool {
             return value >= int.min() and value <= int.max();
         }
     };
@@ -114,11 +119,13 @@ pub const Type = union(enum) {
             .{ "i16", Type{ .int = .{ .signed = true, .bits = 16 } } },
             .{ "i32", Type{ .int = .{ .signed = true, .bits = 32 } } },
             .{ "i64", Type{ .int = .{ .signed = true, .bits = 64 } } },
+            .{ "i128", Type{ .int = .{ .signed = true, .bits = 128 } } },
             .{ "isize", Type{ .int = .{ .signed = true, .bits = 64, .is_size = true } } },
             .{ "u8", byte },
             .{ "u16", Type{ .int = .{ .signed = false, .bits = 16 } } },
             .{ "u32", Type{ .int = .{ .signed = false, .bits = 32 } } },
             .{ "u64", Type{ .int = .{ .signed = false, .bits = 64 } } },
+            .{ "u128", Type{ .int = .{ .signed = false, .bits = 128 } } },
             .{ "usize", usize_ },
             .{ "f32", Type{ .float = 32 } },
             .{ "f64", Type{ .float = 64 } },
@@ -198,7 +205,7 @@ pub const Container = struct {
         type: Type,
         default: ?Value = null,
         /// The number that stands for a variant.
-        tag_value: i128 = 0,
+        tag_value: Whole = 0,
         /// The lowest bit of a packed struct's field.
         bit: u16 = 0,
     };
@@ -212,7 +219,7 @@ pub const Container = struct {
 };
 
 pub const Value = union(enum) {
-    int: i128,
+    int: Whole,
     float: f64,
     bool: bool,
     void,
@@ -268,10 +275,12 @@ pub const Program = struct {
     /// Only for tests.
     testing: ?Testing,
     /// In std/os.lang. Gets the arguments of the program before `main` runs.
-    start: *Function,
+    /// Null for a bare program.
+    start: ?*Function,
     /// What the checker thinks about the size of types, for C to confirm.
     layouts: []const Layout,
-    panics: Panics,
+    /// Null for a bare program.
+    panics: ?Panics,
 };
 
 /// What runs one of the tests, in std/testing.lang.
@@ -407,7 +416,7 @@ pub const Pattern = union(enum) {
     variant: struct { index: u32, payload: ?*const Pattern },
     bool: bool,
     /// Whole numbers, including both ends.
-    range: struct { first: i128, last: i128 },
+    range: struct { first: Whole, last: Whole },
     type: Type,
     /// If they have names, they all have the same one with the same local.
     any_of: []const Pattern,
