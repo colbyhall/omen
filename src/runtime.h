@@ -159,38 +159,15 @@ static uint64_t rt_float_text(uint8_t *to, double value, bool is_f32) {
 }
 // ---- Used by the standard library ----
 
-// Every type is aligned to at most 8 bytes, which malloc always gives.
 static inline uint32_t rt_bits_f32(float x) { uint32_t y; memcpy(&y, &x, 4); return y; }
 static inline uint64_t rt_bits_f64(double x) { uint64_t y; memcpy(&y, &x, 8); return y; }
 static inline float rt_f32_from_bits(uint32_t x) { float y; memcpy(&y, &x, 4); return y; }
 static inline double rt_f64_from_bits(uint64_t x) { double y; memcpy(&y, &x, 8); return y; }
 
-static uint8_t *rt_allocated(uint8_t *memory) {
-    if (!memory) {
-        fflush(stdout);
-        fprintf(stderr, "out of memory\n");
-        exit(1);
-    }
-    return memory;
-}
-// The alignment is a power of 2.
-static uint8_t *rt_alloc(uint64_t size, uint64_t alignment) {
-    uint8_t *memory = NULL;
-    if (alignment <= _Alignof(max_align_t)) {
-        memory = malloc(size ? size : 1);
-    } else if (size <= UINT64_MAX - alignment) {
-        // The size has to be a multiple of the alignment, and not 0.
-        memory = aligned_alloc(alignment, (size ? size + alignment - 1 : alignment) / alignment * alignment);
-    }
-    return rt_allocated(memory);
-}
-// Only for memory that wasn't given a larger alignment than `malloc` has.
-static uint8_t *rt_realloc(uint8_t *memory, uint64_t size) { return rt_allocated(realloc(memory, size ? size : 1)); }
-static void rt_free(uint8_t *memory) { free(memory); }
-
 // The text has to be a valid number already.
 static const char *rt_c_string(const uint8_t *text, uint64_t length) {
-    char *copy = (char *)rt_alloc(length + 1, 1);
+    char *copy = (char *)malloc(length + 1);
+    if (!copy) rt_panic("out of memory", (rt_at)0);
     if (length) memcpy(copy, text, length);
     copy[length] = 0;
     return copy;

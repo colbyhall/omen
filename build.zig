@@ -77,7 +77,14 @@ pub fn build(b: *std.Build) void {
     }
 }
 
+/// Tests run at the same time, and what they compile to is named after them.
+var program_names: std.StringHashMapUnmanaged(void) = .empty;
+
 fn addProgram(b: *std.Build, exe: *std.Build.Step.Compile, path: []const u8) *std.Build.Step.Run {
+    const name = std.fs.path.stem(path);
+    if ((program_names.getOrPut(b.allocator, name) catch @panic("OOM")).found_existing) {
+        std.debug.panic("two test programs are called '{s}'", .{name});
+    }
     const run = b.addRunArtifact(exe);
     run.addArg("run");
     run.addFileArg(b.path(path));

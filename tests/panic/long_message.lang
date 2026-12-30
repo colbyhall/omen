@@ -5,4 +5,4 @@ const main = fn() void {
     const long: [3000]u8 = @splat('x');
     @panic("starts\n" ++ long);
 };
-//! output.lang:6:5: panic: starts
+//! long_message.lang:6:5: panic: starts

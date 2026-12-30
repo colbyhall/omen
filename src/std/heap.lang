@@ -1,4 +1,5 @@
 const mem = @import("mem.lang");
+const os = @import("os.lang");
 const Allocator = mem.Allocator;
 
 // The memory of the operating system.
@@ -9,16 +10,18 @@ pub const default: Allocator = .{
 
 const System = struct {
     const alloc = fn(owner: ?*void, size: usize, alignment: usize) [*]u8 {
-        return @runtime("alloc", size, alignment);
+        const .some(memory) = os.alloc(size, alignment) else { @panic("out of memory"); };
+        return memory;
     };
 
     const remap = fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8 {
-        // C can't keep larger alignments.
-        if alignment > 8 { return if size <= bytes.len { .some(bytes.ptr) } else { .none }; }
-        return .some(@runtime("realloc", bytes.ptr, size));
+        // The system doesn't keep larger alignments.
+        if alignment > os.usual_alignment { return if size <= bytes.len { .some(bytes.ptr) } else { .none }; }
+        const .some(memory) = os.realloc(bytes.ptr, size) else { @panic("out of memory"); };
+        return .some(memory);
     };
 
-    const free = fn(owner: ?*void, bytes: []u8, alignment: usize) void { @runtime("free", bytes.ptr); };
+    const free = fn(owner: ?*void, bytes: []u8, alignment: usize) void { os.free(bytes.ptr); };
 };
 
 // Hands out memory that is all freed at once.

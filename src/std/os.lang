@@ -12,6 +12,10 @@ const system = struct {
     const isatty = extern fn(handle: i32) i32;
     const exit = extern fn(code: i32) void;
     const atexit = extern fn(run: fn() void) i32;
+    const malloc = extern fn(size: usize) ?*void;
+    const posix_memalign = extern fn(memory: *?*void, alignment: usize, size: usize) i32;
+    const realloc = extern fn(memory: *void, size: usize) ?*void;
+    const free = extern fn(memory: *void) void;
     const errno = switch builtin.os {
         .macos => extern("__error") fn() *i32,
         .linux => extern("__errno_location") fn() *i32,
@@ -33,6 +37,29 @@ pub const write = fn(handle: i32, bytes: []const u8) bool {
         }
     }
     return true;
+};
+
+// What `malloc` gives without being asked, on every system we know.
+pub const usual_alignment = 16;
+
+// The size can't be 0, and the alignment is a power of 2. Returns `.none` if there
+// isn't enough memory.
+pub const alloc = fn(size: usize, alignment: usize) ?[*]u8 {
+    if alignment <= usual_alignment { return bytes_of(system.malloc(size)); }
+    var memory: ?*void = .none;
+    if system.posix_memalign(&memory, alignment, size) != 0 { return .none; }
+    return bytes_of(memory);
+};
+
+// Only for memory with the usual alignment. If this returns `.none`, the old
+// memory is still there.
+pub const realloc = fn(memory: [*]u8, size: usize) ?[*]u8 { return bytes_of(system.realloc(memory, size)); };
+
+pub const free = fn(memory: [*]u8) void { system.free(memory); };
+
+const bytes_of = fn(memory: ?*void) ?[*]u8 {
+    const .some(pointer) = memory else { return .none; };
+    return .some(@ptrCast([*]u8, pointer));
 };
 
 pub const is_terminal = fn(handle: i32) bool { return system.isatty(handle) == 1; };

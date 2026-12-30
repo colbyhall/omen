@@ -272,7 +272,7 @@ pub const Panics = struct { message: *Function, index: *Function, part: *Functio
 pub const Layout = struct { type: Type, size: u64, alignment: u64 };
 
 /// C functions that only the standard library can call.
-pub const Runtime = enum { alloc, realloc, free, float_text, parse_f64, parse_f32 };
+pub const Runtime = enum { float_text, parse_f64, parse_f32 };
 
 /// A `var` outside any function. Constants are replaced by their values.
 pub const Global = struct { id: u32, name: []const u8, type: Type, value: Value };
