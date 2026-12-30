@@ -1,29 +1,36 @@
-// The compiler, written in its own language. So far it only finds tokens. The one
-// that is used for everything is in src/.
+// The compiler, written in its own language. So far it finds tokens and parses. The
+// one that is used for everything is in src/.
 
 const std = @import("std");
+const dump = @import("dump.lang");
+const parser = @import("parser.lang");
 const Tokenizer = @import("tokenizer.lang").Tokenizer;
-const Allocator = std.mem.Allocator;
+const mem = std.mem;
 
 const usage =
     "usage: lang <command> <file>\n"
     "\n"
+    "  parse   print the syntax tree\n"
     "  tokens  print the tokens\n";
 
 const main = fn() void {
     var arena: std.heap.Arena = .init(std.heap.default);
     const gpa = arena.allocator();
     const args = std.process.args(gpa);
-    if args.len != 3 || !std.mem.eql(u8, args[1], "tokens") {
-        std.io.write(.stderr, "{s}", .{usage});
-        std.process.exit(2);
-    }
+    if args.len != 3 { fail_usage(); }
+    const is_parse = mem.eql(u8, args[1], "parse");
+    if !is_parse && !mem.eql(u8, args[1], "tokens") { fail_usage(); }
     const path = args[2];
     const .ok(source) = std.fs.read(gpa, path) else .err(problem) {
         std.io.write(.stderr, "can't read {s}: {any}\n", .{ path, problem });
         std.process.exit(1);
     };
-    print_tokens(source);
+    if is_parse { print_tree(gpa, path, source); } else { print_tokens(source); }
+};
+
+const fail_usage = fn() noreturn {
+    std.io.write(.stderr, "{s}", .{usage});
+    std.process.exit(2);
 };
 
 const print_tokens = fn(source: []const u8) void {
@@ -33,4 +40,41 @@ const print_tokens = fn(source: []const u8) void {
         std.io.print("{s} {s}\n", .{ @tagName(token.tag), token.text(source) });
         if token.tag == .eof { return; }
     }
+};
+
+const print_tree = fn(gpa: mem.Allocator, path: []const u8, source: []const u8) void {
+    const .ok(tree) = parser.parse(gpa, source, 0) else .err(diagnostic) {
+        print_diagnostic(gpa, path, source, diagnostic);
+        std.process.exit(1);
+    };
+    std.io.print("{s}", .{dump.file(gpa, tree)});
+};
+
+// The message, and the line it is about with a marker below it.
+const print_diagnostic = fn(gpa: mem.Allocator, path: []const u8, source: []const u8, diagnostic: parser.Diagnostic) void {
+    const start: usize = diagnostic.span.start;
+    var line: usize = 1;
+    var line_start: usize = 0;
+    for c, i in source[0..start], 0.. {
+        if c == '\n' {
+            line += 1;
+            line_start = i + 1;
+        }
+    }
+    var line_end = start;
+    while line_end < source.len && source[line_end] != '\n' { line_end += 1; }
+
+    var marker: std.ArrayList(u8) = .empty;
+    // Keep tabs so the marker lines up.
+    for c in source[line_start..start] { marker.append(gpa, if c == '\t' { '\t' } else { ' ' }); }
+    marker.append(gpa, '^');
+    // It stays on the first line.
+    var i = start + 1;
+    while i < diagnostic.span.end && i < line_end {
+        marker.append(gpa, '^');
+        i += 1;
+    }
+    std.io.write(.stderr, "{s}:{d}:{d}: error: {s}\n    {s}\n    {s}\n", .{
+        path, line, start - line_start + 1, diagnostic.message, source[line_start..line_end], marker.items,
+    });
 };

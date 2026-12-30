@@ -105,26 +105,29 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&own_tests.step);
     const own = addCommand(b, exe, "build", "compiler/lang.lang");
     const own_path = b.pathFromRoot("lang-out/lang");
-    // Both have to find the same tokens.
-    var token_files: std.ArrayList([]const u8) = .empty;
-    token_files.append(b.allocator, "tests/tokens/broken.txt") catch @panic("OOM");
+    // Both have to find the same tokens and make the same trees.
+    var compared_files: std.ArrayList([]const u8) = .empty;
+    compared_files.append(b.allocator, "tests/tokens/broken.txt") catch @panic("OOM");
     for ([_][]const u8{ "compiler", "examples", "src", "src/std", "tests/run", "tests/testing" }) |place| {
-        token_files.appendSlice(b.allocator, sourceFiles(b, place)) catch @panic("OOM");
+        compared_files.appendSlice(b.allocator, sourceFiles(b, place)) catch @panic("OOM");
     }
-    for (token_files.items) |path| {
-        const wanted_tokens = b.addRunArtifact(exe);
-        wanted_tokens.addArg("tokens");
-        wanted_tokens.addFileArg(b.path(path));
-        const own_tokens = b.addSystemCommand(&.{ own_path, "tokens" });
-        own_tokens.addFileArg(b.path(path));
-        own_tokens.addFileInput(.{ .cwd_relative = own_path });
-        own_tokens.step.dependOn(&own.step);
-        const difference = b.addSystemCommand(&.{ "diff", "-a" });
-        difference.setName(b.fmt("compare the tokens of {s}", .{path}));
-        difference.addFileArg(wanted_tokens.captureStdOut(.{}));
-        difference.addFileArg(own_tokens.captureStdOut(.{}));
-        difference.expectStdOutEqual("");
-        test_step.dependOn(&difference.step);
+    for (compared_files.items) |path| {
+        for ([_][]const u8{ "tokens", "parse" }) |command| {
+            if (std.mem.eql(u8, command, "parse") and !std.mem.endsWith(u8, path, ".lang")) continue;
+            const zig_output = b.addRunArtifact(exe);
+            zig_output.addArg(command);
+            zig_output.addFileArg(b.path(path));
+            const own_output = b.addSystemCommand(&.{ own_path, command });
+            own_output.addFileArg(b.path(path));
+            own_output.addFileInput(.{ .cwd_relative = own_path });
+            own_output.step.dependOn(&own.step);
+            const difference = b.addSystemCommand(&.{ "diff", "-a" });
+            difference.setName(b.fmt("compare 'lang {s} {s}'", .{ command, path }));
+            difference.addFileArg(zig_output.captureStdOut(.{}));
+            difference.addFileArg(own_output.captureStdOut(.{}));
+            difference.expectStdOutEqual("");
+            test_step.dependOn(&difference.step);
+        }
     }
 
     for (sourceFiles(b, "tests/panic")) |path| {

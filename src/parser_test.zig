@@ -176,6 +176,8 @@ test "errors" {
     try expectError("const a = return b;", "return", "expected an expression, found 'return'");
     try expectError("const a = { for b, c in d { } };", "d", "this loop has 2 name(s) but 1 input(s)");
     try expectError("a,", "a", "field 'a' needs a type");
+    try expectError("const a = enum { b: u8 };", "b: u8", "enum field 'b' can't have a type");
+    try expectError("const a = { b: if c { } };", "if", "expected a block, loop or 'switch' after a label, found 'if'");
 }
 
 test "a function type leaves the block after it alone" {

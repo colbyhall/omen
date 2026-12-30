@@ -199,6 +199,13 @@ const keywords: []const Word = comptime {
     words
 };
 
+// What a symbol or a keyword looks like in the source.
+pub const text_of = fn(tag: Tag) []const u8 {
+    for word in symbols { if word.tag == tag { return word.text; } }
+    for word in keywords { if word.tag == tag { return word.text; } }
+    @panic("only symbols and keywords always look the same");
+};
+
 pub const Tokenizer = struct {
     source: []const u8,
     index: usize = 0,
