@@ -5,8 +5,8 @@
 // any other, so `const Id = u32;` needs nothing special.
 //
 // This is a port of src/checker.zig, done one part at a time. It has to give the
-// same program and the same messages for whatever it already knows. The rest ends
-// in `unsupported`.
+// same program and the same messages. What neither of them can do yet ends in
+// `unsupported`.
 //
 // The parts that check something are in the folder checker/, by topic. They are
 // functions of `Checker` like the ones here.
@@ -26,6 +26,7 @@ const make = @import("checker/make.lang");
 const operators = @import("checker/operators.lang");
 const patterns = @import("checker/patterns.lang");
 const statements = @import("checker/statements.lang");
+const testing = @import("checker/testing.lang");
 const types = @import("checker/types.lang");
 const mem = std.mem;
 const Allocator = mem.Allocator;
@@ -199,6 +200,8 @@ const Context = struct {
     scope: *Scope,
     function: ?*typed.Function = .none,
     target: ?*Target = .none,
+    // Whether this is the code of a `defer`, which nothing can jump out of.
+    in_defer: bool = false,
     // Whether the code only runs while compiling.
     in_comptime: bool = true,
     trace: ?*const Trace = .none,
@@ -217,6 +220,9 @@ pub const Checker = struct {
     bodies: HashMap(*const typed.Function, *Pending) = .empty,
     generics: HashMap(*const typed.Function, *Generic) = .empty,
     comptime_blocks: ArrayList(ComptimeBlock) = .empty,
+    tests: ArrayList(typed.Test) = .empty,
+    // The file that each of those is in.
+    test_files: ArrayList(*const File) = .empty,
     globals: ArrayList(*typed.Global) = .empty,
     declarations: ArrayList(*Declaration) = .empty,
     containers: ArrayList(*ContainerSource) = .empty,
@@ -252,6 +258,7 @@ pub const Checker = struct {
 
     pub const check_function = functions.check_function;
     pub const check_extern = functions.check_extern;
+    pub const add_body = functions.add_body;
     pub const need_body = functions.need_body;
     pub const call_function = functions.call_function;
     pub const call_with = functions.call_with;
@@ -262,6 +269,7 @@ pub const Checker = struct {
     pub const check_for = statements.check_for;
     pub const check_comptime_for = statements.check_comptime_for;
     pub const new_local = statements.new_local;
+    pub const returning_function = statements.returning_function;
 
     pub const check_expr = expressions.check_expr;
     pub const check_as = expressions.check_as;
@@ -288,6 +296,7 @@ pub const Checker = struct {
     pub const check_pattern = patterns.check_pattern;
     pub const bind_known = patterns.bind_known;
     pub const check_switch = patterns.check_switch;
+    pub const check_try = patterns.check_try;
     pub const switch_on = patterns.switch_on;
     pub const tag_of = patterns.tag_of;
     pub const tag_named = patterns.tag_named;
@@ -305,6 +314,7 @@ pub const Checker = struct {
     pub const int_constant = conversions.int_constant;
     pub const int_value = conversions.int_value;
     pub const cast_value = conversions.cast_value;
+    pub const from_bits = conversions.from_bits;
     pub const needs_runtime_type = conversions.needs_runtime_type;
     pub const with_default_type = conversions.with_default_type;
     pub const unknown_type = conversions.unknown_type;
@@ -313,6 +323,10 @@ pub const Checker = struct {
     pub const make_type = make.make_type;
     pub const name_made = make.name_made;
     pub const type_info_of = make.type_info_of;
+
+    pub const check_expect = testing.check_expect;
+    pub const check_expect_equal = testing.check_expect_equal;
+    pub const try_failed = testing.try_failed;
 
     // ---- Helpers ----
 
@@ -492,6 +506,11 @@ pub const Checker = struct {
 
     // ---- Outside functions ----
 
+    // Whether this is `lang test std`. Otherwise its tests don't run.
+    pub const tests_std = fn(self: *const Checker) bool {
+        return self.files.for_tests && self.files.list.items[0].is_std();
+    };
+
     const program = fn(self: *Checker) Checked(typed.Program) {
         const file = self.files.list.items[0];
         var start: ?*typed.Function = .none;
@@ -508,7 +527,17 @@ pub const Checker = struct {
             });
             start = .some(try(.ok) self.std_function("os.lang", "start"));
         }
+        const runner: ?typed.Testing = if self.files.for_tests {
+            .some(.{
+                .chosen = try(.ok) self.std_function("testing.lang", "chosen"),
+                .finish = try(.ok) self.std_function("testing.lang", "finish"),
+            })
+        } else {
+            .none
+        };
         const file_type = try(.ok) self.new_file(file);
+        // Not all of them import each other.
+        if self.tests_std() { for one in files_.std_files { _ = try(.ok) self.std_file(one.path); } }
 
         // Checking one thing can add more to any of these lists. Mistakes are
         // already in the list, so look for more.
@@ -540,12 +569,17 @@ pub const Checker = struct {
         var finite: HashMap(*const typed.Container, bool) = .empty;
         for source in self.containers.items { try(.ok) self.check_finite(&finite, source, .container(source.container)); }
 
-        const main = try(.ok) self.find_main(file_type);
+        const main: ?*typed.Function = if runner == .none { .some(try(.ok) self.find_main(file_type)) } else { .none };
         // Only what `main` ends up using is part of the program. The rest may be for
         // use while compiling.
         var used: verify.Functions = .{ .gpa = self.gpa };
-        used.add(main);
+        if const .some(function) = main { used.add(function); }
         if const .some(function) = start { used.add(function); }
+        if const .some(t) = runner {
+            used.add(t.chosen);
+            used.add(t.finish);
+            for one in self.tests.items { used.add(one.function); }
+        }
         if const .some(p) = panics {
             used.add(p.message);
             used.add(p.index);
@@ -566,6 +600,8 @@ pub const Checker = struct {
             .globals = self.globals.items,
             .functions = used.list.items,
             .main = main,
+            .tests = self.tests.items,
+            .testing = runner,
             .start = start,
             .panics = panics,
             .layouts = self.layouts.items,

@@ -91,7 +91,7 @@ pub const check_expr = fn(self: *Checker, expr: *const ast.Expr, hint: ?Type) Ch
         .builtin(name) => return .err(self.fail(span, "'@{s}' has to be called", .{name})),
         .for_(source) => return self.check_for(span, source.label, source.names, source.inputs, source.body),
         .switch_(source) => return self.check_switch(span, source.label, source.operand, source.arms, expected),
-        .try_(_) => return .err(self.unsupported(span, "'try' is")),
+        .try_(source) => return self.check_try(span, source.pattern, source.operand),
         .comptime_(operand) => {
             if const .for_(source) = operand.kind {
                 return self.check_comptime_for(span, source.label, source.names, source.inputs, source.body);

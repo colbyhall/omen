@@ -92,7 +92,7 @@ pub const compare = fn(self: *Checker, span: Span, op: Tag, left_: *Node, right_
     if const .container(container) = t { try(.ok) self.resolve_fields(container, span); }
     const has_equality = switch t {
         .bool | .type | .pointer(_) | .function(_) => true,
-        _ => t.enum_container() != .none,
+        _ => t.enum_container() != .none || t.backing() != .none,
     };
     if !t.is_number() && !(is_equality && has_equality) {
         if is_equality {

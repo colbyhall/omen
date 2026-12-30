@@ -104,6 +104,24 @@ pub const Type = union(enum) {
         return child == .pointer || child == .many_pointer || child == .function;
     };
 
+    // The integer that a packed struct is stored as.
+    pub const backing = fn(self: Type) ?Type {
+        const .container(container) = self else { return .none; };
+        return if const .some(int) = container.backing { .some(.int(int)) } else { .none };
+    };
+
+    // None for types that can't be in a packed struct.
+    pub const bit_count = fn(self: Type) ?u16 {
+        return switch self {
+            .bool => .some(1),
+            .int(int) => .some(int.bits),
+            .container(container) => if container.kind == .@"enum" { .some(container.tag.bits) } else {
+                if const .some(int) = container.backing { .some(int.bits) } else { .none }
+            },
+            _ => .none,
+        };
+    };
+
     // What it is called in messages.
     pub const to_text = fn(self: Type, gpa: Allocator) []const u8 {
         return switch self {
@@ -152,6 +170,9 @@ pub const Container = struct {
     fields: []const Field = &.{},
     // How the variant of an enum or union is stored.
     tag: Type.Int = .{ .is_signed = false, .bits = 8 },
+    // For a `packed struct`: the integer that it is stored as. Its known values are
+    // whole numbers too.
+    backing: ?Type.Int = .none,
     // For `?T`: the `T`. It is a union of `some: T` and `none`, in that order.
     optional_child: ?Type = .none,
     // For `.{ 1, 2 }` without a type. The fields are called `0`, `1` and so on.
@@ -168,6 +189,8 @@ pub const Container = struct {
         default: ?Value = .none,
         // The number that stands for a variant.
         tag_value: Number = .zero,
+        // The lowest bit of a packed struct's field.
+        bit: u16 = 0,
     };
 
     pub const find = fn(self: *const Container, name: []const u8) ?u32 {
@@ -322,13 +345,22 @@ pub const Constant = struct { type: Type, value: Value };
 pub const Program = struct {
     globals: []const *Global,
     functions: []const *Function,
-    main: *Function,
+    // None if this only runs tests.
+    main: ?*Function,
+    tests: []const Test,
+    // Only for tests.
+    testing: ?Testing,
     // Gets the arguments of the program. None with `--bare`, like `panics`.
     start: ?*Function,
     panics: ?Panics,
     // What the checker thinks about the size of types, for C to confirm.
     layouts: []const Layout,
 };
+
+// What runs one of the tests, in std/testing.lang.
+pub const Testing = struct { chosen: *Function, finish: *Function };
+
+pub const Test = struct { name: []const u8, function: *Function };
 
 // The functions in std/panic.lang that a program ends with.
 pub const Panics = struct { message: *Function, index: *Function, part: *Function };
@@ -355,6 +387,8 @@ pub const Function = struct {
     return_type: Type = .void,
     // What it is called in C, if that is where the body is.
     extern_name: ?[]const u8 = .none,
+    // A `test` block, which a `try` that would return ends.
+    is_test: bool = false,
     // Filled in once the body has been checked.
     body: ?*Node = .none,
 };
@@ -371,6 +405,8 @@ pub const Node = struct {
         local: *Local,
         global: *Global,
         field: struct { base: *Node, index: u32 },
+        // Of a packed struct. It can be assigned to, but has no address.
+        bits: struct { base: *Node, index: u32 },
         // Of a slice.
         len: *Node,
         // Of a slice, but not a place.
@@ -386,6 +422,8 @@ pub const Node = struct {
         // Fields in the order they are written, which is the order they run.
         aggregate: []const Element,
         variant: struct { index: u32, payload: *Node },
+        // A packed struct, with one field replaced.
+        with_bits: struct { base: *Node, index: u32, value: *Node },
         // An array with this value everywhere.
         splat: *Node,
 
@@ -426,6 +464,8 @@ pub const Node = struct {
         panic: *Node,
         // `@print`, which is a call to std/io.lang. Only works when the program runs.
         print: *Node,
+        // The call that says what is wrong after `@expect` or `@expectEqual`.
+        unexpected: *Node,
         // `if const pattern = operand`. Only used as a condition.
         matches: struct { operand: *Node, pattern: *const Pattern },
         if_: If,
@@ -538,6 +578,8 @@ pub const Switch = struct {
     pub const Arm = struct { pattern: Pattern, body: *Node };
 };
 
+pub const Defer = struct { pattern: ?Pattern, body: *Node };
+
 pub const Target = union(enum) { block: *Block, loop: *Loop, switch_: *Switch };
 
 pub const Statement = union(enum) {
@@ -545,6 +587,9 @@ pub const Statement = union(enum) {
     // Declares the names in `pattern` if it matches. If not, this declares the ones in
     // `else_pattern` and runs `else_`, which never comes back.
     unwrap: struct { operand: *Node, pattern: Pattern, else_pattern: Pattern, else_: *Node },
+    // Runs when the block around it is left. With a pattern, only when the function
+    // returns a value that matches.
+    defer_: Defer,
     // The target is a place.
     assign: struct { target: *Node, value: *Node },
     // The value, if any, is ignored.

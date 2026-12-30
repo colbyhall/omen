@@ -1,0 +1,119 @@
+// `packed struct`, which is stored as one number.
+
+const Kind = enum(u8) { file = 1, folder, link = 7 };
+const Small = enum { a, b, c };
+const Signed = enum(i8) { low = -128, none = 0, high = 7 };
+
+const Mode = packed struct(u32) {
+    read: bool = true,
+    write: bool = false,
+    kind: Kind = .file,
+    level: u8,
+    offset: i8 = -1,
+    last: bool = false,
+
+    const all: Mode = .{ .write = true, .level = 255, .last = true };
+    const is_last = fn(self: Mode) bool { return self.last && !self.write; };
+    const raise = fn(self: *Mode) void { self.level +|= 1; };
+};
+const Color = packed struct(u32) { r: u8, g: u8, b: u8, a: u8 = 255 };
+const Inner = packed struct(u16) { x: i8, y: Signed8 };
+const Signed8 = enum(i8) { down = -1, up = 1, far = -4 };
+const Outer = packed struct(u64) { low: Inner, small: Small, high: Inner, sign: Signed, count: u8, end: bool };
+const Big = packed struct(u128) { a: bool, b: i64, c: u32 };
+const One = packed struct(u8) { on: bool };
+const Empty = packed struct(u8) { };
+const Whole = packed struct(i_to_u(i32)) { x: i32 };
+const i_to_u = fn(comptime T: type) type { return if T == i32 { u32 } else { u64 }; };
+
+const Holder = struct { mode: Mode, color: Color, modes: [2]Mode };
+var global: Mode = .{ .level = 3 };
+const table: [_]Color = .{ .{ .r = 1, .g = 2, .b = 3 }, .{ .r = 255, .g = 0, .b = 128, .a = 7 } };
+
+comptime {
+    const m: Mode = .{ .level = 5 };
+    if m.level != 5 || !m.read || m.offset != -1 || m.kind != .file { @compileError("wrong"); }
+    if @sizeOf(Mode) != 4 || @sizeOf(Outer) != 8 || @alignOf(Big) != 16 { @compileError("wrong size"); }
+    if @bitCast(u32, m) != 1 | 1 << 2 | 5 << 10 | 255 << 18 { @compileError("wrong bits"); }
+    const o: Outer = .{ .low = .{ .x = -4, .y = .far }, .small = .c, .high = .{ .x = 1, .y = .up }, .sign = .low, .count = 9, .end = true };
+    if o.low.x != -4 || o.high.y != .up || o.sign != .low || !o.end || o.low.y != .far { @compileError("wrong fields"); }
+    if @bitCast(Outer, @bitCast(u64, o)) != o { @compileError("not the same"); }
+    const f = @bitCast(f32, @bitCast(Color, @cast(f32, 1.5)));
+    if f != 1.5 { @compileError("wrong float"); }
+}
+
+var calls: i32 = 0;
+const next = fn() u8 { calls += 1; return @truncate(u8, calls); };
+const make = fn(level: u8, kind: Kind) Mode { return .{ .level = level, .kind = kind, .offset = -3 }; };
+const place = fn(h: *Holder) *Holder { calls += 1; return h; };
+
+const known = comptime {
+    var m: Mode = .{ .level = 1 };
+    m.level += 4;
+    m.kind = .link;
+    m.offset -= 3;
+    m.write = m.read;
+    var o: Outer = @bitCast(Outer, @cast(u64, 0x101010101010));
+    o.high.x = -1;
+    o.low.y = .up;
+    o.count = 7;
+    m.raise();
+    @cast(u64, @bitCast(u32, m)) + o.count
+};
+
+// Nothing can be printed without the standard library.
+const keep = fn(x: anytype) void { _ = x; };
+
+const main = fn() void {
+    var m = make(3, .folder);
+    m.level = next();
+    m.level += next();
+    m.level <<= 1;
+    m.offset *= 2;
+    m.last = m.level > 3 && m.is_last();
+    m.kind = if m.write { .link } else { .file };
+    m.write = !m.write;
+    m.raise();
+    global.level = m.level;
+    global = .{ .level = next(), .read = next() > 2, .kind = m.kind };
+    if m == global || m != Mode.all { calls += 1; }
+
+    var h: Holder = .{ .mode = m, .color = table[1], .modes = .{ .all, m } };
+    place(&h).mode.level = next();
+    place(&h).modes[next() % 2].offset += 1;
+    h.color.g +%= 200;
+    const p = &h.modes[1];
+    p.kind = .folder;
+    p.*.last = true;
+
+    var o: Outer = .{ .low = .{ .x = -1, .y = .down }, .small = .b, .high = .{ .x = 2, .y = .up }, .sign = .high, .count = 1, .end = false };
+    o.low.x = @truncate(i8, calls);
+    o.high = o.low;
+    o.high.y = .far;
+    o.count += next();
+    o.small = .c;
+    o.sign = .none;
+    var big: Big = .{ .a = true, .b = -5, .c = 4 };
+    big.b -= calls;
+    var one: One = .{ .on = calls > 3 };
+    one.on = !one.on;
+    var whole: Whole = .{ .x = calls };
+    whole.x = -whole.x;
+    const empty: Empty = .{};
+
+    keep(@bitCast(u32, m));
+    keep(@bitCast(u32, place(&h).mode));
+    keep(@bitCast(u32, h.color));
+    keep(@bitCast(u64, o));
+    keep(@bitCast(u128, big));
+    keep(@bitCast(u8, empty));
+    keep(@bitCast(u32, whole));
+    keep(place(&h).mode.level);
+    keep(make(next(), .link).kind == .link);
+    keep(@cast(i32, o.high.x) + o.low.x + o.high.x);
+    keep(one.on);
+    keep(o.sign == .none && o.small == .c);
+    keep(known);
+    for *item in &h.modes { item.level = 2; }
+    for item in h.modes { keep(item.level); }
+};

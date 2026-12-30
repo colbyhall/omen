@@ -8,6 +8,7 @@ const typed = @import("../typed.lang");
 const Number = @import("../number.lang").Number;
 const Checked = checker.Checked;
 const Checker = checker.Checker;
+const Field = typed.Container.Field;
 const Node = typed.Node;
 const Span = ast.Span;
 const Type = typed.Type;
@@ -245,7 +246,6 @@ const Builtin = enum {
     print,
     typeInfo,
     tag,
-    // These aren't here yet.
     expect,
     expectEqual,
 };
@@ -349,7 +349,8 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
                 _ => check_cast(self, span, to, value),
             };
         },
-        .expect | .expectEqual => return .err(self.unsupported(span, "this builtin is")),
+        .expect => return self.check_expect(span, args[0]),
+        .expectEqual => return self.check_expect_equal(span, args[0], args[1]),
     }
 };
 
@@ -434,7 +435,12 @@ pub const cast_value = fn(self: *Checker, span: Span, from: Type, to: Type, valu
 
 // None for types that '@bitCast' doesn't work with.
 const bit_cast_size = fn(t: Type) ?u16 {
-    return switch t { .int(int) => .some(int.bits), .float(bits) => .some(bits), _ => .none };
+    return switch t {
+        .int(int) => .some(int.bits),
+        .float(bits) => .some(bits),
+        .container(container) => if const .some(int) = container.backing { .some(int.bits) } else { .none },
+        _ => .none,
+    };
 };
 
 const check_bit_cast = fn(self: *Checker, span: Span, to: Type, value_: *Node) Checked(*Node) {
@@ -463,24 +469,58 @@ const check_bit_cast = fn(self: *Checker, span: Span, to: Type, value_: *Node) C
         return .err(self.fail(span, "{s} has {d} bits, but {s} has {d}", .{ self.text_of(value.type), from, self.text_of(to), size }));
     }
     const .some(known) = value.constant() else { return .ok(self.node(span, to, .bit_cast(value))); };
-    return .ok(self.constant(span, to, from_bits(to, to_bits(value.type, known))));
+    return .ok(self.constant(span, to, try(.ok) self.from_bits(span, to, to_bits(value.type, known))));
+};
+
+// ---- Bits ----
+
+const lowest = fn(bits: u128, count: u16) u128 { return bits & std.math.max_int(u128) >> (128 - count); };
+
+const count_of = fn(t: Type) u16 {
+    const .some(count) = t.bit_count() else { @panic("this type can't be in a packed struct"); };
+    return count;
 };
 
 pub const to_bits = fn(t: Type, value: Value) u128 {
-    return switch value {
+    const bits: u128 = switch value {
+        .bool(b) => if b { 1 } else { 0 },
         .int(int) => int.to_bits(),
-        .float(float) => if const .some(32) = bit_cast_size(t) { @bitCast(u32, @cast(f32, float)) } else { @bitCast(u64, float) },
-        _ => @panic("only numbers have bits"),
+        .float(float) => return if const .float(32) = t { @bitCast(u32, @cast(f32, float)) } else { @bitCast(u64, float) },
+        .variant(v) => {
+            const .container(container) = t else { @panic("only enums have variants here"); };
+            container.fields[v.index].tag_value.to_bits()
+        },
+        _ => @panic("this has no bits"),
     };
+    return lowest(bits, count_of(t));
 };
 
 // The value of type `t` with these bits.
-pub const from_bits = fn(t: Type, bits: u128) Value {
+pub const from_bits = fn(self: *Checker, span: Span, t: Type, bits: u128) Checked(Value) {
     return switch t {
-        .int(int) => .int(int.wrap(bits)),
-        .float(size) => .float(if size == 32 { @bitCast(f32, @truncate(u32, bits)) } else { @bitCast(f64, @truncate(u64, bits)) }),
-        _ => @panic("only numbers are made of bits"),
+        .bool => .ok(.bool(bits != 0)),
+        .int(int) => .ok(.int(int.wrap(bits))),
+        .float(32) => .ok(.float(@bitCast(f32, @truncate(u32, bits)))),
+        .float(_) => .ok(.float(@bitCast(f64, @truncate(u64, bits)))),
+        .container(container) => if container.backing != .none { .ok(.int(.of(bits))) } else {
+            self.cast_value(span, .int(container.tag), t, .int(container.tag.wrap(bits)))
+        },
+        _ => @panic("this isn't made of bits"),
     };
+};
+
+// The bits of one field of a packed struct, moved to the start.
+pub const field_bits = fn(field: Field, whole: Value) u128 {
+    return lowest(typed.int_of(whole).size >> field.bit, count_of(field.type));
+};
+
+// Where a field is in the whole.
+pub const field_mask = fn(field: Field) u128 { return lowest(std.math.max_int(u128), count_of(field.type)) << field.bit; };
+
+// The whole after giving a field another value.
+pub const with_bits = fn(field: Field, whole: Value, value: Value) Value {
+    const others = typed.int_of(whole).size & ~field_mask(field);
+    return .int(.of(others | to_bits(field.type, value) << field.bit));
 };
 
 const check_ptr_cast = fn(self: *Checker, span: Span, to: Type, value: *Node) Checked(*Node) {

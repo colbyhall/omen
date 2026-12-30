@@ -597,8 +597,8 @@ pub const Checker = struct {
         const file_type = try self.newFile(file);
         const file_scope = self.sources.get(file_type.container).?.scope;
         // Not all of them import each other.
-        if (self.testsStd()) for (files_.std_paths) |path| {
-            _ = try self.stdFile(path);
+        if (self.testsStd()) for (files_.std_files) |one| {
+            _ = try self.stdFile(one.path);
         };
 
         // Checking one thing can add more to any of these lists.
@@ -1754,8 +1754,10 @@ pub const Checker = struct {
         var text: std.ArrayList(u8) = .empty;
         var lines = std.mem.tokenizeAny(u8, code, "\r\n");
         while (lines.next()) |line| {
+            const part = std.mem.trim(u8, line, " \t");
+            if (part.len == 0) continue;
             if (text.items.len > 0) try text.append(self.arena, ' ');
-            try text.appendSlice(self.arena, std.mem.trim(u8, line, " \t"));
+            try text.appendSlice(self.arena, part);
         }
         return self.constant(source.span, try self.stringType(), try self.string(text.items));
     }

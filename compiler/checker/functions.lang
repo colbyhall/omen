@@ -165,7 +165,7 @@ const declare_param = fn(self: *Checker, function: *typed.Function, param: ast.P
     return .ok(local);
 };
 
-const add_body = fn(self: *Checker, function: *typed.Function, body: *ast.Block, scope: *Scope) void {
+pub const add_body = fn(self: *Checker, function: *typed.Function, body: *ast.Block, scope: *Scope) void {
     const pending = self.create(checker.Pending.{ .function = function, .body = body, .scope = scope, .trace = self.context.trace });
     self.pending.append(self.gpa, pending);
     self.bodies.put(self.gpa, function, pending);

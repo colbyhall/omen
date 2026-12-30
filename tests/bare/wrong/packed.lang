@@ -1,0 +1,77 @@
+// Mistakes with `packed struct`.
+
+const Kind = enum(u8) { a = 1, b };
+const Plain = struct { x: i32 };
+const Choice = union(enum) { a, b: i32 };
+const Mode = packed struct(u16) { on: bool, kind: Kind = .a, last: bool = false };
+
+const signed = packed struct(i8) { x: bool };
+const not_int = packed struct(f32) { x: bool };
+const not_type = packed struct(5) { x: bool };
+const no_name = packed struct(Missing) { x: bool };
+const with_float = packed struct(u32) { x: f32 };
+const with_struct = packed struct(u32) { x: Plain };
+const with_union = packed struct(u64) { x: Choice };
+const with_pointer = packed struct(u64) { x: *i32 };
+const with_array = packed struct(u64) { x: [2]u8 };
+const with_option = packed struct(u64) { x: ?bool };
+const with_type = packed struct(u64) { x: type };
+const with_void = packed struct(u64) { x: void };
+const too_big = packed struct(u8) { a: bool, b: u8, c: bool };
+const far_too_big = packed struct(u8) { a: bool, b: u128 };
+const inner_too_big = packed struct(u16) { a: bool, b: Mode };
+const itself = packed struct(u16) { a: bool, b: itself };
+const twice = packed struct(u16) { a: bool, a: bool };
+const wrong_default = packed struct(u16) { a: bool = 1, b: u8 = 300 };
+const use_all = fn(
+    a: signed, b: not_int, c: not_type, d: no_name, e: with_float, f: with_struct, g: with_union, h: with_pointer,
+    i: with_array, j: with_option, k: with_type, l: with_void, m: too_big, n: far_too_big, o: inner_too_big, p: itself,
+    q: twice, r: wrong_default,
+) void { };
+const use_signed = fn(x: signed) bool { return x.x; };
+const use_not_int = fn(x: not_int) bool { return x.x; };
+const use_not_type = fn(x: not_type) bool { return x.x; };
+const use_float = fn() void { const x: with_float = .{ .x = 1 }; };
+const use_struct = fn() void { const x: with_struct = .{ .x = .{ .x = 1 } }; };
+const use_union = fn() void { const x: with_union = .{ .x = .a }; };
+const use_pointer = fn(x: with_pointer) void { x.x.* = 1; };
+const use_array = fn(x: with_array) u8 { return x.x[0]; };
+const use_option = fn(x: with_option) void { _ = x.x; };
+const use_type = fn(x: with_type) void { _ = x.x; };
+const use_void = fn(x: with_void) void { _ = x.x; };
+const use_big = fn(x: too_big) bool { return x.a; };
+const use_far = fn(x: far_too_big) bool { return x.a; };
+const use_inner = fn(x: inner_too_big) bool { return x.a; };
+const use_itself = fn(x: itself) bool { return x.a; };
+const use_twice = fn(x: twice) bool { return x.a; };
+const use_default = fn() void { const x: wrong_default = .{}; };
+
+const address = fn(m: *Mode) *bool { return &m.on; };
+const constant = fn(m: Mode) void { m.on = true; };
+const through_const = fn(m: *const Mode) void { m.kind = .b; };
+const of_call = fn() void { make().on = true; };
+const make = fn() Mode { return .{ .on = true }; };
+const wrong_value = fn(m: *Mode) void { m.on = 1; };
+const wrong_kind = fn(m: *Mode) void { m.kind = .missing; };
+const no_field = fn(m: *Mode) void { m.missing = 1; };
+const add_bool = fn(m: *Mode) void { m.on += 1; };
+const left_out = fn() Mode { return .{}; };
+const unknown_field = fn() Mode { return .{ .on = true, .off = false }; };
+const less = fn(a: Mode, b: Mode) bool { return a < b; };
+const plus = fn(a: Mode, b: Mode) Mode { return a + b; };
+const mixed = fn(a: Mode, b: u16) bool { return a == b; };
+const plain_equal = fn(a: Plain, b: Plain) bool { return a == b; };
+const cast_it = fn(a: Mode) u16 { return @cast(u16, a); };
+const size = fn(a: Mode) u32 { return @bitCast(u32, a); };
+const from_plain = fn(a: Plain) u32 { return @bitCast(u32, a); };
+const to_enum = fn(a: u8) Kind { return @bitCast(Kind, a); };
+
+// The bits have to be one of the enum.
+const no_kind = @bitCast(Mode, @cast(u16, 9 << 1)).kind;
+const set_kind = comptime { var m = @bitCast(Mode, @cast(u16, 0)); m.on = true; m.kind };
+const read_kind = fn(m: Mode) Kind { return m.kind; };
+const called = comptime read_kind(@bitCast(Mode, @cast(u16, 0)));
+const overflow = comptime { var m: packed struct(u8) { x: u8 } = .{ .x = 255 }; m.x += 1; m.x };
+const wrong_bits = comptime { if @bitCast(u16, Mode.{ .on = true }) != 4 { @compileError("not 4"); } 1 };
+
+const main = fn() void { };

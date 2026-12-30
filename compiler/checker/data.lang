@@ -3,6 +3,7 @@
 const std = @import("std");
 const ast = @import("../ast.lang");
 const checker = @import("../checker.lang");
+const conversions = @import("conversions.lang");
 const patterns = @import("patterns.lang");
 const typed = @import("../typed.lang");
 const Number = @import("../number.lang").Number;
@@ -81,6 +82,16 @@ const aggregate = fn(self: *Checker, span: Span, t: Type, elements: []const Node
     const nodes = self.gpa.alloc(*Node, elements.len);
     for element, *one in elements, nodes { one.* = element.value; }
     if const .some(node) = self.unfinished(span, nodes) { return node; }
+    if const .container(container) = t {
+        if container.backing != .none {
+            var whole: Value = .int(.zero);
+            for element in elements {
+                const .some(value) = element.value.constant() else { return self.node(span, t, .aggregate(elements)); };
+                whole = conversions.with_bits(container.fields[element.index], whole, value);
+            }
+            return self.constant(span, t, whole);
+        }
+    }
     const values = self.gpa.alloc(Value, elements.len);
     for element in elements {
         const .some(value) = element.value.constant() else { return self.node(span, t, .aggregate(elements)); };
@@ -204,7 +215,15 @@ pub const field_of = fn(self: *Checker, span: Span, base_: *Node, name: []const 
             const found = container.find(name);
             if const .some(index) = found {
                 if container.kind == .@"struct" {
-                    const t = container.fields[index].type;
+                    const field = container.fields[index];
+                    const t = field.type;
+                    if container.backing != .none {
+                        const .some(whole) = base.constant() else {
+                            return .ok(self.node(span, t, .bits(.{ .base = base, .index = index })));
+                        };
+                        const bits = conversions.field_bits(field, whole);
+                        return .ok(self.constant(span, t, try(.ok) self.from_bits(span, t, bits)));
+                    }
                     if const .some(known) = base.constant() { return .ok(self.constant(span, t, known.item(index))); }
                     return .ok(self.node(span, t, .field(.{ .base = base, .index = index })));
                 }
@@ -253,6 +272,7 @@ pub const address_of = fn(self: *Checker, span: Span, value: *Node) Checked(*Nod
         return .err(self.fail(value.span, "this needs a type before anything can point to it", .{}));
     }
     if value.type == .void { return .err(self.fail(value.span, "this has no value to point to", .{})); }
+    if value.kind == .bits { return .err(self.fail(value.span, "a field of a packed struct has no address", .{})); }
     const t = self.derive(.pointer(.{ .is_const = place_of(value) != .variable, .child = value.type }));
     if const .some(known) = value.constant() { return .ok(self.constant(span, t, .pointer(self.create(known)))); }
     return .ok(self.node(span, t, .address(value)));

@@ -77,11 +77,13 @@ const check_statement = fn(self: *Checker, statement: ast.Statement, out: *Array
     switch statement.kind {
         .declaration(source) => return check_declaration(self, source, out),
         .assign(source) => return check_assign(self, span, source.op, source.target, source.value, out),
-        .defer_(_) => return .err(self.unsupported(span, "'defer' is")),
+        .defer_(source) => {
+            const deferred = try(.ok) check_defer(self, source.pattern, source.body);
+            out.append(self.gpa, .defer_(deferred));
+            return .ok(false);
+        },
         .return_(source) => {
-            const .some(function) = self.context.function else {
-                return .err(self.fail(span, "'return' only works inside a function", .{}));
-            };
+            const function = try(.ok) self.returning_function(span, "return");
             if function.return_type == .noreturn {
                 return .err(self.fail(span, "'{s}' is 'noreturn', so it can't return", .{function.name}));
             }
@@ -168,6 +170,41 @@ const check_statement = fn(self: *Checker, statement: ast.Statement, out: *Array
     }
 };
 
+// The function that something here would return from.
+pub const returning_function = fn(self: *Checker, span: Span, what: []const u8) Checked(*typed.Function) {
+    const .some(function) = self.context.function else {
+        return .err(self.fail(span, "'{s}' only works inside a function", .{what}));
+    };
+    if self.context.in_defer { return .err(self.fail(span, "'{s}' can't leave a 'defer'", .{what})); }
+    return .ok(function);
+};
+
+const check_defer = fn(self: *Checker, pattern_source: ?*ast.Pattern, body: *const ast.Expr) Checked(typed.Defer) {
+    self.push_scope();
+    defer self.pop_scope();
+    var pattern: ?typed.Pattern = .none;
+    if const .some(source) = pattern_source {
+        const .some(function) = self.context.function else {
+            return .err(self.fail(source.span, "'defer' with a pattern only works inside a function", .{}));
+        };
+        const t = function.return_type;
+        if t == .noreturn {
+            return .err(self.fail(source.span, "'{s}' never returns, so there is nothing to match", .{function.name}));
+        }
+        if t == .void { return .err(self.fail(source.span, "'{s}' returns nothing, so there is nothing to match", .{function.name})); }
+        pattern = .some(try(.ok) self.check_pattern(source, t, .{ .place = .none }));
+    }
+    const target = self.context.target;
+    const in_defer = self.context.in_defer;
+    defer {
+        self.context.target = target;
+        self.context.in_defer = in_defer;
+    }
+    self.context.target = .none;
+    self.context.in_defer = true;
+    return .ok(.{ .pattern = pattern, .body = try(.ok) self.check_as(body, .void) });
+};
+
 const returned_value = fn(self: *Checker, expr: *const ast.Expr, function: *const typed.Function) Checked(*Node) {
     if const .container(source) = expr.kind {
         // `List(i32)` is a better name than none.
@@ -218,6 +255,7 @@ const find_target = fn(self: *Checker, span: Span, what: []const u8, label: ?[]c
         }
         next = target.parent;
     }
+    if self.context.in_defer { return .err(self.fail(span, "'{s}' can't leave a 'defer'", .{what})); }
     if const .some(wanted) = label { return .err(self.fail(span, "nothing around this is labeled '{s}'", .{wanted})); }
     return .err(self.fail(span, "'{s}' only works inside a loop", .{what}));
 };
@@ -245,7 +283,7 @@ const check_assign = fn(
         return .ok(true);
     }
     switch patterns.place_of(target) {
-        .variable => {},
+        .variable => if target.kind == .bits { return assign_bits(self, span, op, target, value_source, out); },
         .none => return .err(self.fail(target.span, "this can't be assigned to", .{})),
         .fixed => {
             if name.len == 0 { return .err(self.fail(target.span, "this can't be changed, because it is 'const'", .{})); }
@@ -266,6 +304,59 @@ const check_assign = fn(
         return .ok(true);
     }
     out.append(self.gpa, .assign(.{ .target = target, .value = value }));
+    return .ok(false);
+};
+
+// Assigning to a field of a packed struct gives all of the struct a new value.
+const assign_bits = fn(
+    self: *Checker,
+    span: Span,
+    op: Tag,
+    target: *Node,
+    value_source: *const ast.Expr,
+    out: *ArrayList(Statement),
+) Checked(bool) {
+    // The fields to go through, from the inside out.
+    var path: ArrayList(*Node) = .empty;
+    var root = target;
+    while const .bits(bits) = root.kind {
+        path.append(self.gpa, root);
+        root = bits.base;
+    }
+    if root.kind != .local && root.kind != .global { root = try(.ok) fixed_target(self, root, out); }
+    const wholes = self.gpa.alloc(*Node, path.items.len);
+    var current = root;
+    var i = path.items.len;
+    while i > 0 {
+        i -= 1;
+        wholes[i] = current;
+        const field = path.items[i];
+        const .bits(bits) = field.kind else { @panic("only these are in the path"); };
+        current = self.node(field.span, field.type, .bits(.{ .base = current, .index = bits.index }));
+    }
+
+    var value = if const .some(plain) = compound_operator(op) {
+        const is_shift = plain == .less_less || plain == .greater_greater;
+        const right = try(.ok) self.check_expr(value_source, if is_shift { .none } else { .some(target.type) });
+        try(.ok) self.coerce(try(.ok) self.arithmetic(span, plain, current, right), target.type)
+    } else {
+        try(.ok) self.check_as(value_source, target.type)
+    };
+    if value.type == .noreturn {
+        out.append(self.gpa, .expression(value));
+        return .ok(true);
+    }
+    if value.constant() == .none {
+        // It could change the rest of the struct, so it has to come first.
+        const local = self.new_local("value", value.type, false);
+        out.append(self.gpa, .declare(.{ .local = local, .value = value }));
+        value = self.node(value.span, value.type, .local(local));
+    }
+    for field, whole in path.items, wholes {
+        const .bits(bits) = field.kind else { @panic("only these are in the path"); };
+        value = self.node(field.span, whole.type, .with_bits(.{ .base = whole, .index = bits.index, .value = value }));
+    }
+    out.append(self.gpa, .assign(.{ .target = root, .value = value }));
     return .ok(false);
 };
 

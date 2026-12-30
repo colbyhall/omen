@@ -22,7 +22,8 @@ const usage =
     "  tokens  print the tokens\n"
     "\n"
     "'c' also takes '--target' with a system like 'aarch64-macos' or 'x86_64-linux', and\n"
-    "'--bare' to leave the standard library out.\n";
+    "'--bare' to leave the standard library out. '--tests' makes the program that runs the\n"
+    "'test' blocks, like the one of 'lang test'.\n";
 
 const Command = enum { c, parse, tokens };
 
@@ -43,6 +44,11 @@ const main = fn() void {
             rest = rest[1..];
             continue;
         }
+        if mem.eql(u8, rest[0], "--tests") {
+            files.for_tests = true;
+            rest = rest[1..];
+            continue;
+        }
         if !mem.eql(u8, rest[0], "--target") || rest.len < 3 { fail_usage(); }
         const .some(target) = Target.parse(rest[1]) else {
             stop(2, "'{s}' isn't a system that lang knows, like 'aarch64-macos' or 'x86_64-linux'\n", .{rest[1]});
@@ -52,8 +58,9 @@ const main = fn() void {
     }
     if rest.len != 1 { fail_usage(); }
 
-    const path = rest[0];
-    const .ok(source) = std.fs.read(gpa, path) else .err(problem) {
+    // The standard library is part of the compiler, so it has no other path.
+    const path = if files.for_tests && mem.eql(u8, rest[0], "std") { files_.std_path } else { rest[0] };
+    const .ok(source) = files_.read_file(gpa, path) else .err(problem) {
         stop(1, "can't read {s}: {any}\n", .{ path, problem });
     };
     if command == .tokens {

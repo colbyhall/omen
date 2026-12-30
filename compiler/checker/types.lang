@@ -115,7 +115,6 @@ pub const new_container = fn(self: *Checker, source: ast.Container, name: []cons
         .tagged_union => .@"union",
         .@"union" => return .err(self.unsupported(span, "unions without '(enum)' are")),
     };
-    if kind == .@"struct" && source.tag_type != .none { return .err(self.unsupported(span, "packed structs are")); }
     const container = self.create(Container.{ .id = self.new_id(), .name = name, .kind = kind });
     const scope = self.create(Scope.{ .parent = .some(self.context.scope), .container = .some(container) });
     const trace = self.context.trace;
@@ -145,8 +144,10 @@ pub const new_container = fn(self: *Checker, source: ast.Container, name: []cons
                 if !is_lazy { self.declarations.append(self.gpa, declaration); }
             },
             .field(_) => {},
-            // These only matter for `lang test`.
-            .test_(_) => {},
+            .test_(t) => {
+                const is_wanted = self.files.for_tests && (self.tests_std() || !scope.find_file().is_std());
+                if is_wanted { try(.ok) add_test(self, t.name, t.body, scope); }
+            },
             .comptime_(block) => self.comptime_blocks.append(self.gpa, .{ .source = block, .scope = scope, .trace = trace }),
         }
     }
@@ -154,6 +155,22 @@ pub const new_container = fn(self: *Checker, source: ast.Container, name: []cons
     self.containers.append(self.gpa, info);
     self.sources.put(self.gpa, container, info);
     return .ok(.container(container));
+};
+
+const add_test = fn(self: *Checker, name: *const ast.Expr, body: *ast.Block, scope: *Scope) Checked(void) {
+    const text = try(.ok) self.known_string(name);
+    const file = scope.find_file();
+    for other, other_file in self.tests.items, self.test_files.items {
+        if other_file == file && mem.eql(u8, other.name, text) {
+            // The rest of the file is still worth checking.
+            _ = self.fail(name.span, "this file already has a test with this name", .{});
+        }
+    }
+    const function = self.create(typed.Function.{ .id = self.new_id(), .name = "test", .is_test = true });
+    self.add_body(function, body, scope);
+    self.tests.append(self.gpa, .{ .name = text, .function = function });
+    self.test_files.append(self.gpa, file);
+    return .ok;
 };
 
 pub const resolve_fields = fn(self: *Checker, container: *Container, used_at: Span) Checked(void) {
@@ -169,7 +186,20 @@ pub const resolve_fields = fn(self: *Checker, container: *Container, used_at: Sp
     const saved = self.enter(info.scope, info.trace);
     defer self.context = saved;
 
+    if container.kind == .@"struct" {
+        if const .some(source) = info.source.tag_type {
+            const t = try(.ok) self.type_value(source);
+            const is_unsigned = if const .int(int) = t { !int.is_signed } else { false };
+            if !is_unsigned {
+                const text = "a packed struct is stored as an unsigned integer, not as {s}";
+                return .err(self.fail(source.span, text, .{self.text_of(t)}));
+            }
+            if const .int(int) = t { container.backing = .some(int); }
+        }
+    }
+
     var fields: ArrayList(Container.Field) = .empty;
+    var next_bit: u16 = 0;
     var next_value: ?Number = .some(.zero);
     for member in info.source.members {
         const .field(source) = member else { continue; };
@@ -186,6 +216,14 @@ pub const resolve_fields = fn(self: *Checker, container: *Container, used_at: Sp
             field.type = try(.ok) self.type_value(t);
             // `Result(void, E)` has an `.ok` without a value.
             if field.type == .void && container.kind != .@"union" { return .err(self.fail(t.span, "a field can't be 'void'", .{})); }
+            if const .some(backing) = container.backing {
+                field.bit = next_bit;
+                next_bit += try(.ok) packed_size(self, t.span, field.type);
+                if next_bit > backing.bits {
+                    const text = "'{s}' doesn't fit: this needs {d} bits, but {s} has {d}";
+                    return .err(self.fail(source.span, text, .{ source.name, next_bit, self.text_of(.int(backing)), backing.bits }));
+                }
+            }
         }
         if const .some(default) = source.default {
             switch container.kind {
@@ -235,6 +273,14 @@ pub const resolve_fields = fn(self: *Checker, container: *Container, used_at: Sp
     container.fields = fields.items;
     info.state = .done;
     return .ok;
+};
+
+// How many bits a field takes in a packed struct.
+const packed_size = fn(self: *Checker, span: Span, t: Type) Checked(u16) {
+    if const .container(container) = t { try(.ok) self.resolve_fields(container, span); }
+    if const .some(count) = t.bit_count() { return .ok(count); }
+    const text = "a packed struct can't hold {s}, only 'bool', integers, enums and packed structs";
+    return .err(self.fail(span, text, .{self.text_of(t)}));
 };
 
 // The smallest type that has room for the number of every variant.
@@ -310,6 +356,7 @@ const container_layout = fn(self: *Checker, span: Span, t: Type, container: *Con
     if t.is_nullable() { return .ok(.{ .size = 8, .alignment = 8 }); }
     try(.ok) self.resolve_fields(container, span);
     if container.kind == .@"enum" { return layout_of(self, span, .int(container.tag)); }
+    if const .some(int) = container.backing { return layout_of(self, span, .int(int)); }
     if const .some(known) = self.sizes.get(container) {
         const .some(size) = known else { return .err(self.fail(span, "'{s}' contains itself; use a pointer", .{container.name})); };
         return .ok(size);

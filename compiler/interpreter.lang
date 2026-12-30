@@ -108,6 +108,8 @@ const Interpreter = struct {
     // `base`.
     variables: ArrayList(Variable) = .empty,
     base: usize = 0,
+    // What still has to run when the blocks being run are left.
+    defers: ArrayList(typed.Defer) = .empty,
     steps: u64 = 0,
     // What is running, for messages.
     at: Span,
@@ -256,6 +258,14 @@ const Interpreter = struct {
             },
             .slice(source) => return self.eval_slice(span, source.base, source.start, source.end),
             .aggregate(elements) => {
+                if t.backing() != .none {
+                    const .container(container) = t else { @panic("only a packed struct is stored as something else"); };
+                    var whole: Value = .int(.zero);
+                    for element in elements {
+                        whole = conversions.with_bits(container.fields[element.index], whole, try(.ok) self.eval(element.value));
+                    }
+                    return .ok(whole);
+                }
                 const items = checker.gpa.alloc(Value, elements.len);
                 for element in elements { items[element.index] = try(.ok) self.eval(element.value); }
                 return .ok(.aggregate(items));
@@ -271,7 +281,18 @@ const Interpreter = struct {
             .to_const(operand) => return self.eval(operand),
             .array_to_slice(operand) => return self.slice_of_all(span, operand),
             .widen(operand) | .cast(operand) => return checker.cast_value(span, operand.type, t, try(.ok) self.eval(operand)),
-            .bit_cast(operand) => return .ok(conversions.from_bits(t, conversions.to_bits(operand.type, try(.ok) self.eval(operand)))),
+            .bit_cast(operand) => {
+                const value = try(.ok) self.eval(operand);
+                return checker.from_bits(span, t, conversions.to_bits(operand.type, value));
+            },
+            .bits(b) => {
+                const whole = try(.ok) self.eval(b.base);
+                return checker.from_bits(span, t, conversions.field_bits(packed_field(b.base.type, b.index), whole));
+            },
+            .with_bits(b) => {
+                const value = try(.ok) self.eval(b.value);
+                return .ok(conversions.with_bits(packed_field(t, b.index), try(.ok) self.eval(b.base), value));
+            },
             .truncate(operand) => {
                 const .int(int) = t else { @panic("only whole numbers are cut off"); };
                 return .ok(.int(int.wrap(int_of(try(.ok) self.eval(operand)).to_bits())));
@@ -329,6 +350,7 @@ const Interpreter = struct {
                 const callee = try(.ok) self.eval(call.callee);
                 return self.call_function(span, typed.function_of(callee), call.args);
             },
+            .unexpected(_) => return .err(self.fail(span, "this isn't what was expected", .{})),
             .print(_) => return .err(self.fail(span, "'@print' only works when the program runs", .{})),
             .ptr_cast(c) => {
                 const value = try(.ok) self.eval(c.operand);
@@ -445,6 +467,31 @@ const Interpreter = struct {
     // ---- Statements ----
 
     const run_block = fn(self: *Interpreter, block: *const typed.Block) Checked(Value) {
+        const first = self.defers.items.len;
+        const result = self.run_statements(block);
+        if const .err(.failed) = result { return result; }
+        const jump = self.jump;
+        const returns = result == .err && jump.target == .none;
+        try(.ok) self.run_defers(first, if returns { .some(jump.value) } else { .none });
+        self.jump = jump;
+        return result;
+    };
+
+    // Runs and removes every `defer` from `first` on, the last one first. `returned` is
+    // what the function returns, if that is why.
+    const run_defers = fn(self: *Interpreter, first: usize, returned: ?Value) Checked(void) {
+        while self.defers.items.len > first {
+            const .some(deferred) = self.defers.pop() else { @panic("there are more"); };
+            if const .some(pattern) = deferred.pattern {
+                const .some(value) = returned else { continue; };
+                if !try(.ok) self.match(pattern, self.checker.create(value)) { continue; }
+            }
+            _ = try(.ok) self.eval(deferred.body);
+        }
+        return .ok;
+    };
+
+    const run_statements = fn(self: *Interpreter, block: *const typed.Block) Checked(Value) {
         for statement in block.statements { try(.ok) self.run_statement(statement); }
         return self.eval_optional(block.value);
     };
@@ -466,6 +513,10 @@ const Interpreter = struct {
                 try(.ok) self.bind_names(u.else_pattern, value);
                 _ = try(.ok) self.eval(u.else_);
                 @panic("this 'else' should leave");
+            },
+            .defer_(d) => {
+                self.defers.append(self.checker.gpa, d);
+                return .ok;
             },
             .assign(a) => {
                 if const .len(slice) = a.target.kind { return self.set_len(a.target.span, slice, a.value); }
@@ -587,6 +638,11 @@ const Interpreter = struct {
             operand = self.checker.create(self.jump.value);
         }
     };
+};
+
+const packed_field = fn(t: Type, index: u32) typed.Container.Field {
+    const .container(container) = t else { @panic("only a packed struct has these"); };
+    return container.fields[index];
 };
 
 // Changes `target` in place, so that pointers into it stay good. The value must not be

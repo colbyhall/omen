@@ -10,8 +10,8 @@ const ArrayList = std.ArrayList;
 
 // The standard library is part of the compiler.
 const std_folder = "<std>";
-const StdFile = struct { path: []const u8, source: []const u8 };
-const std_files: [_]StdFile = .{
+pub const StdFile = struct { path: []const u8, source: []const u8 };
+pub const std_files: [_]StdFile = .{
     .{ .path = std_folder ++ "/builtin.lang", .source = @embedFile("../src/builtin.lang") },
     .{ .path = std_folder ++ "/std.lang", .source = @embedFile("../src/std/std.lang") },
     .{ .path = std_folder ++ "/algo.lang", .source = @embedFile("../src/std/algo.lang") },
@@ -33,6 +33,20 @@ const std_files: [_]StdFile = .{
     .{ .path = std_folder ++ "/process.lang", .source = @embedFile("../src/std/process.lang") },
     .{ .path = std_folder ++ "/string.lang", .source = @embedFile("../src/std/string.lang") },
     .{ .path = std_folder ++ "/testing.lang", .source = @embedFile("../src/std/testing.lang") },
+};
+
+// What `@import("std")` is.
+pub const std_path = std_folder ++ "/std.lang";
+
+const std_source = fn(path: []const u8) ?[]const u8 {
+    for file in std_files { if std.mem.eql(u8, file.path, path) { return .some(file.source); } }
+    return .none;
+};
+
+// A file of the program or the standard library.
+pub const read_file = fn(gpa: Allocator, path: []const u8) std.Result([]const u8, std.fs.Error) {
+    if const .some(source) = std_source(path) { return .ok(source); }
+    return .ok(try(.ok) std.fs.read(gpa, path));
 };
 
 // Written for each build.
@@ -61,6 +75,8 @@ pub const Files = struct {
     gpa: Allocator,
     list: ArrayList(*const File) = .empty,
     target: Target = .host,
+    // Whether the program is the tests instead of `main`.
+    for_tests: bool = false,
     // Leaves out what std adds to every program: a failed check only stops the
     // program, without a message, and there is no `@typeInfo`.
     is_bare: bool = false,
@@ -89,7 +105,7 @@ pub const Files = struct {
 
     // The same file is only read once.
     pub const read = fn(self: *Files, path: []const u8) ?[]const u8 {
-        for file in std_files { if std.mem.eql(u8, file.path, path) { return .some(file.source); } }
+        if const .some(source) = std_source(path) { return .some(source); }
         if const .some(known) = self.contents.get(path) { return known; }
         const contents: ?[]const u8 = if const .ok(text) = std.fs.read(self.gpa, path) { .some(text) } else { .none };
         self.contents.put(self.gpa, path, contents);
@@ -99,7 +115,7 @@ pub const Files = struct {
     // The path of `name` when imported from a file. The same file always gets the
     // same path.
     pub const resolve = fn(self: *Files, from: *const File, name: []const u8) []const u8 {
-        if std.mem.eql(u8, name, "std") { return std_folder ++ "/std.lang"; }
+        if std.mem.eql(u8, name, "std") { return std_path; }
         if std.mem.eql(u8, name, "builtin") { return builtin_path; }
         return self.resolve_path(from, name);
     };

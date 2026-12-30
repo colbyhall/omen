@@ -26,6 +26,7 @@ pub const place_of = fn(node: *const Node) Place {
         .global(_) => .variable,
         .constant(_) => .fixed,
         .field(f) => place_of(f.base),
+        .bits(b) => place_of(b.base),
         .len(base) => place_of(base),
         .index(i) => switch i.base.type {
             .slice(p) | .many_pointer(p) => if p.is_const { .fixed } else { .variable },
@@ -378,6 +379,90 @@ pub const check_unwrap = fn(
         try(.ok) self.declare(pattern_source.span, bind.local.name, entry);
     }
     return .ok(false);
+};
+
+// ---- `try` ----
+
+// `try(.ok) value`. This is a `switch` that returns every other variant.
+pub const check_try = fn(self: *Checker, span: Span, wanted: *const ast.Pattern, operand_source: *const ast.Expr) Checked(*Node) {
+    const function = try(.ok) self.returning_function(span, "try");
+    const operand = try(.ok) self.check_expr(operand_source, .none);
+    const t = operand.type;
+    if t == .noreturn { return .ok(operand); }
+    const .some(container) = t.variants() else {
+        return .err(self.fail(operand.span, "'try' needs a union, found {s}", .{self.text_of(t)}));
+    };
+    const .variant(pattern) = try(.ok) self.check_pattern(wanted, t, .{ .place = .none }) else {
+        @panic("the parser made sure that this is a variant");
+    };
+    const index = pattern.index;
+    const result = container.fields[index].type;
+
+    if const .constant(.variant(known)) = operand.kind {
+        if known.index != index { return pass_on(self, span, function, t, known.index, .known(known.payload)); }
+        const .some(payload) = known.payload else { return .ok(self.nothing(span)); };
+        return .ok(self.constant(span, result, payload.*));
+    }
+
+    const arms = self.gpa.alloc(typed.Switch.Arm, container.fields.len);
+    for field, *arm, i in container.fields, arms, 0.. {
+        const at = @cast(u32, i);
+        const local = self.new_local(field.name, field.type, false);
+        const has_value = field.type != .void;
+        const payload: ?*const Pattern = if has_value {
+            .some(self.create(Pattern.bind(.{ .local = local, .by_pointer = false })))
+        } else {
+            .none
+        };
+        const body = if at != index { try(.ok) pass_on(self, span, function, t, at, .local(local)) } else {
+            if has_value { self.node(span, result, .local(local)) } else { self.nothing(span) }
+        };
+        arm.* = .{ .pattern = .variant(.{ .index = at, .payload = payload }), .body = body };
+    }
+    return .ok(self.switch_on(span, result, operand, arms));
+};
+
+// What a variant holds that `try` passes on. The local has the type `void` if that is
+// nothing.
+const Payload = union(enum) { known: ?*Value, local: *typed.Local };
+
+// Returns the variant with the same name as this one of `t`.
+const pass_on = fn(self: *Checker, span: Span, function: *typed.Function, t: Type, index: u32, payload: Payload) Checked(*Node) {
+    const .container(from) = t else { @panic("only enums and unions have variants"); };
+    const field = from.fields[index];
+    if function.is_test { return self.try_failed(span, variant_of(self, span, t, index, field.type, payload)); }
+    const to = function.return_type;
+    const .some(container) = to.variants() else {
+        const text = "'try' passes on '.{s}' by returning it, but '{s}' returns {s}";
+        return .err(self.fail(span, text, .{ field.name, function.name, self.text_of(to) }));
+    };
+    try(.ok) self.resolve_fields(container, span);
+    const .some(to_index) = container.find(field.name) else {
+        const text = "'try' can't pass on '.{s}', since {s} has no variant with that name";
+        return .err(self.fail(span, text, .{ field.name, self.text_of(to) }));
+    };
+    const wanted = container.fields[to_index].type;
+    if !wanted.eql(field.type) {
+        const names = .{ field.name, self.text_of(field.type), self.text_of(to), self.text_of(wanted) };
+        return .err(self.fail(span, "'try' can't pass on '.{s}': it holds {s}, but in {s} it holds {s}", names));
+    }
+
+    const value = variant_of(self, span, to, to_index, field.type, payload);
+    const statements = self.gpa.alloc(Statement, 1);
+    statements[0] = .return_(.some(value));
+    const block = self.create(typed.Block.{ .id = self.new_id(), .statements = statements });
+    return .ok(self.node(span, .noreturn, .block(block)));
+};
+
+const variant_of = fn(self: *Checker, span: Span, t: Type, index: u32, held: Type, payload: Payload) *Node {
+    return switch payload {
+        .known(known) => self.constant(span, t, .variant(.{ .index = index, .payload = known })),
+        .local(local) => if held == .void {
+            self.constant(span, t, .variant(.{ .index = index, .payload = .none }))
+        } else {
+            self.node(span, t, .variant(.{ .index = index, .payload = self.node(span, held, .local(local)) }))
+        },
+    };
 };
 
 const check_else_pattern = fn(

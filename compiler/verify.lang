@@ -54,9 +54,15 @@ const check = fn(checker: *Checker, node: *const Node, used: *Functions) Checked
         .constant(value) => used.add_value(value),
         .local(_) | .global(_) => {},
         .field(f) => return check(checker, f.base, used),
+        .bits(b) => return check(checker, b.base, used),
+        .with_bits(b) => {
+            try(.ok) check(checker, b.base, used);
+            return check(checker, b.value, used);
+        },
         .len(operand) | .ptr(operand) | .deref(operand) | .address(operand) | .array_to_slice(operand) |
         .to_const(operand) | .splat(operand) | .panic(operand) | .widen(operand) | .cast(operand) | .truncate(operand) | .bit_cast(operand) |
-        .negate(operand) | .not(operand) | .bit_not(operand) | .tag(operand) | .print(operand) => return check(checker, operand, used),
+        .negate(operand) | .not(operand) | .bit_not(operand) | .tag(operand) | .print(operand) |
+        .unexpected(operand) => return check(checker, operand, used),
         .arithmetic(binary) | .compare(binary) | .logical(binary) => {
             try(.ok) check(checker, binary.left, used);
             try(.ok) check(checker, binary.right, used);
@@ -130,6 +136,7 @@ const check_optional = fn(checker: *Checker, node: ?*Node, used: *Functions) Che
 const check_statement = fn(checker: *Checker, statement: typed.Statement, used: *Functions) Checked(void) {
     switch statement {
         .declare(d) => return check(checker, d.value, used),
+        .defer_(d) => return check(checker, d.body, used),
         .assign(a) => {
             try(.ok) check(checker, a.target, used);
             return check(checker, a.value, used);

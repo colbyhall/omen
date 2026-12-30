@@ -1,0 +1,30 @@
+// Mistakes with `@expect`, `@expectEqual` and tests.
+
+const std = @import("std");
+const Point = struct { x: i32, y: i32 };
+
+const not_bool = fn() void { @expect(1); };
+const nothing = fn() void { @expect(); };
+const two = fn() void { @expect(true, false); };
+const one = fn() void { @expectEqual(1); };
+const unlike = fn() void { @expectEqual(1, true); };
+const unlike_types = fn(a: i32, b: u32) void { @expectEqual(a, b); };
+const no_type = fn() void { @expectEqual(.a, .a); };
+const second = fn(a: i32) void { @expectEqual(a, "a"); };
+const types = fn() void { @expectEqual(Point, i32); };
+const known = fn() void { @expect(1 == 2); };
+const mixed = fn(a: i32, b: u32) void { @expect(a == b); };
+const structs = fn(a: Point) void { @expect(a == a); };
+const value = fn() void { const x: i32 = @expect(true); };
+
+comptime { @expect(1 + 1 == 3); }
+comptime { @expect(false); }
+comptime { @expectEqual(1 + 1, 3); }
+const check = fn(n: i32) i32 { @expect(n > 0); @expectEqual(n, 1); return n; };
+const fine = comptime check(1);
+const less = comptime check(0);
+const more = comptime check(2);
+
+test "not checked" { missing(); }
+
+const main = fn() void { };

@@ -113,8 +113,7 @@ pub fn build(b: *std.Build) void {
             _ = both.compare(&.{"parse"}, path, 0);
         }
     }
-    // They also have to write the same C, or find the same mistakes. That is only for
-    // what the new one can do so far.
+    // They also have to write the same C, or find the same mistakes.
     for (sourceFiles(b, "tests/bare")) |path| {
         const code = both.compare(&.{ "c", "--bare" }, path, 0);
         const accepted = b.addSystemCommand(&.{ "cc", "-std=c11", "-w", "-fsyntax-only", "-x", "c" });
@@ -125,12 +124,14 @@ pub fn build(b: *std.Build) void {
     for (sourceFiles(b, "tests/bare/wrong")) |path| _ = both.compare(&.{ "c", "--bare" }, path, 1);
     _ = both.compare(&.{ "c", "--bare", "--target", "x86_64-linux" }, "tests/bare/functions.lang", 0);
     // These use the standard library.
-    for ([_][]const u8{ "arithmetic", "builtin", "comptime", "control", "data", "generics", "import", "output", "types" }) |name| {
-        _ = both.compare(&.{"c"}, b.fmt("tests/run/{s}.lang", .{name}), 0);
+    for ([_][]const u8{ "examples", "tests/run", "tests/panic", "tests/output", "tests/process" }) |place| {
+        for (sourceFiles(b, place)) |path| _ = both.compare(&.{"c"}, path, 0);
     }
     _ = both.compare(&.{ "c", "--target", "x86_64-linux" }, "tests/run/builtin.lang", 0);
-    _ = both.compare(&.{"c"}, "examples/fib.lang", 0);
     for (sourceFiles(b, "tests/wrong")) |path| _ = both.compare(&.{"c"}, path, 1);
+    // What `lang test` runs. One of std's files has the tests of all of them.
+    for (sourceFiles(b, "tests/testing")) |path| _ = both.compare(&.{ "c", "--tests" }, path, 0);
+    _ = both.compare(&.{ "c", "--tests" }, "src/std/std.lang", 0);
 
     for (sourceFiles(b, "tests/panic")) |path| {
         const program = addProgram(b, exe, path);

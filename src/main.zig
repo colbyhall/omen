@@ -29,7 +29,8 @@ const usage =
     \\
     \\'--target' is for 'c'. A system is like 'aarch64-macos' or 'x86_64-linux', and
     \\this one if it is left out. '--bare' is for 'c' too. It leaves out what the standard
-    \\library adds to every program, such as the messages when a check fails.
+    \\library adds to every program, such as the messages when a check fails. '--tests'
+    \\makes the program that 'lang test' runs.
     \\
 ;
 
@@ -67,9 +68,15 @@ pub fn main(init: std.process.Init) !u8 {
     var rest = args[2..];
     var target: Target = .host;
     var is_bare = false;
+    var for_tests = command == .@"test";
     while (rest.len > 1 and std.mem.startsWith(u8, rest[0], "--")) {
         if (command == .c and std.mem.eql(u8, rest[0], "--bare")) {
             is_bare = true;
+            rest = rest[1..];
+            continue;
+        }
+        if (command == .c and std.mem.eql(u8, rest[0], "--tests")) {
+            for_tests = true;
             rest = rest[1..];
             continue;
         }
@@ -105,7 +112,7 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     // The standard library is part of the compiler, so it has no other path.
-    const tests_std = command == .@"test" and std.mem.eql(u8, rest[0], "std");
+    const tests_std = for_tests and std.mem.eql(u8, rest[0], "std");
     const path = if (tests_std) files_.std_path else rest[0];
     const limit: Io.Limit = .limited(std.math.maxInt(u32));
     const source = if (tests_std) files_.stdSource(path).? else Io.Dir.cwd().readFileAlloc(io, path, arena, limit) catch |e| {
@@ -128,7 +135,7 @@ pub fn main(init: std.process.Init) !u8 {
         return 0;
     }
 
-    var files: Files = .{ .arena = arena, .context = &io, .read_program = readFile, .target = target, .for_tests = command == .@"test", .is_bare = is_bare };
+    var files: Files = .{ .arena = arena, .context = &io, .read_program = readFile, .target = target, .for_tests = for_tests, .is_bare = is_bare };
     if (try files.add(path, source) == null) {
         try err.print("{s} is too big\n", .{path});
         return 1;

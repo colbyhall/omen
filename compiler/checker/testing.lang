@@ -1,0 +1,139 @@
+// `@expect` and the like. What they print comes from src/std/testing.lang. See
+// checker.lang.
+
+const std = @import("std");
+const ast = @import("../ast.lang");
+const checker = @import("../checker.lang");
+const typed = @import("../typed.lang");
+const ArrayList = std.ArrayList;
+const Checked = checker.Checked;
+const Checker = checker.Checker;
+const Node = typed.Node;
+const Span = ast.Span;
+const Statement = typed.Statement;
+const Type = typed.Type;
+
+// `@expect(condition)`
+pub const check_expect = fn(self: *Checker, span: Span, source: *const ast.Expr) Checked(*Node) {
+    const condition = try(.ok) self.check_as(source, .bool);
+    if condition.type == .noreturn { return .ok(condition); }
+    if condition.is_known(true) { return .ok(self.nothing(span)); }
+    const place = place_of_failure(self, span);
+    const text = source_text(self, source);
+    var statements: ArrayList(Statement) = .empty;
+    if const .compare(sides) = condition.kind {
+        if const .binary(sources) = source.kind {
+            // The message shows both sides, which should only run once.
+            const left = try(.ok) hold(self, sides.left, &statements);
+            const right = try(.ok) hold(self, sides.right, &statements);
+            const again = self.node(condition.span, .bool, .compare(.{ .op = sides.op, .left = left, .right = right }));
+            const call = try(.ok) call_testing(self, span, "compare_failed", &.{
+                place, text,
+                source_text(self, sources.left), left, self.constant(span, .bool, .bool(!is_literal(sources.left))),
+                source_text(self, sources.right), right, self.constant(span, .bool, .bool(!is_literal(sources.right))),
+            });
+            return .ok(unless_true(self, &statements, again, call));
+        }
+    }
+    const call = try(.ok) call_testing(self, span, "failed", &.{ place, text });
+    return .ok(unless_true(self, &statements, condition, call));
+};
+
+// `@expectEqual(found, wanted)`, which also works for what has no `==`.
+pub const check_expect_equal = fn(
+    self: *Checker,
+    span: Span,
+    found_source: *const ast.Expr,
+    wanted_source: *const ast.Expr,
+) Checked(*Node) {
+    var found = try(.ok) self.check_expr(found_source, .none);
+    if found.type == .noreturn { return .ok(found); }
+    var wanted: *Node = found;
+    if found.type.is_literal() {
+        wanted = try(.ok) self.check_expr(wanted_source, .none);
+        const t = try(.ok) self.common_type(span, found, wanted);
+        found = try(.ok) self.coerce(found, t);
+        wanted = try(.ok) self.coerce(wanted, t);
+    } else {
+        // So that a `[]u8` can be compared with a string.
+        const t: Type = if const .slice(p) = found.type { self.derive(.slice(.{ .is_const = true, .child = p.child })) } else { found.type };
+        found = try(.ok) self.coerce(found, t);
+        wanted = try(.ok) self.check_as(wanted_source, t);
+    }
+    if wanted.type == .noreturn { return .ok(self.sequence(span, found, wanted)); }
+
+    var statements: ArrayList(Statement) = .empty;
+    found = try(.ok) hold(self, found, &statements);
+    wanted = try(.ok) hold(self, wanted, &statements);
+    const condition = try(.ok) call_testing(self, span, "is_equal", &.{ found, wanted });
+    const call = try(.ok) call_testing(self, span, "equal_failed", &.{ place_of_failure(self, span), found, wanted });
+    return .ok(unless_true(self, &statements, condition, call));
+};
+
+// Ends a test because of a `try` that would return `value`.
+pub const try_failed = fn(self: *Checker, span: Span, value: *Node) Checked(*Node) {
+    var statements: ArrayList(Statement) = .empty;
+    const held = try(.ok) hold(self, value, &statements);
+    const call = try(.ok) call_testing(self, span, "try_failed", &.{ place_of_failure(self, span), held });
+    return .ok(block_with(self, &statements, self.node(span, .noreturn, .unexpected(call))));
+};
+
+// Runs `call` unless the condition is true.
+const unless_true = fn(self: *Checker, statements: *ArrayList(Statement), condition: *Node, call: *Node) *Node {
+    const span = call.span;
+    const failure = self.node(span, .noreturn, .unexpected(call));
+    const branches: Node.If = .{ .condition = condition, .then = self.nothing(span), .else_ = .some(failure) };
+    return block_with(self, statements, self.node(span, .void, .if_(branches)));
+};
+
+// A block that ends with `last`, which has no value.
+const block_with = fn(self: *Checker, statements: *ArrayList(Statement), last: *Node) *Node {
+    statements.append(self.gpa, .expression(last));
+    const block = self.create(typed.Block.{ .id = self.new_id(), .statements = statements.items });
+    return self.node(last.span, last.type, .block(block));
+};
+
+// Something that can be used more than once, although `value` only runs once.
+const hold = fn(self: *Checker, value: *Node, statements: *ArrayList(Statement)) Checked(*Node) {
+    if value.constant() != .none { return .ok(value); }
+    try(.ok) self.needs_runtime_type(value);
+    const local = self.new_local("value", value.type, false);
+    statements.append(self.gpa, .declare(.{ .local = local, .value = value }));
+    return .ok(self.node(value.span, value.type, .local(local)));
+};
+
+// Calls a function in std/testing.lang with constants and locals.
+const call_testing = fn(self: *Checker, span: Span, name: []const u8, values: []const *Node) Checked(*Node) {
+    return self.call_with(span, try(.ok) self.std_member("testing.lang", name), values);
+};
+
+// What a message starts with, like `list.lang:12:5`.
+const place_of_failure = fn(self: *Checker, span: Span) *Node {
+    const at = self.files.locate(span.start);
+    const text = std.fmt.alloc(self.gpa, "{s}:{d}:{d}", .{ at.file.path, at.line, at.column });
+    return self.constant(span, self.string_type(), self.string(text));
+};
+
+// The code itself, on one line.
+const source_text = fn(self: *Checker, source: *const ast.Expr) *Node {
+    const file = self.files.locate(source.span.start).file;
+    const code = file.source[source.span.start - file.base..source.span.end - file.base];
+    var lines = std.string.split(code, "\n");
+    var text: ArrayList(u8) = .empty;
+    while const .some(line) = lines.next() {
+        const part = std.string.trim(line);
+        if part.len == 0 { continue; }
+        if text.items.len > 0 { text.append(self.gpa, ' '); }
+        text.append_slice(self.gpa, part);
+    }
+    return self.constant(source.span, self.string_type(), self.string(text.items));
+};
+
+// Whether the value of this is already clear from how it is written.
+const is_literal = fn(source: *const ast.Expr) bool {
+    return switch source.kind {
+        .number(_) | .string(_) | .char(_) | .bool(_) | .variant(_) => true,
+        .unary(unary) => is_literal(unary.operand),
+        _ => false,
+    };
+};

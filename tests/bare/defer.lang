@@ -1,0 +1,148 @@
+// `defer`: at the end of blocks and before every jump out of them.
+
+const Result = union(enum) { ok: i32, err: Bad, none };
+const Bad = enum { small, big };
+
+var log: i32 = 0;
+const note = fn(n: i32) void { log = log *% 10 +% n; };
+
+const order = fn() void {
+    defer note(1);
+    defer { note(2); note(3); }
+    { defer note(4); note(5); }
+    { defer log = 7; defer log += 1; }
+};
+
+// The value is from before anything deferred runs.
+const before = fn() i32 {
+    var x: i32 = 1;
+    defer x = 100;
+    return x;
+};
+
+const values = fn(n: i32) i32 {
+    var x = n;
+    const y = { defer x += 1; x * 10 };
+    const z = named: {
+        defer x += 1;
+        if x == 2 { break :named x * 100; }
+        { defer x += 5; if x == 3 { break :named x; } }
+        x
+    };
+    const w = if x > 3 { defer note(1); x } else { defer note(2); y };
+    return y + z + x + w;
+};
+
+const loops = fn(slice: []const i32) i32 {
+    var i: usize = 0;
+    while i < 5 {
+        defer i += 1;
+        if i == 1 { continue; }
+        if i == 3 { break; }
+        note(1);
+    }
+    outer: for a, index in slice, 0.. {
+        defer note(a);
+        for b in slice {
+            defer { note(b); }
+            if a == b { continue :outer; }
+            if index > 3 { break :outer; }
+            if b > 10 { return a; }
+        }
+    }
+    { defer note(3); note(4); }
+    return 0;
+};
+
+// Labels inside deferred code, which is there more than once.
+const labels = fn(n: i32) i32 {
+    defer {
+        outer: for i in 0..4 {
+            defer note(1);
+            for j in 0..4 {
+                if j == 2 { continue :outer; }
+                if i == 1 { break :outer; }
+            }
+        }
+        const last: i32 = found: { if n > 1 { break :found 5; } 6 };
+        state: switch last { 5 => continue :state 6, 6 => { defer note(6); break :state; }, _ => {} }
+        note(last);
+    }
+    if n == 0 { return 0; }
+    if n == 1 { return 1; }
+    return 2;
+};
+
+const machine = fn(first: i32) i32 {
+    defer note(9);
+    return state: switch first {
+        0 => { defer note(1); continue :state 1; },
+        1 => { defer note(2); { defer note(3); break :state 5; } },
+        2 => { defer note(4); return 1; },
+        _ => { defer note(5); first },
+    };
+};
+
+const matching = fn(n: i32) Result {
+    defer note(1);
+    defer(.none) note(2);
+    defer(.ok(x)) { note(x); defer note(x + 1); }
+    defer(.ok(7)) note(3);
+    defer(.err(.small | .big)) note(4);
+    defer(.err(e)) note(@cast(i32, e));
+    defer(_) note(5);
+    { defer(.none) note(6); note(7); }
+    for i in 0..n { defer(.ok | .err) note(8); if i == 3 { return .ok(i); } }
+    if n == 0 { return .none; }
+    if n < 0 { return .err(if n < -5 { .small } else { .big }); }
+    return .ok(n);
+};
+
+const checked = fn(ok: bool) bool {
+    defer(false) note(1);
+    defer(true) note(2);
+    return ok;
+};
+
+const optional = fn(x: ?*i32) ?*i32 {
+    defer(.none) note(1);
+    defer(.some(p)) p.* += 1;
+    return x;
+};
+
+const never = fn() noreturn { defer note(1); while true { defer note(2); } };
+const stops = fn(x: i32) i32 { defer note(1); if x > 1 { defer note(2); @panic("no"); } return x; };
+
+const known = comptime {
+    var total: i32 = 0;
+    for i in @cast(i32, 0)..5 {
+        defer total += i;
+        if i == 2 { continue; }
+        if i == 4 { break; }
+        total *= 2;
+    }
+    total
+};
+const try_both = fn(comptime n: i32) Result {
+    var x: i32 = 1;
+    defer x += 1;
+    for i in @cast(i32, 0)..10 { defer x += 1; if i == n { return .ok(x); } }
+    return .none;
+};
+
+// Nothing can be printed without the standard library.
+const keep = fn(x: anytype) void { _ = x; };
+
+const main = fn() void {
+    order();
+    var x = before() + values(1) + values(0) + values(5);
+    x += loops(&.{ 1, 2, 3 }) + loops(&.{ 11, 12 }) + labels(x) + machine(0) + machine(1) + machine(2) + machine(x);
+    for i in @cast(i32, -9)..9 { _ = matching(i); }
+    _ = checked(true) && checked(false);
+    if const .some(p) = optional(.some(&x)) { p.* += 1; }
+    _ = stops(x);
+    keep(known);
+    keep(comptime { switch try_both(3) { .ok(n) => n, _ => 0 } });
+    if x == 1 { never(); }
+    keep(log);
+};

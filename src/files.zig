@@ -12,35 +12,35 @@ const builtin_path = "<builtin>/builtin.lang";
 
 /// The standard library is part of the compiler.
 const std_directory = "<std>";
-const std_files = std.StaticStringMap([]const u8).initComptime(.{
-    .{ std_directory ++ "/std.lang", @embedFile("std/std.lang") },
-    .{ std_directory ++ "/algo.lang", @embedFile("std/algo.lang") },
-    .{ std_directory ++ "/array_list.lang", @embedFile("std/array_list.lang") },
-    .{ std_directory ++ "/c.lang", @embedFile("std/c.lang") },
-    .{ std_directory ++ "/debug.lang", @embedFile("std/debug.lang") },
-    .{ std_directory ++ "/float.lang", @embedFile("std/float.lang") },
-    .{ std_directory ++ "/float_table.lang", @embedFile("std/float_table.lang") },
-    .{ std_directory ++ "/fmt.lang", @embedFile("std/fmt.lang") },
-    .{ std_directory ++ "/fs.lang", @embedFile("std/fs.lang") },
-    .{ std_directory ++ "/hash.lang", @embedFile("std/hash.lang") },
-    .{ std_directory ++ "/hash_map.lang", @embedFile("std/hash_map.lang") },
-    .{ std_directory ++ "/heap.lang", @embedFile("std/heap.lang") },
-    .{ std_directory ++ "/io.lang", @embedFile("std/io.lang") },
-    .{ std_directory ++ "/math.lang", @embedFile("std/math.lang") },
-    .{ std_directory ++ "/mem.lang", @embedFile("std/mem.lang") },
-    .{ std_directory ++ "/os.lang", @embedFile("std/os.lang") },
-    .{ std_directory ++ "/panic.lang", @embedFile("std/panic.lang") },
-    .{ std_directory ++ "/process.lang", @embedFile("std/process.lang") },
-    .{ std_directory ++ "/string.lang", @embedFile("std/string.lang") },
-    .{ std_directory ++ "/testing.lang", @embedFile("std/testing.lang") },
-});
+pub const std_files = [_]struct { path: []const u8, source: []const u8 }{
+    .{ .path = std_directory ++ "/std.lang", .source = @embedFile("std/std.lang") },
+    .{ .path = std_directory ++ "/algo.lang", .source = @embedFile("std/algo.lang") },
+    .{ .path = std_directory ++ "/array_list.lang", .source = @embedFile("std/array_list.lang") },
+    .{ .path = std_directory ++ "/c.lang", .source = @embedFile("std/c.lang") },
+    .{ .path = std_directory ++ "/debug.lang", .source = @embedFile("std/debug.lang") },
+    .{ .path = std_directory ++ "/float.lang", .source = @embedFile("std/float.lang") },
+    .{ .path = std_directory ++ "/float_table.lang", .source = @embedFile("std/float_table.lang") },
+    .{ .path = std_directory ++ "/fmt.lang", .source = @embedFile("std/fmt.lang") },
+    .{ .path = std_directory ++ "/fs.lang", .source = @embedFile("std/fs.lang") },
+    .{ .path = std_directory ++ "/hash.lang", .source = @embedFile("std/hash.lang") },
+    .{ .path = std_directory ++ "/hash_map.lang", .source = @embedFile("std/hash_map.lang") },
+    .{ .path = std_directory ++ "/heap.lang", .source = @embedFile("std/heap.lang") },
+    .{ .path = std_directory ++ "/io.lang", .source = @embedFile("std/io.lang") },
+    .{ .path = std_directory ++ "/math.lang", .source = @embedFile("std/math.lang") },
+    .{ .path = std_directory ++ "/mem.lang", .source = @embedFile("std/mem.lang") },
+    .{ .path = std_directory ++ "/os.lang", .source = @embedFile("std/os.lang") },
+    .{ .path = std_directory ++ "/panic.lang", .source = @embedFile("std/panic.lang") },
+    .{ .path = std_directory ++ "/process.lang", .source = @embedFile("std/process.lang") },
+    .{ .path = std_directory ++ "/string.lang", .source = @embedFile("std/string.lang") },
+    .{ .path = std_directory ++ "/testing.lang", .source = @embedFile("std/testing.lang") },
+};
 
-pub const std_paths = std_files.keys();
 /// What `@import("std")` is.
 pub const std_path = std_directory ++ "/std.lang";
 
 pub fn stdSource(path: []const u8) ?[]const u8 {
-    return std_files.get(path);
+    for (std_files) |file| if (std.mem.eql(u8, file.path, path)) return file.source;
+    return null;
 }
 
 pub const File = struct {

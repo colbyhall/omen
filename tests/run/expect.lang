@@ -1,0 +1,38 @@
+// `@expect` and `@expectEqual`, which also work outside tests.
+
+const Point = struct { x: i32, y: i32 };
+const Color = enum { red, green };
+
+var calls: i32 = 0;
+const next = fn() i32 { calls += 1; return calls; };
+
+comptime {
+    @expect(1 + 1 == 2);
+    @expectEqual(@sizeOf(Point), 8);
+}
+
+const main = fn() void {
+    @expect(true);
+    @expect(next() == 1);
+    @expect(next() < next());
+    @expect(!(next() == 100) &&
+
+        calls > 0);
+    const c: Color = if calls > 0 { .red } else { .green };
+    @expect(c == .red);
+    @expect(1.5 < @cast(f64, calls));
+    @expectEqual(next(), 5);
+    @expectEqual(5, next() - 1);
+    @expectEqual(1, 1);
+    @expectEqual(c, .red);
+    const p: Point = .{ .x = calls, .y = 2 };
+    @expectEqual(p, .{ .x = 6, .y = 2 });
+    @expectEqual("ab", "ab");
+    var bytes: [2]u8 = .{ 'a', 'b' };
+    @expectEqual(bytes[0..], "ab");
+    const some: ?i32 = .some(calls);
+    @expectEqual(some, .some(6));
+    @print(calls);
+    //== 6
+    if calls == 1 { @expect(false); }
+};

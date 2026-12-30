@@ -210,8 +210,11 @@ const container_info = fn(self: *Checker, span: Span, info: *Container, containe
     const fields = slice(self, list.child, items);
     const kind = @tagName(container.kind);
     if container.kind != .@"struct" { return .ok(variant(self, info, kind, &.{ .type(.int(container.tag)), fields })); }
-    // Packed structs, which are stored as something else, aren't here yet.
-    const backing: Value = .variant(.{ .index = 1, .payload = .none });
+    const backing: Value = if const .some(int) = container.backing {
+        .variant(.{ .index = 0, .payload = .some(self.create(Value.type(.int(int)))) })
+    } else {
+        .variant(.{ .index = 1, .payload = .none })
+    };
     return .ok(variant(self, info, kind, &.{ .bool(container.is_tuple), backing, fields }));
 };
 

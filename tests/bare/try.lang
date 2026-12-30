@@ -1,0 +1,77 @@
+// `try`, which returns every variant except one.
+
+const Result = fn(comptime T: type) type { return union(enum) { ok: T, err: Bad }; };
+const Bad = union(enum) { empty, large: i64 };
+const Step = union(enum) { done, wait: u8, failed: Bad, value: i32 };
+// The same names in another order, and more of them.
+const Wide = union(enum) { failed: Bad, extra: bool, total: i64, wait: u8, done };
+const Color = enum { red, green, blue };
+const Flag = enum(i8) { blue = -3, green = 4 };
+
+var log: i32 = 0;
+
+const half = fn(n: i32) Result(i32) {
+    if n == 0 { return .err(.empty); }
+    if n > 100 { return .err(.large(n)); }
+    return .ok(n / 2);
+};
+
+const quarter = fn(n: i32) Result(i64) {
+    defer(.err) log += 1;
+    defer(.ok(x)) log += @cast(i32, x);
+    return .ok(try(.ok) half(try(.ok) half(n)));
+};
+
+const step = fn(n: i32) Step {
+    return switch n { 0 => .done, 1 => .wait(4), 2 => .failed(.empty), _ => .value(n) };
+};
+const wider = fn(n: i32) Wide {
+    const x = try(.value) step(n);
+    for i in 0..x { defer log += 1; _ = try(.value) step(i + 2); }
+    return .total(x);
+};
+const without = fn(n: i32) Step { try(.done) step(n); return .value(1); };
+
+const first = fn(items: []const i32) ?*const i32 { return if items.len > 0 { .some(&items[0]) } else { .none }; };
+const add = fn(a: []const i32, b: []const i32) ?i32 {
+    return .some((try(.some) first(a)).* + (try(.some) first(b)).*);
+};
+
+const only_red = fn(c: Color) Color { try(.red) c; return .blue; };
+const flag = fn(c: ?Color) ?Flag {
+    const found = try(.some) c;
+    return .some(if found == .blue { .blue } else { .green });
+};
+const narrow = fn(c: Flag) Color { try(.blue) c; return .red; };
+
+// With something known, only one way is left.
+const known_ok = fn() ?i32 { const x: ?i32 = comptime { .some(4) }; return .some(try(.some) comptime { half_some(8) } + try(.some) x); };
+const half_some = fn(n: i32) ?i32 { return if n % 2 == 0 { .some(n / 2) } else { .none }; };
+const known_none = fn() ?i32 { return .some(try(.some) comptime { half_some(3) }); };
+const at_comptime = comptime switch quarter_known(40) { .ok(x) => x, .err => 0 };
+const failed_at_comptime = comptime switch quarter_known(202) { .ok => 0, .err(.large(x)) => x, .err(.empty) => -1 };
+const quarter_known = fn(n: i32) Result(i64) {
+    var steps: i32 = 0;
+    defer steps += 1;
+    return .ok(try(.ok) half(try(.ok) half(n)));
+};
+const generic = fn(comptime T: type, x: T) T { _ = try(.some) x; return .none; };
+
+// Nothing can be printed without the standard library.
+const keep = fn(x: anytype) void { _ = x; };
+
+const main = fn() void {
+    for n in @cast(i32, 0)..5 { _ = quarter(n * 60); _ = wider(n); _ = without(n); }
+    if const .some(sum) = add(&.{ 1, 2 }, &.{3}) { keep(sum); }
+    if const .none = add(&.{}, &.{3}) { log += 1; }
+    if only_red(.green) == .green { log += 1; }
+    _ = narrow(.green);
+    if const .some(f) = flag(.some(.blue)) { keep(@cast(i32, f)); }
+    _ = generic(?i32, .some(1));
+    _ = generic(?*const i32, .none);
+    _ = known_ok();
+    _ = known_none();
+    keep(at_comptime);
+    keep(failed_at_comptime);
+    keep(log);
+};
