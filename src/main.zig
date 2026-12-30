@@ -13,7 +13,7 @@ const Files = files_.Files;
 const Target = @import("target.zig").Target;
 
 const usage =
-    \\usage: lang <command> [--target <system>] <file> [for the C compiler...]
+    \\usage: lang <command> [--target <system>] <file> [for the C compiler...] [-- arguments...]
     \\
     \\  run     compile the file and run it
     \\  build   compile the file to lang-out/
@@ -22,7 +22,8 @@ const usage =
     \\  tokens  print the tokens
     \\
     \\'run' and 'build' pass whatever follows the file to the C compiler, such as
-    \\'-lsqlite3' for a library or 'helper.c' for more code.
+    \\'-lsqlite3' for a library or 'helper.c' for more code. With 'run', what follows
+    \\'--' goes to the program.
     \\
     \\'--target' is for 'c'. A system is like 'aarch64-macos' or 'x86_64-linux', and
     \\this one if it is left out.
@@ -62,7 +63,18 @@ pub fn main(init: std.process.Init) !u8 {
         }
         rest = rest[2..];
     }
-    const for_cc = rest[1..];
+    var for_cc = rest[1..];
+    var for_program: []const [:0]const u8 = &.{};
+    for (for_cc, 0..) |arg, i| {
+        if (!std.mem.eql(u8, arg, "--")) continue;
+        if (command != .run) {
+            try err.writeAll(usage);
+            return 2;
+        }
+        for_program = for_cc[i + 1 ..];
+        for_cc = for_cc[0..i];
+        break;
+    }
     if (for_cc.len > 0 and command != .run and command != .build) {
         try err.writeAll(usage);
         return 2;
@@ -147,7 +159,10 @@ pub fn main(init: std.process.Init) !u8 {
         return 1;
     }
     if (command == .build) return 0;
-    return try runProgram(io, &.{exe_path});
+    var program: std.ArrayList([]const u8) = .empty;
+    try program.append(arena, exe_path);
+    for (for_program) |arg| try program.append(arena, arg);
+    return try runProgram(io, program.items);
 }
 
 /// Returns the exit code, using the shell's convention for signals.

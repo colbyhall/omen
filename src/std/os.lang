@@ -388,6 +388,23 @@ const bytes_of = fn(memory: ?*void) ?[*]u8 {
 
 // ---- The program ----
 
+// How many arguments there are, and where they are.
+var argument_count: usize = 0;
+var first_argument: ?[*]const [*]const u8 = .none;
+
+// The compiler calls this before `main`.
+pub const start = fn(count: i32, first: [*]const [*]const u8) void {
+    argument_count = @cast(usize, count);
+    first_argument = .some(first);
+};
+
+// What the program was started with. The strings end with a zero, and stay where
+// they are.
+pub const arguments = fn() []const [*]const u8 {
+    const .some(first) = first_argument else { return &.{}; };
+    return first[0..argument_count];
+};
+
 pub const is_terminal = fn(handle: i32) bool { return system.isatty(handle) == 1; };
 
 // Ends the program, after what `at_exit` was given.

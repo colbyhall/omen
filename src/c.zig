@@ -61,7 +61,8 @@ pub fn generate(arena: Allocator, program: typed.Program, files: *const Files) E
             kind[0], kind[1], try g.name(function.name, function.id), kind[2],
         });
     }
-    try g.out.print(arena, "\nint main(void) {{\n    {s}();\n    return 0;\n}}\n", .{
+    try g.out.print(arena, "\nint main(int count, char **arguments) {{\n    {s}(count, (void *)arguments);\n    {s}();\n    return 0;\n}}\n", .{
+        try g.name(program.start.name, program.start.id),
         try g.name(program.main.name, program.main.id),
     });
 

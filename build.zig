@@ -65,6 +65,17 @@ pub fn build(b: *std.Build) void {
     with_c.expectStdErrEqual("");
     with_c.expectStdOutEqual(expectedOutput(b, "tests/c/main.lang"));
     test_step.dependOn(&with_c.step);
+    const with_args = addProgram(b, exe, "tests/process/args.lang");
+    with_args.addArgs(&.{ "--", "one", "two words", "", "é", "--", "-x" });
+    with_args.expectStdErrEqual("");
+    with_args.expectStdOutEqual(expectedOutput(b, "tests/process/args.lang"));
+    test_step.dependOn(&with_args.step);
+    const with_exit = addProgram(b, exe, "tests/process/exit.lang");
+    // First, since the others expect 0 if nothing else is said.
+    with_exit.expectExitCode(3);
+    with_exit.expectStdErrEqual("");
+    with_exit.expectStdOutEqual(std.mem.trimEnd(u8, expectedOutput(b, "tests/process/exit.lang"), "\n"));
+    test_step.dependOn(&with_exit.step);
     for (sourceFiles(b, "tests/panic")) |path| {
         const program = addProgram(b, exe, path);
         const source = readFile(b, path);

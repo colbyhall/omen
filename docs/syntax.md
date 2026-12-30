@@ -865,6 +865,21 @@ The standard library so far:
   - A `writer()` collects small pieces. It remembers the first error, which
     `flush` returns. Without `flush` the last pieces are lost.
   - `File.stdin`, `File.stdout` and `File.stderr` are always open.
+- `std.process.args(gpa)` is what the program was started with, as a list that you
+  free. The first one is its own name. `lang run file.lang -- one two` passes
+  arguments on.
+
+  ```zig
+  const args = std.process.args(gpa);
+  defer gpa.free(args);
+  if args.len < 2 {
+      std.debug.print("usage: {s} <file>\n", .{args[0]});
+      std.process.exit(1);
+  }
+  ```
+
+  `std.process.exit(code)` ends the program right there, without running any
+  `defer`. What was printed is still written.
 - `std.c.string(gpa, text)` copies text with a zero at the end, for C.
   `std.c.text(pointer)` is the text up to the zero. A string that is written out
   can end with its own: `"rb\0".ptr`.

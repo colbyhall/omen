@@ -1,0 +1,9 @@
+// build.zig checks that the exit code is 3.
+const std = @import("std");
+
+const main = fn() void {
+    defer @print("this doesn't run");
+    std.io.print("no line end", .{}); //== no line end
+    std.process.exit(3);
+    @print("neither does this");
+};

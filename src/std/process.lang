@@ -1,0 +1,19 @@
+// The program itself, and how it was started.
+
+const c = @import("c.lang");
+const mem = @import("mem.lang");
+const os = @import("os.lang");
+
+// What the program was started with. The first one is its own name, as it was typed.
+//
+// Free the list with `gpa.free`. The strings in it last as long as the program.
+pub const args = fn(gpa: mem.Allocator) [][]const u8 {
+    const pointers = os.arguments();
+    const list = gpa.alloc([]const u8, pointers.len);
+    for *slot, pointer in list, pointers { slot.* = c.text(pointer); }
+    return list;
+};
+
+// Ends the program right here. What was printed is still written, but no `defer`
+// runs. A `code` of 0 means that everything went well.
+pub const exit = fn(code: u8) void { os.exit(code); };

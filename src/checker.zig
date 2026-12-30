@@ -570,6 +570,8 @@ pub const Checker = struct {
             @field(panics, field.name) = (try self.stdMember("panic.lang", field.name)).constant().?.function;
         }
 
+        const start = (try self.stdMember("os.lang", "start")).constant().?.function;
+
         self.scope = &self.root;
         const file_type = try self.newFile(file);
         const file_scope = self.sources.get(file_type.container).?.scope;
@@ -617,6 +619,7 @@ pub const Checker = struct {
         // be for use while compiling.
         var functions: std.AutoArrayHashMapUnmanaged(*typed.Function, void) = .empty;
         try functions.put(self.arena, function, {});
+        try functions.put(self.arena, start, {});
         inline for (@typeInfo(typed.Panics).@"struct".fields) |field| try functions.put(self.arena, @field(panics, field.name), {});
         for (self.globals.items) |global| try verify.addValue(self, global.value, &functions);
         var next: usize = 0;
@@ -631,6 +634,7 @@ pub const Checker = struct {
             .globals = self.globals.items,
             .functions = functions.keys(),
             .main = function,
+            .start = start,
             .layouts = self.used_layouts.items,
             .panics = panics,
         };

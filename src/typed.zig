@@ -260,6 +260,8 @@ pub const Program = struct {
     globals: []const *Global,
     functions: []const *Function,
     main: *Function,
+    /// In std/os.lang. Gets the arguments of the program before `main` runs.
+    start: *Function,
     /// What the checker thinks about the size of types, for C to confirm.
     layouts: []const Layout,
     panics: Panics,
