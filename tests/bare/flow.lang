@@ -1,0 +1,133 @@
+// Blocks, branches, loops, and jumps between them.
+
+const putchar = extern fn(c: i32) i32;
+
+var count: i32 = 0;
+
+const next = fn() i32 {
+    count += 1;
+    return count;
+};
+
+const choose = fn(a: i32, b: i32) i32 {
+    const x = if a > b { a } else if a == b { 0 } else { b };
+    const y: i64 = if a > 0 { 1 } else { 2 };
+    const z = if a > 1 {
+        const twice = a * 2;
+        twice + 1
+    } else {
+        next()
+    };
+    if x > 3 { return z; } else if x == 2 { count = 1; } else { count = @cast(i32, y); }
+    return x + z;
+};
+
+const blocks = fn(a: i32) i32 {
+    const x = {
+        const y = a + 1;
+        y * y
+    };
+    const z: i32 = found: {
+        if a == 1 { break :found 10; }
+        if a == 2 { break :found x; }
+        a * 3
+    };
+    const w: u8 = outer: {
+        while true {
+            if next() > 5 { break :outer 7; }
+        }
+    };
+    done: {
+        if a > 9 { break :done; }
+        count = 0;
+    }
+    {}
+    { count += 1; }
+    const v: f64 = pick: { if a == 7 { break :pick 1; } 2 };
+    return z + w + @cast(i32, v);
+};
+
+const loops = fn(n: i32) i32 {
+    var total: i32 = 0;
+    var i: i32 = 0;
+    while i < n {
+        i += 1;
+        if i == 3 { continue; }
+        if i == 8 { break; }
+        total += i;
+    }
+    outer: while i > 0 {
+        i -= 1;
+        for j in 0..10 {
+            if j == 2 { continue :outer; }
+            if i == 4 { break :outer; }
+            total += 1;
+        }
+    }
+    rows: for row in 0..3 {
+        for column in 0..3 {
+            if column == row { continue :rows; }
+            if column == 7 { break :rows; }
+        }
+        while true { break :rows; }
+    }
+    for a, b, _ in 0..n, @cast(i32, -1).., 5..n + 5 { total += a * b; }
+    for x in @cast(u128, 1)..4 { total += @cast(i32, x); }
+    for _ in 0..4 { total += 1; }
+    while { i += 1; i < 10 } { total += i; }
+    while next() < 5 && { total += 1; total < 100 } {}
+    return total;
+};
+
+const effects = fn(a: i32) i32 {
+    var x = a;
+    const y = x + { x = 5; x };
+    const z = next() - next() * next();
+    const w = a + next();
+    const both = x > 1 && { x += 1; x > 2 };
+    const either = x > 1 || { x += 1; x > 2 };
+    const c = x + if both { next() } else { 1 };
+    if either { return choose(x, { x = 1; x }); }
+    return y + z + w + c;
+};
+
+const never = fn() noreturn {
+    while true { count += 1; }
+};
+
+const leaves = fn(a: i32) i32 {
+    if a == 1 { never(); }
+    const x = if a == 2 { never() } else { a };
+    const y = if a == 3 { return 5; } else { 2 + a };
+    const z = a == 4 && never();
+    if z { return 6; }
+    const w: i32 = if a == 5 { return 1; } else { return 2; };
+    return x + y + w;
+};
+
+const early = fn(a: i32) i32 {
+    { return a; }
+    missing();
+};
+
+const after = fn(a: i32) i32 {
+    while true {
+        if a > 5 { return a; }
+    }
+    missing();
+};
+
+const unused = fn(a: i32) i32 { return a + { return 5; } * next(); };
+
+const main = fn() void {
+    _ = choose(1, 2);
+    _ = blocks(3);
+    _ = loops(4);
+    _ = effects(5);
+    _ = leaves(6);
+    _ = early(7);
+    _ = after(8);
+    _ = unused(9);
+    _ = putchar('!');
+    return;
+};

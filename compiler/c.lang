@@ -1,0 +1,598 @@
+// Generates C from a checked program.
+//
+// In this language an expression can contain statements; in C it can't. So `expr`
+// writes any statements it needs to `out` first, and returns a C expression for the
+// value. C also leaves the order of operands open, so `operands` saves earlier ones
+// to a variable when a later one has effects.
+//
+// This is a port of src/c.zig, which has to write exactly the same.
+
+const std = @import("std");
+const Files = @import("files.lang").Files;
+const Number = @import("number.lang").Number;
+const Tag = @import("tokenizer.lang").Tag;
+const typed = @import("typed.lang");
+const math = std.math;
+const string = std.string;
+const Allocator = std.mem.Allocator;
+const ArrayList = std.ArrayList;
+const HashMap = std.HashMap;
+const Node = typed.Node;
+const Type = typed.Type;
+
+// What a failed check does without the standard library.
+const bare_panics =
+    "\n"
+    "static _Noreturn void rt_panic_text(const uint8_t *text, uint64_t length, rt_at at) { __builtin_trap(); }\n"
+    "static _Noreturn void rt_panic_index(uint64_t index, uint64_t length, rt_at at) { __builtin_trap(); }\n"
+    "static _Noreturn void rt_panic_part(uint64_t start, uint64_t end, uint64_t length, rt_at at) { __builtin_trap(); }\n";
+
+// Nothing is freed, so `gpa` should be an arena.
+pub const generate = fn(gpa: Allocator, program: typed.Program, files: *const Files) []const u8 {
+    var g: Generator = .{ .gpa = gpa, .files = files, .out = .{ .gpa = gpa }, .forward = .{ .gpa = gpa } };
+
+    // Types are collected while the functions are written, and then go before them.
+    for global in program.globals {
+        g.out.print("static {s} {s} = {s};\n", .{
+            g.c_type(global.type), g.name(global.name, global.id), g.literal(global.type, global.value),
+        });
+    }
+    // Constants can point to functions.
+    var prototypes: Text = .{ .gpa = gpa };
+    for function in program.functions {
+        prototypes.add(g.signature(function));
+        // Renaming it like this can't clash with what the C headers say.
+        if const .some(symbol) = function.extern_name { prototypes.print(" RT_SYMBOL(\"{s}\")", .{symbol}); }
+        prototypes.add(";\n");
+    }
+    for function in program.functions {
+        if function.extern_name != .none { continue; }
+        g.out.print("\n{s} {{", .{g.signature(function)});
+        const .some(body) = function.body else { @panic("this function wasn't checked"); };
+        g.depth = 1;
+        _ = g.expr(body);
+        g.depth = 0;
+        g.line("}}\n", .{});
+    }
+    g.out.add(bare_panics);
+    g.out.print("\nint main(int count, char **arguments) {{\n    {s}();\n    return 0;\n}}\n", .{g.name(program.main.name, program.main.id)});
+
+    // A type may only be used for its size.
+    var layouts: Text = .{ .gpa = gpa };
+    for layout in program.layouts {
+        const t = g.c_type(layout.type);
+        layouts.print("_Static_assert(sizeof({s}) == {d} && _Alignof({s}) == {d}, \"layout\");\n", .{ t, layout.size, t, layout.alignment });
+    }
+
+    var file: Text = .{ .gpa = gpa };
+    file.add("static const char *const rt_files[] = {\n");
+    for f in files.list.items { file.print("    {s},\n", .{quoted(gpa, f.path)}); }
+    file.add("};\n");
+    file.add(files.target.guard(gpa));
+    file.add(@embedFile("../src/runtime.h"));
+    file.add("\n");
+    const parts: [_][]const u8 = .{ g.forward.bytes(), layouts.bytes(), prototypes.bytes(), g.out.bytes() };
+    for part in parts {
+        file.add(part);
+        if part.len > 0 { file.add("\n"); }
+    }
+    return file.bytes();
+};
+
+const Text = struct {
+    gpa: Allocator,
+    list: ArrayList(u8) = .empty,
+
+    pub const add = fn(self: *Text, more: []const u8) void { self.list.append_slice(self.gpa, more); };
+
+    const print = fn(self: *Text, comptime format: []const u8, args: anytype) void { std.fmt.write(self, format, args); };
+
+    const bytes = fn(self: Text) []const u8 { return self.list.items; };
+};
+
+const Generator = struct {
+    gpa: Allocator,
+    files: *const Files,
+    out: Text,
+    // The types that need a name in C.
+    forward: Text,
+    depth: usize = 0,
+    next_temporary: u32 = 1,
+
+    // Names of function types.
+    signatures: HashMap(*const Type.Signature, []const u8) = .empty,
+    signature_count: u32 = 0,
+
+    // The id of the loop that a plain C `break` or `continue` would act on. No loop
+    // has the id 0.
+    loop: u32 = 0,
+    // Where the value of each block with a `break` goes, by id.
+    results: HashMap(u32, []const u8) = .empty,
+    // Loops that need a label because something jumps out of an inner loop, by id.
+    break_labels: HashMap(u32, bool) = .empty,
+    continue_labels: HashMap(u32, bool) = .empty,
+
+    const format = fn(self: *Generator, comptime text: []const u8, args: anytype) []const u8 {
+        return std.fmt.alloc(self.gpa, text, args);
+    };
+
+    const line = fn(self: *Generator, comptime text: []const u8, args: anytype) void {
+        self.out.add("\n");
+        for _ in 0..self.depth { self.out.add("    "); }
+        self.out.print(text, args);
+    };
+
+    // The id keeps names apart from each other and from C's own.
+    const name = fn(self: *Generator, text: []const u8, id: u32) []const u8 {
+        const clean = self.gpa.alloc(u8, if text.len > 40 { 40 } else { text.len });
+        for *c, from in clean, text[0..clean.len] { c.* = if is_letter(from) || is_digit(from) { from } else { '_' }; }
+        const prefix = if clean.len == 0 || is_digit(clean[0]) { "_" } else { "" };
+        return self.format("{s}{s}_{d}", .{ prefix, clean, id });
+    };
+
+    const temporary = fn(self: *Generator) []const u8 {
+        const text = self.format("t{d}", .{self.next_temporary});
+        self.next_temporary += 1;
+        return text;
+    };
+
+    const signature = fn(self: *Generator, function: *const typed.Function) []const u8 {
+        var text: Text = .{ .gpa = self.gpa };
+        const linkage = if function.extern_name == .none { "static" } else { "extern" };
+        text.print("{s} {s} {s}(", .{ linkage, self.c_type(function.return_type), self.name(function.name, function.id) });
+        for param, i in function.params, 0.. {
+            if i > 0 { text.add(", "); }
+            text.print("{s} {s}", .{ self.c_type(param.type), self.name(param.name, param.id) });
+        }
+        if function.params.len == 0 { text.add("void"); }
+        text.add(")");
+        return text.bytes();
+    };
+
+    // What to report if this node panics.
+    const position = fn(self: *Generator, node: *const Node) []const u8 {
+        const at = self.files.locate(node.span.start);
+        const column = if at.column > 0xfffff { 0xfffff } else { at.column };
+        return self.format("RT_AT({d}, {d}, {d})", .{ at.index, at.line, column });
+    };
+
+    // ---- Types and constants ----
+
+    const c_type = fn(self: *Generator, t: Type) []const u8 {
+        switch t {
+            .int(int) => return switch int.bits {
+                8 => if int.is_signed { "int8_t" } else { "uint8_t" },
+                16 => if int.is_signed { "int16_t" } else { "uint16_t" },
+                32 => if int.is_signed { "int32_t" } else { "uint32_t" },
+                64 => if int.is_signed { "int64_t" } else { "uint64_t" },
+                _ => if int.is_signed { "rt_i128" } else { "rt_u128" },
+            },
+            .float(bits) => return if bits == 32 { "float" } else { "double" },
+            .bool => return "bool",
+            .void | .noreturn => return "void",
+            .function(f) => {
+                if const .some(known) = self.signatures.get(f) { return known; }
+                var params: Text = .{ .gpa = self.gpa };
+                for param, i in f.params, 0.. {
+                    if i > 0 { params.add(", "); }
+                    params.add(self.c_type(param));
+                }
+                if f.params.len == 0 { params.add("void"); }
+                const result = self.c_type(f.return_type);
+                self.signature_count += 1;
+                const text = self.format("fn{d}", .{self.signature_count});
+                self.signatures.put(self.gpa, f, text);
+                self.forward.print("typedef {s} (*{s})({s});\n", .{ result, text, params.bytes() });
+                return text;
+            },
+            .comptime_int | .comptime_float | .type | .container(_) => @panic("this type only exists while compiling"),
+        }
+    };
+
+    const literal = fn(self: *Generator, t: Type, value: typed.Value) []const u8 {
+        return switch value {
+            .bool(b) => if b { "true" } else { "false" },
+            .int(int) => self.int_literal(t, int),
+            .float(float) => {
+                const text = if float != float { "__builtin_nan(\"\")" } else if float - float != 0 {
+                    if float > 0 { "__builtin_inf()" } else { "-__builtin_inf()" }
+                } else {
+                    self.format("{e}", .{float})
+                };
+                self.format("(({s}){s})", .{ self.c_type(t), text })
+            },
+            .function(function) => self.name(function.name, function.id),
+            .void | .type(_) => @panic("this value only exists while compiling"),
+        };
+    };
+
+    const int_literal = fn(self: *Generator, t: Type, value: Number) []const u8 {
+        const .int(int) = t else { @panic("a whole number needs a type for it"); };
+        if int.bits == 128 {
+            // C has no way to write these down.
+            const bits = value.to_bits();
+            return self.format("(({s})RT_U128({d}, {d}))", .{ self.c_type(t), bits >> 64, @truncate(u64, bits) });
+        }
+        const text = value.to_text(self.gpa);
+        if !int.is_signed {
+            if int.bits == 64 { return self.format("UINT64_C({s})", .{text}); }
+            return self.format("(({s}){s}u)", .{ self.c_type(t), text });
+        }
+        // `-9223372036854775808` is out of range in C before the minus.
+        if value.eql(int.min()) { return self.format("INT{d}_MIN", .{int.bits}); }
+        if int.bits == 32 { return if value.is_negative { self.format("({s})", .{text}) } else { text }; }
+        return self.format("(({s}){s})", .{ self.c_type(t), text });
+    };
+
+    const save = fn(self: *Generator, t: Type, value: []const u8) []const u8 {
+        const saved = self.temporary();
+        if t == .noreturn { return "0"; }
+        self.line("{s} {s} = {s};", .{ self.c_type(t), saved, value });
+        return saved;
+    };
+
+    // ---- Expressions ----
+
+    // Writes the statements for `node` and returns its value, or an empty string if
+    // it has none.
+    const expr = fn(self: *Generator, node: *const Node) []const u8 {
+        const text = self.expr_inner(node);
+        // Never read, but whatever is around it still has to be valid C.
+        return if node.type == .noreturn && text.len == 0 { "0" } else { text };
+    };
+
+    const expr_inner = fn(self: *Generator, node: *const Node) []const u8 {
+        const t = self.c_type(node.type);
+        // In the names of what the runtime has for each type of number.
+        const type_name = node.type.to_text(self.gpa);
+        switch node.kind {
+            .constant(value) => return self.literal(node.type, value),
+            .local(local) => return self.name(local.name, local.id),
+            .global(global) => return self.name(global.name, global.id),
+            .widen(operand) | .truncate(operand) => return self.format("(({s}){s})", .{ t, self.expr(operand) }),
+            .bit_cast(operand) => {
+                var value = self.expr(operand);
+                if operand.type == .float { value = self.format("rt_bits_{s}({s})", .{ operand.type.to_text(self.gpa), value }); }
+                if node.type == .float { return self.format("rt_{s}_from_bits({s})", .{ type_name, value }); }
+                return self.format("(({s}){s})", .{ t, value });
+            },
+            .cast(operand) => {
+                const value = self.expr(operand);
+                if node.type == .float { return self.format("(({s}){s})", .{ t, value }); }
+                const from = if const .int(int) = operand.type { if int.is_signed { "signed" } else { "unsigned" } } else { "float" };
+                return self.format("rt_from_{s}_{s}({s}, {s})", .{ from, type_name, value, self.position(node) });
+            },
+            .negate(operand) => {
+                const value = self.expr(operand);
+                if node.type == .float { return self.format("(-{s})", .{value}); }
+                return self.format("rt_sub_{s}(0, {s}, {s})", .{ type_name, value, self.position(node) });
+            },
+            .not(operand) => return self.format("(!{s})", .{self.expr(operand)}),
+            .bit_not(operand) => return self.format("(({s})~{s})", .{ t, self.expr(operand) }),
+            .arithmetic(binary) => return self.arithmetic(node, binary),
+            .compare(binary) => {
+                const sides = self.operands(&.{ binary.left, binary.right });
+                return self.format("({s} {s} {s})", .{ sides[0], c_operator(binary.op), sides[1] });
+            },
+            .logical(binary) => return self.logical(binary),
+            .call(call) => {
+                const args = self.operands(call.args);
+                return self.call_result(node, self.name(call.function.name, call.function.id), args);
+            },
+            .call_value(call) => {
+                const nodes = self.gpa.alloc(*Node, call.args.len + 1);
+                nodes[0] = call.callee;
+                for arg, *one in call.args, nodes[1..] { one.* = arg; }
+                const values = self.operands(nodes);
+                return self.call_result(node, values[0], values[1..]);
+            },
+            .if_(branches) => return self.if_expr(node, branches),
+            .block(block) => return self.block_expr(node, block),
+            .loop(loop) => {
+                self.loop_statement(loop);
+                return "";
+            },
+        }
+    };
+
+    const call_result = fn(self: *Generator, node: *const Node, callee: []const u8, args: []const []const u8) []const u8 {
+        const text = self.format("{s}({s})", .{ callee, string.join(self.gpa, args, ", ") });
+        if has_value(node) { return text; }
+        self.line("{s};", .{text});
+        // Nothing checks whether a function in C keeps this promise.
+        if node.type == .noreturn { self.line("__builtin_trap();", .{}); }
+        return "";
+    };
+
+    const logical = fn(self: *Generator, binary: Node.Binary) []const u8 {
+        const left = self.expr(binary.left);
+        self.depth += 1;
+        const right = self.capture(binary.right);
+        self.depth -= 1;
+        if right.statements.len == 0 { return self.format("({s} {s} {s})", .{ left, c_operator(binary.op), right.value }); }
+        const result = self.temporary();
+        self.line("bool {s} = {s};", .{ result, left });
+        self.line("if ({s}{s}) {{", .{ if binary.op == .pipe_pipe { "!" } else { "" }, result });
+        self.branch(right, binary.right, result);
+        self.line("}}", .{});
+        return result;
+    };
+
+    const if_expr = fn(self: *Generator, node: *const Node, branches: Node.If) []const u8 {
+        const condition = self.expr(branches.condition);
+        self.depth += 1;
+        const then = self.capture(branches.then);
+        const otherwise: ?Captured = if const .some(else_) = branches.else_ { .some(self.capture(else_)) } else { .none };
+        self.depth -= 1;
+        if has_value(node) {
+            const .some(other) = otherwise else { @panic("an 'if' with a value has an 'else'"); };
+            if then.statements.len == 0 && other.statements.len == 0 {
+                return self.format("({s} ? {s} : {s})", .{ condition, then.value, other.value });
+            }
+        }
+        const result = if has_value(node) { self.temporary() } else { "" };
+        if has_value(node) { self.line("{s} {s};", .{ self.c_type(node.type), result }); }
+        self.line("if ({s}) {{", .{condition});
+        self.branch(then, branches.then, result);
+        if const .some(else_) = branches.else_ {
+            const .some(other) = otherwise else { @panic("both are there or neither is"); };
+            self.line("}} else {{", .{});
+            self.branch(other, else_, result);
+        }
+        self.line("}}", .{});
+        return result;
+    };
+
+    const arithmetic = fn(self: *Generator, node: *const Node, binary: Node.Binary) []const u8 {
+        const t = self.c_type(node.type);
+        const sides = self.operands(&.{ binary.left, binary.right });
+        const op = binary.op;
+        if node.type == .float && op == .percent {
+            return self.format("(({s})__builtin_fmod({s}, {s}))", .{ t, sides[0], sides[1] });
+        }
+        if node.type == .float || op == .ampersand || op == .pipe || op == .caret {
+            return self.format("(({s})({s} {s} {s}))", .{ t, sides[0], c_operator(op), sides[1] });
+        }
+        const helper = switch op {
+            .plus => "add",
+            .minus => "sub",
+            .star => "mul",
+            .slash => "div",
+            .percent => "rem",
+            .less_less => "shl",
+            .greater_greater => "shr",
+            .plus_percent => "addwrap",
+            .minus_percent => "subwrap",
+            .star_percent => "mulwrap",
+            .plus_pipe => "addsat",
+            .minus_pipe => "subsat",
+            .star_pipe => "mulsat",
+            _ => @panic("this isn't an operator for numbers"),
+        };
+        const name_ = node.type.to_text(self.gpa);
+        // The ones that wrap or stop at a limit always work.
+        if helper.len > 3 { return self.format("rt_{s}_{s}({s}, {s})", .{ helper, name_, sides[0], sides[1] }); }
+        return self.format("rt_{s}_{s}({s}, {s}, {s})", .{ helper, name_, sides[0], sides[1], self.position(node) });
+    };
+
+    const operands = fn(self: *Generator, nodes: []const *Node) []const []const u8 {
+        const values = self.gpa.alloc([]const u8, nodes.len);
+        for node, *value, i in nodes, values, 0.. {
+            value.* = self.expr(node);
+            if node.kind == .constant || node.type == .noreturn { continue; }
+            if const .local(local) = node.kind { if !local.is_var { continue; } }
+            for later in nodes[i + 1..] {
+                if !has_effects(later) { continue; }
+                value.* = self.save(node.type, value.*);
+                break;
+            }
+        }
+        return values;
+    };
+
+    const Captured = struct { statements: []const u8, value: []const u8 };
+
+    // Like `expr`, but keeps the statements apart so they can go in braces.
+    const capture = fn(self: *Generator, node: *const Node) Captured {
+        const saved = self.out;
+        self.out = .{ .gpa = self.gpa };
+        const value = self.expr(node);
+        const statements = self.out.bytes();
+        self.out = saved;
+        return .{ .statements = statements, .value = value };
+    };
+
+    const branch = fn(self: *Generator, captured: Captured, node: *const Node, result: []const u8) void {
+        self.out.add(captured.statements);
+        self.depth += 1;
+        if result.len > 0 && node.type != .noreturn { self.line("{s} = {s};", .{ result, captured.value }); }
+        self.depth -= 1;
+    };
+
+    const block_expr = fn(self: *Generator, node: *const Node, block: *const typed.Block) []const u8 {
+        if !block.has_break {
+            for s in block.statements { self.statement(s); }
+            const text = if const .some(value) = block.value { self.expr(value) } else { "" };
+            return if has_value(node) { text } else { "" };
+        }
+        const result = if has_value(node) { self.temporary() } else { "" };
+        if has_value(node) { self.line("{s} {s};", .{ self.c_type(node.type), result }); }
+        self.results.put(self.gpa, block.id, result);
+        for s in block.statements { self.statement(s); }
+        if const .some(value) = block.value {
+            const text = self.expr(value);
+            if has_value(node) && value.type != .noreturn { self.line("{s} = {s};", .{ result, text }); }
+        }
+        self.line("end_{d}:;", .{block.id});
+        return result;
+    };
+
+    // ---- Loops ----
+
+    const loop_statement = fn(self: *Generator, loop: *const typed.Loop) void {
+        const outer = self.loop;
+        self.loop = loop.id;
+        defer self.loop = outer;
+        const .some(body) = loop.body else { @panic("this loop wasn't checked"); };
+
+        switch loop.kind {
+            .while_(source) => {
+                self.depth += 1;
+                const condition = self.capture(source);
+                const inside = self.capture(body);
+                self.depth -= 1;
+                if condition.statements.len == 0 {
+                    self.line("while ({s}) {{", .{condition.value});
+                } else {
+                    // The statements have to run again before each check.
+                    self.line("while (true) {{", .{});
+                    self.out.add(condition.statements);
+                    self.depth += 1;
+                    self.line("if (!({s})) break;", .{condition.value});
+                    self.depth -= 1;
+                }
+                self.out.add(inside.statements);
+            },
+            .for_(inputs) => self.for_statement(loop.id, inputs, body),
+        }
+        if self.continue_labels.contains(loop.id) { self.line("next_{d}:;", .{loop.id}); }
+        self.line("}}", .{});
+        if self.break_labels.contains(loop.id) { self.line("end_{d}:;", .{loop.id}); }
+    };
+
+    const for_statement = fn(self: *Generator, id: u32, inputs: []const typed.Loop.Input, body: *const Node) void {
+        const starts = self.gpa.alloc([]const u8, inputs.len);
+        const at = self.position(body);
+        var length: []const u8 = "";
+        for input, *start in inputs, starts {
+            start.* = self.save(input.start.type, self.expr(input.start));
+            const .some(end_node) = input.end else { continue; };
+            const end = self.save(end_node.type, self.expr(end_node));
+            const is_wide = if const .int(int) = input.start.type { int.bits == 128 } else { false };
+            const unsigned = if is_wide { "rt_u128" } else { "uint64_t" };
+            const this_length = self.format("rt_range_length{s}({s} <= {s}, ({s}){s} - ({s}){s}, {s})", .{
+                if is_wide { "_128" } else { "" }, start.*, end, unsigned, end, unsigned, start.*, self.position(input.start),
+            });
+            if length.len > 0 {
+                self.line("if ({s} != {s}) rt_panic(\"the inputs of this loop have different lengths\", {s});", .{ length, this_length, at });
+            } else {
+                length = self.save(Type.usize_, this_length);
+            }
+        }
+        self.line("for (uint64_t i{d} = 0; i{d} < {s}; i{d}++) {{", .{ id, id, length, id });
+        self.depth += 1;
+        for input, start in inputs, starts {
+            const t = self.c_type(input.local.type);
+            self.line("{s} {s} = ({s})({s} + i{d});", .{ t, self.name(input.local.name, input.local.id), t, start, id });
+        }
+        const inside = self.capture(body);
+        self.depth -= 1;
+        self.out.add(inside.statements);
+    };
+
+    // ---- Statements ----
+
+    const statement = fn(self: *Generator, s: typed.Statement) void {
+        switch s {
+            .declare(d) => {
+                const value = self.expr(d.value);
+                self.line("{s} {s} = {s};", .{ self.c_type(d.local.type), self.name(d.local.name, d.local.id), value });
+            },
+            .assign(a) => {
+                const target = self.expr(a.target);
+                const value = self.expr(a.value);
+                self.line("{s} = {s};", .{ target, value });
+            },
+            .expression(node) => {
+                const value = self.expr(node);
+                if value.len > 0 && node.type != .noreturn { self.line("(void){s};", .{value}); }
+            },
+            .return_(node) => {
+                const .some(n) = node else {
+                    self.line("return;", .{});
+                    return;
+                };
+                const value = self.expr(n);
+                if n.type != .noreturn { self.line("return {s};", .{value}); }
+            },
+            .break_(b) => switch b.target {
+                .loop(loop) => if loop.id == self.loop { self.line("break;", .{}); } else {
+                    self.break_labels.put(self.gpa, loop.id, true);
+                    self.line("goto end_{d};", .{loop.id});
+                },
+                .block(block) => self.break_with(block.id, b.value),
+            },
+            .continue_(loop) => if loop.id == self.loop { self.line("continue;", .{}); } else {
+                self.continue_labels.put(self.gpa, loop.id, true);
+                self.line("goto next_{d};", .{loop.id});
+            },
+        }
+    };
+
+    const break_with = fn(self: *Generator, id: u32, value: ?*Node) void {
+        if const .some(node) = value {
+            const text = self.expr(node);
+            if node.type == .noreturn { return; }
+            const .some(result) = self.results.get(id) else { @panic("this block should have a result"); };
+            if result.len > 0 { self.line("{s} = {s};", .{ result, text }); }
+        }
+        self.line("goto end_{d};", .{id});
+    };
+};
+
+const has_value = fn(node: *const Node) bool { return node.type != .void && node.type != .noreturn; };
+
+// Whether running this can change something, or stop.
+const has_effects = fn(node: *const Node) bool {
+    return switch node.kind {
+        .constant(_) | .local(_) | .global(_) => false,
+        .widen(operand) | .cast(operand) | .truncate(operand) | .bit_cast(operand) |
+        .negate(operand) | .not(operand) | .bit_not(operand) => has_effects(operand),
+        .arithmetic(binary) | .compare(binary) | .logical(binary) => has_effects(binary.left) || has_effects(binary.right),
+        .if_(branches) => {
+            const otherwise = if const .some(else_) = branches.else_ { has_effects(else_) } else { false };
+            has_effects(branches.condition) || has_effects(branches.then) || otherwise
+        },
+        .call(_) | .call_value(_) | .block(_) | .loop(_) => true,
+    };
+};
+
+const c_operator = fn(op: Tag) []const u8 {
+    return switch op {
+        .plus => "+",
+        .minus => "-",
+        .star => "*",
+        .slash => "/",
+        .ampersand => "&",
+        .pipe => "|",
+        .caret => "^",
+        .ampersand_ampersand => "&&",
+        .pipe_pipe => "||",
+        .equal_equal => "==",
+        .bang_equal => "!=",
+        .less => "<",
+        .less_equal => "<=",
+        .greater => ">",
+        .greater_equal => ">=",
+        _ => @panic("C has no operator for this"),
+    };
+};
+
+const quoted = fn(gpa: Allocator, text: []const u8) []const u8 {
+    var result: Text = .{ .gpa = gpa };
+    result.add("\"");
+    for c, i in text, 0.. {
+        // Three octal digits can't run into the next character, unlike hex.
+        if is_letter(c) || is_digit(c) || c == '/' || c == '.' || c == '_' || c == '-' || c == ' ' {
+            result.add(text[i..i + 1]);
+        } else {
+            result.print("\\{d}{d}{d}", .{ c >> 6, c >> 3 & 7, c & 7 });
+        }
+    }
+    result.add("\"");
+    return result.bytes();
+};
+
+const is_letter = fn(c: u8) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'; };
+
+const is_digit = fn(c: u8) bool { return c >= '0' && c <= '9'; };

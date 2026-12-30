@@ -1,0 +1,114 @@
+// Every number type and operator, on values that are only known when it runs.
+
+const putchar = extern fn(c: i32) i32;
+
+var i8_: i8 = -128;
+var i16_: i16 = 300;
+var i32_: i32 = -70000;
+var i64_: i64 = -9223372036854775808;
+var i128_: i128 = -170141183460469231731687303715884105728;
+var isize_: isize = -1;
+var u8_: u8 = 200;
+var u16_: u16 = 0xffff;
+var u32_: u32 = 0b1010_1010;
+var u64_: u64 = 18446744073709551615;
+var u128_: u128 = 340282366920938463463374607431768211455;
+var usize_: usize = 0o777;
+var f32_: f32 = 0.1;
+var f64_: f64 = -1.5e-300;
+var whole: f64 = 12;
+var third: f32 = 1.0 / 3.0;
+var is_on = true;
+
+const signed = fn(a: i32, b: i32) i32 {
+    var x = a + b;
+    x = x - a * b;
+    x = x / b + x % b;
+    x += 1;
+    x -= 2;
+    x *= 3;
+    x /= 4;
+    x %= 1000;
+    x +%= b;
+    x -%= 5;
+    x *%= a;
+    x +|= b;
+    x -|= 6;
+    x *|= 7;
+    x = (x +% b) *% (x -% 1);
+    x = (x +| b) *| (x -| 1);
+    return -x;
+};
+
+const bits = fn(a: u64, b: u64, count: u8) u64 {
+    var x = a & b | a ^ ~b;
+    x = x << count >> 3;
+    x &= 0xff;
+    x |= 1 << 40;
+    x ^= b;
+    x <<= 2;
+    x >>= count;
+    return x;
+};
+
+const wide = fn(a: i128, b: u128) i128 {
+    const c = b * 3 + 1;
+    const d = a / 7 - a % 9;
+    var e = d << 5 >> 2;
+    e *= -1;
+    return if c > 5 && d < 0 { e & 0xffff_ffff_ffff_ffff_ffff } else { ~e };
+};
+
+const decimals = fn(a: f64, b: f32) f64 {
+    var x = a * b + 1;
+    x /= 3;
+    x -= 0.25;
+    x %= 10;
+    const y: f32 = b * 2 - 1.1;
+    return -x + y;
+};
+
+const widen = fn(a: u8, b: i16, c: u32, d: f32) f64 {
+    const x = a + c;
+    const y = b * a;
+    const z: i64 = c;
+    const w: f64 = x;
+    const v = y + d;
+    return w + v + @cast(f64, z);
+};
+
+const convert = fn(a: i64, b: f64, c: u8) i64 {
+    const x = @cast(u8, a);
+    const y = @cast(i32, b);
+    const z = @cast(f32, a);
+    const w = @truncate(u16, a);
+    const v = @bitCast(u64, a);
+    const u = @bitCast(f64, a);
+    const t = @bitCast(u32, z);
+    const s = @bitCast(i8, c);
+    const r = @cast(i64, c);
+    const q = @cast(i128, b);
+    const p = @cast(usize, a);
+    const o = @cast(f32, b);
+    if u > 1 && o < 2 { return r; }
+    return x + y + w + @cast(i64, v) + t + s + @cast(i64, q) + @cast(i64, p);
+};
+
+const order = fn(a: i32, b: i64, c: u64, d: f64) bool {
+    return a < b && c >= 5 || d != a && a == 3 || !(b > 7) || 3.5 <= d;
+};
+
+const main = fn() void {
+    _ = signed(i32_, i32_ + 70003);
+    _ = bits(u64_, u32_, 3);
+    _ = wide(i128_, u128_ / 4);
+    _ = decimals(f64_, f32_ + third);
+    _ = widen(u8_, i16_, u32_, f32_);
+    _ = convert(7, whole, u8_);
+    is_on = order(1, i64_, usize_, f64_);
+    i8_ += 1;
+    isize_ = i8_;
+    u16_ >>= 1;
+    if is_on { _ = putchar('\''); }
+    _ = putchar('é' % 128 + 'A' - '\n' + '\x20');
+};

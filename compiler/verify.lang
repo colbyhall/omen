@@ -1,0 +1,99 @@
+// The last look at code that ends up in the program: nothing in it may depend on
+// something that only exists while compiling, such as a type.
+
+const std = @import("std");
+const checker_ = @import("checker.lang");
+const typed = @import("typed.lang");
+const Allocator = std.mem.Allocator;
+const Checked = checker_.Checked;
+const Checker = checker_.Checker;
+const Node = typed.Node;
+
+// The functions of the program, in the order they were found.
+pub const Functions = struct {
+    gpa: Allocator,
+    list: std.ArrayList(*typed.Function) = .empty,
+    seen: std.HashMap(*typed.Function, bool) = .empty,
+
+    pub const add = fn(self: *Functions, f: *typed.Function) void {
+        if self.seen.contains(f) { return; }
+        self.seen.put(self.gpa, f, true);
+        self.list.append(self.gpa, f);
+    };
+
+    // Every function in a known value.
+    pub const add_value = fn(self: *Functions, value: typed.Value) void {
+        if const .function(f) = value { self.add(f); }
+    };
+};
+
+// Adds every function that this one uses to `used`.
+pub const function = fn(checker: *Checker, f: *const typed.Function, used: *Functions) Checked(void) {
+    const .some(body) = f.body else { @panic("this function wasn't checked"); };
+    return check(checker, body, used);
+};
+
+const check = fn(checker: *Checker, node: *const Node, used: *Functions) Checked(void) {
+    if checker.is_comptime_only(node.type) {
+        if node.type.is_literal() {
+            return .err(checker.fail(node.span, "this number needs a type, since it's only known when the program runs", .{}));
+        }
+        return .err(checker.fail(node.span, "{s} only exists while compiling, so this has to be known then", .{checker.text_of(node.type)}));
+    }
+    switch node.kind {
+        .constant(value) => used.add_value(value),
+        .local(_) | .global(_) => {},
+        .widen(operand) | .cast(operand) | .truncate(operand) | .bit_cast(operand) |
+        .negate(operand) | .not(operand) | .bit_not(operand) => return check(checker, operand, used),
+        .arithmetic(binary) | .compare(binary) | .logical(binary) => {
+            try(.ok) check(checker, binary.left, used);
+            try(.ok) check(checker, binary.right, used);
+        },
+        .call(call) => {
+            used.add(call.function);
+            for arg in call.args { try(.ok) check(checker, arg, used); }
+        },
+        .call_value(call) => {
+            try(.ok) check(checker, call.callee, used);
+            for arg in call.args { try(.ok) check(checker, arg, used); }
+        },
+        .if_(branches) => {
+            try(.ok) check(checker, branches.condition, used);
+            try(.ok) check(checker, branches.then, used);
+            try(.ok) check_optional(checker, branches.else_, used);
+        },
+        .block(block) => {
+            for statement in block.statements { try(.ok) check_statement(checker, statement, used); }
+            try(.ok) check_optional(checker, block.value, used);
+        },
+        .loop(loop) => {
+            switch loop.kind {
+                .while_(condition) => try(.ok) check(checker, condition, used),
+                .for_(inputs) => for input in inputs {
+                    try(.ok) check(checker, input.start, used);
+                    try(.ok) check_optional(checker, input.end, used);
+                },
+            }
+            try(.ok) check_optional(checker, loop.body, used);
+        },
+    }
+    return .ok;
+};
+
+const check_optional = fn(checker: *Checker, node: ?*Node, used: *Functions) Checked(void) {
+    return if const .some(found) = node { check(checker, found, used) } else { .ok };
+};
+
+const check_statement = fn(checker: *Checker, statement: typed.Statement, used: *Functions) Checked(void) {
+    switch statement {
+        .declare(d) => return check(checker, d.value, used),
+        .assign(a) => {
+            try(.ok) check(checker, a.target, used);
+            return check(checker, a.value, used);
+        },
+        .expression(node) => return check(checker, node, used),
+        .return_(value) => return check_optional(checker, value, used),
+        .break_(b) => return check_optional(checker, b.value, used),
+        .continue_(_) => return .ok,
+    }
+};

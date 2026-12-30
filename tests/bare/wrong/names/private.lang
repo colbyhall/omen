@@ -1,0 +1,3 @@
+const hidden = 5;
+pub const shown = 6;
+pub const also_wrong = hidden.x;

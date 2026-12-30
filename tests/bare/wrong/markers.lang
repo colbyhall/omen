@@ -1,0 +1,7 @@
+const main = fn() void {
+    missing(
+        5,
+    );
+	const	x = 	missing;
+};
+const x = missing

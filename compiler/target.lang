@@ -1,0 +1,56 @@
+// The system that a program is compiled for.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const string = std.string;
+const Allocator = std.mem.Allocator;
+
+pub const Target = struct {
+    os: builtin.Os,
+    arch: builtin.Arch,
+
+    // The one that the compiler runs on.
+    pub const host: Target = .{ .os = builtin.os, .arch = builtin.arch };
+
+    // `x86_64-linux`
+    pub const parse = fn(text: []const u8) ?Target {
+        const cut = try(.some) string.cut(text, "-");
+        return .some(.{
+            .os = try(.some) variant_of(builtin.Os, cut.after),
+            .arch = try(.some) variant_of(builtin.Arch, cut.before),
+        });
+    };
+
+    const variant_of = fn(comptime E: type, name: []const u8) ?E {
+        const .@"enum"(info) = @typeInfo(E) else { @compileError("expected an enum"); };
+        comptime for field in info.fields {
+            if std.mem.eql(u8, field.name, name) { return .some(@field(E, field.name)); }
+        }
+        return .none;
+    };
+
+    pub const to_text = fn(self: Target, gpa: Allocator) []const u8 {
+        return std.fmt.alloc(gpa, "{s}-{s}", .{ @tagName(self.arch), @tagName(self.os) });
+    };
+
+    // Makes C refuse to compile the program for another system.
+    pub const guard = fn(self: Target, gpa: Allocator) []const u8 {
+        const os = switch self.os { .macos => "__APPLE__", .linux => "__linux__" };
+        const arch = switch self.arch { .aarch64 => "__aarch64__", .x86_64 => "__x86_64__" };
+        return std.fmt.alloc(gpa,
+            "#if !defined({s}) || !defined({s})\n"
+            "#error \"this program was compiled for {s}; use '--target' for another system\"\n"
+            "#endif\n",
+            .{ os, arch, self.to_text(gpa) },
+        );
+    };
+};
+
+// ---- Tests ----
+
+test "names of systems" {
+    @expectEqual(Target.parse("x86_64-linux"), .some(.{ .os = .linux, .arch = .x86_64 }));
+    @expectEqual(Target.parse("aarch64-macos"), .some(.{ .os = .macos, .arch = .aarch64 }));
+    @expectEqual(Target.parse("linux"), .none);
+    @expectEqual(Target.parse("aarch64-windows"), .none);
+}

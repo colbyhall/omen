@@ -1,0 +1,191 @@
+// Functions, and calls of them. See checker.lang.
+
+const std = @import("std");
+const ast = @import("../ast.lang");
+const checker = @import("../checker.lang");
+const typed = @import("../typed.lang");
+const Checked = checker.Checked;
+const Checker = checker.Checker;
+const Failed = checker.Failed;
+const Node = typed.Node;
+const Scope = checker.Scope;
+const Span = ast.Span;
+const Type = typed.Type;
+
+pub const check_function = fn(self: *Checker, expr: *const ast.Expr, name: []const u8) Checked(*Node) {
+    const .function(source) = expr.kind else { @panic("this isn't a function"); };
+    const .some(body) = source.body else { return check_function_type(self, expr.span, source.params, source.return_type); };
+    const function = self.create(typed.Function.{ .id = self.new_id(), .name = name });
+    for param in source.params {
+        if param.is_comptime || is_anytype(param.type) { return .err(self.unsupported(expr.span, "generic functions are")); }
+    }
+
+    const scope = self.create(Scope.{ .parent = .some(self.context.scope) });
+    const saved = self.enter(scope);
+    defer self.context = saved;
+    self.context.function = .some(function);
+
+    const params = self.gpa.alloc(*typed.Local, source.params.len);
+    const types = self.gpa.alloc(Type, source.params.len);
+    for param, *local, *t in source.params, params, types {
+        t.* = try(.ok) param_type(self, param);
+        local.* = try(.ok) declare_param(self, function, param, t.*);
+    }
+    function.params = params;
+    function.return_type = try(.ok) self.return_type(source.return_type);
+    self.pending.append(self.gpa, self.create(checker.Pending.{ .function = function, .body = body, .scope = scope }));
+    return .ok(self.constant(expr.span, self.function_type(types, function.return_type), .function(function)));
+};
+
+const is_anytype = fn(source: *const ast.Expr) bool {
+    return if const .identifier(name) = source.kind { std.mem.eql(u8, name, "anytype") } else { false };
+};
+
+// `extern fn(A, B) C`. `name` is what it is assigned to.
+pub const check_extern = fn(self: *Checker, expr: *const ast.Expr, name: ?[]const u8) Checked(*Node) {
+    const .extern_(source) = expr.kind else { @panic("this isn't a function of C"); };
+    const symbol = if const .some(given) = source.name { try(.ok) self.known_string(given) } else {
+        const .some(outer) = name else {
+            return .err(self.fail(expr.span, "this needs its name in C, as in 'extern(\"puts\") fn'", .{}));
+        };
+        outer
+    };
+    if !is_c_name(symbol) {
+        const span = if const .some(given) = source.name { given.span } else { expr.span };
+        return .err(self.fail(span, "'{s}' can't be a name in C", .{symbol}));
+    }
+
+    const .function(parts) = source.function.kind else { @panic("'extern' is only for functions"); };
+    const signature = try(.ok) signature_of(self, parts.params, parts.return_type);
+    const function = self.create(typed.Function.{
+        .id = self.new_id(),
+        .name = symbol,
+        .return_type = signature.return_type,
+        .extern_name = .some(symbol),
+    });
+    const params = self.gpa.alloc(*typed.Local, parts.params.len);
+    for param, t, *local in parts.params, signature.params, params {
+        try(.ok) needs_c_type(self, param.type.span, t);
+        local.* = self.create(typed.Local.{
+            .id = self.new_id(),
+            .name = if const .some(param_name) = param.name { param_name } else { "" },
+            .type = t,
+            .is_var = false,
+            .function = .some(function),
+        });
+    }
+    try(.ok) needs_c_type(self, parts.return_type.span, function.return_type);
+    function.params = params;
+    return .ok(self.constant(expr.span, .function(signature), .function(function)));
+};
+
+// C compilers allow '$', and Apple uses it.
+const is_c_name = fn(text: []const u8) bool {
+    for c, i in text, 0.. {
+        const is_fine = switch c {
+            'a'..='z' | 'A'..='Z' | '_' | '$' => true,
+            '0'..='9' => i > 0,
+            _ => false,
+        };
+        if !is_fine { return false; }
+    }
+    return text.len > 0;
+};
+
+// Fails for types that a C function can't take or return.
+const needs_c_type = fn(self: *Checker, span: Span, t: Type) Checked(void) {
+    if self.is_comptime_only(t) {
+        return .err(self.fail(span, "{s} only exists while compiling, so C can't use it", .{self.text_of(t)}));
+    }
+    if const .function(signature) = t {
+        for param in signature.params { try(.ok) needs_c_type(self, span, param); }
+        try(.ok) needs_c_type(self, span, signature.return_type);
+    }
+    return .ok;
+};
+
+// `fn(A, B) C`, without a body.
+const check_function_type = fn(self: *Checker, span: Span, params: []const ast.Param, result: *const ast.Expr) Checked(*Node) {
+    return .ok(self.constant(span, .type, .type(.function(try(.ok) signature_of(self, params, result)))));
+};
+
+const signature_of = fn(self: *Checker, params: []const ast.Param, result: *const ast.Expr) Checked(*const Type.Signature) {
+    const types = self.gpa.alloc(Type, params.len);
+    for param, *t in params, types {
+        const is_generic = param.is_comptime || is_anytype(param.type);
+        if !is_generic { t.* = try(.ok) self.type_value(param.type); }
+        if is_generic || t.* == .type {
+            return .err(self.fail(param.type.span, "a function that takes this is generic, so it has no type of its own", .{}));
+        }
+        if t.* == .void { return .err(self.fail(param.type.span, "a parameter can't be 'void'", .{})); }
+    }
+    const .function(signature) = self.function_type(types, try(.ok) self.return_type(result)) else { @panic("expected a function type"); };
+    return .ok(signature);
+};
+
+const param_type = fn(self: *Checker, param: ast.Param) Checked(Type) {
+    const t = try(.ok) self.type_value(param.type);
+    if t == .void { return .err(self.fail(param.type.span, "a parameter can't be 'void'", .{})); }
+    if t == .type && param.type.kind == .identifier {
+        return .err(self.fail(param.type.span, "a parameter that takes a type has to be 'comptime'", .{}));
+    }
+    return .ok(t);
+};
+
+const declare_param = fn(self: *Checker, function: *typed.Function, param: ast.Param, t: Type) Checked(*typed.Local) {
+    const .some(name) = param.name else { @panic("a function with a body has names for its parameters"); };
+    const local = self.create(typed.Local.{
+        .id = self.new_id(),
+        .name = name,
+        .type = t,
+        .is_var = false,
+        .function = .some(function),
+    });
+    try(.ok) self.declare(param.type.span, name, .local(local));
+    return .ok(local);
+};
+
+// Checks the body of a function.
+pub const need_body = fn(self: *Checker, pending: *const checker.Pending) Checked(void) {
+    const function = pending.function;
+    const saved = self.enter(pending.scope);
+    defer self.context = saved;
+    self.context.function = .some(function);
+    self.context.in_comptime = self.is_comptime_function(function);
+    const body = try(.ok) self.check_block(pending.body, .some(.void));
+    if body.type != .noreturn && function.return_type != .void {
+        const end = pending.body.span.end;
+        const span: Span = .{ .start = end - 1, .end = end };
+        if function.return_type == .noreturn {
+            return .err(self.fail(span, "'{s}' can reach its end, but it is 'noreturn'", .{function.name}));
+        }
+        return .err(self.fail(span, "'{s}' can reach its end without returning {s}", .{ function.name, self.text_of(function.return_type) }));
+    }
+    function.body = .some(body);
+    return .ok;
+};
+
+pub const call_function = fn(self: *Checker, span: Span, callee: *Node, args: []const *ast.Expr) Checked(*Node) {
+    const .function(signature) = callee.type else {
+        return .err(self.fail(callee.span, "expected a function to call, found {s}", .{self.text_of(callee.type)}));
+    };
+    const known: ?*typed.Function = if const .constant(.function(function)) = callee.kind { .some(function) } else { .none };
+    if args.len != signature.params.len {
+        const name = if const .some(function) = known { std.fmt.alloc(self.gpa, "'{s}'", .{function.name}) } else { "this function" };
+        return .err(self.fail(span, "{s} takes {d} argument(s), found {d}", .{ name, signature.params.len, args.len }));
+    }
+    const values = self.gpa.alloc(*Node, args.len);
+    for arg, param, *value in args, signature.params, values { value.* = try(.ok) self.check_as(arg, param); }
+    const .some(function) = known else {
+        return .ok(self.node(span, signature.return_type, .call_value(.{ .callee = callee, .args = values })));
+    };
+    // Calls that only make sense while compiling run right away, if they can.
+    if self.is_comptime_function(function) { return .err(self.unsupported(span, "running this while compiling is")); }
+    return .ok(self.node(span, function.return_type, .call(.{ .function = function, .args = values })));
+};
+
+// `base.name(args)`, where `base` is a value.
+pub const check_method = fn(self: *Checker, span: Span, base: *Node, name: []const u8) Failed {
+    const name_span: Span = .{ .start = base.span.start, .end = span.end };
+    return self.fail(name_span, "{s} has no functions, so there is no '{s}'", .{ self.text_of(base.type), name });
+};

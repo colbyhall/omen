@@ -1,0 +1,12 @@
+const outer = @import("../functions.lang");
+
+pub const letter = 'N';
+pub const zero = 0;
+pub var count: i32 = start;
+const start = 5;
+
+pub const next = fn() i32 {
+    count += 1;
+    outer.hello();
+    return count;
+};

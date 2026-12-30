@@ -1,0 +1,225 @@
+// Operators, except those that check their sides one after the other. See
+// checker.lang.
+
+const std = @import("std");
+const ast = @import("../ast.lang");
+const checker = @import("../checker.lang");
+const typed = @import("../typed.lang");
+const Number = @import("../number.lang").Number;
+const Tag = @import("../tokenizer.lang").Tag;
+const Checked = checker.Checked;
+const Checker = checker.Checker;
+const Node = typed.Node;
+const Span = ast.Span;
+const Type = typed.Type;
+const Value = typed.Value;
+
+pub const arithmetic = fn(self: *Checker, span: Span, op: Tag, left_: *Node, right_: *Node) Checked(*Node) {
+    var left = left_;
+    var right = right_;
+    const both: [2]*Node = .{ left, right };
+    for side in both {
+        if side.type != .noreturn && !side.type.is_number() {
+            return .err(self.fail(side.span, "expected a number, found {s}", .{self.text_of(side.type)}));
+        }
+    }
+    const is_shift = op == .less_less || op == .greater_greater;
+    var t = left.type;
+    if is_shift {
+        // The amount doesn't have to be the same type as the number.
+        if right.type == .comptime_int { right = try(.ok) self.coerce(right, Type.u64_); }
+        if right.type != .int && right.type != .noreturn {
+            return .err(self.fail(right.span, "expected a whole number of bits, found {s}", .{self.text_of(right.type)}));
+        }
+        if t == .comptime_int && right.constant() == .none && !self.context.in_comptime {
+            return .err(self.fail(left.span, "this number needs a type, as in '@cast(u32, 1)'", .{}));
+        }
+    } else {
+        t = try(.ok) self.common_type(span, left, right);
+        left = try(.ok) self.coerce(left, t);
+        right = try(.ok) self.coerce(right, t);
+    }
+    const works_on_floats = op == .plus || op == .minus || op == .star || op == .slash || op == .percent;
+    if !works_on_floats && (t == .float || t == .comptime_float) {
+        return .err(self.fail(span, "this operator only works on whole numbers, not {s}", .{self.text_of(t)}));
+    }
+
+    if const .some(b) = right.constant() {
+        if op == .slash || op == .percent {
+            const is_zero = switch b { .int(value) => value.size == 0, .float(value) => t == .comptime_float && value == 0, _ => false };
+            if is_zero { return .err(self.fail(right.span, "division by zero", .{})); }
+        }
+        if is_shift {
+            const limit: u16 = if const .int(int) = t { int.bits } else { 128 };
+            const amount = int_of(b);
+            if amount.is_negative || amount.size >= limit {
+                return .err(self.fail(right.span, "can't shift {s} by {s} bits", .{ self.text_of(t), amount.to_text(self.gpa) }));
+            }
+        }
+        if const .some(a) = left.constant() {
+            if const .float(x) = a { return .ok(self.constant(span, t, .float(round_to(t, fold_float(op, x, float_of(b)))))); }
+            return fold_int(self, span, op, t, int_of(a), int_of(b));
+        }
+    }
+    if t == .noreturn { return .ok(self.sequence(span, left, right)); }
+    try(.ok) self.needs_runtime_type(left);
+    try(.ok) self.needs_runtime_type(right);
+    return .ok(self.node(span, t, .arithmetic(.{ .op = op, .left = left, .right = right })));
+};
+
+// For operands that never finish: runs them in order, with no operator.
+pub const sequence = fn(self: *Checker, span: Span, left: *Node, right: *Node) *Node {
+    const both = self.gpa.alloc(typed.Statement, 2);
+    both[0] = .expression(left);
+    both[1] = .expression(right);
+    return self.node(span, .noreturn, .block(self.create(typed.Block.{ .id = self.new_id(), .statements = both })));
+};
+
+pub const compare = fn(self: *Checker, span: Span, op: Tag, left_: *Node, right_: *Node) Checked(*Node) {
+    const t = try(.ok) self.common_type(span, left_, right_);
+    const left = try(.ok) self.coerce(left_, t);
+    const right = try(.ok) self.coerce(right_, t);
+    if t == .noreturn { return .ok(self.sequence(span, left, right)); }
+    const is_equality = op == .equal_equal || op == .bang_equal;
+    const has_equality = t == .bool || t == .type || t == .function;
+    if !t.is_number() && !(is_equality && has_equality) {
+        return .err(self.fail(span, "{s} can't be compared like this", .{self.text_of(t)}));
+    }
+    if const .some(a) = left.constant() {
+        if const .some(b) = right.constant() { return .ok(self.constant(span, .bool, .bool(compare_values(op, a, b)))); }
+    }
+    try(.ok) self.needs_runtime_type(left);
+    try(.ok) self.needs_runtime_type(right);
+    return .ok(self.node(span, .bool, .compare(.{ .op = op, .left = left, .right = right })));
+};
+
+pub const check_unary = fn(self: *Checker, span: Span, op: Tag, source: *const ast.Expr, expected: ?Type) Checked(*Node) {
+    if op == .ampersand { return .err(self.unsupported(span, "'&' in front of a value is")); }
+    if op == .bang {
+        const operand = try(.ok) self.check_as(source, .bool);
+        if operand.constant() != .none { return .ok(self.constant(span, .bool, .bool(operand.is_known(false)))); }
+        return .ok(self.node(span, .bool, .not(operand)));
+    }
+    const operand = try(.ok) self.check_expr(source, expected);
+    const t = operand.type;
+    if t == .noreturn { return .ok(operand); }
+    if op == .minus {
+        if !t.is_number() { return .err(self.fail(operand.span, "'-' needs a number, found {s}", .{self.text_of(t)})); }
+        if const .int(int) = t {
+            if !int.is_signed { return .err(self.fail(span, "{s} can't be negative; use a signed type", .{self.text_of(t)})); }
+        }
+        if const .some(known) = operand.constant() {
+            if const .float(value) = known { return .ok(self.constant(span, t, .float(-value))); }
+            return self.int_constant(span, t, int_of(known).negate());
+        }
+        try(.ok) self.needs_runtime_type(operand);
+        return .ok(self.node(span, t, .negate(operand)));
+    }
+    const .int(int) = t else {
+        return .err(self.fail(operand.span, "'~' needs an integer with a type, found {s}", .{self.text_of(t)}));
+    };
+    if const .some(known) = operand.constant() { return .ok(self.constant(span, t, .int(int.wrap(~int_of(known).to_bits())))); }
+    return .ok(self.node(span, t, .bit_not(operand)));
+};
+
+// ---- Known values ----
+
+const int_of = fn(value: Value) Number {
+    const .int(int) = value else { @panic("expected a whole number"); };
+    return int;
+};
+
+const float_of = fn(value: Value) f64 {
+    const .float(float) = value else { @panic("expected a decimal number"); };
+    return float;
+};
+
+const fold_int = fn(self: *Checker, span: Span, op: Tag, t: Type, a: Number, b: Number) Checked(*Node) {
+    if const .int(int) = t {
+        const x = a.to_bits();
+        const y = b.to_bits();
+        const wrapped: ?u128 = switch op {
+            .plus_percent => .some(x +% y),
+            .minus_percent => .some(x -% y),
+            .star_percent => .some(x *% y),
+            .less_less => .some(x << @truncate(u8, y)),
+            _ => .none,
+        };
+        if const .some(bits) = wrapped { return .ok(self.constant(span, t, .int(int.wrap(bits)))); }
+    }
+    // The amount of a shift was checked before.
+    const count = @truncate(u8, b.size);
+    const exact: ?Number = switch op {
+        .plus | .plus_percent | .plus_pipe => a.add(b),
+        .minus | .minus_percent | .minus_pipe => a.sub(b),
+        .star | .star_percent | .star_pipe => a.mul(b),
+        .slash => .some(a.div(b)),
+        .percent => .some(a.rem(b)),
+        .ampersand => a.bitwise(b, .both),
+        .pipe => a.bitwise(b, .either),
+        .caret => a.bitwise(b, .one),
+        .less_less => a.shift_left(count),
+        .greater_greater => .some(a.shift_right(count)),
+        _ => @panic("this isn't an operator for numbers"),
+    };
+    if const .int(int) = t {
+        if op == .plus_pipe || op == .minus_pipe || op == .star_pipe {
+            const is_low = if const .some(value) = exact { value.compare(int.min()) == .less } else if op == .star_pipe {
+                a.is_negative != b.is_negative
+            } else {
+                a.is_negative
+            };
+            if is_low { return .ok(self.constant(span, t, .int(int.min()))); }
+            const .some(value) = exact else { return .ok(self.constant(span, t, .int(int.max()))); };
+            return .ok(self.constant(span, t, .int(if value.compare(int.max()) == .greater { int.max() } else { value })));
+        }
+    }
+    const .some(value) = exact else { return .err(self.fail(span, "this number is too big", .{})); };
+    return self.int_constant(span, t, value);
+};
+
+const fold_float = fn(op: Tag, a: f64, b: f64) f64 {
+    return switch op {
+        .plus => a + b,
+        .minus => a - b,
+        .star => a * b,
+        .slash => a / b,
+        .percent => a % b,
+        _ => @panic("this isn't an operator for decimal numbers"),
+    };
+};
+
+// What an `f32` can hold of the value, if that is the type.
+pub const round_to = fn(t: Type, value: f64) f64 {
+    if const .float(bits) = t { if bits == 32 { return @cast(f32, value); } }
+    return value;
+};
+
+const compare_values = fn(op: Tag, a: Value, b: Value) bool {
+    return switch a {
+        .int(value) => {
+            const order = value.compare(int_of(b));
+            switch op {
+                .equal_equal => order == .equal,
+                .bang_equal => order != .equal,
+                .less => order == .less,
+                .less_equal => order != .greater,
+                .greater => order == .greater,
+                _ => order != .less,
+            }
+        },
+        .float(x) => {
+            const y = float_of(b);
+            switch op {
+                .equal_equal => x == y,
+                .bang_equal => x != y,
+                .less => x < y,
+                .less_equal => x <= y,
+                .greater => x > y,
+                _ => x >= y,
+            }
+        },
+        .bool(_) | .type(_) | .function(_) => std.hash.eql(Value, a, b) == (op == .equal_equal),
+        .void => @panic("nothing can't be compared"),
+    };
+};

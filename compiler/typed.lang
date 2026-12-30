@@ -1,0 +1,219 @@
+// The program after checking: every name resolved, every node with a type, and
+// every conversion spelled out. This is what C is generated from.
+
+const std = @import("std");
+const ast = @import("ast.lang");
+const Number = @import("number.lang").Number;
+const Tag = @import("tokenizer.lang").Tag;
+const Allocator = std.mem.Allocator;
+
+// Two equal types are always the same value: the checker creates what they point to
+// only once.
+pub const Type = union(enum) {
+    int: Int,
+    // 32 or 64 bits.
+    float: u16,
+    bool,
+    void,
+    // The type of an expression that never finishes, such as a block that returns.
+    noreturn,
+    // Number literals, until they are used as some other type.
+    comptime_int,
+    comptime_float,
+    type,
+
+    // `fn(A, B) C`. Stored as a pointer to the code.
+    function: *const Signature,
+    container: *Container,
+
+    pub const Signature = struct { params: []const Type, return_type: Type };
+
+    pub const Int = struct {
+        is_signed: bool,
+        bits: u16,
+        // `usize` and `isize`. Only 64-bit targets are supported.
+        is_size: bool = false,
+
+        pub const min = fn(self: Int) Number {
+            return if self.is_signed { .from_bits(@cast(u128, 1) << (self.bits - 1), self.bits, true) } else { .zero };
+        };
+
+        pub const max = fn(self: Int) Number {
+            const unused = 128 - self.bits + if self.is_signed { 1 } else { 0 };
+            return .{ .size = std.math.max_int(u128) >> unused };
+        };
+
+        pub const fits = fn(self: Int, value: Number) bool {
+            return value.compare(self.min()) != .less && value.compare(self.max()) != .greater;
+        };
+
+        pub const wrap = fn(self: Int, bits: u128) Number { return .from_bits(bits, self.bits, self.is_signed); };
+    };
+
+    pub const usize_: Type = .int(.{ .is_signed = false, .bits = 64, .is_size = true });
+    pub const u32_: Type = .int(.{ .is_signed = false, .bits = 32 });
+    pub const u64_: Type = .int(.{ .is_signed = false, .bits = 64 });
+
+    pub const eql = fn(a: Type, b: Type) bool { return std.hash.eql(Type, a, b); };
+
+    pub const is_number = fn(self: Type) bool {
+        return self == .int || self == .float || self.is_literal();
+    };
+
+    // Of a number that has no other type yet.
+    pub const is_literal = fn(self: Type) bool { return self == .comptime_int || self == .comptime_float; };
+
+    // What it is called in messages.
+    pub const to_text = fn(self: Type, gpa: Allocator) []const u8 {
+        return switch self {
+            .int(int) => {
+                const letter = if int.is_signed { "i" } else { "u" };
+                if int.is_size { std.fmt.alloc(gpa, "{s}size", .{letter}) } else { std.fmt.alloc(gpa, "{s}{d}", .{ letter, int.bits }) }
+            },
+            .float(bits) => std.fmt.alloc(gpa, "f{d}", .{bits}),
+            .bool => "bool",
+            .void => "void",
+            .noreturn => "noreturn",
+            .comptime_int => "a whole number",
+            .comptime_float => "a decimal number",
+            .type => "a type",
+            .function(signature) => {
+                var params: std.ArrayList([]const u8) = .empty;
+                for param in signature.params { params.append(gpa, param.inner_text(gpa)); }
+                std.fmt.alloc(gpa, "fn({s}) {s}", .{ std.string.join(gpa, params.items, ", "), signature.return_type.inner_text(gpa) })
+            },
+            .container(container) => container.name,
+        };
+    };
+
+    // As a part of another type, where "a type" would read badly.
+    const inner_text = fn(self: Type, gpa: Allocator) []const u8 {
+        return if self == .type { "type" } else { self.to_text(gpa) };
+    };
+};
+
+// A struct. For now it only holds declarations, like a file.
+pub const Container = struct { id: u32, name: []const u8 };
+
+pub const Value = union(enum) {
+    int: Number,
+    float: f64,
+    bool: bool,
+    void,
+    type: Type,
+    function: *Function,
+};
+
+pub const Program = struct {
+    globals: []const *Global,
+    functions: []const *Function,
+    main: *Function,
+    // What the checker thinks about the size of types, for C to confirm.
+    layouts: []const Layout,
+};
+
+// How a type is stored, in bytes.
+pub const Layout = struct { type: Type, size: u64, alignment: u64 };
+
+// A `var` outside any function. Constants are replaced by their values.
+pub const Global = struct { id: u32, name: []const u8, type: Type, value: Value };
+
+pub const Local = struct {
+    id: u32,
+    name: []const u8,
+    type: Type,
+    is_var: bool,
+    // None for code outside functions, which only runs while compiling.
+    function: ?*Function,
+};
+
+pub const Function = struct {
+    id: u32,
+    name: []const u8,
+    params: []const *Local = &.{},
+    return_type: Type = .void,
+    // What it is called in C, if that is where the body is.
+    extern_name: ?[]const u8 = .none,
+    // Filled in once the body has been checked.
+    body: ?*Node = .none,
+};
+
+pub const Node = struct {
+    span: ast.Span,
+    type: Type,
+    kind: Kind,
+
+    pub const Kind = union(enum) {
+        constant: Value,
+
+        // Places: these have an address.
+        local: *Local,
+        global: *Global,
+
+        // To a type that can hold every value of the old one.
+        widen: *Node,
+        // `@cast`, which traps if the value doesn't fit.
+        cast: *Node,
+        truncate: *Node,
+        // To a type of the same size, without changing the bits.
+        bit_cast: *Node,
+        negate: *Node,
+        not: *Node,
+        bit_not: *Node,
+        arithmetic: Binary,
+        compare: Binary,
+        // `&&` or `||`
+        logical: Binary,
+        call: struct { function: *Function, args: []const *Node },
+        // Of a function that is only known when this runs.
+        call_value: struct { callee: *Node, args: []const *Node },
+        if_: If,
+        block: *Block,
+        loop: *Loop,
+    };
+
+    pub const Binary = struct { op: Tag, left: *Node, right: *Node };
+    pub const If = struct { condition: *Node, then: *Node, else_: ?*Node };
+
+    pub const constant = fn(self: *const Node) ?Value {
+        return if const .constant(value) = self.kind { .some(value) } else { .none };
+    };
+
+    // For conditions.
+    pub const is_known = fn(self: *const Node, wanted: bool) bool {
+        return if const .constant(.bool(value)) = self.kind { value == wanted } else { false };
+    };
+};
+
+pub const Block = struct {
+    id: u32,
+    statements: []const Statement = &.{},
+    value: ?*Node = .none,
+    // Whether a `break` names this block.
+    has_break: bool = false,
+};
+
+pub const Loop = struct {
+    id: u32,
+    kind: Kind,
+    // Filled in once it has been checked.
+    body: ?*Node = .none,
+    has_break: bool = false,
+
+    pub const Kind = union(enum) { while_: *Node, for_: []const Input };
+    // Ranges are all that a loop can go through for now.
+    pub const Input = struct { local: *Local, start: *Node, end: ?*Node };
+};
+
+pub const Target = union(enum) { block: *Block, loop: *Loop };
+
+pub const Statement = union(enum) {
+    declare: struct { local: *Local, value: *Node },
+    // The target is a place.
+    assign: struct { target: *Node, value: *Node },
+    // The value, if any, is ignored.
+    expression: *Node,
+    return_: ?*Node,
+    break_: struct { target: Target, value: ?*Node },
+    continue_: *Loop,
+};

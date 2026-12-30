@@ -1,0 +1,67 @@
+// Names that are missing, taken, private, or need themselves.
+
+const names = @import("names/private.lang");
+const missing_file = @import("names/missing.lang");
+const broken = @import("names/broken.lang");
+const broken_again = @import("names/broken.lang").x;
+
+const a = unknown;
+const a = 5;
+const i32 = 5;
+const anytype = 5;
+const _ = 5;
+const b = c;
+const c = d + 1;
+const d = b;
+const e: @TypeOf(e) = 5;
+const f = names.hidden;
+const g = names.missing;
+const h = names.shown.x;
+const i = names;
+const j = i.shown + names.also_wrong;
+const k = Inner.x;
+const l = u32.max;
+const m = 5.x;
+const n = (5 + 1).x;
+const o = Inner.function().y;
+var p = q;
+var q = p;
+var r: i32 = r;
+const s = @import(5);
+const t = @cast(i32, r + 1);
+
+const Inner = struct {
+    const x = 1;
+    const x = 2;
+    const function = fn() i32 { return x; };
+};
+
+const locals = fn(x: i32, x: u8, u8: i32) void {
+    const y = 1;
+};
+const more_locals = fn(x: i32) void {
+    const x = x;
+    const y = 1;
+    {
+        const y = 2;
+        var y: i32 = 3;
+    }
+    const z = y_;
+};
+const underscore = fn() void {
+    const x = _;
+};
+const outer = fn(x: i32) void {
+    var y: i32 = x;
+    const inner = fn() i32 { return y; };
+    _ = inner();
+};
+const uses_wrong = fn() i32 { return a + broken.x + f; };
+const variants = fn() void { const x = .none; };
+const more_variants = fn() void { const x: i32 = .none; };
+const calls_variant = fn() void { const x = .some(5); };
+const more_calls = fn() i32 { return .some(5); };
+const method = fn(x: i32) void { x.add(1); };
+const compare_variant = fn(x: i32) bool { return .none == x; };
+const not_known = fn(x: i32) void { const y = comptime 1 + -x; };
+const main = fn() void {};

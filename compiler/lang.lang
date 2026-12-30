@@ -1,31 +1,84 @@
-// The compiler, written in its own language. So far it finds tokens and parses. The
-// one that is used for everything is in src/.
+// The compiler, written in its own language. The one that is used for everything is
+// still in src/. This one parses everything, but only compiles small programs so far,
+// and only with `--bare`.
 
 const std = @import("std");
+const c = @import("c.lang");
+const checker = @import("checker.lang");
 const dump = @import("dump.lang");
+const files_ = @import("files.lang");
 const parser = @import("parser.lang");
+const Target = @import("target.lang").Target;
 const Tokenizer = @import("tokenizer.lang").Tokenizer;
 const mem = std.mem;
+const Files = files_.Files;
 
 const usage =
     "usage: lang <command> <file>\n"
     "\n"
-    "  parse   print the syntax tree\n"
-    "  tokens  print the tokens\n";
+    "  c --bare  print the generated C, without the standard library\n"
+    "  parse     print the syntax tree\n"
+    "  tokens    print the tokens\n"
+    "\n"
+    "'c' also takes '--target' with a system like 'aarch64-macos' or 'x86_64-linux'.\n";
+
+const Command = enum { c, parse, tokens };
 
 const main = fn() void {
     var arena: std.heap.Arena = .init(std.heap.default);
     const gpa = arena.allocator();
     const args = std.process.args(gpa);
-    if args.len != 3 { fail_usage(); }
-    const is_parse = mem.eql(u8, args[1], "parse");
-    if !is_parse && !mem.eql(u8, args[1], "tokens") { fail_usage(); }
-    const path = args[2];
+    if args.len < 3 { fail_usage(); }
+    const command: Command = if mem.eql(u8, args[1], "c") { .c } else if mem.eql(u8, args[1], "parse") { .parse } else {
+        if !mem.eql(u8, args[1], "tokens") { fail_usage(); }
+        .tokens
+    };
+    var files: Files = .{ .gpa = gpa };
+    var is_bare = false;
+    var rest = args[2..];
+    while command == .c && rest.len > 1 && std.string.starts_with(rest[0], "--") {
+        if mem.eql(u8, rest[0], "--bare") {
+            is_bare = true;
+            rest = rest[1..];
+            continue;
+        }
+        if !mem.eql(u8, rest[0], "--target") || rest.len < 3 { fail_usage(); }
+        const .some(target) = Target.parse(rest[1]) else {
+            stop(2, "'{s}' isn't a system that lang knows, like 'aarch64-macos' or 'x86_64-linux'\n", .{rest[1]});
+        };
+        files.target = target;
+        rest = rest[2..];
+    }
+    if rest.len != 1 { fail_usage(); }
+
+    const path = rest[0];
     const .ok(source) = std.fs.read(gpa, path) else .err(problem) {
-        std.io.write(.stderr, "can't read {s}: {any}\n", .{ path, problem });
+        stop(1, "can't read {s}: {any}\n", .{ path, problem });
+    };
+    if command == .tokens {
+        print_tokens(source);
+        return;
+    }
+    const .some(file) = files.add(path, source) else { stop(1, "{s} is too big\n", .{path}); };
+    if command == .parse {
+        const .ok(tree) = parser.parse(gpa, file.source, file.base) else .err(mistake) {
+            print_diagnostic(gpa, &files, mistake);
+            std.process.exit(1);
+        };
+        std.io.print("{s}", .{dump.file(gpa, tree)});
+        return;
+    }
+    if !is_bare { stop(1, "this compiler doesn't have the standard library yet; use '--bare' to leave it out\n", .{}); }
+    const .ok(program) = checker.check(gpa, &files) else .err(mistakes) {
+        for mistake in mistakes { print_diagnostic(gpa, &files, mistake); }
         std.process.exit(1);
     };
-    if is_parse { print_tree(gpa, path, source); } else { print_tokens(source); }
+    std.io.print("{s}", .{c.generate(gpa, program, &files)});
+};
+
+const stop = fn(code: u8, comptime format: []const u8, args: anytype) noreturn {
+    std.io.write(.stderr, format, args);
+    std.process.exit(code);
 };
 
 const fail_usage = fn() noreturn {
@@ -42,39 +95,26 @@ const print_tokens = fn(source: []const u8) void {
     }
 };
 
-const print_tree = fn(gpa: mem.Allocator, path: []const u8, source: []const u8) void {
-    const .ok(tree) = parser.parse(gpa, source, 0) else .err(diagnostic) {
-        print_diagnostic(gpa, path, source, diagnostic);
-        std.process.exit(1);
-    };
-    std.io.print("{s}", .{dump.file(gpa, tree)});
-};
-
 // The message, and the line it is about with a marker below it.
-const print_diagnostic = fn(gpa: mem.Allocator, path: []const u8, source: []const u8, diagnostic: parser.Diagnostic) void {
-    const start: usize = diagnostic.span.start;
-    var line: usize = 1;
-    var line_start: usize = 0;
-    for c, i in source[0..start], 0.. {
-        if c == '\n' {
-            line += 1;
-            line_start = i + 1;
-        }
-    }
+const print_diagnostic = fn(gpa: mem.Allocator, files: *const Files, diagnostic: parser.Diagnostic) void {
+    const at = files.locate(diagnostic.span.start);
+    const source = at.file.source;
+    const start: usize = diagnostic.span.start - at.file.base;
+    const line_start = start - (at.column - 1);
     var line_end = start;
     while line_end < source.len && source[line_end] != '\n' { line_end += 1; }
 
     var marker: std.ArrayList(u8) = .empty;
     // Keep tabs so the marker lines up.
-    for c in source[line_start..start] { marker.append(gpa, if c == '\t' { '\t' } else { ' ' }); }
+    for byte in source[line_start..start] { marker.append(gpa, if byte == '\t' { '\t' } else { ' ' }); }
     marker.append(gpa, '^');
     // It stays on the first line.
     var i = start + 1;
-    while i < diagnostic.span.end && i < line_end {
+    while i < diagnostic.span.end - at.file.base && i < line_end {
         marker.append(gpa, '^');
         i += 1;
     }
     std.io.write(.stderr, "{s}:{d}:{d}: error: {s}\n    {s}\n    {s}\n", .{
-        path, line, start - line_start + 1, diagnostic.message, source[line_start..line_end], marker.items,
+        at.file.path, at.line, at.column, diagnostic.message, source[line_start..line_end], marker.items,
     });
 };

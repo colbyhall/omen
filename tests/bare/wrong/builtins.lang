@@ -1,0 +1,49 @@
+// Builtins that get something they can't use.
+
+const a = @missing(5);
+const b = @cast(i32);
+const c = @cast(5, 5);
+const d = @cast(bool, 5);
+const e = @cast(i32, true);
+const f = @cast(u8, 256);
+const g = @cast(u8, -1.5);
+const h = @cast(u8, 1e40);
+const i = @cast(i32, v);
+const j = @truncate(u8, 5.5);
+const k = @truncate(u8, 5);
+const l = @truncate(u32, @cast(u8, 5));
+const m = @truncate(bool, @cast(u8, 5));
+const n = @bitCast(bool, 5);
+const o = @bitCast(u8, 1.5);
+const p = @bitCast(u8, 256);
+const q = @bitCast(i32, @cast(u8, 5));
+const r = @bitCast(f32, true);
+const s = @sizeOf(type);
+const t = @sizeOf(void);
+const u = @alignOf(5);
+const v = 1e999 - 1e999;
+const w = @TypeOf(never());
+const x = @This(5);
+const y = @This;
+const z = @TypeOf();
+const aa = @sizeOf(fn(i32) type);
+const ab = @cast(u128, -1);
+const ac = @cast(u128, 1e39);
+const ad = @bitCast(i64, -9223372036854775809);
+const never = fn() noreturn { while true {} };
+const uses = fn(x: i32, y: f64) void {
+    const z = @bitCast(f64, x);
+};
+const more_uses = fn(x: i32, y: f64) void {
+    const z = @truncate(i64, x);
+};
+const no_type = fn(x: bool) void {
+    const z = @bitCast(u8, if x { 1 } else { 2 });
+};
+const no_type_float = fn(x: bool) void {
+    const z = @bitCast(u32, if x { 1.5 } else { 2 });
+    const y = @truncate(u32, if x { 1 } else { 2 });
+    const w = @cast(u32, if x { 1 } else { 2 });
+};
+const cast_type = fn(x: bool) void { const z = @cast(i32, x); };
+const main = fn() void {};

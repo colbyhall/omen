@@ -1,0 +1,193 @@
+// The whole numbers that the compiler calculates with. One can be as large as the
+// largest `u128` in either direction, so every type of the language fits.
+
+const std = @import("std");
+const math = std.math;
+const Allocator = std.mem.Allocator;
+
+pub const Order = enum { less, equal, greater };
+
+pub const Number = struct {
+    // Never for 0.
+    is_negative: bool = false,
+    size: u128 = 0,
+
+    pub const zero: Number = .{};
+
+    pub const of = fn(value: anytype) Number {
+        const .int(info) = @typeInfo(@TypeOf(value)) else { return of(@cast(i128, value)); };
+        if info.signed {
+            // The smallest number has no positive counterpart, so add 1 later.
+            if value < 0 { return .{ .is_negative = true, .size = @cast(u128, -(value + 1)) + 1 }; }
+        }
+        return .{ .size = @cast(u128, value) };
+    };
+
+    const signed = fn(is_negative: bool, size: u128) Number {
+        return .{ .is_negative = is_negative && size != 0, .size = size };
+    };
+
+    // Something with these bits, of which the highest says whether it is negative.
+    pub const from_bits = fn(bits: u128, count: u16, is_signed: bool) Number {
+        const low = bits & math.max_int(u128) >> (128 - count);
+        if !is_signed || low >> (count - 1) == 0 { return .{ .size = low }; }
+        // For 128 bits this is 0, and the difference is still right.
+        const all = if count == 128 { 0 } else { @cast(u128, 1) << count };
+        return .{ .is_negative = true, .size = all -% low };
+    };
+
+    // The lowest bits. Only a number without a type can have more.
+    pub const to_bits = fn(self: Number) u128 {
+        return if self.is_negative { 0 -% self.size } else { self.size };
+    };
+
+    // None if it doesn't fit.
+    pub const to = fn(self: Number, comptime T: type) ?T {
+        if self.compare(.of(math.min_int(T))) == .less || self.compare(.of(math.max_int(T))) == .greater { return .none; }
+        return .some(@truncate(T, self.to_bits()));
+    };
+
+    pub const to_text = fn(self: Number, gpa: Allocator) []const u8 {
+        return std.fmt.alloc(gpa, "{s}{d}", .{ if self.is_negative { "-" } else { "" }, self.size });
+    };
+
+    // The closest one, with 32 or 64 bits.
+    pub const to_float = fn(self: Number, bits: u16) f64 {
+        const size = if bits == 32 { @cast(f64, @cast(f32, self.size)) } else { @cast(f64, self.size) };
+        return if self.is_negative { -size } else { size };
+    };
+
+    // The number without what comes after the point. None if it is too large.
+    pub const from_float = fn(value: f64) ?Number {
+        const size = if value < 0 { -value } else { value };
+        // This is false for NaN as well.
+        if !(size < 340282366920938463463374607431768211456.0) { return .none; }
+        return .some(signed(value < 0, @cast(u128, size)));
+    };
+
+    pub const compare = fn(a: Number, b: Number) Order {
+        if a.is_negative != b.is_negative { return if a.is_negative { .less } else { .greater }; }
+        if a.size == b.size { return .equal; }
+        return if (a.size < b.size) == a.is_negative { .greater } else { .less };
+    };
+
+    pub const eql = fn(a: Number, b: Number) bool { return a.compare(b) == .equal; };
+
+    // ---- Arithmetic ----
+
+    // These are none if the result is larger than any type can hold.
+
+    pub const negate = fn(self: Number) Number { return signed(!self.is_negative, self.size); };
+
+    pub const add = fn(a: Number, b: Number) ?Number {
+        if a.is_negative == b.is_negative {
+            const size = try(.some) math.add(a.size, b.size);
+            return .some(signed(a.is_negative, size));
+        }
+        if a.size < b.size { return .some(signed(b.is_negative, b.size - a.size)); }
+        return .some(signed(a.is_negative, a.size - b.size));
+    };
+
+    pub const sub = fn(a: Number, b: Number) ?Number { return a.add(b.negate()); };
+
+    pub const mul = fn(a: Number, b: Number) ?Number {
+        const size = try(.some) math.mul(a.size, b.size);
+        return .some(signed(a.is_negative != b.is_negative, size));
+    };
+
+    // Rounds toward zero. `b` can't be 0.
+    pub const div = fn(a: Number, b: Number) Number {
+        return signed(a.is_negative != b.is_negative, a.size / b.size);
+    };
+
+    pub const rem = fn(a: Number, b: Number) Number { return signed(a.is_negative, a.size % b.size); };
+
+    pub const Bitwise = enum { both, either, one };
+
+    // As if both had infinitely many bits, all 1 at the start of a negative number.
+    pub const bitwise = fn(a: Number, b: Number, op: Bitwise) ?Number {
+        const x = a.to_bits();
+        const y = b.to_bits();
+        const bits = switch op { .both => x & y, .either => x | y, .one => x ^ y };
+        const is_negative = switch op {
+            .both => a.is_negative && b.is_negative,
+            .either => a.is_negative || b.is_negative,
+            .one => a.is_negative != b.is_negative,
+        };
+        if !is_negative { return .some(.{ .size = bits }); }
+        // That would be -2^128.
+        if bits == 0 { return .none; }
+        return .some(.{ .is_negative = true, .size = 0 -% bits });
+    };
+
+    // `count` is less than 128.
+    pub const shift_left = fn(self: Number, count: u8) ?Number { return self.mul(.{ .size = @cast(u128, 1) << count }); };
+
+    // Rounds down.
+    pub const shift_right = fn(self: Number, count: u8) Number {
+        if !self.is_negative { return .{ .size = self.size >> count }; }
+        return .{ .is_negative = true, .size = ((self.size - 1) >> count) + 1 };
+    };
+};
+
+// ---- Tests ----
+
+test "every pair of small numbers" {
+    for a in @cast(i64, -40)..41 {
+        for b in @cast(i64, -40)..41 {
+            const check = fn(found: ?Number, wanted: i64) void { @expectEqual(found, .some(.of(wanted))); };
+            const x = Number.of(a);
+            const y = Number.of(b);
+            check(x.add(y), a + b);
+            check(x.sub(y), a - b);
+            check(x.mul(y), a * b);
+            if b != 0 {
+                check(.some(x.div(y)), a / b);
+                check(.some(x.rem(y)), a % b);
+            }
+            check(x.bitwise(y, .both), a & b);
+            check(x.bitwise(y, .either), a | b);
+            check(x.bitwise(y, .one), a ^ b);
+            if b >= 0 {
+                const count = @cast(u8, b);
+                check(x.shift_left(count), a << count);
+                check(.some(x.shift_right(count)), a >> count);
+            }
+            const order: Order = if a < b { .less } else if a == b { .equal } else { .greater };
+            @expect(x.compare(y) == order);
+            check(.some(.from_bits(x.to_bits(), 5, true)), @cast(i64, a) << 59 >> 59);
+            check(.some(.from_bits(x.to_bits(), 5, false)), a & 31);
+        }
+    }
+}
+
+test "the largest numbers" {
+    const largest = Number.of(math.max_int(u128));
+    const smallest = Number.of(math.min_int(i128));
+    const one = Number.of(1);
+    @expectEqual(largest.add(one), .none);
+    @expectEqual(largest.negate().sub(one), .none);
+    @expectEqual(largest.mul(.of(-1)), .some(largest.negate()));
+    @expectEqual(smallest.mul(.of(2)), .none);
+    @expectEqual(largest.to(u128), .some(math.max_int(u128)));
+    @expectEqual(largest.to(i128), .none);
+    @expectEqual(smallest.to(i128), .some(math.min_int(i128)));
+    @expectEqual(try(.some) smallest.sub(one), .{ .is_negative = true, .size = (1 << 127) + 1 });
+    @expectEqual(Number.from_bits(smallest.to_bits(), 128, true), smallest);
+    @expectEqual(Number.from_bits(largest.to_bits(), 128, true), .of(-1));
+    @expectEqual(largest.negate().bitwise(.of(-2), .both), .none);
+    @expectEqual(one.shift_left(127), .some(.of(@cast(u128, 1) << 127)));
+    @expectEqual(Number.of(2).shift_left(127), .none);
+    @expectEqual(smallest.shift_right(127), .of(-1));
+}
+
+test "decimal numbers" {
+    @expectEqual(Number.from_float(-2.75), .some(.of(-2)));
+    @expectEqual(Number.from_float(-0.5), .some(.zero));
+    @expectEqual(Number.from_float(1e38), .some(.of(@cast(u128, 1e38))));
+    @expectEqual(Number.from_float(1e39), .none);
+    const zero: f64 = 0;
+    @expectEqual(Number.from_float(zero / zero), .none);
+    @expect(Number.of(-16777217).to_float(64) == -16777217.0);
+    @expect(Number.of(-16777217).to_float(32) == -16777216.0);
+}

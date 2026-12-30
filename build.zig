@@ -104,31 +104,26 @@ pub fn build(b: *std.Build) void {
     own_tests.expectExitCode(0);
     test_step.dependOn(&own_tests.step);
     const own = addCommand(b, exe, "build", "compiler/lang.lang");
-    const own_path = b.pathFromRoot("lang-out/lang");
+    const both: Both = .{ .b = b, .exe = exe, .own_path = b.pathFromRoot("lang-out/lang"), .own = &own.step, .test_step = test_step };
     // Both have to find the same tokens and make the same trees.
-    var compared_files: std.ArrayList([]const u8) = .empty;
-    compared_files.append(b.allocator, "tests/tokens/broken.txt") catch @panic("OOM");
-    for ([_][]const u8{ "compiler", "examples", "src", "src/std", "tests/run", "tests/testing" }) |place| {
-        compared_files.appendSlice(b.allocator, sourceFiles(b, place)) catch @panic("OOM");
-    }
-    for (compared_files.items) |path| {
-        for ([_][]const u8{ "tokens", "parse" }) |command| {
-            if (std.mem.eql(u8, command, "parse") and !std.mem.endsWith(u8, path, ".lang")) continue;
-            const zig_output = b.addRunArtifact(exe);
-            zig_output.addArg(command);
-            zig_output.addFileArg(b.path(path));
-            const own_output = b.addSystemCommand(&.{ own_path, command });
-            own_output.addFileArg(b.path(path));
-            own_output.addFileInput(.{ .cwd_relative = own_path });
-            own_output.step.dependOn(&own.step);
-            const difference = b.addSystemCommand(&.{ "diff", "-a" });
-            difference.setName(b.fmt("compare 'lang {s} {s}'", .{ command, path }));
-            difference.addFileArg(zig_output.captureStdOut(.{}));
-            difference.addFileArg(own_output.captureStdOut(.{}));
-            difference.expectStdOutEqual("");
-            test_step.dependOn(&difference.step);
+    _ = both.compare(&.{"tokens"}, "tests/tokens/broken.txt", 0);
+    for ([_][]const u8{ "compiler", "compiler/checker", "examples", "src", "src/std", "tests/bare", "tests/run", "tests/testing" }) |place| {
+        for (sourceFiles(b, place)) |path| {
+            _ = both.compare(&.{"tokens"}, path, 0);
+            _ = both.compare(&.{"parse"}, path, 0);
         }
     }
+    // They also have to write the same C, or find the same mistakes. That is only for
+    // what the new one can do so far.
+    for (sourceFiles(b, "tests/bare")) |path| {
+        const code = both.compare(&.{ "c", "--bare" }, path, 0);
+        const accepted = b.addSystemCommand(&.{ "cc", "-std=c11", "-w", "-fsyntax-only", "-x", "c" });
+        accepted.addFileArg(code);
+        accepted.expectExitCode(0);
+        test_step.dependOn(&accepted.step);
+    }
+    for (sourceFiles(b, "tests/bare/wrong")) |path| _ = both.compare(&.{ "c", "--bare" }, path, 1);
+    _ = both.compare(&.{ "c", "--bare", "--target", "x86_64-linux" }, "tests/bare/functions.lang", 0);
 
     for (sourceFiles(b, "tests/panic")) |path| {
         const program = addProgram(b, exe, path);
@@ -141,6 +136,44 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&program.step);
     }
 }
+
+/// The compiler in Zig, and the one in its own language.
+const Both = struct {
+    b: *std.Build,
+    exe: *std.Build.Step.Compile,
+    own_path: []const u8,
+    /// Builds the second one.
+    own: *std.Build.Step,
+    test_step: *std.Build.Step,
+
+    /// Checks that a command prints the same with both, and returns that.
+    fn compare(both: Both, command: []const []const u8, path: []const u8, exit_code: u8) std.Build.LazyPath {
+        const b = both.b;
+        const zig = b.addRunArtifact(both.exe);
+        const own = b.addSystemCommand(&.{both.own_path});
+        own.addFileInput(.{ .cwd_relative = both.own_path });
+        own.step.dependOn(both.own);
+        var outputs: [2][2]std.Build.LazyPath = undefined;
+        for ([_]*std.Build.Step.Run{ zig, own }, &outputs) |run, *output| {
+            run.addArgs(command);
+            run.addFileArg(b.path(path));
+            for ([_][]const u8{ "tests/bare", "tests/bare/more", "tests/bare/wrong/names" }) |directory| {
+                for (sourceFiles(b, directory)) |file| run.addFileInput(b.path(file));
+            }
+            run.expectExitCode(exit_code);
+            output.* = .{ run.captureStdOut(.{}), run.captureStdErr(.{}) };
+        }
+        for (outputs[0], outputs[1]) |zig_output, own_output| {
+            const difference = b.addSystemCommand(&.{ "diff", "-a" });
+            difference.setName(b.fmt("compare 'lang {s} {s}'", .{ command[0], path }));
+            difference.addFileArg(zig_output);
+            difference.addFileArg(own_output);
+            difference.expectStdOutEqual("");
+            both.test_step.dependOn(&difference.step);
+        }
+        return outputs[0][0];
+    }
+};
 
 /// Tests run at the same time, and what they compile to is named after them.
 var program_names: std.StringHashMapUnmanaged(void) = .empty;
@@ -160,10 +193,11 @@ fn addCommand(b: *std.Build, exe: *std.Build.Step.Compile, command: []const u8, 
     run.addFileArg(b.path(path));
     run.setCwd(b.path("."));
     // What the programs import.
-    for ([_][]const u8{ "tests/run/import", "tests/run/import/more", "tests/panic/import", "tests/testing", "compiler" }) |directory| {
+    for ([_][]const u8{ "tests/run/import", "tests/run/import/more", "tests/panic/import", "tests/testing", "compiler", "compiler/checker" }) |directory| {
         for (sourceFiles(b, directory)) |file| run.addFileInput(b.path(file));
     }
     run.addFileInput(b.path("tests/run/import/notes.txt"));
+    run.addFileInput(b.path("src/runtime.h"));
     return run;
 }
 

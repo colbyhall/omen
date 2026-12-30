@@ -1,0 +1,109 @@
+// What is worked out while compiling.
+
+const a = 1 + 2 * 3 - 4 / 2 % 5;
+const b = @cast(u8, 200) +% 100;
+const c = @cast(i8, -100) -| 100;
+const d = @cast(i8, 100) *| -2;
+const e = @cast(u16, 0xffff) *% 0xffff;
+const f = 1 << 100;
+const g = f >> 98 | 0xf0 & 0x3c ^ 1;
+const h = ~@cast(u32, 0);
+const i = ~@cast(i32, 5);
+const j = 0.1 + 0.2;
+const k: f32 = 0.1 + 0.2;
+const l: f64 = k;
+const m = a == 7 && b < 100 || !true;
+const n = u32;
+const o: n = 5;
+const p = -j * 3;
+const q = 7.5 % 2;
+const r = 340282366920938463463374607431768211455;
+const s: i128 = -170141183460469231731687303715884105727 - 1;
+const t: u128 = r;
+const u = 1_000_000;
+const v = 1e400;
+const w = -v;
+const x = v - v;
+const y: f32 = 1e-46;
+const z: f32 = 16777217;
+const aa = @cast(i32, 3.99);
+const ab = @cast(f32, 16777217);
+const ac = @truncate(u8, @cast(u16, 0x1ff));
+const ad = @truncate(i8, @cast(i32, 0x1ff - 0x80));
+const ae = @bitCast(u32, 1.0);
+const af = @bitCast(f64, 0x3ff0000000000000);
+const ag = @bitCast(i16, -2);
+const ah = @bitCast(u128, @cast(i128, -1));
+const ai: @TypeOf(o) = 9;
+const aj = @sizeOf(u16) + @alignOf(i128) + @sizeOf(fn(i32) bool) + @sizeOf(bool);
+const ak = u8 == u8 && u8 != i8;
+const al = if ak { 5 } else { nonsense };
+const am = 1 << 127;
+const an = -5 / 2 * 100 + -5 % 3;
+const ao = -9 >> 1;
+const ap: i16 = -300 / 7;
+const aq: u64 = 1 <<
+    63;
+
+var numbers: u64 = a;
+var ba: u8 = b;
+var bc: i8 = c;
+var bd: i8 = d;
+var be: u16 = e;
+var bf: u128 = f;
+var bg: i32 = g;
+var bh: u32 = h;
+var bi: i32 = i;
+var bj: f64 = j;
+var bk: f32 = k;
+var bl: f64 = l;
+var bm = m;
+var bo: n = o;
+var bp: f64 = p;
+var bq: f64 = q;
+var bs = s;
+var bt = t;
+var bu: i32 = u;
+var bv: f64 = v;
+var bw: f64 = w;
+var bx: f64 = x;
+var by = y;
+var bz = z;
+var caa = aa;
+var cab = ab;
+var cac = ac;
+var cad = ad;
+var cae = ae;
+var caf = af;
+var cag = ag;
+var cah = ah;
+var cai = ai;
+var caj = aj;
+var cal: i64 = al;
+var cam: u128 = am;
+var can: i32 = an;
+var cao: i32 = ao;
+var cap = ap;
+var caq = aq;
+var car: f32 = -0.0;
+var cas: i32 = comptime 3 * 4;
+
+const main = fn() void {
+    const local = 5;
+    const typed: u8 = local;
+    const twice = local * 2;
+    comptime const inside = twice + 1;
+    var x_: i32 = twice + inside;
+    x_ += typed;
+    if comptime local == 5 { x_ += 1; } else { missing(); }
+    if local == 6 { missing(); }
+    while false { missing(); }
+    if false || x_ == 1 { x_ = 2; }
+    if true && x_ == 1 { x_ = 3; }
+    _ = local;
+    const T = if x_type { i32 } else { u8 };
+    const y_: T = 100000;
+    x_ = y_;
+};
+
+const x_type = true;

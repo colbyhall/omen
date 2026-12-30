@@ -1,0 +1,11 @@
+// Numbers that only get a type at the end, and functions for types.
+
+
+const T = fn() type { return i32; };
+const number = fn() void { const x = 5; };
+const main = fn() void {
+    const f = T;
+    var g: i32 = 1;
+    _ = if g == 1 { 1 } else { 2 };
+    _ = if g == 1 { 1.5 } else { 2 };
+};
