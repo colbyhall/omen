@@ -30,6 +30,7 @@ pub fn generate(arena: Allocator, program: typed.Program, path: []const u8, sour
         const before = g.out;
         g.out = .empty;
         g.hoisted = .empty;
+        std.debug.assert(g.defers.items.len == 0);
         g.depth = 1;
         const value = try g.expr(function.body);
         std.debug.assert(function.body.type == .noreturn or value.len == 0);
@@ -89,6 +90,16 @@ const Generator = struct {
     break_labels: std.AutoHashMapUnmanaged(*typed.Loop, void) = .empty,
     continue_labels: std.AutoHashMapUnmanaged(*typed.Loop, void) = .empty,
 
+    /// Every `defer` that has to run if the function returned here.
+    defers: std.ArrayList(typed.Defer) = .empty,
+    /// How many of those came before each block, loop and `switch`, by id. A
+    /// jump there runs the others.
+    outer_defers: std.AutoHashMapUnmanaged(u32, usize) = .empty,
+    /// The code of a `defer` is repeated everywhere it runs. This tells the
+    /// labels in one copy from those in another; 0 is outside any `defer`.
+    copy: u32 = 0,
+    next_copy: u32 = 1,
+
     fn format(self: *Generator, comptime fmt: []const u8, args: anytype) Error![]const u8 {
         return std.fmt.allocPrint(self.arena, fmt, args);
     }
@@ -107,6 +118,11 @@ const Generator = struct {
         };
         const prefix = if (clean.len == 0 or std.ascii.isDigit(clean[0])) "_" else "";
         return self.format("{s}{s}_{d}", .{ prefix, clean, id });
+    }
+
+    fn label(self: *Generator, kind: []const u8, id: u32) Error![]const u8 {
+        if (self.copy == 0) return self.format("{s}_{d}", .{ kind, id });
+        return self.format("{s}_{d}_{d}", .{ kind, id, self.copy });
     }
 
     fn temporary(self: *Generator) Error![]const u8 {
@@ -736,14 +752,21 @@ const Generator = struct {
 
     fn blockExpr(self: *Generator, node: *const Node, block: *typed.Block) Error![]const u8 {
         const has_value = node.type != .void and node.type != .noreturn;
+        const first_defer = self.defers.items.len;
+        defer self.defers.shrinkRetainingCapacity(first_defer);
         if (!block.has_break) {
             for (block.statements) |s| try self.statement(s);
-            if (block.value) |value| {
-                const text = try self.expr(value);
-                if (has_value) return text;
+            var text: []const u8 = "";
+            if (block.value) |value| text = try self.expr(value);
+            if (!has_value) text = "";
+            if (node.type != .noreturn and self.defers.items.len > first_defer) {
+                // The value is from before any `defer` changes something.
+                if (has_value) text = try self.save(node.type, text);
+                try self.runDefers(first_defer, null);
             }
-            return "";
+            return text;
         }
+        try self.outer_defers.put(self.arena, block.id, first_defer);
         const result = if (has_value) try self.temporary() else "";
         if (has_value) try self.line("{s} {s};", .{ try self.cType(node.type), result });
         try self.results.put(self.arena, block.id, result);
@@ -752,8 +775,39 @@ const Generator = struct {
             const text = try self.expr(value);
             if (has_value and value.type != .noreturn) try self.line("{s} = {s};", .{ result, text });
         }
-        try self.line("end_{d}:;", .{block.id});
+        try self.runDefers(first_defer, null);
+        try self.line("{s}:;", .{try self.label("end", block.id)});
         return result;
+    }
+
+    const Returned = struct { type: Type, path: []const u8 };
+
+    /// Writes the code of every `defer` from `first` on, the last one first.
+    /// `returned` is what the function returns, if that is why.
+    fn runDefers(self: *Generator, first: usize, returned: ?Returned) Error!void {
+        const copy = self.copy;
+        defer self.copy = copy;
+        var i = self.defers.items.len;
+        while (i > first) {
+            i -= 1;
+            const deferred = self.defers.items[i];
+            self.copy = self.next_copy;
+            self.next_copy += 1;
+
+            var match: ?Match = null;
+            var matches: ?[]const u8 = null;
+            if (deferred.pattern) |pattern| {
+                const value = returned orelse continue;
+                match = .{ .pattern = pattern, .type = value.type, .path = value.path };
+                matches = try self.patternTest(pattern, value.type, value.path);
+            }
+            if (matches) |text| try self.line("if ({s}) {{", .{text}) else try self.line("{{", .{});
+            self.depth += 1;
+            const body = try self.captureAfter(match, deferred.body);
+            self.depth -= 1;
+            try self.out.appendSlice(self.arena, body.statements);
+            try self.line("}}", .{});
+        }
     }
 
     fn switchExpr(self: *Generator, node: *const Node, switch_: *typed.Switch) Error![]const u8 {
@@ -769,7 +823,8 @@ const Generator = struct {
         const result = if (has_value) try self.temporary() else "";
         if (has_value) try self.line("{s} {s};", .{ try self.cType(node.type), result });
         if (switch_.has_break) try self.results.put(self.arena, switch_.id, result);
-        if (switch_.has_continue) try self.line("top_{d}:;", .{switch_.id});
+        if (switch_.has_continue) try self.line("{s}:;", .{try self.label("top", switch_.id)});
+        try self.outer_defers.put(self.arena, switch_.id, self.defers.items.len);
 
         for (switch_.arms, 0..) |arm, i| {
             const matches = try self.patternTest(arm.pattern, t, path);
@@ -783,7 +838,7 @@ const Generator = struct {
             if (matches == null) break;
         } else if (switch_.arms.len > 0) try self.line("}} else {{ __builtin_unreachable();", .{});
         if (switch_.arms.len > 0) try self.line("}}", .{});
-        if (switch_.has_break) try self.line("end_{d}:;", .{switch_.id});
+        if (switch_.has_break) try self.line("{s}:;", .{try self.label("end", switch_.id)});
         return result;
     }
 
@@ -791,6 +846,7 @@ const Generator = struct {
         const outer = self.loop;
         self.loop = loop;
         defer self.loop = outer;
+        try self.outer_defers.put(self.arena, loop.id, self.defers.items.len);
 
         switch (loop.kind) {
             .while_ => |source| {
@@ -817,9 +873,9 @@ const Generator = struct {
             },
             .for_ => |inputs| try self.forStatement(loop, inputs),
         }
-        if (self.continue_labels.contains(loop)) try self.line("next_{d}:;", .{loop.id});
+        if (self.continue_labels.contains(loop)) try self.line("{s}:;", .{try self.label("next", loop.id)});
         try self.line("}}", .{});
-        if (self.break_labels.contains(loop)) try self.line("end_{d}:;", .{loop.id});
+        if (self.break_labels.contains(loop)) try self.line("{s}:;", .{try self.label("end", loop.id)});
     }
 
     fn forStatement(self: *Generator, loop: *typed.Loop, inputs: []const typed.Loop.Input) Error!void {
@@ -893,6 +949,19 @@ const Generator = struct {
                 const value = try self.expr(d.value);
                 try self.line("{s} {s} = {s};", .{ try self.cType(d.local.type), try self.name(d.local.name, d.local.id), value });
             },
+            .unwrap => |u| {
+                const t = u.operand.type;
+                const path = try self.subject(u.operand);
+                const matches = (try self.patternTest(u.pattern, t, path)).?;
+                try self.line("if (!{s}) {{", .{matches});
+                self.depth += 1;
+                const else_ = try self.captureAfter(.{ .pattern = u.else_pattern, .type = t, .path = path }, u.else_);
+                self.depth -= 1;
+                try self.out.appendSlice(self.arena, else_.statements);
+                try self.line("}}", .{});
+                try self.bindNames(u.pattern, t, path);
+            },
+            .defer_ => |d| try self.defers.append(self.arena, d),
             .assign => |a| {
                 // The target is worked out first, like the left side of any
                 // other operator.
@@ -906,28 +975,41 @@ const Generator = struct {
                 if (value.len > 0 and node.type != .noreturn) try self.line("(void){s};", .{value});
             },
             .return_ => |node| {
-                const value = if (node) |n| try self.expr(n) else "";
-                if (value.len > 0) try self.line("return {s};", .{value}) else try self.line("return;", .{});
+                const n = node orelse {
+                    try self.runDefers(0, null);
+                    return self.line("return;", .{});
+                };
+                var value = try self.expr(n);
+                if (n.type == .noreturn) return;
+                if (self.defers.items.len > 0) {
+                    value = try self.save(n.type, value);
+                    try self.runDefers(0, .{ .type = n.type, .path = value });
+                }
+                try self.line("return {s};", .{value});
             },
             .break_ => |b| switch (b.target) {
                 .loop => |loop| {
+                    try self.runDefers(self.outer_defers.get(loop.id).?, null);
                     if (loop == self.loop) return self.line("break;", .{});
                     try self.break_labels.put(self.arena, loop, {});
-                    try self.line("goto end_{d};", .{loop.id});
+                    try self.line("goto {s};", .{try self.label("end", loop.id)});
                 },
                 .block => |block| try self.breakWith(block.id, b.value),
                 .switch_ => |switch_| try self.breakWith(switch_.id, b.value),
             },
             .continue_ => |c| switch (c.target) {
                 .loop => |loop| {
+                    try self.runDefers(self.outer_defers.get(loop.id).?, null);
                     if (loop == self.loop) return self.line("continue;", .{});
                     try self.continue_labels.put(self.arena, loop, {});
-                    try self.line("goto next_{d};", .{loop.id});
+                    try self.line("goto {s};", .{try self.label("next", loop.id)});
                 },
                 .switch_ => |switch_| {
                     const value = try self.expr(c.value.?);
-                    if (c.value.?.type != .noreturn) try self.line("s{d} = {s};", .{ switch_.id, value });
-                    try self.line("goto top_{d};", .{switch_.id});
+                    if (c.value.?.type == .noreturn) return;
+                    try self.line("s{d} = {s};", .{ switch_.id, value });
+                    try self.runDefers(self.outer_defers.get(switch_.id).?, null);
+                    try self.line("goto {s};", .{try self.label("top", switch_.id)});
                 },
                 .block => unreachable,
             },
@@ -937,10 +1019,12 @@ const Generator = struct {
     fn breakWith(self: *Generator, id: u32, value: ?*const Node) Error!void {
         if (value) |node| {
             const text = try self.expr(node);
+            if (node.type == .noreturn) return;
             const result = self.results.get(id).?;
-            if (result.len > 0 and node.type != .noreturn) try self.line("{s} = {s};", .{ result, text });
+            if (result.len > 0) try self.line("{s} = {s};", .{ result, text });
         }
-        try self.line("goto end_{d};", .{id});
+        try self.runDefers(self.outer_defers.get(id).?, null);
+        try self.line("goto {s};", .{try self.label("end", id)});
     }
 };
 

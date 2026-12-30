@@ -336,10 +336,18 @@ pub const Switch = struct {
     pub const Arm = struct { pattern: Pattern, body: *Node };
 };
 
+pub const Defer = struct { pattern: ?Pattern, body: *Node };
+
 pub const Target = union(enum) { block: *Block, loop: *Loop, switch_: *Switch };
 
 pub const Statement = union(enum) {
     declare: struct { local: *Local, value: *Node },
+    /// Declares the names in `pattern` if it matches. If not, this declares the
+    /// ones in `else_pattern` and runs `else_`, which never comes back.
+    unwrap: struct { operand: *Node, pattern: Pattern, else_pattern: Pattern, else_: *Node },
+    /// Runs when the block around it is left. With a pattern, only when the
+    /// function returns a value that matches.
+    defer_: Defer,
     /// The target is a place.
     assign: struct { target: *Node, value: *Node },
     /// The value, if any, is ignored.

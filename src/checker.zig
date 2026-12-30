@@ -192,6 +192,8 @@ pub const Checker = struct {
     scope: *Scope = undefined,
     function: ?*typed.Function = null,
     target: ?*Target = null,
+    /// Whether this is the code of a `defer`, which nothing can jump out of.
+    in_defer: bool = false,
     trace: ?*const Trace = null,
     /// Whether the code being checked only runs while compiling.
     in_comptime: bool = true,
@@ -311,6 +313,7 @@ pub const Checker = struct {
         scope: *Scope,
         function: ?*typed.Function,
         target: ?*Target,
+        in_defer: bool,
         trace: ?*const Trace,
         in_comptime: bool,
     };
@@ -322,12 +325,14 @@ pub const Checker = struct {
             .scope = self.scope,
             .function = self.function,
             .target = self.target,
+            .in_defer = self.in_defer,
             .trace = self.trace,
             .in_comptime = self.in_comptime,
         };
         self.scope = scope;
         self.function = null;
         self.target = null;
+        self.in_defer = false;
         self.trace = trace;
         self.in_comptime = true;
         return saved;
@@ -337,6 +342,7 @@ pub const Checker = struct {
         self.scope = saved.scope;
         self.function = saved.function;
         self.target = saved.target;
+        self.in_defer = saved.in_defer;
         self.trace = saved.trace;
         self.in_comptime = saved.in_comptime;
     }
@@ -587,7 +593,8 @@ pub const Checker = struct {
             var field: typed.Container.Field = .{ .name = source.name, .type = .void };
             if (source.type) |t| {
                 field.type = try self.typeValue(t);
-                if (field.type == .void) return self.fail(t.span, "a field can't be 'void'", .{});
+                // `Result(void, E)` has an `.ok` without a value.
+                if (field.type == .void and container.kind != .@"union") return self.fail(t.span, "a field can't be 'void'", .{});
             }
             switch (container.kind) {
                 .@"struct" => if (source.default) |default| {
@@ -967,13 +974,26 @@ pub const Checker = struct {
 
         var statements: std.ArrayList(typed.Statement) = .empty;
         var leaves = false;
+        // What comes after something that always leaves never runs, so it doesn't
+        // have to make sense. Generic code relies on this, as in
+        // `if @typeInfo(T) != .int { return; }`. After a plain `return` it can
+        // only be a mistake, so that is still checked.
+        var is_skipped = false;
         for (source.statements) |statement| {
-            if (try self.checkStatement(statement, &statements)) leaves = true;
+            if (!try self.checkStatement(statement, &statements)) continue;
+            leaves = true;
+            is_skipped = switch (statement.kind) {
+                .return_, .break_, .continue_ => false,
+                else => true,
+            };
+            if (is_skipped) break;
         }
         block.statements = statements.items;
 
         var t: Type = if (leaves) .noreturn else .void;
-        if (source.value) |value| {
+        if (is_skipped) {
+            // The value never exists either.
+        } else if (source.value) |value| {
             block.value = try self.checkExpr(value, target.type);
             if (block.has_break) block.value = try self.breakValue(&target, block.value.?);
             if (statements.items.len == 0 and !block.has_break) return block.value.?;
@@ -1003,7 +1023,7 @@ pub const Checker = struct {
             .declaration => |source| {
                 const name = switch (source.target) {
                     .name => |name| name,
-                    .pattern => |p| return self.unsupported(p.span, "'const' with a pattern and 'else' is"),
+                    .pattern => |pattern| return self.checkUnwrap(source, pattern, out),
                 };
                 const value = try self.declaredValue(source, name, .inside);
                 if (!source.is_var) if (value.constant()) |result| {
@@ -1020,9 +1040,33 @@ pub const Checker = struct {
                 return false;
             },
             .assign => |source| return self.checkAssign(statement.span, source.op, source.target, source.value, out),
-            .defer_ => return self.unsupported(statement.span, "'defer' is"),
+            .defer_ => |source| {
+                try self.pushScope();
+                defer self.popScope();
+                const pattern = if (source.pattern) |p| pattern: {
+                    const function = self.function orelse
+                        return self.fail(p.span, "'defer' with a pattern only works inside a function", .{});
+                    const t = function.return_type;
+                    if (t == .void) {
+                        return self.fail(p.span, "'{s}' returns nothing, so there is nothing to match", .{function.name});
+                    }
+                    break :pattern try self.checkPattern(p, t, .{ .place = .none });
+                } else null;
+
+                const target = self.target;
+                const in_defer = self.in_defer;
+                defer {
+                    self.target = target;
+                    self.in_defer = in_defer;
+                }
+                self.target = null;
+                self.in_defer = true;
+                const body = try self.checkAs(source.body, .void);
+                try out.append(self.arena, .{ .defer_ = .{ .pattern = pattern, .body = body } });
+                return false;
+            },
             .return_ => |source| {
-                const function = self.function orelse return self.fail(statement.span, "'return' only works inside a function", .{});
+                const function = try self.returningFunction(statement.span, "return");
                 var value: ?*Node = null;
                 if (source) |expr| {
                     if (function.return_type == .void) {
@@ -1105,6 +1149,167 @@ pub const Checker = struct {
         }
     }
 
+    /// The function that something here would return from.
+    fn returningFunction(self: *Checker, span: Span, what: []const u8) Error!*typed.Function {
+        const function = self.function orelse return self.fail(span, "'{s}' only works inside a function", .{what});
+        if (self.in_defer) return self.fail(span, "'{s}' can't leave a 'defer'", .{what});
+        return function;
+    }
+
+    /// `const .ok(x) = value else .err(e) { ... };`. Returns whether the code
+    /// after it can't be reached.
+    fn checkUnwrap(
+        self: *Checker,
+        source: ast.Declaration,
+        pattern_source: *const ast.Pattern,
+        out: *std.ArrayList(typed.Statement),
+    ) Error!bool {
+        const else_source = source.else_.?;
+        const operand = if (source.is_comptime and !self.in_comptime) operand: {
+            if (source.is_var) return self.unsupported(source.span, "'comptime var' is");
+            break :operand try self.checkComptime(source.value, null);
+        } else try self.checkExpr(source.value, null);
+        const t = operand.type;
+        if (t == .noreturn) {
+            try out.append(self.arena, .{ .expression = operand });
+            return true;
+        }
+        const known_operand = if (source.is_var) null else operand.constant();
+
+        // The names only exist after this, not inside `else`.
+        try self.pushScope();
+        const names = self.scope;
+        const pattern = pattern: {
+            defer self.popScope();
+            const pattern = try self.checkPattern(pattern_source, t, .{
+                .place = placeOf(operand),
+                .is_var = source.is_var,
+            });
+            if (known_operand) |value| if (pattern.matches(value)) {
+                try self.bindKnown(pattern, try self.create(value));
+            };
+            break :pattern pattern;
+        };
+        var patterns: std.ArrayList(typed.Pattern) = .empty;
+        try coverage.flatten(self.arena, &patterns, pattern);
+        if (try coverage.missing(self.arena, t, patterns.items) == null) {
+            return self.fail(pattern_source.span, "this always matches, so 'else' would never run", .{});
+        }
+
+        if (known_operand == null or !pattern.matches(known_operand.?)) {
+            try self.pushScope();
+            defer self.popScope();
+            const else_pattern: typed.Pattern = if (else_source.pattern) |p| else_pattern: {
+                const else_pattern = try self.checkPattern(p, t, .{ .place = placeOf(operand) });
+                if (try coverage.covered(self.arena, t, patterns.items, else_pattern)) {
+                    return self.fail(p.span, "this can never match, since the pattern before it handles it", .{});
+                }
+                try coverage.flatten(self.arena, &patterns, else_pattern);
+                if (try coverage.missing(self.arena, t, patterns.items)) |what| {
+                    return self.fail(p.span, "this 'else' doesn't handle {s}", .{what});
+                }
+                if (known_operand) |value| try self.bindKnown(else_pattern, try self.create(value));
+                break :else_pattern else_pattern;
+            } else .any;
+
+            const body = try self.checkBlock(else_source.body, .void);
+            if (body.type != .noreturn) {
+                const end = else_source.body.span.end;
+                return self.fail(.{ .start = end - 1, .end = end }, "this 'else' has to leave, for example with 'return'", .{});
+            }
+            if (known_operand != null) {
+                try out.append(self.arena, .{ .expression = body });
+                return true;
+            }
+            try out.append(self.arena, .{ .unwrap = .{
+                .operand = operand,
+                .pattern = pattern,
+                .else_pattern = else_pattern,
+                .else_ = body,
+            } });
+        }
+        var entries = names.names.iterator();
+        while (entries.next()) |entry| try self.declare(pattern_source.span, entry.key_ptr.*, entry.value_ptr.*);
+        return false;
+    }
+
+    /// `try(.ok) value`. This is a `switch` that returns every other variant.
+    fn checkTry(self: *Checker, span: Span, wanted: *const ast.Pattern, operand_source: *const ast.Expr) Error!*Node {
+        const function = try self.returningFunction(span, "try");
+        const operand = try self.checkExpr(operand_source, null);
+        const t = operand.type;
+        if (t == .noreturn) return operand;
+        const container = t.variants() orelse return self.fail(operand.span, "'try' needs a union, found {f}", .{t});
+        const pattern = try self.checkPattern(wanted, t, .{ .place = .none });
+        const index = pattern.variant.index;
+
+        if (operand.constant()) |value| {
+            const variant = value.variant;
+            if (variant.index != index) return self.passOn(span, function, t, variant.index, .{ .known = variant.payload });
+            const payload = variant.payload orelse return self.nothing(span);
+            return self.constant(span, container.fields[index].type, payload.*);
+        }
+
+        const arms = try self.arena.alloc(typed.Switch.Arm, container.fields.len);
+        for (container.fields, arms, 0..) |field, *arm, i| {
+            const local = try self.newLocal(field.name, field.type, false);
+            const payload: ?*const typed.Pattern = if (field.type == .void) null else try self.create(typed.Pattern{
+                .bind = .{ .local = local, .by_pointer = false },
+            });
+            arm.pattern = .{ .variant = .{ .index = @intCast(i), .payload = payload } };
+            arm.body = if (i != index)
+                try self.passOn(span, function, t, @intCast(i), .{ .local = local })
+            else if (field.type == .void)
+                try self.nothing(span)
+            else
+                try self.node(span, field.type, .{ .local = local });
+        }
+        return self.node(span, container.fields[index].type, .{
+            .switch_ = try self.create(typed.Switch{ .id = self.newId(), .operand = operand, .arms = arms }),
+        });
+    }
+
+    /// Returns the variant with the same name as this one of `t`.
+    fn passOn(
+        self: *Checker,
+        span: Span,
+        function: *typed.Function,
+        t: Type,
+        index: u32,
+        payload: union(enum) { known: ?*Value, local: *typed.Local },
+    ) Error!*Node {
+        const field = t.container.fields[index];
+        const to = function.return_type;
+        const container = to.variants() orelse return self.fail(
+            span,
+            "'try' passes on '.{s}' by returning it, but '{s}' returns {f}",
+            .{ field.name, function.name, to },
+        );
+        try self.resolveFields(container, span);
+        const to_index = container.find(field.name) orelse
+            return self.fail(span, "'try' can't pass on '.{s}', since {f} has no variant with that name", .{ field.name, to });
+        const to_field = container.fields[to_index];
+        if (!to_field.type.eql(field.type)) {
+            return self.fail(span, "'try' can't pass on '.{s}': it holds {f}, but in {f} it holds {f}", .{
+                field.name, field.type, to, to_field.type,
+            });
+        }
+
+        const value = switch (payload) {
+            .known => |known| try self.constant(span, to, .{ .variant = .{ .index = to_index, .payload = known } }),
+            .local => |local| if (field.type == .void)
+                try self.constant(span, to, .{ .variant = .{ .index = to_index } })
+            else
+                try self.node(span, to, .{ .variant = .{
+                    .index = to_index,
+                    .payload = try self.node(span, field.type, .{ .local = local }),
+                } }),
+        };
+        const statements = try self.arena.dupe(typed.Statement, &.{.{ .return_ = value }});
+        const block = try self.create(typed.Block{ .id = self.newId(), .statements = statements, .value = null });
+        return self.node(span, .noreturn, .{ .block = block });
+    }
+
     fn newLocal(self: *Checker, name: []const u8, t: Type, is_var: bool) Error!*typed.Local {
         return self.create(typed.Local{
             .id = self.newId(),
@@ -1122,6 +1327,7 @@ pub const Checker = struct {
                 if (target.label != null and std.mem.eql(u8, target.label.?, wanted)) return target;
             } else if (target.kind == .loop or target.round != null) return target;
         }
+        if (self.in_defer) return self.fail(span, "'{s}' can't leave a 'defer'", .{what});
         if (label) |wanted| return self.fail(span, "nothing around this is labeled '{s}'", .{wanted});
         return self.fail(span, "'{s}' only works inside a loop", .{what});
     }
@@ -1343,23 +1549,28 @@ pub const Checker = struct {
             .builtin => |name| return self.fail(span, "'@{s}' has to be called", .{name}),
             .for_ => |source| return self.checkFor(span, source.label, source.names, source.inputs, source.body),
             .switch_ => |source| return self.checkSwitch(span, source.label, source.operand, source.arms, expected),
-            .try_ => return self.unsupported(span, "'try' is"),
+            .try_ => |source| return self.checkTry(span, source.pattern, source.operand),
             .comptime_ => |operand| {
                 if (operand.kind == .for_) {
                     const source = operand.kind.for_;
                     return self.checkComptimeFor(span, source.label, source.names, source.inputs, source.body);
                 }
                 if (self.in_comptime) return self.checkExpr(operand, expected);
-                const target = self.target;
-                defer {
-                    self.target = target;
-                    self.in_comptime = false;
-                }
-                self.target = null;
-                self.in_comptime = true;
-                return self.evaluate(try self.checkExpr(operand, expected));
+                return self.checkComptime(operand, expected);
             },
         }
+    }
+
+    /// `comptime expr`, in code that otherwise runs later.
+    fn checkComptime(self: *Checker, expr: *const ast.Expr, expected: ?Type) Error!*Node {
+        const target = self.target;
+        defer {
+            self.target = target;
+            self.in_comptime = false;
+        }
+        self.target = null;
+        self.in_comptime = true;
+        return self.evaluate(try self.checkExpr(expr, expected));
     }
 
     /// `a ++ b`, for arrays and slices that are known while compiling.

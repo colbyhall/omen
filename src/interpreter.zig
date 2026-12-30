@@ -75,6 +75,8 @@ const Interpreter = struct {
     /// start at `base`.
     variables: std.ArrayList(Variable) = .empty,
     base: usize = 0,
+    /// What still has to run when the blocks being run are left.
+    defers: std.ArrayList(typed.Defer) = .empty,
     steps: u32 = 0,
     jump: Jump = undefined,
 
@@ -339,13 +341,46 @@ const Interpreter = struct {
     // ---- Statements ----
 
     fn runBlock(self: *Interpreter, block: *const typed.Block) JumpError!Value {
+        const first = self.defers.items.len;
+        const value = self.runStatements(block) catch |e| {
+            if (e != error.Jump) return e;
+            const jump = self.jump;
+            try self.runDefers(first, if (jump.target == null) jump.value else null);
+            return self.leave(jump);
+        };
+        try self.runDefers(first, null);
+        return value;
+    }
+
+    fn runStatements(self: *Interpreter, block: *const typed.Block) JumpError!Value {
         for (block.statements) |statement| try self.runStatement(statement);
         return if (block.value) |value| self.eval(value) else .void;
+    }
+
+    /// Runs and removes every `defer` from `first` on, the last one first.
+    /// `returned` is what the function returns, if that is why.
+    fn runDefers(self: *Interpreter, first: usize, returned: ?Value) JumpError!void {
+        while (self.defers.items.len > first) {
+            const deferred = self.defers.pop().?;
+            if (deferred.pattern) |pattern| {
+                const value = returned orelse continue;
+                if (!try self.match(pattern, try self.create(value))) continue;
+            }
+            _ = try self.eval(deferred.body);
+        }
     }
 
     fn runStatement(self: *Interpreter, statement: typed.Statement) JumpError!void {
         switch (statement) {
             .declare => |d| try self.declare(d.local, try self.eval(d.value)),
+            .unwrap => |u| {
+                const value = try self.place(u.operand);
+                if (try self.match(u.pattern, value)) return;
+                try self.bindNames(u.else_pattern, value);
+                _ = try self.eval(u.else_);
+                unreachable; // The checker made sure that `else` leaves.
+            },
+            .defer_ => |d| try self.defers.append(self.checker.arena, d),
             .assign => |a| {
                 if (a.target.kind == .len) {
                     const slice = &(try self.place(a.target.kind.len)).slice;

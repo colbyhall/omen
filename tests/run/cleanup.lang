@@ -1,0 +1,306 @@
+// `defer`, `try` and `const ... else`.
+
+const Result = fn(comptime T: type, comptime E: type) type {
+    return union(enum) { ok: T, err: E };
+};
+
+const Bad = union(enum) { empty, too_big: i32 };
+
+const Node = struct { value: i32, next: ?*const Node };
+
+var log: i32 = 0;
+
+const note = fn(n: i32) void { log = log *% 10 + n; };
+
+const flush = fn() void {
+    @print(log);
+    log = 0;
+};
+
+// ---- defer ----
+
+const order = fn() void {
+    defer note(1);
+    defer note(2);
+    { defer note(3); note(4); }
+    note(5);
+};
+
+// The value is worked out before anything deferred runs.
+const before = fn() i32 {
+    var x: i32 = 1;
+    defer x = 100;
+    return x;
+};
+
+const block_value = fn() i32 {
+    var x: i32 = 1;
+    const y = { defer x += 1; x * 10 };
+    const z = named: {
+        defer x += 1;
+        if x == 2 { break :named x * 100; }
+        x
+    };
+    return y + z + x;
+};
+
+const loops = fn() void {
+    for i in 0..5 {
+        defer note(9);
+        if i == 1 { continue; }
+        if i == 3 { break; }
+        note(@cast(i32, i));
+    }
+    flush();
+
+    outer: for i in 0..3 {
+        defer note(8);
+        for j in 0..3 {
+            defer note(7);
+            if j == 1 && i == 0 { continue :outer; }
+            if i == 1 { break :outer; }
+        }
+    }
+    flush();
+};
+
+// Deferred code with loops and labels of its own, left in several ways.
+const inner_jumps = fn(n: i32) i32 {
+    defer {
+        outer: for i in 0..4 {
+            defer note(1);
+            for j in 0..4 {
+                if j == 2 { continue :outer; }
+                if i == 1 { break :outer; }
+            }
+        }
+        const last: i32 = found: { if n > 1 { break :found 5; } 6 };
+        note(last);
+    }
+    if n == 0 { return 0; }
+    if n == 1 { return 1; }
+    return 2;
+};
+
+const machine = fn() void {
+    state: switch @cast(i32, 0) {
+        0 => { defer note(1); continue :state 1; },
+        1 => { defer note(2); break :state; },
+        _ => {},
+    }
+};
+
+const Shared = struct {
+    depth: i32,
+
+    const visit = fn(self: *Shared, n: i32) i32 {
+        self.depth += 1;
+        defer self.depth -= 1;
+        if n == 0 { return self.depth; }
+        return self.visit(n - 1);
+    };
+};
+
+// ---- defer with a pattern ----
+
+const pick = fn(n: i32) ?i32 {
+    defer note(1);
+    defer(.none) note(2);
+    defer(.some(x)) note(x);
+    defer(.some(7)) note(3);
+    { defer(.none) note(4); note(5); }
+    for i in 0..2 { defer(.none) note(6); if n == 1 && i == 1 { return .none; } }
+    if n == 0 { return .none; }
+    return .some(n);
+};
+
+const checked = fn(ok: bool) bool {
+    defer(false) note(1);
+    defer(true) note(2);
+    return ok;
+};
+
+const find = fn(from: ?*const Node, value: i32) ?*const Node {
+    defer(.none) note(1);
+    defer(.some(node)) note(node.value);
+    var next = from;
+    while const .some(node) = next {
+        if node.value == value { return .some(node); }
+        next = node.next;
+    }
+    return .none;
+};
+
+// ---- try ----
+
+const half = fn(n: i32) Result(i32, Bad) {
+    if n == 0 { return .err(.empty); }
+    if n > 100 { return .err(.too_big(n)); }
+    return .ok(n / 2);
+};
+
+const quarter = fn(n: i32) Result(i32, Bad) {
+    defer(.err) note(1);
+    defer(.ok) note(2);
+    return .ok(try(.ok) half(try(.ok) half(n)));
+};
+
+// The other variants only have to exist by name, in any order.
+const Step = union(enum) { done, wait: u8, failed: Bad, value: i32 };
+const Wide = union(enum) { failed: Bad, extra: bool, total: i64, wait: u8, done };
+
+const step = fn(n: i32) Step {
+    return switch n { 0 => .done, 1 => .wait(3), 2 => .failed(.too_big(9)), _ => .value(n) };
+};
+
+const run_steps = fn(n: i32) Wide {
+    var total: i64 = 0;
+    for i in 0..2 { total += try(.value) step(n + @cast(i32, i)); }
+    return .total(total);
+};
+
+const save = fn(n: i32) Result(void, Bad) {
+    if n < 0 { return .err(.empty); }
+    return .ok;
+};
+
+const save_all = fn(n: i32) Result(void, Bad) {
+    try(.ok) save(0);
+    try(.ok) save(n);
+    note(3);
+    return .ok;
+};
+
+const next_value = fn(node: *const Node) ?i32 {
+    const next = try(.some) node.next;
+    return .some(next.value + (try(.some) next.next).value);
+};
+
+const both = fn(a: Result(i32, Bad)) Result(bool, Bad) {
+    return .ok(try(.ok) a > 3 && try(.ok) half(50) == 25);
+};
+
+// ---- const ... else ----
+
+const unwrap = fn(r: Result(i32, Bad)) i32 {
+    const .ok(value) = r else .err(.too_big(_)) | .err(.empty) { return -1; };
+    return value;
+};
+
+const unwrap_named = fn(r: Result(i32, Bad)) i32 {
+    const .ok(value) = r else .err(e) {
+        const .too_big(n) = e else { return 0; };
+        return -n;
+    };
+    return value;
+};
+
+const first_big = fn(items: []const i32) i32 {
+    var seen: i32 = 0;
+    for item in items {
+        defer seen += 1;
+        const .ok(value) = half(item) else { continue; };
+        const .ok(small) = half(value) else .err(_) { break; };
+        if small > 10 { return seen * 1000 + small; }
+    }
+    return -seen;
+};
+
+const change = fn() i32 {
+    var r: Result(i32, Bad) = .ok(4);
+    const .ok(*p) = r else { return 0; };
+    p.* += 1;
+    var .ok(copy) = r else { return 0; };
+    copy += 10;
+    const .ok(now) = r else { return 0; };
+    return now * 100 + copy;
+};
+
+// ---- While compiling ----
+
+const field_count = fn(comptime T: type) usize {
+    const .@"struct"(info) = @typeInfo(T) else { return 0; };
+    return info.fields.len;
+};
+
+const describe = fn(value: anytype) i32 {
+    if @TypeOf(value) == bool { return if value { 1 } else { 0 }; }
+    return value.x;
+};
+
+const collect = fn(n: i32) Result(i32, Bad) {
+    var total: i32 = 0;
+    {
+        defer total *= 2;
+        for i in 0..4 {
+            defer total += 1;
+            if i == 2 { continue; }
+            total += try(.ok) half(n);
+        }
+    }
+    return .ok(total);
+};
+
+const known_ok = collect(10);
+const known_err = collect(0);
+
+const show = fn(r: Result(i32, Bad)) void {
+    switch r {
+        .ok(n) => @print(n),
+        .err(.empty) => @print("empty"),
+        .err(.too_big(n)) => { @print("too big"); @print(n); },
+    }
+};
+
+const main = fn() void {
+    order(); flush(); //= 43521
+    @print(before()); //= 1
+    @print(block_value()); //= 213
+    loops(); //= 99299 77878
+    @print(inner_jumps(0)); flush(); //= 0 116
+    @print(inner_jumps(1)); flush(); //= 1 116
+    @print(inner_jumps(2)); flush(); //= 2 115
+    machine(); flush(); //= 12
+    var shared = Shared.{ .depth = 0 };
+    @print(shared.visit(4)); @print(shared.depth); //= 5 0
+
+    for n in 0..3 { _ = pick(@cast(i32, n)); flush(); } //= 521 5621 521
+    _ = pick(7); flush(); //= 5371
+    _ = checked(true); _ = checked(false); flush(); //= 21
+
+    const c = Node.{ .value = 5, .next = .none };
+    const b = Node.{ .value = 4, .next = .some(&c) };
+    const a = Node.{ .value = 3, .next = .some(&b) };
+    _ = find(.some(&a), 4); _ = find(.some(&a), 8); flush(); //= 41
+
+    show(quarter(40)); flush(); //= 10 2
+    show(quarter(0)); flush(); //= empty 1
+    //== too big
+    show(quarter(300)); flush(); //= 300 1
+    show(quarter(1)); flush(); //= empty 1
+
+    for n in 0..4 {
+        switch run_steps(@cast(i32, n)) {
+            .failed(.too_big(x)) => @print(x),
+            .failed(.empty) | .extra => @print("other"),
+            .total(t) => @print(t),
+            .wait(w) => @print(w),
+            .done => @print("done"),
+        }
+    }
+    //= done 3 9 7
+    _ = save_all(1); _ = save_all(-1); flush(); //= 3
+    @print(if const .some(n) = next_value(&a) { n } else { 0 }); //= 9
+    @print(if const .some(n) = next_value(&b) { n } else { 0 }); //= 0
+    const .ok(yes) = both(.ok(4)) else { return; };
+    @print(yes); //= true
+
+    @print(unwrap(half(8))); @print(unwrap(half(0))); //= 4 -1
+    @print(unwrap_named(half(8))); @print(unwrap_named(half(0))); @print(unwrap_named(half(101))); //= 4 0 -101
+    @print(first_big(&.{ 0, 4, 60, 8 })); @print(first_big(&.{ 0, 1, 9 })); //= 2015 -2
+    @print(change()); //= 515
+
+    @print(field_count(Node)); @print(field_count(i32)); //= 2 0
+    @print(describe(true)); @print(describe(struct { x: i32 }.{ .x = 6 })); //= 1 6
+    show(known_ok); show(collect(10)); show(known_err); //= 38 38 empty
+};

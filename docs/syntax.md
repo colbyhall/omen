@@ -445,6 +445,25 @@ Running code while compiling:
 - `@typeInfo(T)` returns the union in `src/builtin.lang`. Fields are in
   `.@"struct"(info)` as `info.fields`, each with a `name` and a `type`.
 
+Cleanup and unwrapping:
+
+- `return`, `break`, `continue` and `try` can't leave a `defer`. A loop inside
+  the `defer` can still use `break` and `continue`.
+- The value of a `return`, a `break` or a block is worked out before anything
+  deferred runs, so `defer x = 0;` doesn't change what `return x;` returns.
+- `defer(<pattern>)` works with every pattern a `switch` takes, and can name
+  what it matched: `defer(.err(e)) report(e);`. The name is a copy, so it can't
+  change what is returned.
+- The two patterns of `const ... else ...` have to cover every value together,
+  and the first one may not cover all of them alone. Its names don't exist
+  inside `else`. `var` makes them variables.
+- A variant of a union can be `void`, which is the same as leaving out its type.
+  So a function that only succeeds or fails can return `Result(void, E)`, and is
+  called as `try(.ok) save();`.
+- What comes after something that always leaves isn't checked, so
+  `if @TypeOf(x) == bool { return 0; }` can guard the code below it. Code right
+  after a plain `return`, `break` or `continue` is still checked.
+
 `@print(x)` prints one number, `bool`, string or enum. It is a stand-in until
 there is a standard library.
 

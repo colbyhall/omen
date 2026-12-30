@@ -130,7 +130,6 @@ test "mistakes in separate functions are all reported" {
 }
 
 test "later slices say so" {
-    try expectBodyError("defer f(); return a;", "defer f();", "'defer' is not supported by the compiler yet");
     try expectErrors("const main = fn() void { }; const U = union { a: i32 };", &.{.{ "union { a: i32 }", "unions without '(enum)' are not supported by the compiler yet" }});
     try expectBodyError("comptime var x: i32 = 1; return x;", "var x: i32 = 1;", "'comptime var' is not supported by the compiler yet");
 }
@@ -259,4 +258,68 @@ test "types only exist while compiling" {
         \\};
     , &.{.{ "info.fields", "these items only exist while compiling, so use 'comptime for'" }});
     try expectBodyError("comptime for x in \"ab\", \"abc\" { } return a;", "\"ab\", \"abc\"", "this loop has 1 name(s) but 2 input(s)");
+}
+
+test "defer" {
+    try expectBodyError("defer { return 1; } return a;", "return 1;", "'return' can't leave a 'defer'");
+    try expectBodyError("while true { defer { break; } } return a;", "break;", "'break' can't leave a 'defer'");
+    try expectBodyError("x: while true { defer { continue :x; } } return a;", "continue :x;", "'continue' can't leave a 'defer'");
+    try expectBodyError("defer a; return a;", "a", "this value isn't used; assign it to '_' to ignore it");
+    try expectBodyError("defer(.none) { } return a;", ".none", "'.none' can't match i32");
+    try expectOk("const main = fn() void { defer { while true { break; } const f = fn() i32 { return 1; }; _ = f(); } };");
+    try expectErrors(
+        "const main = fn() void { defer(.none) { } };",
+        &.{.{ ".none", "'main' returns nothing, so there is nothing to match" }},
+    );
+    try expectErrors(
+        "const main = fn() void { }; const x = { defer(.none) { } 5 };",
+        &.{.{ ".none", "'defer' with a pattern only works inside a function" }},
+    );
+    // What it matches is a copy of what is returned.
+    try expectErrors(
+        "const main = fn() void { }; const f = fn() ?i32 { defer(.some(*p)) p.* = 1; return .none; };",
+        &.{.{ "p.*", "this can't be changed, because it is 'const'" }},
+    );
+}
+
+test "try" {
+    const main = "const main = fn() void { }; const f = fn() ?i32 { return .some(1); }; ";
+    try expectOk(main ++ "const g = fn() ?bool { return .some(try(.some) f() == 1); };");
+    try expectErrors(main ++ "const g = fn() ?i32 { try(.some) f(); return .none; };", &.{.{ "try(.some) f()", "this value isn't used; assign it to '_' to ignore it" }});
+    try expectErrors(main ++ "const g = fn() i32 { return try(.some) f(); };", &.{.{ "try(.some) f()", "'try' passes on '.none' by returning it, but 'g' returns i32" }});
+    try expectErrors(main ++ "const g = fn() ?i32 { return .some(try(.some) 5); };", &.{.{ "5", "'try' needs a union, found a whole number" }});
+    try expectErrors(main ++ "const g = fn() ?i32 { return .some(try(.ok) f()); };", &.{.{ ".ok", "?i32 has no variant '.ok'" }});
+    try expectErrors(main ++ "const g = fn() ?i32 { defer { _ = try(.some) f(); } return .none; };", &.{.{ "try(.some) f()", "'try' can't leave a 'defer'" }});
+    try expectErrors(main ++ "const x = try(.some) f();", &.{.{ "try(.some) f()", "'try' only works inside a function" }});
+
+    const unions = main ++ "const A = union(enum) { ok: i32, err: u8 }; const B = union(enum) { ok: i32, err: i8 }; const a = fn() A { return .ok(1); }; ";
+    try expectErrors(unions ++ "const g = fn() ?i32 { return .some(try(.ok) a()); };", &.{.{ "try(.ok) a()", "'try' can't pass on '.err', since ?i32 has no variant with that name" }});
+    try expectErrors(unions ++ "const g = fn() B { return .ok(try(.ok) a()); };", &.{.{ "try(.ok) a()", "'try' can't pass on '.err': it holds u8, but in B it holds i8" }});
+}
+
+test "const with a pattern and else" {
+    const data = "const main = fn() void { }; const U = union(enum) { n: i32, b: bool, none }; const One = union(enum) { a: i32 }; const f = fn(u: U, one: One) i32 { ";
+    const Case = struct { []const u8, []const u8, []const u8 };
+    const cases = [_]Case{
+        .{ "const .n(x) = u else { }; return x;", "}", "this 'else' has to leave, for example with 'return'" },
+        .{ "const .n(x) = u else { return x; }; return x;", "x", "unknown name 'x'" },
+        .{ "const .n(x) = u else .none { return 0; }; return x;", ".none", "this 'else' doesn't handle '.b'" },
+        .{ "const .n(x) = u else .n(1) { return 0; }; return x;", ".n(1)", "this can never match, since the pattern before it handles it" },
+        .{ "const .a(x) = one else { return 0; }; return x;", ".a(x)", "this always matches, so 'else' would never run" },
+        .{ "const x = 1; const .n(x) = u else { return 0; }; return x;", ".n(x)", "'x' is already declared here" },
+        .{ "const .n(x) = u else { return 0; }; x = 1; return x;", "x", "'x' can't be changed; only a 'var' can" },
+    };
+    inline for (cases) |case| try expectErrors(data ++ case[0] ++ " };", &.{.{ case[1], case[2] }});
+    try expectOk(data ++ "var .n(x) = u else .none | .b(_) { return 0; }; x += 1; return x; };");
+}
+
+test "code after something that always leaves" {
+    try expectBodyError("return a; nope();", "nope", "unknown name 'nope'");
+    try expectOk("const main = fn() void { }; const f = fn(x: anytype) i32 { if @TypeOf(x) == bool { return 0; } return x.y; }; const a = f(true);");
+    try expectOk("const main = fn() void { }; const f = fn(comptime T: type) usize { const .@\"struct\"(s) = @typeInfo(T) else { return 0; }; return s.fields.len; }; const a = f(i32);");
+}
+
+test "variants without a value" {
+    try expectOk("const main = fn() void { }; const U = union(enum) { a: void, b }; const f = fn() U { return .a; };");
+    try expectErrors("const main = fn() void { }; const S = struct { a: void };", &.{.{ "void", "a field can't be 'void'" }});
 }

@@ -97,6 +97,11 @@ fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void
 fn checkStatement(checker: *Checker, statement: typed.Statement, functions: *Functions) Error!void {
     switch (statement) {
         .declare => |d| try check(checker, d.value, functions),
+        .unwrap => |u| {
+            try check(checker, u.operand, functions);
+            try check(checker, u.else_, functions);
+        },
+        .defer_ => |d| try check(checker, d.body, functions),
         .assign => |a| {
             try check(checker, a.target, functions);
             try check(checker, a.value, functions);
