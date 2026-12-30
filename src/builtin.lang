@@ -5,6 +5,8 @@ pub const TypeInfo = union(enum) {
     float: struct { bits: u16 },
     bool,
     void,
+    // What a function returns that never does.
+    noreturn,
     type,
     function: struct { params: []const type, return_type: type },
     // Has 'comptime' or 'anytype' parameters.

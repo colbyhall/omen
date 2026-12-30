@@ -15,6 +15,22 @@ const foo = fn() bool {
 The return type follows the parameters, with no arrow, and is always written, even
 when it is `void`.
 
+A function that never returns says `noreturn`. It has to end every way through in
+`@panic`, a loop without an end or another function like it, and a call to it works
+wherever code has to leave:
+
+```zig
+const fail = fn(message: []const u8) noreturn {
+    std.debug.print("{s}\n", .{message});
+    std.process.exit(1);
+};
+
+const .ok(text) = fs.read(gpa, path) else .err(_) { fail("can't read it"); };
+```
+
+Nothing else can be `noreturn`: no variable, field or parameter. An `extern fn` can
+say it too. If it returns anyway, the program stops.
+
 `fn` without a body is a function type.
 
 ```zig

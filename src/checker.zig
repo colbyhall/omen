@@ -953,7 +953,7 @@ pub const Checker = struct {
             slot.* = try self.declareParam(function, param, t.*);
         }
         function.params = params;
-        function.return_type = try self.typeValue(source.return_type);
+        function.return_type = try self.returnType(source.return_type);
         try self.addBody(function, body, scope);
         return self.constant(expr.span, try self.functionType(types, function.return_type), .{ .function = function });
     }
@@ -1022,7 +1022,7 @@ pub const Checker = struct {
             }
             if (t.* == .void) return self.fail(param.type.span, "a parameter can't be 'void'", .{});
         }
-        return self.constant(span, .type, .{ .type = try self.functionType(types, try self.typeValue(return_type)) });
+        return self.constant(span, .type, .{ .type = try self.functionType(types, try self.returnType(return_type)) });
     }
 
     fn paramType(self: *Checker, param: ast.Param) Error!Type {
@@ -1072,6 +1072,9 @@ pub const Checker = struct {
         const body = try self.checkBlock(pending.body, .void);
         if (body.type != .noreturn and function.return_type != .void) {
             const end = pending.body.span.end;
+            if (function.return_type == .noreturn) {
+                return self.fail(.{ .start = end - 1, .end = end }, "'{s}' can reach its end, but it is 'noreturn'", .{function.name});
+            }
             return self.fail(.{ .start = end - 1, .end = end }, "'{s}' can reach its end without returning {f}", .{
                 function.name, function.return_type,
             });
@@ -1156,7 +1159,7 @@ pub const Checker = struct {
             const saved = self.enter(scope, trace);
             defer self.leave(saved);
             self.function = function;
-            function.return_type = try self.typeValue(generic.return_type);
+            function.return_type = try self.returnType(generic.return_type);
             try self.addBody(function, generic.body, scope);
         }
         try generic.instances.append(self.arena, .{ .key = key.items, .function = function });
@@ -1285,6 +1288,7 @@ pub const Checker = struct {
                     const function = self.function orelse
                         return self.fail(p.span, "'defer' with a pattern only works inside a function", .{});
                     const t = function.return_type;
+                    if (t == .noreturn) return self.fail(p.span, "'{s}' never returns, so there is nothing to match", .{function.name});
                     if (t == .void) {
                         return self.fail(p.span, "'{s}' returns nothing, so there is nothing to match", .{function.name});
                     }
@@ -1305,6 +1309,9 @@ pub const Checker = struct {
             },
             .return_ => |source| {
                 const function = try self.returningFunction(statement.span, "return");
+                if (function.return_type == .noreturn) {
+                    return self.fail(statement.span, "'{s}' is 'noreturn', so it can't return", .{function.name});
+                }
                 var value: ?*Node = null;
                 if (source) |expr| {
                     if (function.return_type == .void) {
@@ -1681,6 +1688,13 @@ pub const Checker = struct {
     }
 
     fn typeValue(self: *Checker, expr: *const ast.Expr) Error!Type {
+        const t = try self.returnType(expr);
+        if (t == .noreturn) return self.fail(expr.span, "'noreturn' only works as what a function returns", .{});
+        return t;
+    }
+
+    /// Like `typeValue`, but it can also be `noreturn`.
+    fn returnType(self: *Checker, expr: *const ast.Expr) Error!Type {
         const value = try self.checkExpr(expr, .type);
         if (value.type != .type) return self.fail(expr.span, "expected a type, found {f}", .{value.type});
         return (try self.valueOf(value)).type;
@@ -2886,7 +2900,7 @@ pub const Checker = struct {
         const name, const payload: ?[]const Value = switch (t) {
             .int => |int| .{ "int", &.{ .{ .bool = int.signed }, .{ .int = int.bits } } },
             .float => |bits| .{ "float", &.{.{ .int = bits }} },
-            .bool, .void, .type, .generic_function, .comptime_int, .comptime_float => .{ @tagName(t), null },
+            .bool, .void, .noreturn, .type, .generic_function, .comptime_int, .comptime_float => .{ @tagName(t), null },
             .any => .{ "anytype", null },
             .function => |f| payload: {
                 const params = try self.arena.alloc(Value, f.params.len);
@@ -2901,7 +2915,6 @@ pub const Checker = struct {
                     .{ .type = f.return_type },
                 } };
             },
-            .noreturn => return self.fail(span, "this never finishes, so it has no type", .{}),
             .pointer, .slice, .many_pointer => |p| .{ @tagName(t), &.{ .{ .bool = p.is_const }, .{ .type = p.child } } },
             .array => |a| .{ "array", &.{ .{ .int = a.len }, .{ .type = a.child } } },
             .container => |c| payload: {
@@ -3000,11 +3013,11 @@ pub const Checker = struct {
                 return self.constant(span, .type, .{ .type = value.type });
             },
             .typeName => {
-                const text = try std.fmt.allocPrint(self.arena, "{f}", .{try self.typeValue(args[0])});
+                const text = try std.fmt.allocPrint(self.arena, "{f}", .{try self.returnType(args[0])});
                 return self.constant(span, try self.stringType(), try self.string(text));
             },
             .typeInfo => {
-                const t = try self.typeValue(args[0]);
+                const t = try self.returnType(args[0]);
                 return self.constant(span, .{ .container = self.type_info }, try self.typeInfo(span, t));
             },
             .field => {

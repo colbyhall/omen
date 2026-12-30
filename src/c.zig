@@ -180,6 +180,14 @@ const Generator = struct {
         return text.items;
     }
 
+    /// A call without a value.
+    fn callStatement(self: *Generator, t: Type, call: []const u8) Error![]const u8 {
+        try self.line("{s};", .{call});
+        // Nothing checks whether a function in C keeps this promise.
+        if (t == .noreturn) try self.line("__builtin_trap();", .{});
+        return "";
+    }
+
     /// What to report if this node panics.
     fn position(self: *Generator, node: *const Node) Error![]const u8 {
         const at = self.files.locate(node.span.start);
@@ -780,12 +788,11 @@ const Generator = struct {
                     try self.name(call.function.name, call.function.id),
                     try std.mem.join(self.arena, ", ", args),
                 });
-                if (node.type != .void) {
+                if (node.type != .void and node.type != .noreturn) {
                     if (call.function.extern_name == null) return text;
                     return self.checkedEnums(node.type, text, try self.position(node));
                 }
-                try self.line("{s};", .{text});
-                return "";
+                return self.callStatement(node.type, text);
             },
             .call_value => |call| {
                 const nodes = try self.arena.alloc(*Node, call.args.len + 1);
@@ -794,9 +801,8 @@ const Generator = struct {
                 const values = try self.operands(nodes);
                 const text = try self.format("{s}({s})", .{ values[0], try std.mem.join(self.arena, ", ", values[1..]) });
                 // It could be a function in C.
-                if (node.type != .void) return self.checkedEnums(node.type, text, try self.position(node));
-                try self.line("{s};", .{text});
-                return "";
+                if (node.type != .void and node.type != .noreturn) return self.checkedEnums(node.type, text, try self.position(node));
+                return self.callStatement(node.type, text);
             },
             .print => |call| return self.expr(call),
             .if_ => |if_| {

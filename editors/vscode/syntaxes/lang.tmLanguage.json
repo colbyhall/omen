@@ -273,7 +273,7 @@
     "types": {
       "patterns": [
         {
-          "match": "\\b(?:[iu](?:8|16|32|64|size)|f32|f64|bool|void|type|anytype)\\b",
+          "match": "\\b(?:[iu](?:8|16|32|64|size)|f32|f64|bool|void|noreturn|type|anytype)\\b",
           "name": "support.type.primitive.lang"
         },
         {

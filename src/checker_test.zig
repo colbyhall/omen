@@ -410,6 +410,11 @@ test "mistakes with functions as values" {
     try expectErrors("const main = fn(x: anytype) void { };", &.{.{ "const main = fn(x: anytype) void { };", "'main' must be 'fn() void'" }});
     try expectErrors(main ++ "const h: fn(i32) void = g;", &.{.{ "g", "expected fn(i32) void, found a generic function; wrap it in one that isn't" }});
     try expectErrors(main ++ "const h: fn(u32) i32 = f;", &.{.{ "f", "expected fn(u32) i32, found fn(i32) i32" }});
+    try expectOk(main ++ "const stop = fn() noreturn { while true { } }; const T = fn(x: i32) noreturn; const abort = extern fn() noreturn;");
+    try expectErrors(main ++ "const stop = fn(b: bool) noreturn { if b { @panic(\"\"); } };", &.{.{ "}", "'stop' can reach its end, but it is 'noreturn'" }});
+    try expectErrors(main ++ "const stop = fn() noreturn { return; };", &.{.{ "return;", "'stop' is 'noreturn', so it can't return" }});
+    try expectErrors(main ++ "const stop = fn(x: noreturn) void { };", &.{.{ "noreturn", "'noreturn' only works as what a function returns" }});
+    try expectErrors(main ++ "const T = ?noreturn;", &.{.{ "noreturn", "'noreturn' only works as what a function returns" }});
     try expectErrors(main ++ "const T = fn(comptime T: type) void;", &.{.{ "type", "a function that takes this is generic, so it has no type of its own" }});
     try expectErrors(main ++ "const h = fn() void { var v = f; _ = v(1, 2); };", &.{.{ "v(1, 2)", "this function takes 1 argument(s), found 2" }});
     try expectErrors(main ++ "const h = fn() void { var v = g; };", &.{.{ "g", "a variable can't hold a generic function, which only exists while compiling" }});

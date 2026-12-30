@@ -34,7 +34,7 @@ const system = struct {
     const dirfd = extern fn(folder: *void) i32;
     const write = extern fn(handle: i32, bytes: [*]const u8, count: usize) isize;
     const isatty = extern fn(handle: i32) i32;
-    const exit = extern fn(code: i32) void;
+    const exit = extern fn(code: i32) noreturn;
     const atexit = extern fn(run: fn() void) i32;
     const malloc = extern fn(size: usize) ?*void;
     const posix_memalign = extern fn(memory: *?*void, alignment: usize, size: usize) i32;
@@ -408,7 +408,7 @@ pub const arguments = fn() []const [*]const u8 {
 pub const is_terminal = fn(handle: i32) bool { return system.isatty(handle) == 1; };
 
 // Ends the program, after what `at_exit` was given.
-pub const exit = fn(code: i32) void { system.exit(code); };
+pub const exit = fn(code: i32) noreturn { system.exit(code); };
 
 // Runs a function when the program ends, also if code in C ends it.
 pub const at_exit = fn(run: fn() void) void { _ = system.atexit(run); };

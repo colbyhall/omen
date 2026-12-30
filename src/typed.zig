@@ -124,6 +124,7 @@ pub const Type = union(enum) {
             .{ "f64", Type{ .float = 64 } },
             .{ "bool", Type.bool },
             .{ "void", Type.void },
+            .{ "noreturn", Type.noreturn },
             .{ "type", Type.type },
             .{ "anytype", Type.any },
         });

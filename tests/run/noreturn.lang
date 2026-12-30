@@ -1,0 +1,49 @@
+const std = @import("std");
+
+const finish = fn(message: []const u8) noreturn {
+    @print(message);
+    std.process.exit(0);
+};
+
+// Every way out of it ends the program.
+const either = fn(is_first: bool) noreturn {
+    if is_first { finish("first"); } else { @panic("second"); }
+};
+
+const forever = fn() noreturn {
+    while true { either(true); }
+};
+
+// It goes wherever a value is needed.
+const value_or_finish = fn(x: ?i32) i32 {
+    const .some(value) = x else { finish("none"); };
+    return value;
+};
+
+const pick = fn(n: i32) i32 {
+    return switch n { 1 => 10, 2 => 20, _ => finish("neither") };
+};
+
+const Handler = struct { fail: fn(message: []const u8) noreturn };
+
+const describe = fn(comptime T: type) []const u8 {
+    return switch @typeInfo(T) {
+        .function(info) => switch @typeInfo(info.return_type) { .noreturn => "never returns", _ => "returns" },
+        _ => "not a function",
+    };
+};
+
+const main = fn() void {
+    @print(value_or_finish(.some(4))); //== 4
+    @print(pick(2)); //== 20
+    @print(@typeName(@TypeOf(forever))); //== fn() noreturn
+    @print(describe(@TypeOf(finish))); //== never returns
+    @print(describe(@TypeOf(pick))); //== returns
+
+    var numbers: [2]i32 = .{ 1, 3 };
+    const handler: Handler = .{ .fail = finish };
+    const x = if numbers[0] == 1 { pick(numbers[0]) } else { handler.fail("handler") };
+    @print(x); //== 10
+    defer @print("this doesn't run");
+    forever(); //== first
+};

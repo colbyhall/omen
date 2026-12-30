@@ -16,4 +16,4 @@ pub const args = fn(gpa: mem.Allocator) [][]const u8 {
 
 // Ends the program right here. What was printed is still written, but no `defer`
 // runs. A `code` of 0 means that everything went well.
-pub const exit = fn(code: u8) void { os.exit(code); };
+pub const exit = fn(code: u8) noreturn { os.exit(code); };
