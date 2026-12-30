@@ -270,7 +270,10 @@ const check_number = fn(self: *Checker, span: Span, text: []const u8) Checked(*N
         const .some(value) = std.fmt.parse_float(f64, digits) else {
             return .err(self.fail(span, "'{s}' is not a valid number", .{text}));
         };
-        return .ok(self.constant(span, .comptime_float, .float(value)));
+        const .some(narrow) = std.fmt.parse_float(f32, digits) else { @panic("this was a number before"); };
+        const float: typed.Value.Float = .{ .value = value, .narrow = narrow };
+        if !float.is_finite() { return .err(self.fail(span, "this number is too big", .{})); }
+        return .ok(self.constant(span, .comptime_float, .float(float)));
     }
     var size: ?u128 = .some(0);
     for c in if base == 10 { digits } else { digits[2..] } {

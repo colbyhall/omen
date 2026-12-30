@@ -275,6 +275,7 @@ const Interpreter = struct {
             },
             .widen => |operand| {
                 const value = try self.eval(operand);
+                if (operand.type == .comptime_int or operand.type == .comptime_float) return self.checker.literalValue(span, t, value);
                 return if (value == .int and t == .float) .{ .float = fold.floatOf(t, value.int) } else value;
             },
             .cast => |operand| return self.checker.castValue(span, operand.type, t, try self.eval(operand)),
@@ -289,7 +290,7 @@ const Interpreter = struct {
             },
             .truncate => |operand| return .{ .int = fold.wrap(t.int, (try self.eval(operand)).int) },
             .negate => |operand| switch (try self.eval(operand)) {
-                .float => |value| return .{ .float = -value },
+                .float => |value| return .{ .float = value.negate() },
                 .int => |value| return self.checker.intValue(span, t, -value),
                 else => unreachable,
             },
@@ -298,7 +299,12 @@ const Interpreter = struct {
             .arithmetic => |binary| {
                 const a = try self.eval(binary.left);
                 const b = try self.eval(binary.right);
-                if (a == .float) return .{ .float = fold.roundTo(t, fold.foldFloat(binary.op, a.float, b.float)) };
+                if (a == .float) {
+                    if (binary.op == .slash and t == .comptime_float and b.float.value == 0) {
+                        return self.fail(binary.right.span, "division by zero", .{});
+                    }
+                    return self.checker.foldFloat(span, binary.op, t, a.float, b.float);
+                }
                 switch (binary.op) {
                     .slash, .percent => if (b.int == 0) return self.fail(binary.right.span, "division by zero", .{}),
                     .less_less, .greater_greater => if (b.int < 0 or b.int >= @as(u16, if (t == .int) t.int.bits else 128)) {

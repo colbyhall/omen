@@ -61,42 +61,45 @@ tests/bare/wrong/builtins.omen:22:11: error: void isn't stored anywhere, so it h
 tests/bare/wrong/builtins.omen:23:20: error: expected a type, found a whole number
     const u = @alignOf(5);
                        ^
-tests/bare/wrong/builtins.omen:25:19: error: this never finishes, so it has no type
+tests/bare/wrong/builtins.omen:26:18: error: this number is too big
+    const infinity = 1e999;
+                     ^^^^^
+tests/bare/wrong/builtins.omen:27:19: error: this never finishes, so it has no type
     const w = @TypeOf(never());
                       ^^^^^^^
-tests/bare/wrong/builtins.omen:26:11: error: '@This' takes no arguments
+tests/bare/wrong/builtins.omen:28:11: error: '@This' takes no arguments
     const x = @This(5);
               ^^^^^^^^
-tests/bare/wrong/builtins.omen:27:11: error: '@This' has to be called
+tests/bare/wrong/builtins.omen:29:11: error: '@This' has to be called
     const y = @This;
               ^^^^^
-tests/bare/wrong/builtins.omen:28:11: error: '@TypeOf' takes 1 argument(s), found 0
+tests/bare/wrong/builtins.omen:30:11: error: '@TypeOf' takes 1 argument(s), found 0
     const z = @TypeOf();
               ^^^^^^^^^
-tests/bare/wrong/builtins.omen:29:12: error: fn(i32) type only exists while compiling, so it has no size
+tests/bare/wrong/builtins.omen:31:12: error: fn(i32) type only exists while compiling, so it has no size
     const aa = @sizeOf(fn(i32) type);
                ^^^^^^^^^^^^^^^^^^^^^
-tests/bare/wrong/builtins.omen:30:12: error: -1 doesn't fit in u128
+tests/bare/wrong/builtins.omen:32:12: error: -1 doesn't fit in u128
     const ab = @cast(u128, -1);
                ^^^^^^^^^^^^^^^
-tests/bare/wrong/builtins.omen:31:12: error: this doesn't fit in u128
+tests/bare/wrong/builtins.omen:33:12: error: this doesn't fit in u128
     const ac = @cast(u128, 1e39);
                ^^^^^^^^^^^^^^^^^
-tests/bare/wrong/builtins.omen:32:26: error: -9223372036854775809 doesn't fit in i64
+tests/bare/wrong/builtins.omen:34:26: error: -9223372036854775809 doesn't fit in i64
     const ad = @bitCast(i64, -9223372036854775809);
                              ^^^^^^^^^^^^^^^^^^^^
-tests/bare/wrong/builtins.omen:35:15: error: i32 has 32 bits, but f64 has 64
+tests/bare/wrong/builtins.omen:37:15: error: i32 has 32 bits, but f64 has 64
         const z = @bitCast(f64, x);
                   ^^^^^^^^^^^^^^^^
-tests/bare/wrong/builtins.omen:38:15: error: '@truncate' goes from an integer to a smaller one, not from i32 to i64
+tests/bare/wrong/builtins.omen:40:15: error: '@truncate' goes from an integer to a smaller one, not from i32 to i64
         const z = @truncate(i64, x);
                   ^^^^^^^^^^^^^^^^^
-tests/bare/wrong/builtins.omen:41:28: error: this number needs a type, since it's only known when the program runs
+tests/bare/wrong/builtins.omen:43:28: error: this number needs a type, since it's only known when the program runs
         const z = @bitCast(u8, if x { 1 } else { 2 });
                                ^^^^^^^^^^^^^^^^^^^^^
-tests/bare/wrong/builtins.omen:45:15: error: '@truncate' goes from an integer to a smaller one, not from a whole number to u32
+tests/bare/wrong/builtins.omen:47:15: error: '@truncate' goes from an integer to a smaller one, not from a whole number to u32
         const y = @truncate(u32, if x { 1 } else { 2 });
                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/bare/wrong/builtins.omen:48:48: error: '@cast' converts between numbers, not from bool to i32
+tests/bare/wrong/builtins.omen:50:48: error: '@cast' converts between numbers, not from bool to i32
     const cast_type = fn(x: bool) void { const z = @cast(i32, x); };
                                                    ^^^^^^^^^^^^^

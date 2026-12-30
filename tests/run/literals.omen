@@ -1,0 +1,67 @@
+// Number literals and list literals that take the type of what is around them.
+
+const std = @import("std");
+
+const main = fn() void {
+    // The closest `f32` to the text, which isn't the closest one to the closest `f64`.
+    const text = "1.00000017881393432617187499";
+    const narrow: f32 = 1.00000017881393432617187499;
+    const wide: f64 = 1.00000017881393432617187499;
+    @expectEqual(std.fmt.parse_float(f32, text), .some(narrow));
+    @expectEqual(std.fmt.parse_float(f64, text), .some(wide));
+    const later = 1.00000017881393432617187499;
+    @expectEqual(later, narrow);
+    @expectEqual(-narrow, -1.00000017881393432617187499);
+    @expectEqual(@cast(f32, 1.00000017881393432617187499), narrow);
+    @expectEqual(@bitCast(u32, 1.00000017881393432617187499), 0x3f800001);
+    //= 1065353217
+    @print(@bitCast(u32, narrow));
+    //= 1065353218
+    @print(@bitCast(u32, @cast(f32, wide)));
+
+    // Whole numbers that are exact.
+    const exact: f32 = 16777218;
+    //= 16777218
+    @print(exact);
+    const large: f64 = 340282346638528859811704183484516925440;
+    //= 3.4028234663852886e38
+    @print(large);
+
+    // `@cast` can round.
+    //= 16777216
+    @print(@cast(f32, 16777217));
+    //= inf
+    @print(@cast(f32, 1e300));
+    var is_odd = true;
+    //= 16777216
+    @print(@cast(f32, if is_odd { 16777217 } else { 2 }));
+    //= 3
+    @print(@cast(i32, if is_odd { 3.75 } else { 2.5 }));
+    const known: f32 = comptime {
+        var b = true;
+        const zero: f32 = 0;
+        1 + (if b { 16777215 } else { 2 }) + zero
+    };
+    //= 16777216
+    @print(known);
+    const rounded = comptime {
+        var b = true;
+        @cast(f32, 1 + (if b { 16777216 } else { 2 }))
+    };
+    //= 16777216
+    @print(rounded);
+
+    // The right side of `++` can have another length.
+    const pair: [2]i32 = .{ 1, 2 };
+    const joined = pair ++ .{3};
+    //== .{ 1, 2, 3 }
+    @print(joined);
+    @expect(@TypeOf(joined) == [3]i32);
+    @expect(@TypeOf(pair ++ .{}) == [2]i32);
+    //== &.{ 1, 2, 3, 4, 5 }
+    @print(pair ++ &.{ 3, 4, 5 });
+    const Point = struct { x: i32, y: i32 = 0 };
+    const points: [1]Point = .{.{ .x = 1 }};
+    //== .{ .{ .x = 1, .y = 0 }, .{ .x = 2, .y = 0 }, .{ .x = 3, .y = 4 } }
+    @print(points ++ .{ .{ .x = 2 }, .{ .x = 3, .y = 4 } });
+};

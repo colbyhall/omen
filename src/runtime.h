@@ -106,11 +106,11 @@ static inline bool rt_mul_overflow_i128(rt_i128 a, rt_i128 b, rt_i128 *r) {
         T r;                                                                                       \
         return !MUL(a, b, &r) ? r : (a < 0) != (b < 0) ? MIN : MAX;             \
     }                                                                                              \
-    static inline T rt_shl_##N(T a, uint64_t n, rt_at at) {                                        \
+    static inline T rt_shl_##N(T a, rt_u128 n, rt_at at) {                                         \
         if (n >= BITS) rt_panic("shift by too many bits", at);                                     \
         return (T)((rt_u128)a << n);                                                               \
     }                                                                                              \
-    static inline T rt_shr_##N(T a, uint64_t n, rt_at at) {                                        \
+    static inline T rt_shr_##N(T a, rt_u128 n, rt_at at) {                                         \
         if (n >= BITS) rt_panic("shift by too many bits", at);                                     \
         return (T)(a >> n);                                                                        \
     }                                                                                              \

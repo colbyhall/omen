@@ -218,9 +218,34 @@ pub const Container = struct {
     }
 };
 
+pub const Float = struct {
+    value: f64,
+    /// The closest `f32`. For a literal that is the closest one to what it says, which
+    /// rounding `value` once more could miss.
+    narrow: f32,
+
+    pub fn of(value: f64) Float {
+        return .{ .value = value, .narrow = @floatCast(value) };
+    }
+
+    pub fn negate(self: Float) Float {
+        return .{ .value = -self.value, .narrow = -self.narrow };
+    }
+
+    /// As a value of type `t`.
+    pub fn round(self: Float, t: Type) Float {
+        if (t != .float) return self;
+        return .of(if (t.float == 32) self.narrow else self.value);
+    }
+
+    pub fn isFinite(self: Float) bool {
+        return std.math.isFinite(self.value);
+    }
+};
+
 pub const Value = union(enum) {
     int: Whole,
-    float: f64,
+    float: Float,
     bool: bool,
     void,
     type: Type,

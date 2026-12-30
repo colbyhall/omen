@@ -31,7 +31,7 @@ pub fn toBits(t: Type, value: Value) Whole {
     const number: Whole = switch (value) {
         .bool => |b| return @intFromBool(b),
         .int => |int| int,
-        .float => |float| return if (t.float == 32) @as(u32, @bitCast(@as(f32, @floatCast(float)))) else @as(u64, @bitCast(float)),
+        .float => |float| return if (t.float == 32) @as(u32, @bitCast(float.narrow)) else @as(u64, @bitCast(float.value)),
         .variant => |v| t.container.fields[v.index].tag_value,
         else => unreachable,
     };
@@ -52,15 +52,20 @@ pub fn withBits(field: typed.Container.Field, whole: Whole, value: Value) Whole 
     return whole & ~fieldMask(field) | toBits(field.type, value) << @intCast(field.bit);
 }
 
-pub fn roundTo(t: Type, value: f64) f64 {
-    return if (t == .float and t.float == 32) @as(f32, @floatCast(value)) else value;
+/// The closest number of type `t`.
+pub fn floatOf(t: Type, value: Whole) typed.Float {
+    const size: u128 = @intCast(@abs(value));
+    const narrow: f32 = @floatFromInt(size);
+    const float: typed.Float = .{ .value = if (t == .float and t.float == 32) narrow else @floatFromInt(size), .narrow = narrow };
+    return if (value < 0) float.negate() else float;
 }
 
-/// The closest number of type `t`.
-pub fn floatOf(t: Type, value: Whole) f64 {
-    const size: u128 = @intCast(@abs(value));
-    const float: f64 = if (t == .float and t.float == 32) @as(f32, @floatFromInt(size)) else @floatFromInt(size);
-    return if (value < 0) -float else float;
+/// The whole number without what comes after the point. Null if it is too large.
+pub fn wholeOf(value: f64) ?Whole {
+    const whole = @trunc(value);
+    if (!(@abs(whole) < 0x1p128)) return null;
+    const size: Whole = @as(u128, @intFromFloat(@abs(whole)));
+    return if (whole < 0) -size else size;
 }
 
 pub fn foldFloat(op: Token.Tag, a: f64, b: f64) f64 {
@@ -107,7 +112,7 @@ pub fn bitNot(int: Type.Int, value: Whole) Whole {
 pub fn compareValues(op: Token.Tag, a: Value, b: Value) ?bool {
     return switch (a) {
         .int => |value| holds(op, std.math.order(value, b.int)),
-        .float => |value| foldFloatCompare(op, value, b.float),
+        .float => |value| foldFloatCompare(op, value.value, b.float.value),
         .bool => |value| (value == b.bool) == (op == .equal_equal),
         .type => |value| value.eql(b.type) == (op == .equal_equal),
         .variant => |value| (value.index == b.variant.index) == (op == .equal_equal),
@@ -127,7 +132,8 @@ pub fn samePointer(a: Value, b: Value) bool {
 pub fn same(a: Value, b: Value) bool {
     switch (a) {
         // NaN has to equal itself here, and 0 and -0 differ.
-        .float => |value| return @as(u64, @bitCast(value)) == @as(u64, @bitCast(b.float)),
+        .float => |x| return @as(u64, @bitCast(x.value)) == @as(u64, @bitCast(b.float.value)) and
+            @as(u32, @bitCast(x.narrow)) == @as(u32, @bitCast(b.float.narrow)),
         .aggregate, .bytes, .repeat => {
             const len = a.len();
             if (len != b.len()) return false;

@@ -490,7 +490,8 @@ const Generator = struct {
                 if (info.bits == 32) return if (int < 0) self.format("({d})", .{int}) else self.format("{d}", .{int});
                 return self.format("(({s}){d})", .{ try self.cType(t), int });
             },
-            .float => |float| {
+            .float => |known| {
+                const float = known.value;
                 const text = if (std.math.isNan(float))
                     "__builtin_nan(\"\")"
                 else if (std.math.isInf(float))
@@ -1307,7 +1308,7 @@ fn hasAddress(node: *const Node) bool {
 fn isZero(value: typed.Value) bool {
     return switch (value) {
         .int => |int| int == 0,
-        .float => |float| @as(u64, @bitCast(float)) == 0,
+        .float => |float| @as(u64, @bitCast(float.value)) == 0,
         .bool => |b| !b,
         .repeat => |r| r.count == 0 or isZero(r.item.*),
         .aggregate => |items| for (items) |item| {

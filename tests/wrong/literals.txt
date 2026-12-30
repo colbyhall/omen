@@ -1,0 +1,57 @@
+tests/wrong/literals.omen:3:16: error: f32 can't hold 16777217 exactly; use '@cast(f32, ...)' to round it
+    const a: f32 = 16777217;
+                   ^^^^^^^^
+tests/wrong/literals.omen:4:16: error: f64 can't hold -9007199254740993 exactly; use '@cast(f64, ...)' to round it
+    const b: f64 = -9007199254740993;
+                   ^^^^^^^^^^^^^^^^^
+tests/wrong/literals.omen:5:17: error: a decimal number can't hold 9007199254740993 exactly
+    const c = 0.5 + 9007199254740993;
+                    ^^^^^^^^^^^^^^^^
+tests/wrong/literals.omen:6:16: error: this doesn't fit in f32
+    const d: f32 = 1e39;
+                   ^^^^
+tests/wrong/literals.omen:7:11: error: this number is too big
+    const e = 1e999;
+              ^^^^^
+tests/wrong/literals.omen:8:11: error: this number is too big
+    const f = 1e308 * 10.0;
+              ^^^^^^^^^^^^
+tests/wrong/literals.omen:9:16: error: expected f32, found f64; use '@cast(f32, ...)' to convert it
+    const g: f32 = @cast(f64, 1e39);
+                   ^^^^^^^^^^^^^^^^
+tests/wrong/literals.omen:10:39: error: f32 can't hold 16777217 exactly; use '@cast(f32, ...)' to round it
+    const h = fn(x: f32) f32 { return x + 16777217; };
+                                          ^^^^^^^^
+tests/wrong/literals.omen:11:54: error: f32 can't hold 16777217 exactly; use '@cast(f32, ...)' to round it
+    const i = fn(x: bool) f32 { return if x { 1 } else { 16777217 }; };
+                                                         ^^^^^^^^
+tests/wrong/literals.omen:16:5: error: f32 can't hold 16777217 exactly; use '@cast(f32, ...)' to round it
+        1 + (if x { 16777216 } else { 2 }) + y
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/literals.omen:20:12: error: division by zero
+        1.5 / (if x { 0.0 } else { 2.0 })
+               ^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/literals.omen:22:26: error: a decimal number has 32 or 64 bits, but u128 has 128
+    const l = @bitCast(u128, 1.5);
+                             ^^^
+tests/wrong/literals.omen:23:25: error: a decimal number has 32 or 64 bits, but u16 has 16
+    const m = @bitCast(u16, 1.5);
+                            ^^^
+tests/wrong/literals.omen:26:11: error: Huge is too big
+    const n = @sizeOf(Huge);
+              ^^^^^^^^^^^^^
+tests/wrong/literals.omen:27:11: error: [2305843009213693952]u8 is too big
+    const o = @sizeOf([1 << 61]u8);
+              ^^^^^^^^^^^^^^^^^^^^
+tests/wrong/literals.omen:28:11: error: Huge is too big
+    const p = @sizeOf(struct { a: Huge });
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/literals.omen:31:21: error: expected i32, found bool
+    const q = pair ++ .{true};
+                        ^^^^
+tests/wrong/literals.omen:32:26: error: expected i32, found a decimal number; use '@cast(i32, ...)' to convert it
+    const r = pair ++ &.{ 3, 4.5 };
+                             ^^^
+tests/wrong/literals.omen:33:18: error: a slice points to its items, so write '&.{ ... }'
+    const s = "a" ++ .{1};
+                     ^^^^

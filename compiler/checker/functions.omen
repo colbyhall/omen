@@ -378,7 +378,7 @@ const describe = fn(self: *Checker, t: Type, value: Value) []const u8 {
     return switch value {
         .type(inner) => self.text_of(inner),
         .int(int) => int.to_text(self.gpa),
-        .float(float) => std.fmt.alloc(self.gpa, "{d}", .{float}),
+        .float(float) => std.fmt.alloc(self.gpa, "{d}", .{float.value}),
         .bool(b) => if b { "true" } else { "false" },
         .function(function) => function.name,
         .variant(v) => {

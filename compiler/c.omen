@@ -403,7 +403,8 @@ const Generator = struct {
         switch value {
             .bool(b) => return if b { "true" } else { "false" },
             .int(int) => return self.int_literal(t, int),
-            .float(float) => {
+            .float(known) => {
+                const float = known.value;
                 const text = if float != float { "__builtin_nan(\"\")" } else if float - float != 0 {
                     if float > 0 { "__builtin_inf()" } else { "-__builtin_inf()" }
                 } else {
@@ -1387,7 +1388,7 @@ const has_address = fn(node: *const Node) bool {
 const is_zero = fn(value: Value) bool {
     switch value {
         .int(int) => return int.eql(.zero),
-        .float(float) => return @bitCast(u64, float) == 0,
+        .float(float) => return @bitCast(u64, float.value) == 0,
         .bool(b) => return !b,
         .repeat(repeat) => return repeat.count == 0 || is_zero(repeat.item.*),
         .aggregate(items) => {

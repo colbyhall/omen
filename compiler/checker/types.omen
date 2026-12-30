@@ -69,29 +69,44 @@ pub const string_type = fn(self: *Checker) Type { return self.derive(.slice(.{ .
 
 // Whether values of this type only exist while compiling.
 pub const is_comptime_only = fn(self: *Checker, t: Type) Checked(bool) {
-    var seen: HashMap(*const Container, bool) = .empty;
-    return find_comptime_only(self, &seen, t);
+    var search: Search = .{};
+    const result = try(.ok) find_comptime_only(self, &search, t);
+    // This is asked for every expression, so remember it.
+    if const .container(container) = t {
+        if result || search.is_certain { self.comptime_only.put(self.gpa, container, result); }
+    }
+    return .ok(result);
 };
 
-const find_comptime_only = fn(self: *Checker, seen: *HashMap(*const Container, bool), t: Type) Checked(bool) {
+const Search = struct {
+    seen: HashMap(*const Container, bool) = .empty,
+    // False if it came to a type whose fields aren't known yet.
+    is_certain: bool = true,
+};
+
+const find_comptime_only = fn(self: *Checker, search: *Search, t: Type) Checked(bool) {
     switch t {
         .comptime_int | .comptime_float | .type | .any | .generic_function => return .ok(true),
         .function(signature) => {
-            for param in signature.params { if try(.ok) find_comptime_only(self, seen, param) { return .ok(true); } }
-            return find_comptime_only(self, seen, signature.return_type);
+            for param in signature.params { if try(.ok) find_comptime_only(self, search, param) { return .ok(true); } }
+            return find_comptime_only(self, search, signature.return_type);
         },
-        .pointer(p) | .slice(p) | .many_pointer(p) => return find_comptime_only(self, seen, p.child),
-        .array(array) => return find_comptime_only(self, seen, array.child),
+        .pointer(p) | .slice(p) | .many_pointer(p) => return find_comptime_only(self, search, p.child),
+        .array(array) => return find_comptime_only(self, search, array.child),
         .container(container) => {
-            if seen.contains(container) { return .ok(false); }
-            seen.put(self.gpa, container, true);
+            if const .some(known) = self.comptime_only.get(container) { return .ok(known); }
+            if search.seen.contains(container) { return .ok(false); }
+            search.seen.put(self.gpa, container, true);
             if const .some(source) = self.sources.get(container) {
                 // While its own fields are being worked out, assume not. `verify` looks
                 // at everything again later.
-                if source.state == .working { return .ok(false); }
+                if source.state == .working {
+                    search.is_certain = false;
+                    return .ok(false);
+                }
                 try(.ok) self.resolve_fields(container, source.span);
             }
-            for field in container.fields { if try(.ok) find_comptime_only(self, seen, field.type) { return .ok(true); } }
+            for field in container.fields { if try(.ok) find_comptime_only(self, search, field.type) { return .ok(true); } }
             return .ok(false);
         },
         .int(_) | .float(_) | .bool | .void | .noreturn => return .ok(false),
@@ -328,6 +343,9 @@ pub const check_finite = fn(self: *Checker, seen: *HashMap(*const Container, boo
 // In bytes.
 pub const Size = struct { size: u64, alignment: u64 };
 
+// C compilers have no types of this size.
+const too_big = 1 << 61;
+
 const layout_of = fn(self: *Checker, span: Span, t: Type) Checked(Size) {
     const same = fn(size: u64) Checked(Size) { return .ok(.{ .size = size, .alignment = size }); };
     switch t {
@@ -340,9 +358,8 @@ const layout_of = fn(self: *Checker, span: Span, t: Type) Checked(Size) {
             const child = try(.ok) layout_of(self, span, array.child);
             // C has no arrays of length 0.
             const count = if array.len == 0 { 1 } else { array.len };
-            const .some(size) = std.math.mul(child.size, count) else {
-                return .err(self.fail(span, "{s} is too big", .{self.text_of(t)}));
-            };
+            const size = if const .some(size) = std.math.mul(child.size, count) { size } else { too_big };
+            if size >= too_big { return .err(self.fail(span, "{s} is too big", .{self.text_of(t)})); }
             return .ok(.{ .size = size, .alignment = child.alignment });
         },
         .container(container) => return container_layout(self, span, t, container),
@@ -362,6 +379,7 @@ const container_layout = fn(self: *Checker, span: Span, t: Type, container: *Con
         return .ok(size);
     }
     self.sizes.put(self.gpa, container, .none);
+    defer(.err(_)) _ = self.sizes.remove(container);
 
     const is_union = container.kind == .@"union";
     var size: u64 = 0;
@@ -370,12 +388,13 @@ const container_layout = fn(self: *Checker, span: Span, t: Type, container: *Con
         if field.type == .void { continue; }
         const one = try(.ok) layout_of(self, span, field.type);
         alignment = std.algo.max(alignment, one.alignment);
-        size = if is_union { std.algo.max(size, one.size) } else { align(size, one.alignment) +| one.size };
+        size = if is_union { std.algo.max(size, one.size) } else { align(size, one.alignment) + one.size };
+        if size >= too_big { return .err(self.fail(span, "{s} is too big", .{self.text_of(t)})); }
     }
     size = align(std.algo.max(size, 1), alignment);
     if is_union {
         const tag: u64 = container.tag.bits / 8;
-        size +|= align(tag, alignment);
+        size += align(tag, alignment);
         alignment = std.algo.max(alignment, tag);
         size = align(size, alignment);
     }

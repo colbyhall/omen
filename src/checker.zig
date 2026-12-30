@@ -1234,7 +1234,7 @@ pub const Checker = struct {
         return switch (value) {
             .type => |inner| std.fmt.allocPrint(self.arena, "{f}", .{inner}),
             .int => |int| std.fmt.allocPrint(self.arena, "{d}", .{int}),
-            .float => |float| std.fmt.allocPrint(self.arena, "{d}", .{float}),
+            .float => |float| std.fmt.allocPrint(self.arena, "{d}", .{float.value}),
             .bool => |b| if (b) "true" else "false",
             .function => |f| f.name,
             .variant => |v| std.fmt.allocPrint(self.arena, ".{s}", .{t.container.fields[v.index].name}),
@@ -1929,7 +1929,9 @@ pub const Checker = struct {
                 const is_hex = std.mem.startsWith(u8, text, "0x");
                 if (!is_hex and std.mem.indexOfAny(u8, text, ".eE") != null) {
                     const value = std.fmt.parseFloat(f64, text) catch return self.fail(span, "'{s}' is not a valid number", .{text});
-                    return self.constant(span, .comptime_float, .{ .float = value });
+                    const float: typed.Float = .{ .value = value, .narrow = std.fmt.parseFloat(f32, text) catch unreachable };
+                    if (!float.isFinite()) return self.fail(span, "this number is too big", .{});
+                    return self.constant(span, .comptime_float, .{ .float = float });
                 }
                 const value = std.fmt.parseInt(u128, text, 0) catch return self.fail(span, "this number is too big", .{});
                 return self.constant(span, .comptime_int, .{ .int = value });
@@ -2119,16 +2121,11 @@ pub const Checker = struct {
     /// `a ++ b`, for arrays and slices that are known while compiling.
     fn checkConcat(self: *Checker, span: Span, left_source: *const ast.Expr, right_source: *const ast.Expr) Error!*Node {
         var left = try self.checkExpr(left_source, null);
-        var right = try self.checkExpr(right_source, left.type);
-        if (left.type == .noreturn or right.type == .noreturn) return self.sequence(span, left, right);
-        var children: [2]Type = undefined;
-        for ([_]*Node{ left, right }, &children) |side, *child| {
-            const t = if (side.type == .pointer) side.type.pointer.child else side.type;
-            child.* = if (t == .array) t.array.child else if (t == .slice and side.type == .slice)
-                t.slice.child
-            else
-                return self.fail(side.span, "'++' joins arrays and slices, found {f}", .{side.type});
-        }
+        if (left.type == .noreturn) return self.sequence(span, left, try self.checkExpr(right_source, null));
+        const first = try self.joinedChild(left);
+        var right = try self.checkExpr(right_source, try self.joinedHint(left.type, first, right_source));
+        if (right.type == .noreturn) return self.sequence(span, left, right);
+        const children = [2]Type{ first, try self.joinedChild(right) };
         if (!children[0].eql(children[1])) return self.fail(span, "{f} and {f} don't mix", .{ left.type, right.type });
 
         const t = if (left.type == .array and right.type == .array)
@@ -2141,6 +2138,28 @@ pub const Checker = struct {
         };
         if (left.constant()) |a| if (right.constant()) |b| return self.constant(span, t, try self.concatValue(t, a, b));
         return self.node(span, t, .{ .concat = .{ .left = left, .right = right } });
+    }
+
+    /// What the right side of `++` probably is. A literal can have another length than
+    /// the left side.
+    fn joinedHint(self: *Checker, left: Type, child: Type, right: *const ast.Expr) Error!Type {
+        switch (right.kind) {
+            .literal => |literal| if (left == .array and literal.type == null) {
+                return self.derive(.{ .array = .{ .len = literal.elements.len, .child = child } });
+            },
+            .unary => |unary| if (unary.op == .ampersand and unary.operand.kind == .literal and unary.operand.kind.literal.type == null) {
+                return self.derive(.{ .slice = .{ .is_const = true, .child = child } });
+            },
+            else => {},
+        }
+        return left;
+    }
+
+    fn joinedChild(self: *Checker, side: *const Node) Error!Type {
+        const t = if (side.type == .pointer) side.type.pointer.child else side.type;
+        if (t == .array) return t.array.child;
+        if (side.type == .slice) return side.type.slice.child;
+        return self.fail(side.span, "'++' joins arrays and slices, found {f}", .{side.type});
     }
 
     pub fn concatValue(self: *Checker, t: Type, a: Value, b: Value) Error!Value {
@@ -2189,7 +2208,7 @@ pub const Checker = struct {
             if (!t.isNumber()) return self.fail(operand.span, "'-' needs a number, found {f}", .{t});
             if (t == .int and !t.int.signed) return self.fail(span, "{f} can't be negative; use a signed type", .{t});
             if (operand.constant()) |known| switch (known) {
-                .float => |value| return self.constant(span, t, .{ .float = -value }),
+                .float => |value| return self.constant(span, t, .{ .float = value.negate() }),
                 .int => |value| return self.intConstant(span, t, -value),
                 else => unreachable,
             };
@@ -2584,6 +2603,9 @@ pub const Checker = struct {
         if (t == .container and self.unnamed.remove(t.container)) t.container.name = name;
     }
 
+    /// C compilers have no types of this size.
+    const too_big = 1 << 61;
+
     /// How C stores a type.
     fn layoutOf(self: *Checker, span: Span, t: Type) Error!Layout {
         switch (t) {
@@ -2595,8 +2617,8 @@ pub const Checker = struct {
             .array => |array| {
                 const child = try self.layoutOf(span, array.child);
                 // C has no arrays of length 0.
-                const size = std.math.mul(u64, child.size, @max(array.len, 1)) catch
-                    return self.fail(span, "{f} is too big", .{t});
+                const size = std.math.mul(u64, child.size, @max(array.len, 1)) catch too_big;
+                if (size >= too_big) return self.fail(span, "{f} is too big", .{t});
                 return .{ .size = size, .alignment = child.alignment };
             },
             .container => |container| {
@@ -2608,6 +2630,7 @@ pub const Checker = struct {
                     return known orelse self.fail(span, "'{s}' contains itself; use a pointer", .{container.name});
                 }
                 try self.layouts.put(self.arena, container, null);
+                errdefer _ = self.layouts.remove(container);
 
                 const is_union = container.kind == .@"union";
                 var size: u64 = 0;
@@ -2616,12 +2639,13 @@ pub const Checker = struct {
                     if (field.type == .void) continue;
                     const one = try self.layoutOf(span, field.type);
                     alignment = @max(alignment, one.alignment);
-                    size = if (is_union) @max(size, one.size) else std.mem.alignForward(u64, size, one.alignment) +| one.size;
+                    size = if (is_union) @max(size, one.size) else std.mem.alignForward(u64, size, one.alignment) + one.size;
+                    if (size >= too_big) return self.fail(span, "{f} is too big", .{t});
                 }
                 size = std.mem.alignForward(u64, @max(size, 1), alignment);
                 if (is_union) {
                     const tag = container.tag.bits / 8;
-                    size +|= std.mem.alignForward(u64, tag, alignment);
+                    size += std.mem.alignForward(u64, tag, alignment);
                     alignment = @max(alignment, tag);
                     size = std.mem.alignForward(u64, size, alignment);
                 }
@@ -3383,7 +3407,7 @@ pub const Checker = struct {
             return self.fail(span, "'@cast' converts between numbers, not from {f} to {f}", .{ value.type, to });
         }
         if (value.constant()) |known_value| return self.constant(span, to, try self.castValue(span, value.type, to, known_value));
-        if (value.type.isLiteral()) return self.coerce(value, to);
+        if (value.type.isLiteral()) return self.coerceLiteral(value, to, true);
         if (value.type.eql(to)) return value;
         return self.node(span, to, .{ .cast = value });
     }
@@ -3500,10 +3524,10 @@ pub const Checker = struct {
         return switch (t) {
             .bool => .{ .bool = bits != 0 },
             .int => |int| .{ .int = fold.wrap(int, bits) },
-            .float => |size| .{ .float = if (size == 32)
+            .float => |size| .{ .float = .of(if (size == 32)
                 @as(f32, @bitCast(@as(u32, @intCast(bits))))
             else
-                @as(f64, @bitCast(@as(u64, @intCast(bits)))) },
+                @as(f64, @bitCast(@as(u64, @intCast(bits))))) },
             .container => |c| if (c.backing != null) .{ .int = bits } else try self.castValue(
                 span,
                 .{ .int = c.tag },
@@ -3526,7 +3550,7 @@ pub const Checker = struct {
                 return self.fail(value.span, "this number needs a type, since it's only known when the program runs", .{});
             value = try self.coerce(value, .{ .int = .{ .bits = size, .signed = known.int < 0 } });
         } else if (value.type == .comptime_float) {
-            if (size < 32) return self.fail(value.span, "a decimal number has 32 or 64 bits, but {f} has {d}", .{ to, size });
+            if (size != 32 and size != 64) return self.fail(value.span, "a decimal number has 32 or 64 bits, but {f} has {d}", .{ to, size });
             value = try self.coerce(value, .{ .float = size });
         }
         const from = bitCastSize(value.type) orelse
@@ -3550,11 +3574,9 @@ pub const Checker = struct {
                 return .{ .float = fold.floatOf(to, int) };
             },
             .float => |float| {
-                if (to == .float) return .{ .float = fold.roundTo(to, float) };
-                const whole = @trunc(float);
-                if (!(@abs(whole) < 0x1p128)) return self.fail(span, "this doesn't fit in {f}", .{to});
-                const size: Whole = @as(u128, @intFromFloat(@abs(whole)));
-                return self.intValue(span, to, if (whole < 0) -size else size);
+                if (to == .float) return .{ .float = float.round(to) };
+                const whole = fold.wholeOf(float.value) orelse return self.fail(span, "this doesn't fit in {f}", .{to});
+                return self.intValue(span, to, whole);
             },
             else => unreachable,
         }
@@ -3599,13 +3621,13 @@ pub const Checker = struct {
         const divides = op == .slash or op == .percent;
         if (right.constant()) |b| {
             if (divides and b == .int and b.int == 0) return self.fail(right.span, "division by zero", .{});
-            if (divides and t == .comptime_float and b.float == 0) return self.fail(right.span, "division by zero", .{});
+            if (divides and t == .comptime_float and b.float.value == 0) return self.fail(right.span, "division by zero", .{});
             if (is_shift) {
                 const limit: Whole = if (t == .int) t.int.bits else 128;
                 if (b.int < 0 or b.int >= limit) return self.fail(right.span, "can't shift {f} by {d} bits", .{ t, b.int });
             }
             if (left.constant()) |a| {
-                if (a == .float) return self.constant(span, t, .{ .float = fold.roundTo(t, fold.foldFloat(op, a.float, b.float)) });
+                if (a == .float) return self.constant(span, t, try self.foldFloat(span, op, t, a.float, b.float));
                 return self.constant(span, t, try self.foldInt(span, op, t, a.int, b.int));
             }
         }
@@ -3613,6 +3635,12 @@ pub const Checker = struct {
         try self.needsRuntimeType(left);
         try self.needsRuntimeType(right);
         return self.node(span, t, .{ .arithmetic = .{ .op = op, .left = left, .right = right } });
+    }
+
+    pub fn foldFloat(self: *Checker, span: Span, op: Token.Tag, t: Type, a: typed.Float, b: typed.Float) Error!Value {
+        const result: typed.Float = .of(fold.foldFloat(op, a.value, b.value));
+        if (t == .comptime_float and !result.isFinite()) return self.fail(span, "this number is too big", .{});
+        return .{ .float = result.round(t) };
     }
 
     /// For operands that never finish: runs them in order, with no operator.
@@ -3714,21 +3742,21 @@ pub const Checker = struct {
     }
 
     fn coerce(self: *Checker, value: *Node, to: Type) Error!*Node {
+        return self.coerceLiteral(value, to, false);
+    }
+
+    /// `is_cast` is for literals in a `@cast`, which may lose something.
+    fn coerceLiteral(self: *Checker, value: *Node, to: Type, is_cast: bool) Error!*Node {
         const from = value.type;
         if (from.eql(to) or from == .noreturn) return value;
         if (to == .void) return self.fail(value.span, "this value isn't used; assign it to '_' to ignore it", .{});
         if (to == .any and from != .void) return self.box(value);
 
         if (value.constant()) |known| {
-            if (known == .int and to == .int and (from == .comptime_int or fold.widens(from, to))) {
-                return self.intConstant(value.span, to, known.int);
+            if (is_cast or fold.widens(from, to)) {
+                return self.constant(value.span, to, try self.castValue(value.span, from, to, known));
             }
-            if (known == .int and (to == .float or to == .comptime_float) and (from == .comptime_int or fold.widens(from, to))) {
-                return self.constant(value.span, to, .{ .float = fold.floatOf(to, known.int) });
-            }
-            if (known == .float and to == .float and (from == .comptime_float or fold.widens(from, to))) {
-                return self.constant(value.span, to, .{ .float = fold.roundTo(to, known.float) });
-            }
+            if (becomes(from, to)) return self.constant(value.span, to, try self.literalValue(value.span, to, known));
             if (conversion(from, to)) |kind| switch (kind) {
                 .widen => {},
                 .to_void => return if (known == .global) self.constant(value.span, to, known) else self.toVoid(value, to),
@@ -3743,18 +3771,18 @@ pub const Checker = struct {
             // The literals are inside a block or an `if`.
             switch (value.kind) {
                 .block => |block| {
-                    block.value = try self.coerce(block.value.?, to);
+                    block.value = try self.coerceLiteral(block.value.?, to, is_cast);
                     value.type = to;
                     return value;
                 },
                 .if_ => |*branches| {
-                    branches.then = try self.coerce(branches.then, to);
-                    branches.else_ = try self.coerce(branches.else_.?, to);
+                    branches.then = try self.coerceLiteral(branches.then, to, is_cast);
+                    branches.else_ = try self.coerceLiteral(branches.else_.?, to, is_cast);
                     value.type = to;
                     return value;
                 },
                 .switch_ => |switch_| {
-                    for (switch_.arms) |*arm| arm.body = try self.coerce(arm.body, to);
+                    for (switch_.arms) |*arm| arm.body = try self.coerceLiteral(arm.body, to, is_cast);
                     value.type = to;
                     return value;
                 },
@@ -3762,10 +3790,8 @@ pub const Checker = struct {
             }
             // Only allowed in code that runs while compiling, which can check
             // that the number fits.
-            const fits_float = to == .float or (from == .comptime_int and to == .comptime_float);
-            if (fits_float or (from == .comptime_int and to == .int)) {
-                return self.node(value.span, to, .{ .cast = value });
-            }
+            if (is_cast) return self.node(value.span, to, .{ .cast = value });
+            if (becomes(from, to)) return self.node(value.span, to, .{ .widen = value });
         } else if (conversion(from, to)) |kind| {
             return self.node(value.span, to, switch (kind) {
                 .widen => .{ .widen = value },
@@ -3783,6 +3809,30 @@ pub const Checker = struct {
             return self.fail(value.span, "expected {f}, found {f}; use '@cast({f}, ...)' to convert it", .{ to, from, to });
         }
         return self.fail(value.span, "expected {f}, found {f}", .{ to, from });
+    }
+
+    /// Whether a number without a type can get this one.
+    fn becomes(from: Type, to: Type) bool {
+        return switch (from) {
+            .comptime_int => to == .int or to == .float or to == .comptime_float,
+            .comptime_float => to == .float,
+            else => false,
+        };
+    }
+
+    /// A number that had no type yet, as a `to`. Only a decimal number can be rounded,
+    /// since few of them are exact anyway.
+    pub fn literalValue(self: *Checker, span: Span, to: Type, value: Value) Error!Value {
+        if (value == .float) {
+            const rounded = value.float.round(to);
+            if (!rounded.isFinite()) return self.fail(span, "this doesn't fit in {f}", .{to});
+            return .{ .float = rounded };
+        }
+        if (to == .int) return self.intValue(span, to, value.int);
+        const float = fold.floatOf(to, value.int);
+        if (fold.wholeOf(float.value) == value.int) return .{ .float = float };
+        if (to == .float) return self.fail(span, "{f} can't hold {d} exactly; use '@cast({f}, ...)' to round it", .{ to, value.int, to });
+        return self.fail(span, "{f} can't hold {d} exactly", .{ to, value.int });
     }
 
     fn unknownType(self: *Checker, value: *const Node) Error {

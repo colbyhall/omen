@@ -280,7 +280,11 @@ const Interpreter = struct {
             },
             .to_const(operand) => return self.eval(operand),
             .array_to_slice(operand) => return self.slice_of_all(span, operand),
-            .widen(operand) | .cast(operand) => return checker.cast_value(span, operand.type, t, try(.ok) self.eval(operand)),
+            .widen(operand) | .cast(operand) => {
+                const value = try(.ok) self.eval(operand);
+                if node.kind == .widen && operand.type.is_literal() { return checker.literal_value(span, t, value); }
+                return checker.cast_value(span, operand.type, t, value);
+            },
             .bit_cast(operand) => {
                 const value = try(.ok) self.eval(operand);
                 return checker.from_bits(span, t, conversions.to_bits(operand.type, value));
@@ -299,7 +303,7 @@ const Interpreter = struct {
             },
             .negate(operand) => {
                 const value = try(.ok) self.eval(operand);
-                if const .float(float) = value { return .ok(.float(-float)); }
+                if const .float(float) = value { return .ok(.float(float.negate())); }
                 return checker.int_value(span, t, int_of(value).negate());
             },
             .not(operand) => return .ok(.bool(!try(.ok) self.is_true(operand))),

@@ -48,12 +48,12 @@ pub const arithmetic = fn(self: *Checker, span: Span, op: Tag, left_: *Node, rig
 
     if const .some(b) = right.constant() {
         if op == .slash || op == .percent {
-            const is_zero = switch b { .int(value) => value.size == 0, .float(value) => t == .comptime_float && value == 0, _ => false };
+            const is_zero = switch b { .int(value) => value.size == 0, .float(float) => t == .comptime_float && float.value == 0, _ => false };
             if is_zero { return .err(self.fail(right.span, "division by zero", .{})); }
         }
         if is_shift { try(.ok) check_shift(self, right.span, t, int_of(b)); }
         if const .some(a) = left.constant() {
-            if const .float(x) = a { return .ok(self.constant(span, t, .float(round_to(t, fold_float(op, x, float_of(b)))))); }
+            if const .float(x) = a { return .ok(self.constant(span, t, try(.ok) fold_float(self, span, op, t, x, float_of(b)))); }
             return .ok(self.constant(span, t, try(.ok) self.fold_int(span, op, t, int_of(a), int_of(b))));
         }
     }
@@ -144,7 +144,7 @@ pub const check_unary = fn(self: *Checker, span: Span, op: Tag, source: *const a
             if !int.is_signed { return .err(self.fail(span, "{s} can't be negative; use a signed type", .{self.text_of(t)})); }
         }
         if const .some(known) = operand.constant() {
-            if const .float(value) = known { return .ok(self.constant(span, t, .float(-value))); }
+            if const .float(float) = known { return .ok(self.constant(span, t, .float(float.negate()))); }
             return self.int_constant(span, t, int_of(known).negate());
         }
         try(.ok) self.needs_runtime_type(operand);
@@ -159,7 +159,7 @@ pub const check_unary = fn(self: *Checker, span: Span, op: Tag, source: *const a
 
 // ---- Known values ----
 
-const float_of = fn(value: Value) f64 {
+const float_of = fn(value: Value) Value.Float {
     const .float(float) = value else { @panic("expected a decimal number"); };
     return float;
 };
@@ -211,7 +211,13 @@ pub const fold_int = fn(self: *Checker, span: Span, op: Tag, t: Type, a: Number,
 // For the interpreter, which finds out what is on both sides only later.
 pub const fold = fn(self: *Checker, span: Span, binary: Node.Binary, t: Type, a: Value, b: Value) Checked(Value) {
     const op = binary.op;
-    if const .float(x) = a { return .ok(.float(round_to(t, fold_float(op, x, float_of(b))))); }
+    if const .float(x) = a {
+        const y = float_of(b);
+        if op == .slash && t == .comptime_float && y.value == 0 {
+            return .err(self.fail(binary.right.span, "division by zero", .{}));
+        }
+        return fold_float(self, span, op, t, x, y);
+    }
     const amount = int_of(b);
     if (op == .slash || op == .percent) && amount.size == 0 { return .err(self.fail(binary.right.span, "division by zero", .{})); }
     if op == .less_less || op == .greater_greater { try(.ok) check_shift(self, binary.right.span, t, amount); }
@@ -224,21 +230,19 @@ const check_shift = fn(self: *Checker, span: Span, t: Type, amount: Number) Chec
     return .err(self.fail(span, "can't shift {s} by {s} bits", .{ self.text_of(t), amount.to_text(self.gpa) }));
 };
 
-const fold_float = fn(op: Tag, a: f64, b: f64) f64 {
-    return switch op {
+const fold_float = fn(self: *Checker, span: Span, op: Tag, t: Type, x: Value.Float, y: Value.Float) Checked(Value) {
+    const a = x.value;
+    const b = y.value;
+    const result = Value.Float.of(switch op {
         .plus => a + b,
         .minus => a - b,
         .star => a * b,
         .slash => a / b,
         .percent => a % b,
         _ => @panic("this isn't an operator for decimal numbers"),
-    };
-};
-
-// What an `f32` can hold of the value, if that is the type.
-pub const round_to = fn(t: Type, value: f64) f64 {
-    if const .float(bits) = t { if bits == 32 { return @cast(f32, value); } }
-    return value;
+    });
+    if t == .comptime_float && !result.is_finite() { return .err(self.fail(span, "this number is too big", .{})); }
+    return .ok(.float(result.round(t)));
 };
 
 pub const compare_values = fn(op: Tag, a: Value, b: Value) bool {
@@ -254,8 +258,9 @@ pub const compare_values = fn(op: Tag, a: Value, b: Value) bool {
                 _ => order != .less,
             }
         },
-        .float(x) => {
-            const y = float_of(b);
+        .float(float) => {
+            const x = float.value;
+            const y = float_of(b).value;
             switch op {
                 .equal_equal => x == y,
                 .bang_equal => x != y,

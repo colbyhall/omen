@@ -1,0 +1,33 @@
+// Literals that don't fit what they are used as.
+
+const a: f32 = 16777217;
+const b: f64 = -9007199254740993;
+const c = 0.5 + 9007199254740993;
+const d: f32 = 1e39;
+const e = 1e999;
+const f = 1e308 * 10.0;
+const g: f32 = @cast(f64, 1e39);
+const h = fn(x: f32) f32 { return x + 16777217; };
+const i = fn(x: bool) f32 { return if x { 1 } else { 16777217 }; };
+const j = comptime {
+    var x = true;
+    const y: f32 = 0;
+    // The left side only gets a type once the right side is known.
+    1 + (if x { 16777216 } else { 2 }) + y
+};
+const k = comptime {
+    var x = true;
+    1.5 / (if x { 0.0 } else { 2.0 })
+};
+const l = @bitCast(u128, 1.5);
+const m = @bitCast(u16, 1.5);
+
+const Huge = struct { a: [1 << 60]u8, b: [1 << 60]u8 };
+const n = @sizeOf(Huge);
+const o = @sizeOf([1 << 61]u8);
+const p = @sizeOf(struct { a: Huge });
+
+const pair: [2]i32 = .{ 1, 2 };
+const q = pair ++ .{true};
+const r = pair ++ &.{ 3, 4.5 };
+const s = "a" ++ .{1};

@@ -239,6 +239,8 @@ pub const Checker = struct {
     type_info: ?*typed.Container = .none,
     // How each type is stored. None while that is being worked out.
     sizes: HashMap(*const typed.Container, ?types.Size) = .empty,
+    // Whether these types only exist while compiling, once that is certain.
+    comptime_only: HashMap(*const typed.Container, bool) = .empty,
     signatures: ArrayList(*const Type.Signature) = .empty,
     layouts: ArrayList(typed.Layout) = .empty,
     next_id: u32 = 1,
@@ -314,6 +316,7 @@ pub const Checker = struct {
     pub const int_constant = conversions.int_constant;
     pub const int_value = conversions.int_value;
     pub const cast_value = conversions.cast_value;
+    pub const literal_value = conversions.literal_value;
     pub const from_bits = conversions.from_bits;
     pub const needs_runtime_type = conversions.needs_runtime_type;
     pub const with_default_type = conversions.with_default_type;

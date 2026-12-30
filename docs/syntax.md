@@ -239,6 +239,11 @@ Integers have 8, 16, 32, 64 or 128 bits, or the size of a pointer (`usize` and
 `isize`). A number that is only known while compiling can be as large as the
 largest `u128`, in either direction.
 
+A literal takes the type of what is around it, if it fits. For an `f32` or `f64`, a
+whole number has to be exact: `const x: f32 = 16777217;` is an error, since the
+closest `f32` is 16777216. A decimal number such as `0.1` is rounded to the closest
+one, and is only an error if it's too large.
+
 ### Casting
 
 Number conversions that cannot lose anything are automatic, such as `u8` to

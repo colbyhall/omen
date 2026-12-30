@@ -203,7 +203,7 @@ pub const Container = struct {
 // shared, and never change.
 pub const Value = union(enum) {
     int: Number,
-    float: f64,
+    float: Float,
     bool: bool,
     void,
     type: Type,
@@ -221,6 +221,25 @@ pub const Value = union(enum) {
     slice: Slice,
     // In an `anytype`.
     any: *const Constant,
+
+    pub const Float = struct {
+        value: f64,
+        // The closest `f32`. For a literal that is the closest one to what it says, which
+        // rounding `value` once more could miss.
+        narrow: f32,
+
+        pub const of = fn(value: f64) Float { return .{ .value = value, .narrow = @cast(f32, value) }; };
+
+        pub const negate = fn(self: Float) Float { return .{ .value = -self.value, .narrow = -self.narrow }; };
+
+        // As a value of type `t`.
+        pub const round = fn(self: Float, t: Type) Float {
+            const .float(bits) = t else { return self; };
+            return if bits == 32 { .of(self.narrow) } else { .of(self.value) };
+        };
+
+        pub const is_finite = fn(self: Float) bool { return self.value - self.value == 0; };
+    };
 
     // The first `len` items after `start` of a constant array. For a `[*]T`, `len`
     // means nothing.
@@ -268,7 +287,11 @@ pub const Value = union(enum) {
         return switch a {
             .int(x) => x.eql(int_of(b)),
             // NaN has to equal itself here, and 0 and -0 differ.
-            .float(x) => if const .float(y) = b { @bitCast(u64, x) == @bitCast(u64, y) } else { false },
+            .float(x) => if const .float(y) = b {
+                @bitCast(u64, x.value) == @bitCast(u64, y.value) && @bitCast(u32, x.narrow) == @bitCast(u32, y.narrow)
+            } else {
+                false
+            },
             .bool(x) => if const .bool(y) = b { x == y } else { false },
             .type(x) => if const .type(y) = b { x.eql(y) } else { false },
             .function(x) => if const .function(y) = b { x == y } else { false },

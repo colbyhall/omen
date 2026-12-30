@@ -385,9 +385,10 @@ pub const as_slice = fn(self: *Checker, items: *Node) Checked(*Node) {
 // `a ++ b`, for arrays and slices that are known while compiling.
 pub const check_concat = fn(self: *Checker, span: Span, left_source: *const ast.Expr, right_source: *const ast.Expr) Checked(*Node) {
     var left = try(.ok) self.check_expr(left_source, .none);
-    var right = try(.ok) self.check_expr(right_source, .some(left.type));
-    if left.type == .noreturn || right.type == .noreturn { return .ok(self.sequence(span, left, right)); }
+    if left.type == .noreturn { return .ok(self.sequence(span, left, try(.ok) self.check_expr(right_source, .none))); }
     const child = try(.ok) joined_child(self, left);
+    var right = try(.ok) self.check_expr(right_source, .some(joined_hint(self, left.type, child, right_source)));
+    if right.type == .noreturn { return .ok(self.sequence(span, left, right)); }
     if !child.eql(try(.ok) joined_child(self, right)) {
         return .err(self.fail(span, "{s} and {s} don't mix", .{ self.text_of(left.type), self.text_of(right.type) }));
     }
@@ -408,6 +409,21 @@ pub const check_concat = fn(self: *Checker, span: Span, left_source: *const ast.
         if const .some(b) = right.constant() { return .ok(self.constant(span, t, self.concat_value(t, a, b))); }
     }
     return .ok(self.node(span, t, .concat(.{ .left = left, .right = right })));
+};
+
+// What the right side of `++` probably is. A literal can have another length than the
+// left side.
+const joined_hint = fn(self: *Checker, left: Type, child: Type, right: *const ast.Expr) Type {
+    switch right.kind {
+        .literal(literal) => if left == .array && literal.type == .none {
+            return self.derive(.array(.{ .len = literal.elements.len, .child = child }));
+        },
+        .unary(unary) => if const .literal(literal) = unary.operand.kind {
+            if unary.op == .ampersand && literal.type == .none { return self.derive(.slice(.{ .is_const = true, .child = child })); }
+        },
+        _ => {},
+    }
+    return left;
 };
 
 const joined_child = fn(self: *Checker, side: *const Node) Checked(Type) {

@@ -3,7 +3,6 @@
 const std = @import("std");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
-const operators = @import("operators.omen");
 const typed = @import("../typed.omen");
 const Number = @import("../number.omen").Number;
 const Checked = checker.Checked;
@@ -85,6 +84,11 @@ pub const common_type = fn(self: *Checker, span: Span, left: *const Node, right:
 };
 
 pub const coerce = fn(self: *Checker, value: *Node, to: Type) Checked(*Node) {
+    return coerce_literal(self, value, to, false);
+};
+
+// `is_cast` is for literals in a `@cast`, which may lose something.
+const coerce_literal = fn(self: *Checker, value: *Node, to: Type, is_cast: bool) Checked(*Node) {
     const from = value.type;
     const span = value.span;
     if from.eql(to) || from == .noreturn { return .ok(value); }
@@ -92,15 +96,11 @@ pub const coerce = fn(self: *Checker, value: *Node, to: Type) Checked(*Node) {
     if to == .any && from != .void { return .ok(box(self, value)); }
 
     if const .some(known) = value.constant() {
-        switch known {
-            .int(int) => if from == .comptime_int || widens(from, to) {
-                if to == .int { return self.int_constant(span, to, int); }
-                if to == .float || to == .comptime_float { return .ok(self.constant(span, to, .float(to_float(to, int)))); }
-            },
-            .float(float) => if to == .float && (from == .comptime_float || widens(from, to)) {
-                return .ok(self.constant(span, to, .float(operators.round_to(to, float))));
-            },
-            _ => {},
+        if is_cast || widens(from, to) {
+            return .ok(self.constant(span, to, try(.ok) self.cast_value(span, from, to, known)));
+        }
+        if from.is_literal() && becomes(from, to) {
+            return .ok(self.constant(span, to, try(.ok) self.literal_value(span, to, known)));
         }
         if const .some(kind) = conversion(from, to) {
             switch kind {
@@ -120,21 +120,21 @@ pub const coerce = fn(self: *Checker, value: *Node, to: Type) Checked(*Node) {
         switch value.kind {
             .block(block) => {
                 const .some(inner) = block.value else { @panic("this block should have a value"); };
-                block.value = .some(try(.ok) self.coerce(inner, to));
+                block.value = .some(try(.ok) coerce_literal(self, inner, to, is_cast));
                 value.type = to;
                 return .ok(value);
             },
             .if_(*branches) => {
                 const .some(otherwise) = branches.else_ else { @panic("this 'if' should have an 'else'"); };
-                branches.then = try(.ok) self.coerce(branches.then, to);
-                branches.else_ = .some(try(.ok) self.coerce(otherwise, to));
+                branches.then = try(.ok) coerce_literal(self, branches.then, to, is_cast);
+                branches.else_ = .some(try(.ok) coerce_literal(self, otherwise, to, is_cast));
                 value.type = to;
                 return .ok(value);
             },
             .switch_(switch_) => {
                 const arms = self.gpa.alloc(typed.Switch.Arm, switch_.arms.len);
                 for arm, *changed in switch_.arms, arms {
-                    changed.* = .{ .pattern = arm.pattern, .body = try(.ok) self.coerce(arm.body, to) };
+                    changed.* = .{ .pattern = arm.pattern, .body = try(.ok) coerce_literal(self, arm.body, to, is_cast) };
                 }
                 switch_.arms = arms;
                 value.type = to;
@@ -144,9 +144,8 @@ pub const coerce = fn(self: *Checker, value: *Node, to: Type) Checked(*Node) {
         }
         // Only allowed in code that runs while compiling, which can check that the
         // number fits.
-        if to == .float || from == .comptime_int && (to == .comptime_float || to == .int) {
-            return .ok(self.node(span, to, .cast(value)));
-        }
+        if is_cast { return .ok(self.node(span, to, .cast(value))); }
+        if becomes(from, to) { return .ok(self.node(span, to, .widen(value))); }
     } else if const .some(kind) = conversion(from, to) {
         return .ok(switch kind {
             .widen => self.node(span, to, .widen(value)),
@@ -168,6 +167,28 @@ pub const coerce = fn(self: *Checker, value: *Node, to: Type) Checked(*Node) {
     return .err(self.fail(span, "expected {s}, found {s}", .{ self.text_of(to), self.text_of(from) }));
 };
 
+// Whether a number without a type can get this one.
+const becomes = fn(from: Type, to: Type) bool {
+    return to == .float || from == .comptime_int && (to == .comptime_float || to == .int);
+};
+
+// A number that had no type yet, as a `to`. Only a decimal number can be rounded, since
+// few of them are exact anyway.
+pub const literal_value = fn(self: *Checker, span: Span, to: Type, value: Value) Checked(Value) {
+    if const .float(float) = value {
+        const rounded = float.round(to);
+        return if rounded.is_finite() { .ok(.float(rounded)) } else {
+            .err(self.fail(span, "this doesn't fit in {s}", .{self.text_of(to)}))
+        };
+    }
+    const int = typed.int_of(value);
+    if to == .int { return self.int_value(span, to, int); }
+    const float = to_float(to, int);
+    if const .some(same) = Number.from_float(float.value) { if same.eql(int) { return .ok(.float(float)); } }
+    const hint = if to == .float { std.fmt.alloc(self.gpa, "; use '@cast({s}, ...)' to round it", .{self.text_of(to)}) } else { "" };
+    return .err(self.fail(span, "{s} can't hold {s} exactly{s}", .{ self.text_of(to), int.to_text(self.gpa), hint }));
+};
+
 pub const unknown_type = fn(self: *Checker, value: *const Node) checker.Failed {
     const text = "the type of this isn't known here; use 'comptime for', or a 'comptime' parameter";
     return self.fail(value.span, text, .{});
@@ -184,8 +205,8 @@ const to_void = fn(self: *Checker, value: *Node, to: Type) *Node {
     return self.node(value.span, to, .ptr_cast(.{ .operand = value, .alignment = 1 }));
 };
 
-const to_float = fn(t: Type, value: Number) f64 {
-    return value.to_float(if const .float(bits) = t { bits } else { 64 });
+const to_float = fn(t: Type, value: Number) Value.Float {
+    return .{ .value = value.to_float(if t.eql(.float(32)) { 32 } else { 64 }), .narrow = @cast(f32, value.to_float(32)) };
 };
 
 // Literals inside a block or an `if` only get a type from their surroundings, and an
@@ -401,7 +422,7 @@ const check_cast = fn(self: *Checker, span: Span, to: Type, value: *Node) Checke
     if const .some(known) = value.constant() {
         return .ok(self.constant(span, to, try(.ok) self.cast_value(span, value.type, to, known)));
     }
-    if value.type.is_literal() { return self.coerce(value, to); }
+    if value.type.is_literal() { return coerce_literal(self, value, to, true); }
     if value.type.eql(to) { return .ok(value); }
     return .ok(self.node(span, to, .cast(value)));
 };
@@ -423,8 +444,8 @@ pub const cast_value = fn(self: *Checker, span: Span, from: Type, to: Type, valu
             return .ok(.float(to_float(to, int)));
         },
         .float(float) => {
-            if to == .float { return .ok(.float(operators.round_to(to, float))); }
-            const .some(whole) = Number.from_float(float) else {
+            if to == .float { return .ok(.float(float.round(to))); }
+            const .some(whole) = Number.from_float(float.value) else {
                 return .err(self.fail(span, "this doesn't fit in {s}", .{self.text_of(to)}));
             };
             return self.int_value(span, to, whole);
@@ -457,7 +478,7 @@ const check_bit_cast = fn(self: *Checker, span: Span, to: Type, value_: *Node) C
         };
         value = try(.ok) self.coerce(value, .int(.{ .is_signed = known.is_negative, .bits = size }));
     } else if value.type == .comptime_float {
-        if size < 32 {
+        if size != 32 && size != 64 {
             return .err(self.fail(value.span, "a decimal number has 32 or 64 bits, but {s} has {d}", .{ self.text_of(to), size }));
         }
         value = try(.ok) self.coerce(value, .float(size));
@@ -485,7 +506,7 @@ pub const to_bits = fn(t: Type, value: Value) u128 {
     const bits: u128 = switch value {
         .bool(b) => if b { 1 } else { 0 },
         .int(int) => int.to_bits(),
-        .float(float) => return if const .float(32) = t { @bitCast(u32, @cast(f32, float)) } else { @bitCast(u64, float) },
+        .float(float) => return if const .float(32) = t { @bitCast(u32, float.narrow) } else { @bitCast(u64, float.value) },
         .variant(v) => {
             const .container(container) = t else { @panic("only enums have variants here"); };
             container.fields[v.index].tag_value.to_bits()
@@ -500,8 +521,8 @@ pub const from_bits = fn(self: *Checker, span: Span, t: Type, bits: u128) Checke
     return switch t {
         .bool => .ok(.bool(bits != 0)),
         .int(int) => .ok(.int(int.wrap(bits))),
-        .float(32) => .ok(.float(@bitCast(f32, @truncate(u32, bits)))),
-        .float(_) => .ok(.float(@bitCast(f64, @truncate(u64, bits)))),
+        .float(32) => .ok(.float(.of(@bitCast(f32, @truncate(u32, bits))))),
+        .float(_) => .ok(.float(.of(@bitCast(f64, @truncate(u64, bits))))),
         .container(container) => if container.backing != .none { .ok(.int(.of(bits))) } else {
             self.cast_value(span, .int(container.tag), t, .int(container.tag.wrap(bits)))
         },
