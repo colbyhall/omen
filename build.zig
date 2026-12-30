@@ -76,6 +76,10 @@ pub fn build(b: *std.Build) void {
     with_exit.expectStdErrEqual("");
     with_exit.expectStdOutEqual(std.mem.trimEnd(u8, expectedOutput(b, "tests/process/exit.lang"), "\n"));
     test_step.dependOn(&with_exit.step);
+    const with_run = addProgram(b, exe, "tests/process/run.lang");
+    with_run.expectStdErrEqual("");
+    with_run.expectStdOutEqual(expectedOutput(b, "tests/process/run.lang"));
+    test_step.dependOn(&with_run.step);
     // The tests of the standard library, which are next to what they test.
     const std_tests = b.addRunArtifact(exe);
     std_tests.addArgs(&.{ "test", "std" });

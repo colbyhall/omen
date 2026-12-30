@@ -967,6 +967,38 @@ The standard library so far:
 
   `std.process.exit(code)` ends the program right there, without running any
   `defer`. What was printed is still written.
+- `std.process.run(arguments, options)` runs another program and waits for it. It
+  uses the same terminal. `capture(gpa, …)` returns what the program printed instead.
+
+  ```zig
+  const ended = try(.ok) std.process.run(&.{ "cc", "-o", "tool", "tool.c" }, .{});
+  if const .exited(0) = ended { @print("it worked"); }
+
+  const output = try(.ok) std.process.capture(gpa, &.{"./tool"}, .{ .timeout_ms = .some(1000) });
+  defer output.deinit(gpa);
+  switch output.ended {
+      .exited(code) => std.io.print("{d}: {s}", .{ code, output.stdout }),
+      .signal(number) => std.io.print("stopped by signal {d}\n", .{number}),
+      .timed_out => @print("it took too long"),
+  }
+  ```
+
+  - The first argument is the program, which is looked for like in a terminal. There
+    is no shell in between, so spaces and quotes mean nothing.
+  - An error means that it didn't start, such as `.not_found`. A program that fails
+    is not an error; that is in `ended`.
+  - Options are `folder`, which is where the program runs, and `timeout_ms`.
+- `std.process.spawn(arguments, streams, options)` doesn't wait. Each stream is
+  `.inherit` if left out, `.ignore`, or a `.pipe` to this program.
+
+  ```zig
+  var child = try(.ok) std.process.spawn(&.{"sort"}, .{ .stdin = .pipe, .stdout = .pipe }, .{});
+  if const .some(input) = child.stdin { try(.ok) input.write("b\na\n"); }
+  const output = try(.ok) child.collect(gpa);
+  ```
+
+  `wait` closes the pipe to stdin and waits. `collect` also returns what comes from
+  the other pipes. `kill` stops the program, but one of the first two is still needed.
 - `std.c.string(gpa, text)` copies text with a zero at the end, for C.
   `std.c.text(pointer)` is the text up to the zero. A string that is written out
   can end with its own: `"rb\0".ptr`.

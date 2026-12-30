@@ -1,0 +1,18 @@
+// Starting other programs, whose lines have to come in between.
+const std = @import("std");
+const process = std.process;
+
+const main = fn() void {
+    const gpa = std.heap.default;
+    std.io.print("first\n", .{}); //== first
+    const ended = process.run(&.{ "echo", "second" }, .{}); //== second
+    std.io.print("third {any}\n", .{ended}); //== third .ok(.exited(0))
+
+    const .ok(output) = process.capture(gpa, &.{ "sh", "-c", "echo kept; exit 5" }, .{}) else { @panic("no 'sh'"); };
+    defer output.deinit(gpa);
+    std.io.print("{s}{any}\n", .{ output.stdout, output.ended });
+    //== kept
+    //== .exited(5)
+
+    if const .err(problem) = process.run(&.{"there-is-no-such-program"}, .{}) { @print(problem); } //== .not_found
+};

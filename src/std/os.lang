@@ -40,6 +40,28 @@ const system = struct {
     const posix_memalign = extern fn(memory: *?*void, alignment: usize, size: usize) i32;
     const realloc = extern fn(memory: *void, size: usize) ?*void;
     const free = extern fn(memory: *void) void;
+    const pipe = extern fn(handles: *[2]i32) i32;
+    const dup = extern fn(handle: i32) i32;
+    const ioctl = extern fn(handle: i32, request: u64) i32;
+    const poll = extern fn(list: [*]Waiting, count: usize, milliseconds: i32) i32;
+    const clock_gettime = extern fn(clock: i32, time: *Time) i32;
+    const waitpid = extern fn(id: i32, status: *i32, options: i32) i32;
+    const kill = extern fn(id: i32, signal: i32) i32;
+    const signal = extern fn(number: i32, handler: usize) usize;
+    const spawnp = extern("posix_spawnp") fn(
+        id: *i32, name: [*]const u8, steps: *Steps, attributes: *Attributes, arguments: Texts, environment: Texts,
+    ) i32;
+    const steps_init = extern("posix_spawn_file_actions_init") fn(steps: *Steps) i32;
+    const steps_destroy = extern("posix_spawn_file_actions_destroy") fn(steps: *Steps) i32;
+    const steps_dup2 = extern("posix_spawn_file_actions_adddup2") fn(steps: *Steps, from: i32, to: i32) i32;
+    const steps_open = extern("posix_spawn_file_actions_addopen") fn(
+        steps: *Steps, handle: i32, path: [*]const u8, bits: i32, permissions: u32,
+    ) i32;
+    const steps_chdir = extern("posix_spawn_file_actions_addchdir_np") fn(steps: *Steps, path: [*]const u8) i32;
+    const attributes_init = extern("posix_spawnattr_init") fn(attributes: *Attributes) i32;
+    const attributes_destroy = extern("posix_spawnattr_destroy") fn(attributes: *Attributes) i32;
+    const attributes_signals = extern("posix_spawnattr_setsigdefault") fn(attributes: *Attributes, signals: *const Signals) i32;
+    const attributes_flags = extern("posix_spawnattr_setflags") fn(attributes: *Attributes, bits: i16) i32;
     const errno = switch builtin.os {
         .macos => extern("__error") fn() *i32,
         .linux => extern("__errno_location") fn() *i32,
@@ -95,14 +117,15 @@ pub const Error = union(enum) {
 };
 
 const input_output = 5;
-const invalid = 22;
+pub const invalid = 22;
 const name_too_long = switch builtin.os { .macos => 63, .linux => 36 };
 const not_empty = switch builtin.os { .macos => 66, .linux => 39 };
 const over_quota = switch builtin.os { .macos => 69, .linux => 122 };
 
 // Why the last call didn't work.
-const last_error = fn() Error {
-    const number = system.errno().*;
+const last_error = fn() Error { return error_of(system.errno().*); };
+
+const error_of = fn(number: i32) Error {
     if number == not_empty { return .not_empty; }
     if number == over_quota { return .no_space; }
     return switch number {
@@ -359,6 +382,173 @@ pub const Directory = struct {
         if system.fstatat(system.dirfd(self.handle), name, stat, do_not_follow) != 0 { return .other; }
         return kind_of(stat.mode);
     };
+};
+
+// ---- Other programs ----
+
+pub const Stream = enum { inherit, pipe, ignore };
+
+pub const Started = struct {
+    id: i32,
+    // This side of what was asked for as a `pipe`: stdin, stdout and stderr.
+    pipes: [3]?i32,
+};
+
+// The strings and the list of them end with a zero, as in C.
+pub const Texts = [*]const ?[*]const u8;
+
+// What happens in the new program before it starts, and more about it. These have
+// room for what every system keeps there.
+const Steps = [64]u64;
+const Attributes = [64]u64;
+const Signals = [16]u64;
+
+const broken_pipe = 13;
+
+// Starts a program, which is looked for like in a terminal. In a `folder`, that is
+// also where a relative path to the program starts.
+pub const spawn = fn(arguments_: Texts, streams: [3]Stream, folder: ?[]const u8) Result(Started) {
+    var ours: [3]?i32 = @splat(.none);
+    var theirs: [3]?i32 = @splat(.none);
+    defer close_all(&theirs);
+    defer(.err) close_all(&ours);
+    for stream, i in streams, 0.. {
+        if stream != .pipe { continue; }
+        const ends = try(.ok) make_pipe();
+        // It reads from the first one, and writes to the others.
+        const reads = i == 0;
+        theirs[i] = .some(ends[if reads { 0 } else { 1 }]);
+        ours[i] = .some(ends[if reads { 1 } else { 0 }]);
+    }
+
+    var steps: Steps = @splat(0);
+    try(.ok) check_number(system.steps_init(&steps));
+    defer _ = system.steps_destroy(&steps);
+    for stream, i in streams, 0.. {
+        const handle = @cast(i32, i);
+        const read_and_write = 2;
+        if stream == .ignore { try(.ok) check_number(system.steps_open(&steps, handle, "/dev/null\0".ptr, read_and_write, 0)); }
+        if const .some(end) = theirs[i] { try(.ok) check_number(system.steps_dup2(&steps, end, handle)); }
+    }
+    var buffer: PathBuffer = @splat(0);
+    if const .some(path) = folder {
+        try(.ok) check_number(system.steps_chdir(&steps, try(.ok) terminated(&buffer, path)));
+    }
+
+    // Writing to a program that has ended would end this one too. The new program
+    // still gets the usual behavior.
+    if streams[0] == .pipe {
+        const ignored = 1;
+        _ = system.signal(broken_pipe, ignored);
+    }
+    var attributes: Attributes = @splat(0);
+    try(.ok) check_number(system.attributes_init(&attributes));
+    defer _ = system.attributes_destroy(&attributes);
+    var signals: Signals = @splat(0);
+    signals[0] = 1 << (broken_pipe - 1);
+    const uses_signals = 4;
+    try(.ok) check_number(system.attributes_signals(&attributes, &signals));
+    try(.ok) check_number(system.attributes_flags(&attributes, uses_signals));
+
+    const .some(name) = arguments_[0] else { return .err(.other(invalid)); };
+    var id: i32 = 0;
+    try(.ok) check_number(system.spawnp(&id, name, &steps, &attributes, arguments_, environment()));
+    return .ok(.{ .id = id, .pipes = ours });
+};
+
+// For calls that return the number of the error.
+const check_number = fn(number: i32) Result(void) { return if number == 0 { .ok } else { .err(error_of(number)) }; };
+
+const close_all = fn(handles: *[3]?i32) void {
+    for handle in handles { if const .some(open_one) = handle { close(open_one); } }
+};
+
+// The end to read from, and the end to write to.
+const make_pipe = fn() Result([2]i32) {
+    var ends: [2]i32 = @splat(0);
+    try(.ok) check(system.pipe(&ends));
+    const reading = move_up(ends[0]);
+    const writing = move_up(ends[1]);
+    // Another program would keep it open, so that it never ends.
+    const close_in_child: u64 = switch builtin.os { .macos => 0x20006601, .linux => 0x5451 };
+    const both: [_]Result(i32) = .{ reading, writing };
+    for end in both { if const .ok(handle) = end { _ = system.ioctl(handle, close_in_child); } }
+    const .ok(first) = reading else .err(problem) {
+        if const .ok(handle) = writing { close(handle); }
+        return .err(problem);
+    };
+    const .ok(second) = writing else .err(problem) {
+        close(first);
+        return .err(problem);
+    };
+    return .ok(.{ first, second });
+};
+
+// The same thing with a number above those of stdin, stdout and stderr. A program that
+// was started without one of them would mix them up.
+const move_up = fn(handle: i32) Result(i32) {
+    if handle > stderr { return .ok(handle); }
+    defer close(handle);
+    const other = system.dup(handle);
+    if other < 0 { return .err(last_error()); }
+    return move_up(other);
+};
+
+const environment = fn() Texts {
+    if builtin.os == .macos {
+        const get = extern("_NSGetEnviron") fn() *Texts;
+        return get().*;
+    }
+    // It comes after the arguments and their zero.
+    const .some(first) = first_argument else {
+        const nothing: [1]?[*]const u8 = .{.none};
+        return nothing[0..].ptr;
+    };
+    return @ptrCast(Texts, first[argument_count + 1..argument_count + 1].ptr);
+};
+
+pub const Status = union(enum) { exited: u8, signal: u8 };
+
+// How a program ended. None if it still runs, which only happens without `blocks`.
+pub const wait = fn(id: i32, blocks: bool) Result(?Status) {
+    var status: i32 = 0;
+    const only_look = 1;
+    while true {
+        const result = system.waitpid(id, &status, if blocks { 0 } else { only_look });
+        if result == 0 { return .ok(.none); }
+        if result > 0 { break; }
+        if system.errno().* != interrupted { return .err(last_error()); }
+    }
+    const signal = status & 0x7f;
+    return .ok(.some(if signal == 0 { .exited(@truncate(u8, status >> 8)) } else { .signal(@cast(u8, signal)) }));
+};
+
+pub const killed = 9;
+
+// Ends a program that wasn't waited for yet.
+pub const kill = fn(id: i32) void { _ = system.kill(id, killed); };
+
+// ---- Waiting ----
+
+// `ready` is set if there is something to read, or nothing will come anymore. A handle
+// of -1 is never ready.
+pub const Waiting = struct { handle: i32, wanted: i16 = 1, ready: i16 = 0 };
+
+// Waits until one of them is ready, or without a time until it happens. It can return
+// earlier.
+pub const wait_for = fn(list: []Waiting, milliseconds: ?u64) Result(void) {
+    const time: i32 = if const .some(left) = milliseconds { if left < 1000000 { @cast(i32, left) } else { 1000000 } } else { -1 };
+    if system.poll(list.ptr, list.len, time) >= 0 || system.errno().* == interrupted { return .ok; }
+    return .err(last_error());
+};
+
+pub const sleep = fn(milliseconds: u64) void { _ = wait_for(&.{}, .some(milliseconds)); };
+
+// Milliseconds since some moment. Setting the clock doesn't change it.
+pub const now = fn() u64 {
+    var time: Time = .{ .seconds = 0, .nanoseconds = 0 };
+    _ = system.clock_gettime(switch builtin.os { .macos => 6, .linux => 1 }, &time);
+    return @cast(u64, time.seconds * 1000 + time.nanoseconds / 1000000);
 };
 
 // ---- Memory ----
