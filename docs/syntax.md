@@ -557,6 +557,10 @@ The standard library so far:
 - `std.debug.print` writes to stderr and `std.io.print` to stdout. Formats are
   checked while compiling: `{s}` text, `{d}` numbers, `{x}` base 16, `{c}` a
   character, and `{any}` anything, looking like the code that would make it.
+- `std.fmt.into(buffer, format, args)` writes to memory and returns the part it
+  used as a `?[]u8`, or `.none` if it doesn't fit. `std.fmt.alloc(gpa, format,
+  args)` makes new memory of the right size. `std.fmt.write(&x, format, args)`
+  writes to any type with a `pub` function `add(self: *T, bytes: []const u8) void`.
 - `std.fmt.parse_int(T, text)` and `parse_float(T, text)` return a `?T`.
 - `std.mem.Allocator` has `alloc`, `free`, `create` and `destroy`. There are
   `std.heap.default` and `std.heap.Arena`. `Allocator.from(&x)` makes one from

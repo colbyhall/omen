@@ -115,10 +115,57 @@ const memory = fn() void {
     //== 403650 0 12497500
 };
 
+// Counts lines instead of keeping the text.
+const Lines = struct {
+    count: u32 = 0,
+
+    pub const add = fn(self: *Lines, bytes: []const u8) void {
+        for byte in bytes { if byte == '\n' { self.count += 1; } }
+    };
+};
+
+const into_memory = fn() void {
+    var buffer: [8]u8 = std.mem.filled(u8, 8, '-');
+    print("{any}\n", .{std.fmt.into(&buffer, "{d}+{s}", .{ -12, "abc" })});
+    //== .some("-12+abc")
+    print("{s}\n", .{buffer[0..]});
+    //== -12+abc-
+    // Exactly full, one too many, and nothing at all.
+    print("{any}\n", .{std.fmt.into(&buffer, "{d}{x}", .{ 123456, 255 })});
+    //== .some("123456ff")
+    print("{any}\n", .{std.fmt.into(&buffer, "{d}{x}", .{ 1234567, 255 })});
+    //== .none
+    print("{any} {any}\n", .{ std.fmt.into(buffer[0..0], "", .{}), std.fmt.into(buffer[0..0], "a", .{}) });
+    //== .some("") .none
+    // A small piece after one that didn't fit isn't kept either.
+    print("{any}\n", .{std.fmt.into(&buffer, "{s}{c}", .{ "123456789", '0' })});
+    //== .none
+    // While compiling too.
+    print("{s}\n", .{comptime text: {
+        var small: [4]u8 = .{ 0, 0, 0, 0 };
+        const .some(text) = std.fmt.into(&small, "{d}", .{42}) else { break :text "?"; };
+        "" ++ text
+    }});
+    //== 42
+
+    const gpa = std.heap.default;
+    const point = std.fmt.alloc(gpa, "{any} at {d}%", .{ Point.{ .x = 3 }, 99.5 });
+    defer gpa.free(point);
+    print("{s} ({d})\n", .{ point, point.len });
+    //== .{ .x = 3, .y = 0.5 } at 99.5% (30)
+    gpa.free(std.fmt.alloc(gpa, "", .{}));
+
+    var lines = Lines.{};
+    std.fmt.write(&lines, "a\n{s}\n", .{"b\nc"});
+    print("{d}\n", .{lines.count});
+    //== 3
+};
+
 const main = fn() void {
     formats();
     parsing();
     memory();
+    into_memory();
     const mem = std.mem;
     print("{any} {any} {any}\n", .{ mem.eql(u8, "ab", "ab"), mem.eql(u8, "ab", "ac"), mem.eql(u8, "ab", "a") });
     //== true false false

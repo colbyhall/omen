@@ -1,5 +1,4 @@
-const io = @import("io.lang");
-const Writer = io.Writer;
+const mem = @import("mem.lang");
 
 // ---- Writing ----
 
@@ -19,13 +18,59 @@ const Piece = union(enum) {
 //   {any}  anything, looking like the code that would make it
 //
 // `{{` and `}}` stand for a single brace.
-pub const write = fn(writer: *Writer, comptime format: []const u8, args: anytype) void {
+//
+// The text goes to `writer` in pieces. That is a pointer to any type with
+//
+//   pub const add = fn(self: *T, bytes: []const u8) void
+pub const write = fn(writer: anytype, comptime format: []const u8, args: anytype) void {
+    const .pointer(_) = @typeInfo(@TypeOf(writer)) else {
+        @compileError("the writer has to be a pointer, not " ++ @typeName(@TypeOf(writer)));
+    };
     comptime for piece in parse(format, args.len) {
         switch piece {
             .text(text) => writer.add(text),
             .value(value) => write_value(writer, value.kind, args[value.index]),
         }
     }
+};
+
+// Writes to the start of `buffer` and returns that part. None if it doesn't fit.
+//
+// For C, the format can end with a zero: `"{d}\0"`.
+pub const into = fn(buffer: []u8, comptime format: []const u8, args: anytype) ?[]u8 {
+    var writer = Fixed.{ .buffer = buffer };
+    write(&writer, format, args);
+    return if writer.is_full { .none } else { .some(buffer[0..writer.used]) };
+};
+
+// Writes to new memory, which has exactly the right size. `gpa.free` frees it.
+pub const alloc = fn(gpa: mem.Allocator, comptime format: []const u8, args: anytype) []u8 {
+    var length = Length.{};
+    write(&length, format, args);
+    var writer = Fixed.{ .buffer = gpa.alloc(u8, length.used) };
+    write(&writer, format, args);
+    return writer.buffer;
+};
+
+const Length = struct {
+    used: usize = 0,
+
+    pub const add = fn(self: *Length, bytes: []const u8) void { self.used += bytes.len; };
+};
+
+const Fixed = struct {
+    buffer: []u8,
+    used: usize = 0,
+    is_full: bool = false,
+
+    pub const add = fn(self: *Fixed, bytes: []const u8) void {
+        if self.is_full || bytes.len > self.buffer.len - self.used {
+            self.is_full = true;
+            return;
+        }
+        mem.copy(u8, self.buffer[self.used..self.used + bytes.len], bytes);
+        self.used += bytes.len;
+    };
 };
 
 const parse = fn(comptime format: []const u8, comptime count: usize) []const Piece {
@@ -64,7 +109,7 @@ const parse = fn(comptime format: []const u8, comptime count: usize) []const Pie
 };
 
 const parse_kind = fn(name: []const u8) Kind {
-    const eql = @import("mem.lang").eql;
+    const eql = mem.eql;
     if eql(u8, name, "any") { return .any; }
     if eql(u8, name, "s") { return .text; }
     if eql(u8, name, "d") { return .number; }
@@ -73,7 +118,7 @@ const parse_kind = fn(name: []const u8) Kind {
     @compileError("unknown format '{" ++ name ++ "}'");
 };
 
-const write_value = fn(writer: *Writer, comptime kind: Kind, value: anytype) void {
+const write_value = fn(writer: anytype, comptime kind: Kind, value: anytype) void {
     const T = @TypeOf(value);
     const info = @typeInfo(T);
     switch kind {
@@ -88,7 +133,7 @@ const write_value = fn(writer: *Writer, comptime kind: Kind, value: anytype) voi
         },
         .character => switch info {
             // `'a'` alone is an i64, so take every size.
-            .int(_) => writer.add_byte(@cast(u8, value)),
+            .int(_) => writer.add(&.{@cast(u8, value)}),
             _ => mismatch("c", T),
         },
         .hex => switch info {
@@ -102,11 +147,11 @@ const mismatch = fn(comptime kind: []const u8, comptime T: type) void {
     @compileError("'{" ++ kind ++ "}' can't write " ++ @typeName(T));
 };
 
-const write_int = fn(writer: *Writer, value: anytype, comptime base: u64) void {
+const write_int = fn(writer: anytype, value: anytype, comptime base: u64) void {
     const .int(info) = @typeInfo(@TypeOf(value)) else { @compileError("expected a whole number"); };
     if info.signed {
         if value < 0 {
-            writer.add_byte('-');
+            writer.add("-");
             // The smallest number has no positive counterpart, so add 1 later.
             write_digits(writer, @cast(u64, -(value + 1)) + 1, base);
             return;
@@ -115,18 +160,18 @@ const write_int = fn(writer: *Writer, value: anytype, comptime base: u64) void {
     write_digits(writer, @cast(u64, value), base);
 };
 
-const write_digits = fn(writer: *Writer, value: u64, comptime base: u64) void {
+const write_digits = fn(writer: anytype, value: u64, comptime base: u64) void {
     if value >= base { write_digits(writer, value / base, base); }
-    writer.add_byte("0123456789abcdef"[value % base]);
+    writer.add(&.{"0123456789abcdef"[value % base]});
 };
 
-const write_float = fn(writer: *Writer, value: anytype) void {
-    var buffer = comptime @import("mem.lang").filled(u8, 32, 0);
+const write_float = fn(writer: anytype, value: anytype) void {
+    var buffer = comptime mem.filled(u8, 32, 0);
     const len = @runtime("float_text", buffer[0..].ptr, value, @TypeOf(value) == f32);
     writer.add(buffer[0..len]);
 };
 
-const write_any = fn(writer: *Writer, value: anytype) void {
+const write_any = fn(writer: anytype, value: anytype) void {
     const T = @TypeOf(value);
     switch @typeInfo(T) {
         .int(_) => write_int(writer, value, 10),
@@ -179,7 +224,7 @@ const write_any = fn(writer: *Writer, value: anytype) void {
     }
 };
 
-const write_items = fn(writer: *Writer, items: anytype) void {
+const write_items = fn(writer: anytype, items: anytype) void {
     writer.add(".{");
     for item, i in items, 0.. {
         writer.add(if i > 0 { ", " } else { " " });
@@ -188,7 +233,7 @@ const write_items = fn(writer: *Writer, items: anytype) void {
     writer.add(if items.len > 0 { " }" } else { "}" });
 };
 
-const write_quoted = fn(writer: *Writer, text: []const u8) void {
+const write_quoted = fn(writer: anytype, text: []const u8) void {
     writer.add("\"");
     for c in text {
         switch c {
@@ -202,7 +247,7 @@ const write_quoted = fn(writer: *Writer, text: []const u8) void {
                 write_digits(writer, c / 16, 16);
                 write_digits(writer, c % 16, 16);
             },
-            _ => writer.add_byte(c),
+            _ => writer.add(&.{c}),
         }
     }
     writer.add("\"");

@@ -196,8 +196,8 @@ pub const Game = struct {
         for i in 0..self.lives {
             window.fill(.{ .x = 612 - @cast(f32, i) * 18, .y = 18, .w = 10, .h = 10 }, white);
         }
-        var buffer: [11]u8 = std.mem.filled(u8, 11, 0);
-        window.write(16, 16, 2, digits(&buffer, self.score), white);
+        var buffer: [16]u8 = std.mem.filled(u8, 16, 0);
+        if const .some(score) = std.fmt.into(&buffer, "{d}\0", .{self.score}) { window.write(16, 16, 2, score, white); }
 
         const message: []const u8 = switch self.state {
             .ready => "press space\0",
@@ -233,16 +233,4 @@ const abs = fn(x: f32) f32 {
 
 const clamp = fn(x: f32, low: f32, high: f32) f32 {
     return if x < low { low } else if x > high { high } else { x };
-};
-
-// `number` as text, written to the end of `buffer`. The last byte stays 0.
-const digits = fn(buffer: *[11]u8, number: u32) []const u8 {
-    var rest = number;
-    var i = buffer.len - 1;
-    while true {
-        i -= 1;
-        buffer[i] = '0' + @cast(u8, rest % 10);
-        rest /= 10;
-        if rest == 0 { return buffer[i..]; }
-    }
 };
