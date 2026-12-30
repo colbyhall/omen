@@ -1,0 +1,26 @@
+// `@import("builtin")`: what the compiler knows about this build.
+const std = @import("std");
+const builtin = @import("builtin");
+const print = std.io.print;
+
+const access = extern fn(path: [*]const u8, mode: i32) i32;
+
+// Only the one for this system is part of the program, since the other doesn't
+// exist here.
+const errno_pointer = switch builtin.os {
+    .macos => extern("__error") fn() *i32,
+    .linux => extern("__errno_location") fn() *i32,
+};
+
+const long_size = if builtin.arch == .x86_64 || builtin.arch == .aarch64 { 8 } else { 4 };
+
+const main = fn() void {
+    print("{d} {d}\n", .{ access("/no/such/file\0".ptr, 0), errno_pointer().* });
+    //== -1 2
+    if builtin.os == .macos { print("known\n", .{}); }
+    if builtin.os == .linux { print("known\n", .{}); }
+    //== known
+    const bytes: [long_size]u8 = @splat(1);
+    print("{d}\n", .{bytes.len});
+    //== 8
+};

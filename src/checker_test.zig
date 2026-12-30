@@ -1,6 +1,7 @@
 const std = @import("std");
 const parser = @import("parser.zig");
 const Files = @import("files.zig").Files;
+const Target = @import("target.zig").Target;
 
 /// What `@import` finds besides the program itself.
 const other_files = std.StaticStringMap([]const u8).initComptime(.{
@@ -366,6 +367,34 @@ test "imports" {
     try expectErrors(main ++ "const x = a.P.{ .x = 1 }; const y = x.secret();", &.{.{ "x.secret()", "'secret' is private to dir/a.lang, because it isn't 'pub'" }});
     try expectErrors(main ++ "const x = a.nope;", &.{.{ "a.nope", "a has nothing named 'nope'" }});
     try expectErrors(main ++ "const x = @import(\"nope.lang\");", &.{.{ "@import(\"nope.lang\")", "can't read 'nope.lang'" }});
+}
+
+test "builtin" {
+    const main = "const main = fn() void { }; ";
+    const source = "const b = @import(\"builtin\"); const main = fn() void { go(); }; " ++
+        "const f = switch b.os { .macos => extern(\"on_macos\") fn() void, .linux => extern(\"on_linux\") fn() void }; " ++
+        "const go = fn() void { f(); if b.arch != .x86_64 { @compileError(\"no\"); } };";
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_][3][]const u8{
+        .{ "x86_64-linux", "on_linux", "defined(__linux__)" },
+        .{ "x86_64-macos", "on_macos", "defined(__APPLE__)" },
+    }, [_][]const u8{ "on_macos", "on_linux" }) |case, other| {
+        var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
+        var files: Files = .{ .arena = arena.allocator(), .context = undefined, .read = readOther, .target = Target.parse(case[0]).? };
+        _ = try files.add("test.lang", source);
+        const generated = (try @import("main.zig").compileToC(arena.allocator(), &files, &diagnostics)).?;
+        for (case[1..]) |text| try std.testing.expect(std.mem.indexOf(u8, generated, text) != null);
+        try std.testing.expect(std.mem.indexOf(u8, generated, other) == null);
+    }
+    try std.testing.expectEqual(null, Target.parse("linux"));
+    try std.testing.expectEqual(null, Target.parse("x86_64-mars"));
+
+    // Other programs work on every system.
+    var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
+    const portable = (try compileToC(arena.allocator(), "test.lang", main, &diagnostics)).?;
+    try std.testing.expect(std.mem.indexOf(u8, portable, "#error") == null);
+    try expectErrors("const b = @import(\"builtin\"); " ++ main ++ "const x = b.os == .windows;", &.{.{ ".windows", "Os has no variant '.windows'" }});
 }
 
 /// The program, then what goes wrong in the file it imports.

@@ -648,6 +648,21 @@ Files:
   Files can import each other, and a file imported twice is the same type.
 - `@import("std")` is the standard library, which is part of the compiler. Only
   the parts that a program uses are checked.
+- `@import("builtin")` is what the compiler knows about this build: `os`, which is
+  `.macos` or `.linux`, and `arch`, which is `.aarch64` or `.x86_64`. Code for
+  another system doesn't end up in the program:
+
+  ```zig
+  const builtin = @import("builtin");
+
+  const errno_pointer = switch builtin.os {
+      .macos => extern("__error") fn() *i32,
+      .linux => extern("__errno_location") fn() *i32,
+  };
+  ```
+
+  `lang c --target x86_64-linux a.lang` prints the C for another system. If a
+  program uses `builtin`, its C only compiles on the system it was made for.
 
 Literals without a known type:
 

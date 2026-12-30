@@ -69,6 +69,7 @@ pub fn generate(arena: Allocator, program: typed.Program, files: *const Files) E
     try file.appendSlice(arena, "static const char *const rt_files[] = {\n");
     for (files.list.items) |f| try file.print(arena, "    {s},\n", .{try quoted(arena, f.path)});
     try file.appendSlice(arena, "};\n");
+    if (files.usesTarget()) try file.appendSlice(arena, try files.target.guard(arena));
     try file.appendSlice(arena, @embedFile("runtime.h"));
     try file.append(arena, '\n');
     for ([_][]const u8{ g.forward.items, g.definitions.items, layouts.items, g.helpers.items, prototypes.items, g.declarations.items, g.statics.items, g.out.items }) |part| {

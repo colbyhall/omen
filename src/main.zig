@@ -10,9 +10,10 @@ const c = @import("c.zig");
 const files_ = @import("files.zig");
 
 const Files = files_.Files;
+const Target = @import("target.zig").Target;
 
 const usage =
-    \\usage: lang <command> <file> [for the C compiler...]
+    \\usage: lang <command> [--target <system>] <file> [for the C compiler...]
     \\
     \\  run     compile the file and run it
     \\  build   compile the file to lang-out/
@@ -22,6 +23,9 @@ const usage =
     \\
     \\'run' and 'build' pass whatever follows the file to the C compiler, such as
     \\'-lsqlite3' for a library or 'helper.c' for more code.
+    \\
+    \\'--target' is for 'c'. A system is like 'aarch64-macos' or 'x86_64-linux', and
+    \\this one if it is left out.
     \\
 ;
 
@@ -41,13 +45,30 @@ pub fn main(init: std.process.Init) !u8 {
         try err.writeAll(usage);
         return 2;
     };
-    const for_cc = args[3..];
+    var rest = args[2..];
+    var target: Target = .host;
+    if (std.mem.eql(u8, rest[0], "--target")) {
+        if (rest.len < 3) {
+            try err.writeAll(usage);
+            return 2;
+        }
+        target = Target.parse(rest[1]) orelse {
+            try err.print("'{s}' isn't a system that lang knows, like 'aarch64-macos' or 'x86_64-linux'\n", .{rest[1]});
+            return 2;
+        };
+        if ((command == .run or command == .build) and !std.meta.eql(target, Target.host)) {
+            try err.print("'{t}' only works for this system, {f}; 'lang c' prints the C for {f}\n", .{ command, Target.host, target });
+            return 2;
+        }
+        rest = rest[2..];
+    }
+    const for_cc = rest[1..];
     if (for_cc.len > 0 and command != .run and command != .build) {
         try err.writeAll(usage);
         return 2;
     }
 
-    const path = args[2];
+    const path = rest[0];
     const limit: Io.Limit = .limited(std.math.maxInt(u32));
     const source = Io.Dir.cwd().readFileAlloc(io, path, arena, limit) catch |e| {
         try err.print("can't read {s}: {t}\n", .{ path, e });
@@ -69,7 +90,7 @@ pub fn main(init: std.process.Init) !u8 {
         return 0;
     }
 
-    var files: Files = .{ .arena = arena, .context = &io, .read = readFile };
+    var files: Files = .{ .arena = arena, .context = &io, .read = readFile, .target = target };
     if (try files.add(path, source) == null) {
         try err.print("{s} is too big\n", .{path});
         return 1;

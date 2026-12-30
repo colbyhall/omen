@@ -3,7 +3,12 @@
 
 const std = @import("std");
 
+const Target = @import("target.zig").Target;
+
 const Allocator = std.mem.Allocator;
+
+/// Written for each build.
+const builtin_path = "<builtin>/builtin.lang";
 
 /// The standard library is part of the compiler.
 const std_directory = "<std>";
@@ -42,6 +47,7 @@ pub const Location = struct { index: usize, line: usize, column: usize };
 pub const Files = struct {
     arena: Allocator,
     list: std.ArrayList(*const File) = .empty,
+    target: Target = .host,
     /// Reads a file of the program. Returns null if it can't.
     context: *const anyopaque,
     read: *const fn (context: *const anyopaque, arena: Allocator, path: []const u8) ?[]const u8,
@@ -58,14 +64,24 @@ pub const Files = struct {
     }
 
     pub fn load(files: *Files, path: []const u8) error{OutOfMemory}!?*const File {
+        if (std.mem.eql(u8, path, builtin_path)) return files.add(path, try files.target.source(files.arena));
         const source = std_files.get(path) orelse files.read(files.context, files.arena, path) orelse return null;
         return files.add(path, source);
+    }
+
+    /// Whether the program could be different on another system.
+    pub fn usesTarget(files: *const Files) bool {
+        for (files.list.items) |file| {
+            if (std.mem.eql(u8, file.path, builtin_path)) return true;
+        }
+        return false;
     }
 
     /// The path of `name` when imported from a file. The same file always gets
     /// the same path.
     pub fn resolve(files: *Files, from: *const File, name: []const u8) error{OutOfMemory}![]const u8 {
         if (std.mem.eql(u8, name, "std")) return std_directory ++ "/std.lang";
+        if (std.mem.eql(u8, name, "builtin")) return builtin_path;
         return std.fs.path.resolvePosix(files.arena, &.{ std.fs.path.dirnamePosix(from.path) orelse "", name });
     }
 
