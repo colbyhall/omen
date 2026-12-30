@@ -15,41 +15,27 @@ typedef uint64_t rt_at;
 #define RT_TEXT(x) RT_TEXT_(x)
 #define RT_SYMBOL(name) __asm__(RT_TEXT(__USER_LABEL_PREFIX__) name)
 
-static _Noreturn void rt_panic(const char *message, rt_at at) {
-    fflush(stdout);
-    fprintf(stderr, "%s:%u:%u: panic: %s\n", rt_files[at >> 48], (uint32_t)(at >> 20 & 0xfffffff),
-            (uint32_t)(at & 0xfffff), message);
-    exit(1);
-}
+// These call the functions in std/panic.lang.
+static _Noreturn void rt_panic_text(const uint8_t *text, uint64_t length, rt_at at);
+static _Noreturn void rt_panic_index(uint64_t index, uint64_t length, rt_at at);
+static _Noreturn void rt_panic_part(uint64_t start, uint64_t end, uint64_t length, rt_at at);
+#define RT_PLACE(at)                                                                               \
+    (const uint8_t *)rt_files[at >> 48], (uint32_t)(at >> 20 & 0xfffffff), (uint32_t)(at & 0xfffff)
+// Only for text that is written out.
+#define rt_panic(message, at) rt_panic_text((const uint8_t *)message, sizeof message - 1, at)
 
 static inline uint64_t rt_index(uint64_t index, uint64_t length, rt_at at) {
-    if (index >= length) {
-        char message[96];
-        snprintf(message, sizeof message, "there is no item %llu, since the length is %llu",
-                 (unsigned long long)index, (unsigned long long)length);
-        rt_panic(message, at);
-    }
+    if (index >= length) rt_panic_index(index, length, at);
     return index;
 }
 
 static inline void rt_check_part(uint64_t start, uint64_t end, uint64_t length, rt_at at) {
-    if (start > end || end > length) {
-        char message[96];
-        snprintf(message, sizeof message, "%llu..%llu is outside a length of %llu",
-                 (unsigned long long)start, (unsigned long long)end, (unsigned long long)length);
-        rt_panic(message, at);
-    }
+    if (start > end || end > length) rt_panic_part(start, end, length, at);
 }
 
 static inline uint64_t rt_range_length(bool in_order, uint64_t length, rt_at at) {
     if (!in_order) rt_panic("this range ends before it starts", at);
     return length;
-}
-
-static _Noreturn void rt_panic_text(const uint8_t *text, uint64_t length, rt_at at) {
-    char message[1024];
-    snprintf(message, sizeof message, "%.*s", (int)(length < 1000 ? length : 1000), (const char *)text);
-    rt_panic(message, at);
 }
 
 static inline void *rt_aligned(const void *pointer, uint64_t alignment, rt_at at) {
@@ -135,14 +121,6 @@ RT_INT(uint32_t, u32, 32, 0, UINT32_MAX)
 RT_INT(uint64_t, u64, 64, 0, UINT64_MAX)
 RT_INT(uint64_t, usize, 64, 0, UINT64_MAX)
 
-static void rt_print_signed(int64_t value) { printf("%lld\n", (long long)value); }
-static void rt_print_unsigned(uint64_t value) { printf("%llu\n", (unsigned long long)value); }
-static void rt_print_bytes(const uint8_t *bytes, uint64_t length) {
-    fwrite(bytes, 1, length, stdout);
-    putchar('\n');
-}
-static void rt_print_bool(bool value) { puts(value ? "true" : "false"); }
-
 // Writes as few digits as it takes to read back the same number. `to` needs room
 // for 32 bytes. Returns how many were used.
 static uint64_t rt_float_text(uint8_t *to, double value, bool is_f32) {
@@ -179,13 +157,6 @@ static uint64_t rt_float_text(uint8_t *to, double value, bool is_f32) {
     }
     return (uint64_t)(out - (char *)to);
 }
-static void rt_print_float(double value, bool is_f32) {
-    uint8_t text[32];
-    rt_print_bytes(text, rt_float_text(text, value, is_f32));
-}
-static void rt_print_f64(double value) { rt_print_float(value, false); }
-static void rt_print_f32(float value) { rt_print_float(value, true); }
-
 // ---- Used by the standard library ----
 
 // Every type is aligned to at most 8 bytes, which malloc always gives.
@@ -216,12 +187,6 @@ static uint8_t *rt_alloc(uint64_t size, uint64_t alignment) {
 // Only for memory that wasn't given a larger alignment than `malloc` has.
 static uint8_t *rt_realloc(uint8_t *memory, uint64_t size) { return rt_allocated(realloc(memory, size ? size : 1)); }
 static void rt_free(uint8_t *memory) { free(memory); }
-
-static void rt_write(bool to_stderr, const uint8_t *bytes, uint64_t length) {
-    // Keep what the two print in order.
-    if (to_stderr) fflush(stdout);
-    if (length) fwrite(bytes, 1, length, to_stderr ? stderr : stdout);
-}
 
 // The text has to be a valid number already.
 static const char *rt_c_string(const uint8_t *text, uint64_t length) {

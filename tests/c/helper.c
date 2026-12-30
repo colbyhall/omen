@@ -1,5 +1,6 @@
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -48,3 +49,8 @@ Operation operation(char name) { return name == '+' ? add : NULL; }
 // Bits 0, 1 and 8 to 15 mean something to the caller, and bit 31 doesn't.
 uint32_t options_next(uint32_t options) { return (options ^ 3) + 0x100 | 0x80000000; }
 uint32_t options_call(uint32_t (*change)(uint32_t), uint32_t options) { return change(options); }
+
+void say(const char *text) {
+    puts(text);
+    fflush(stdout);
+}

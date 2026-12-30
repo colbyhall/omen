@@ -545,12 +545,30 @@ pub const Checker = struct {
         return self.newFile(file);
     }
 
+    /// Something in the standard library that the compiler itself uses.
+    fn stdMember(self: *Checker, file_name: []const u8, name: []const u8) Error!*Node {
+        const nowhere: Span = .{ .start = 0, .end = 0 };
+        const saved = self.enter(&self.root, null);
+        defer self.leave(saved);
+        const path = try std.fmt.allocPrint(self.arena, "<std>/{s}", .{file_name});
+        const t = if (self.imported.get(path)) |known|
+            known orelse return error.CheckFailed
+        else
+            try self.newFile((try self.files.load(path)).?);
+        return self.namespaceMember(nowhere, t, name);
+    }
+
     fn program(self: *Checker) Error!typed.Program {
         const file = self.files.list.items[0];
         self.scope = &self.root;
         const builtins = try self.newFile((try self.files.add("<std>/builtin.lang", @embedFile("builtin.lang"))).?);
         self.scope = self.sources.get(builtins.container).?.scope;
         self.type_info = (try self.namespaceMember(.{ .start = 0, .end = 0 }, builtins, "TypeInfo")).constant().?.type.container;
+
+        var panics: typed.Panics = undefined;
+        inline for (@typeInfo(typed.Panics).@"struct".fields) |field| {
+            @field(panics, field.name) = (try self.stdMember("panic.lang", field.name)).constant().?.function;
+        }
 
         self.scope = &self.root;
         const file_type = try self.newFile(file);
@@ -599,6 +617,7 @@ pub const Checker = struct {
         // be for use while compiling.
         var functions: std.AutoArrayHashMapUnmanaged(*typed.Function, void) = .empty;
         try functions.put(self.arena, function, {});
+        inline for (@typeInfo(typed.Panics).@"struct".fields) |field| try functions.put(self.arena, @field(panics, field.name), {});
         for (self.globals.items) |global| try verify.addValue(self, global.value, &functions);
         var next: usize = 0;
         while (next < functions.count()) : (next += 1) {
@@ -608,7 +627,13 @@ pub const Checker = struct {
             verify.function(self, f, &functions) catch |e| if (e == error.OutOfMemory) return e;
         }
         if (self.diagnostics.items.len > 0) return error.CheckFailed;
-        return .{ .globals = self.globals.items, .functions = functions.keys(), .main = function, .layouts = self.used_layouts.items };
+        return .{
+            .globals = self.globals.items,
+            .functions = functions.keys(),
+            .main = function,
+            .layouts = self.used_layouts.items,
+            .panics = panics,
+        };
     }
 
     fn runComptimeBlock(self: *Checker, block: ComptimeBlock) Error!void {
@@ -3026,18 +3051,8 @@ pub const Checker = struct {
         }
 
         if (builtin == .print) {
-            const value = try self.withDefaultType(try self.checkExpr(args[0], null));
-            const fine = switch (value.type) {
-                .int, .float, .bool, .noreturn => true,
-                .slice => |s| s.child.eql(Type.byte),
-                .container => |c| c.kind == .@"enum",
-                else => false,
-            };
-            if (!fine) {
-                return self.fail(value.span, "'@print' only takes a number, bool, string or enum for now, found {f}", .{value.type});
-            }
-            if (value.type == .container) try self.resolveFields(value.type.container, span);
-            return self.node(span, .void, .{ .print = value });
+            const call = try self.callFunction(span, try self.stdMember("io.lang", "print_value"), null, args);
+            return self.node(span, call.type, .{ .print = call });
         }
 
         const to = try self.typeValue(args[0]);
@@ -3081,7 +3096,6 @@ pub const Checker = struct {
             .alloc => .{ &.{ Type.usize_, Type.usize_ }, bytes },
             .realloc => .{ &.{ bytes, Type.usize_ }, bytes },
             .free => .{ &.{bytes}, .void },
-            .write => .{ &.{ .bool, text }, .void },
             .float_text => .{ &.{ bytes, f64_, .bool }, Type.usize_ },
             .parse_f64 => .{ &.{text}, f64_ },
             .parse_f32 => .{ &.{text}, Type.named("f32").? },

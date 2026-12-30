@@ -389,11 +389,6 @@ test "builtin" {
     }
     try std.testing.expectEqual(null, Target.parse("linux"));
     try std.testing.expectEqual(null, Target.parse("x86_64-mars"));
-
-    // Other programs work on every system.
-    var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
-    const portable = (try compileToC(arena.allocator(), "test.lang", main, &diagnostics)).?;
-    try std.testing.expect(std.mem.indexOf(u8, portable, "#error") == null);
     try expectErrors("const b = @import(\"builtin\"); " ++ main ++ "const x = b.os == .windows;", &.{.{ ".windows", "Os has no variant '.windows'" }});
 }
 

@@ -23,6 +23,8 @@ const std_files = std.StaticStringMap([]const u8).initComptime(.{
     .{ std_directory ++ "/heap.lang", @embedFile("std/heap.lang") },
     .{ std_directory ++ "/io.lang", @embedFile("std/io.lang") },
     .{ std_directory ++ "/mem.lang", @embedFile("std/mem.lang") },
+    .{ std_directory ++ "/os.lang", @embedFile("std/os.lang") },
+    .{ std_directory ++ "/panic.lang", @embedFile("std/panic.lang") },
 });
 
 pub const File = struct {
@@ -67,14 +69,6 @@ pub const Files = struct {
         if (std.mem.eql(u8, path, builtin_path)) return files.add(path, try files.target.source(files.arena));
         const source = std_files.get(path) orelse files.read(files.context, files.arena, path) orelse return null;
         return files.add(path, source);
-    }
-
-    /// Whether the program could be different on another system.
-    pub fn usesTarget(files: *const Files) bool {
-        for (files.list.items) |file| {
-            if (std.mem.eql(u8, file.path, builtin_path)) return true;
-        }
-        return false;
     }
 
     /// The path of `name` when imported from a file. The same file always gets

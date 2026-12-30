@@ -1,0 +1,28 @@
+// What is printed is collected first, and nothing of it gets lost.
+const std = @import("std");
+const print = std.io.print;
+
+const exit = extern fn(code: i32) void;
+
+const Id = struct { number: u32, name: []const u8 };
+
+const main = fn() void {
+    // `@print` and `std.io` share the same buffer.
+    @print("first");
+    print("second\n", .{});
+    @print(3);
+    //= first second 3
+    @print(Id.{ .number = 4, .name = "x" });
+    //== .{ .number = 4, .name = "x" }
+    print("no line end, ", .{});
+    std.io.flush();
+    print("until now\n", .{});
+    //== no line end, until now
+
+    // Code in C can end the program too.
+    print("last", .{});
+    std.io.write_all(.stdout, "\n");
+    //== last
+    exit(0);
+    print("not reached\n", .{});
+};

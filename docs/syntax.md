@@ -661,8 +661,8 @@ Files:
   };
   ```
 
-  `lang c --target x86_64-linux a.lang` prints the C for another system. If a
-  program uses `builtin`, its C only compiles on the system it was made for.
+  `lang c --target x86_64-linux a.lang` prints the C for another system. It only
+  compiles on the system it was made for.
 
 Literals without a known type:
 
@@ -686,7 +686,8 @@ More built-in functions:
 - `@tagName(x)` is the name of the variant that `x` has.
 - `@variant(x, "name")` is a `?T` with what that variant holds. It is for code
   that goes through `@typeInfo`; otherwise use a pattern.
-- `@print(x)` prints one number, `bool`, string or enum without `std`.
+- `@print(x)` prints any value and a line end, without having to import `std`. A
+  string is printed as it is, and everything else like `{any}`.
 
 The standard library so far:
 
@@ -695,6 +696,10 @@ The standard library so far:
 - `std.debug.print` writes to stderr and `std.io.print` to stdout. Formats are
   checked while compiling: `{s}` text, `{d}` numbers, `{x}` base 16, `{c}` a
   character, and `{any}` anything, looking like the code that would make it.
+- What goes to stdout is collected and written in large pieces: when there is
+  enough of it, when the program ends or panics, and before anything goes to
+  stderr. A terminal gets all of it right away. C has a buffer of its own, so call
+  `std.io.flush()` before code in C prints something.
 - `std.fmt.into(buffer, format, args)` writes to memory and returns the part it
   used as a `?[]u8`, or `.none` if it doesn't fit. `std.fmt.alloc(gpa, format,
   args)` makes new memory of the right size. `std.fmt.write(&x, format, args)`

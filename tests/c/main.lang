@@ -149,9 +149,23 @@ const library = fn() void {
     //== missing
 };
 
+const say = extern fn(text: [*]const u8) void;
+
+// C has a buffer of its own.
+const output = fn() void {
+    print("before\n", .{});
+    //== before
+    std.io.flush();
+    say("from C\0".ptr);
+    //== from C
+    print("after\n", .{});
+    //== after
+};
+
 const main = fn() void {
     values();
     handles();
     nullable();
     library();
+    output();
 };

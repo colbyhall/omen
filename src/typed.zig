@@ -262,13 +262,17 @@ pub const Program = struct {
     main: *Function,
     /// What the checker thinks about the size of types, for C to confirm.
     layouts: []const Layout,
+    panics: Panics,
 };
+
+/// The functions in std/panic.lang.
+pub const Panics = struct { message: *Function, index: *Function, part: *Function };
 
 /// How a type is stored, in bytes.
 pub const Layout = struct { type: Type, size: u64, alignment: u64 };
 
 /// C functions that only the standard library can call.
-pub const Runtime = enum { alloc, realloc, free, write, float_text, parse_f64, parse_f32 };
+pub const Runtime = enum { alloc, realloc, free, float_text, parse_f64, parse_f32 };
 
 /// A `var` outside any function. Constants are replaced by their values.
 pub const Global = struct { id: u32, name: []const u8, type: Type, value: Value };
@@ -358,6 +362,7 @@ pub const Node = struct {
         call: struct { function: *Function, args: []const *Node },
         /// Of a function that is only known when this runs.
         call_value: struct { callee: *Node, args: []const *Node },
+        /// `@print`, which is this call.
         print: *Node,
         /// `@panic`, with a string.
         panic: *Node,

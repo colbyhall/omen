@@ -1,0 +1,13 @@
+// More than fits in the buffer, in small and in large pieces. build.zig has what
+// this should print.
+const std = @import("std");
+
+const main = fn() void {
+    for i in 0..5000 { std.io.print("line {d}\n", .{i}); }
+    const long: [20000]u8 = @splat('x');
+    std.io.print("<{s}>\n", .{long[0..]});
+    // Fills the buffer exactly, and then goes one over.
+    std.io.flush();
+    std.io.print("{s}", .{long[0..8192]});
+    std.io.print("{s}{s}\n", .{ long[0..8191], long[0..2] });
+};

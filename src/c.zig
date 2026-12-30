@@ -51,6 +51,16 @@ pub fn generate(arena: Allocator, program: typed.Program, files: *const Files) E
         try g.out.appendSlice(arena, g.hoisted.items);
         try g.out.appendSlice(arena, body.items);
     }
+    // What the runtime calls when a check fails.
+    inline for (.{
+        .{ "text", "const uint8_t *text, uint64_t length", "text, length" },
+        .{ "index", "uint64_t index, uint64_t length", "index, length" },
+        .{ "part", "uint64_t start, uint64_t end, uint64_t length", "start, end, length" },
+    }, .{ program.panics.message, program.panics.index, program.panics.part }) |kind, function| {
+        try g.out.print(arena, "\nstatic _Noreturn void rt_panic_{s}({s}, rt_at at) {{\n    {s}({s}, RT_PLACE(at));\n    __builtin_unreachable();\n}}\n", .{
+            kind[0], kind[1], try g.name(function.name, function.id), kind[2],
+        });
+    }
     try g.out.print(arena, "\nint main(void) {{\n    {s}();\n    return 0;\n}}\n", .{
         try g.name(program.main.name, program.main.id),
     });
@@ -69,7 +79,7 @@ pub fn generate(arena: Allocator, program: typed.Program, files: *const Files) E
     try file.appendSlice(arena, "static const char *const rt_files[] = {\n");
     for (files.list.items) |f| try file.print(arena, "    {s},\n", .{try quoted(arena, f.path)});
     try file.appendSlice(arena, "};\n");
-    if (files.usesTarget()) try file.appendSlice(arena, try files.target.guard(arena));
+    try file.appendSlice(arena, try files.target.guard(arena));
     try file.appendSlice(arena, @embedFile("runtime.h"));
     try file.append(arena, '\n');
     for ([_][]const u8{ g.forward.items, g.definitions.items, layouts.items, g.helpers.items, prototypes.items, g.declarations.items, g.statics.items, g.out.items }) |part| {
@@ -797,25 +807,7 @@ const Generator = struct {
                 try self.line("{s};", .{text});
                 return "";
             },
-            .print => |operand| {
-                const value = try self.expr(operand);
-                if (operand.type == .slice) {
-                    try self.line("rt_print_bytes({s});", .{try self.spread(operand.type, value)});
-                    return "";
-                }
-                if (operand.type == .container) {
-                    try self.line("puts({s}({s}));", .{ try self.enumNames(operand.type.container), value });
-                    return "";
-                }
-                const kind = switch (operand.type) {
-                    .int => |int| if (int.signed) "signed" else "unsigned",
-                    .float => |bits| if (bits == 32) "f32" else "f64",
-                    .bool, .noreturn => "bool",
-                    else => unreachable,
-                };
-                try self.line("rt_print_{s}({s});", .{ kind, value });
-                return "";
-            },
+            .print => |call| return self.expr(call),
             .if_ => |if_| {
                 const test_ = try self.condition(if_.condition);
                 self.depth += 1;

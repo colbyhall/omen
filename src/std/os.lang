@@ -1,0 +1,44 @@
+// The calls to the system that the rest of the standard library is made of. What
+// is different on another system belongs here.
+
+const builtin = @import("builtin");
+
+pub const stdin: i32 = 0;
+pub const stdout: i32 = 1;
+pub const stderr: i32 = 2;
+
+const system = struct {
+    const write = extern fn(handle: i32, bytes: [*]const u8, count: usize) isize;
+    const isatty = extern fn(handle: i32) i32;
+    const exit = extern fn(code: i32) void;
+    const atexit = extern fn(run: fn() void) i32;
+    const errno = switch builtin.os {
+        .macos => extern("__error") fn() *i32,
+        .linux => extern("__errno_location") fn() *i32,
+    };
+};
+
+// A call was stopped by a signal before it did anything.
+const interrupted = 4;
+
+// Writes all of it. Returns false if that didn't work.
+pub const write = fn(handle: i32, bytes: []const u8) bool {
+    var rest = bytes;
+    while rest.len > 0 {
+        const count = system.write(handle, rest.ptr, rest.len);
+        if count > 0 {
+            rest = rest[@cast(usize, count)..];
+        } else if count == 0 || system.errno().* != interrupted {
+            return false;
+        }
+    }
+    return true;
+};
+
+pub const is_terminal = fn(handle: i32) bool { return system.isatty(handle) == 1; };
+
+// Ends the program, after what `at_exit` was given.
+pub const exit = fn(code: i32) void { system.exit(code); };
+
+// Runs a function when the program ends, also if code in C ends it.
+pub const at_exit = fn(run: fn() void) void { _ = system.atexit(run); };

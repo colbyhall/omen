@@ -52,6 +52,13 @@ pub fn build(b: *std.Build) void {
         \\
     );
     test_step.dependOn(&calc.step);
+    const large = addProgram(b, exe, "tests/output/large.lang");
+    var lines: std.ArrayList(u8) = .empty;
+    for (0..5000) |i| lines.print(b.allocator, "line {d}\n", .{i}) catch @panic("OOM");
+    lines.print(b.allocator, "<{0s}>\n{1s}{1s}x\n", .{ "x" ** 20000, "x" ** 8192 }) catch @panic("OOM");
+    large.expectStdErrEqual("");
+    large.expectStdOutEqual(lines.items);
+    test_step.dependOn(&large.step);
     // Together with code in C.
     const with_c = addProgram(b, exe, "tests/c/main.lang");
     with_c.addFileArg(b.path("tests/c/helper.c"));
