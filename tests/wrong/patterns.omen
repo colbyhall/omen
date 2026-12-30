@@ -1,0 +1,19 @@
+// Patterns where every part needs the same name.
+
+const main = fn() void { };
+
+const P = struct {
+    x: i32,
+    y: i32 = 2,
+    const get = fn(self: P) i32 { return self.x; };
+    const set = fn(self: *P) void { self.x = 1; };
+    const free = fn() void { };
+};
+const E = enum { a, b, c };
+const U = union(enum) { n: i32, e: E, p: P, none };
+
+const f1 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n(x) | .n(3) => {}, _ => {} } };
+const f2 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n(x) | .n(y) => {}, _ => {} } };
+const f3 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .none | .n(x) => {}, _ => {} } };
+const f4 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n(x) | .e(x) => {}, _ => {} } };
+const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n(3 | x) => {}, _ => {} } };

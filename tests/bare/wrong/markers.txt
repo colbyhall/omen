@@ -1,0 +1,3 @@
+tests/bare/wrong/markers.omen:7:18: error: expected ';'
+    const x = missing
+                     ^

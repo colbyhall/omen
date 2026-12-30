@@ -1,0 +1,93 @@
+tests/bare/wrong/names.omen:4:22: error: can't read 'tests/bare/wrong/names/missing.omen'
+    const missing_file = @import("names/missing.omen");
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/names.omen:8:11: error: unknown name 'unknown'
+    const a = unknown;
+              ^^^^^^^
+tests/bare/wrong/names.omen:9:1: error: 'a' is already declared here
+    const a = 5;
+    ^^^^^^^^^^^^
+tests/bare/wrong/names.omen:10:1: error: 'i32' is the name of a built-in type
+    const i32 = 5;
+    ^^^^^^^^^^^^^^
+tests/bare/wrong/names.omen:11:1: error: 'anytype' is the name of a built-in type
+    const anytype = 5;
+    ^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/names.omen:12:1: error: '_' can't be used as a name
+    const _ = 5;
+    ^^^^^^^^^^^^
+tests/bare/wrong/names.omen:15:11: error: the value of 'b' depends on itself
+    const d = b;
+              ^
+tests/bare/wrong/names.omen:16:18: error: the value of 'e' depends on itself
+    const e: @TypeOf(e) = 5;
+                     ^
+tests/bare/wrong/names.omen:17:11: error: 'hidden' is private to tests/bare/wrong/names/private.omen, because it isn't 'pub'
+    const f = names.hidden;
+              ^^^^^^^^^^^^
+tests/bare/wrong/names.omen:18:11: error: private has nothing named 'missing'
+    const g = names.missing;
+              ^^^^^^^^^^^^^
+tests/bare/wrong/names.omen:19:11: error: a whole number has no field 'x'
+    const h = names.shown.x;
+              ^^^^^^^^^^^^^
+tests/bare/wrong/names.omen:23:11: error: u32 has nothing named 'max'
+    const l = u32.max;
+              ^^^^^^^
+tests/bare/wrong/names.omen:24:11: error: a whole number has no field 'x'
+    const m = 5.x;
+              ^^^
+tests/bare/wrong/names.omen:25:11: error: a whole number has no field 'x'
+    const n = (5 + 1).x;
+              ^^^^^^^^^
+tests/bare/wrong/names.omen:26:11: error: i32 has no field 'y'
+    const o = Inner.function().y;
+              ^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/names.omen:28:9: error: the value of 'p' depends on itself
+    var q = p;
+            ^
+tests/bare/wrong/names.omen:29:14: error: 'r' is a 'var', so its value isn't known while compiling
+    var r: i32 = r;
+                 ^
+tests/bare/wrong/names.omen:30:19: error: expected []const u8, found a whole number
+    const s = @import(5);
+                      ^
+tests/bare/wrong/names.omen:35:5: error: 'x' is already declared here
+        const x = 2;
+        ^^^^^^^^^^^^
+tests/bare/wrong/names.omen:39:30: error: 'x' is already declared here
+    const locals = fn(x: i32, x: u8, u8: i32) void {
+                                 ^^
+tests/bare/wrong/names.omen:47:9: error: 'y' is already declared here
+            var y: i32 = 3;
+            ^^^^^^^^^^^^^^^
+tests/bare/wrong/names.omen:52:15: error: '_' can only be assigned to
+        const x = _;
+                  ^
+tests/bare/wrong/names.omen:56:37: error: 'y' belongs to the function around this one; functions don't capture
+        const inner = fn() i32 { return y; };
+                                        ^
+tests/bare/wrong/names.omen:60:40: error: the type of '.none' isn't known here
+    const variants = fn() void { const x = .none; };
+                                           ^^^^^
+tests/bare/wrong/names.omen:61:50: error: expected i32, found the variant '.none'
+    const more_variants = fn() void { const x: i32 = .none; };
+                                                     ^^^^^
+tests/bare/wrong/names.omen:62:45: error: the type of '.some' isn't known here
+    const calls_variant = fn() void { const x = .some(5); };
+                                                ^^^^^
+tests/bare/wrong/names.omen:63:38: error: expected i32, found the variant '.some'
+    const more_calls = fn() i32 { return .some(5); };
+                                         ^^^^^^^^
+tests/bare/wrong/names.omen:64:34: error: i32 has no functions, so there is no 'add'
+    const method = fn(x: i32) void { x.add(1); };
+                                     ^^^^^^^^
+tests/bare/wrong/names.omen:65:50: error: expected i32, found the variant '.none'
+    const compare_variant = fn(x: i32) bool { return .none == x; };
+                                                     ^^^^^
+tests/bare/wrong/names/private.omen:3:24: error: a whole number has no field 'x'
+    pub const also_wrong = hidden.x;
+                           ^^^^^^^^
+tests/bare/wrong/names/broken.omen:2:11: error: expected an expression, found ';'
+    const y = ;
+              ^

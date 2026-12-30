@@ -1,0 +1,33 @@
+tests/wrong/generics.omen:5:37: error: a parameter that takes a type has to be 'comptime'
+    const c1 = struct { const f = fn(T: type) void { }; };
+                                        ^^^^
+tests/wrong/generics.omen:6:50: error: 'f' takes 2 argument(s), found 1
+    const c2 = struct { const main = fn() void { _ = f(1); }; const f = fn(comptime n: u32, x: u8) u32 { return n; }; };
+                                                     ^^^^
+tests/wrong/generics.omen:7:102: error: this keeps calling itself while compiling
+    const c3 = struct { const main = fn() void { _ = f(1); }; const f = fn(comptime n: u32) u32 { return f(n + 1); }; };
+                                                                                                         ^^^^^^^^
+tests/wrong/generics.omen:7:102: note: needed here
+    const c3 = struct { const main = fn() void { _ = f(1); }; const f = fn(comptime n: u32) u32 { return f(n + 1); }; };
+                                                                                                         ^^^^^^^^
+tests/wrong/generics.omen:7:50: note: needed here
+    const c3 = struct { const main = fn() void { _ = f(1); }; const f = fn(comptime n: u32) u32 { return f(n + 1); }; };
+                                                     ^^^^
+tests/wrong/generics.omen:8:96: error: unknown name 'nope'
+    const c4 = struct { const main = fn() void { f(1); f(true); }; const f = fn(x: anytype) void { nope(x); }; };
+                                                                                                   ^^^^
+tests/wrong/generics.omen:8:46: note: needed here
+    const c4 = struct { const main = fn() void { f(1); f(true); }; const f = fn(x: anytype) void { nope(x); }; };
+                                                 ^^^^
+tests/wrong/generics.omen:9:141: error: expected L(u8), found L(i8)
+    const c5 = struct { const main = fn() void { const L = fn(comptime T: type) type { return struct { x: T }; }; var a = L(u8).{ .x = 1 }; a = L(i8).{ .x = 1 }; }; };
+                                                                                                                                                ^^^^^^^^^^^^^^^^
+tests/wrong/generics.omen:13:37: error: bool has no functions, so there is no 'y'
+    const deep2 = fn(x: anytype) void { x.y(); };
+                                        ^^^^^
+tests/wrong/generics.omen:12:37: note: needed here
+    const deep1 = fn(x: anytype) void { deep2(x); };
+                                        ^^^^^^^^
+tests/wrong/generics.omen:14:26: note: needed here
+    const deep = fn() void { deep1(true); };
+                             ^^^^^^^^^^^

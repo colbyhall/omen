@@ -9,6 +9,7 @@ const two = fn() void { @expect(true, false); };
 const one = fn() void { @expectEqual(1); };
 const unlike = fn() void { @expectEqual(1, true); };
 const unlike_types = fn(a: i32, b: u32) void { @expectEqual(a, b); };
+const unlike_bool = fn(a: i32) void { @expectEqual(a, true); };
 const no_type = fn() void { @expectEqual(.a, .a); };
 const second = fn(a: i32) void { @expectEqual(a, "a"); };
 const types = fn() void { @expectEqual(Point, i32); };

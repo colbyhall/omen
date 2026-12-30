@@ -1,0 +1,21 @@
+tests/wrong/extern.omen:5:44: error: C has no slices; pass '.ptr' and '.len' instead of []const u8
+    const c1 = struct { const f = extern fn(x: []const u8) void; };
+                                               ^^^^^^^^^^
+tests/wrong/extern.omen:6:44: error: C can't take an array itself; pass a pointer instead of [4]u8
+    const c2 = struct { const f = extern fn(x: [4]u8) void; };
+                                               ^^^^^
+tests/wrong/extern.omen:7:43: error: C doesn't know ?i32; only an optional pointer or function works
+    const c3 = struct { const f = extern fn() ?i32; };
+                                              ^^^^
+tests/wrong/extern.omen:8:38: error: 'a b' can't be a name in C
+    const c4 = struct { const f = extern("a b") fn() void; };
+                                         ^^^^^
+tests/wrong/extern.omen:9:64: error: this needs its name in C, as in 'extern("puts") fn'
+    const c5 = struct { const s: struct { f: fn() void } = .{ .f = extern fn() void }; };
+                                                                   ^^^^^^^^^^^^^^^^
+tests/wrong/extern.omen:10:58: error: 'f' is a C function, so it only works when the program runs
+    const c6 = struct { const f = extern fn() i32; const x = f(); };
+                                                             ^^^
+tests/wrong/extern.omen:10:58: note: needed here
+    const c6 = struct { const f = extern fn() i32; const x = f(); };
+                                                             ^^^

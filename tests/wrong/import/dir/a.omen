@@ -1,0 +1,8 @@
+pub const one = 1;
+const hidden = 2;
+pub const b = @import("../b.omen");
+pub const P = struct {
+    x: i32,
+
+    const secret = fn() void { };
+};

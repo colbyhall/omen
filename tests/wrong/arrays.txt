@@ -1,0 +1,27 @@
+tests/wrong/arrays.omen:15:77: error: [3]i32 needs 3 item(s), found 2
+    const f1 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const a: [3]i32 = .{ 1, 2 }; };
+                                                                                ^^^^^^^^^
+tests/wrong/arrays.omen:16:94: error: there is no item 2, since the length is 2
+    const f2 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const a: [_]i32 = .{ 1, 2 }; _ = a[2]; };
+                                                                                                 ^
+tests/wrong/arrays.omen:17:102: error: this can't be changed, because it is 'const'
+    const f3 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const a: [_]i32 = .{ 1, 2 }; for *x in a { x.* = 1; } };
+                                                                                                         ^^^
+tests/wrong/arrays.omen:18:82: error: a slice points to its items, so write '&.{ ... }'
+    const f4 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const a: []const i32 = .{ 1, 2 }; };
+                                                                                     ^^^^^^^^^
+tests/wrong/arrays.omen:19:76: error: expected []i32, found *const [2]i32
+    const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const a: []i32 = &.{ 1, 2 }; };
+                                                                               ^^^^^^^^^^
+tests/wrong/arrays.omen:20:75: error: expected []u8, found []const u8
+    const f6 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const s: []u8 = "abc"; };
+                                                                              ^^^^^
+tests/wrong/arrays.omen:21:63: error: 1..9 is outside a length of 3
+    const f7 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = "abc"[1..9]; };
+                                                                  ^^^^^^^^^^^
+tests/wrong/arrays.omen:22:93: error: expected *i32, found *const i32
+    const f8 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const x: i32 = 1; const q: *i32 = &x; };
+                                                                                                ^^
+tests/wrong/arrays.omen:23:59: error: this loop has no end; give one of its ranges an end
+    const f9 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for n in 0.. { } };
+                                                              ^^^^^^^^^^^^^^^^

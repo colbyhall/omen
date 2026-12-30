@@ -1,0 +1,102 @@
+tests/bare/wrong/defer.omen:6:41: error: 'return' can't leave a 'defer'
+    const with_return = fn() void { defer { return; } };
+                                            ^^^^^^^
+tests/bare/wrong/defer.omen:7:49: error: 'return' can't leave a 'defer'
+    const with_value = fn() i32 { defer { if true { return 1; } } return 2; };
+                                                    ^^^^^^^^^
+tests/bare/wrong/defer.omen:8:49: error: 'try' can't leave a 'defer'
+    const with_try = fn(x: ?i32) ?i32 { defer { _ = try(.some) x; } return x; };
+                                                    ^^^^^^^^^^^^
+tests/bare/wrong/defer.omen:9:53: error: 'break' can't leave a 'defer'
+    const with_break = fn() void { while true { defer { break; } } };
+                                                        ^^^^^^
+tests/bare/wrong/defer.omen:10:71: error: 'continue' can't leave a 'defer'
+    const with_continue = fn() void { for i in 0..3 { defer { if i == 1 { continue; } } } };
+                                                                          ^^^^^^^^^
+tests/bare/wrong/defer.omen:11:73: error: 'break' can't leave a 'defer'
+    const with_label = fn() void { outer: while true { defer { while true { break :outer; } } } };
+                                                                            ^^^^^^^^^^^^^
+tests/bare/wrong/defer.omen:12:51: error: 'break' can't leave a 'defer'
+    const with_block = fn() i32 { return x: { defer { break :x 1; } 2 }; };
+                                                      ^^^^^^^^^^^
+tests/bare/wrong/defer.omen:13:71: error: 'continue' can't leave a 'defer'
+    const with_state = fn(n: i32) void { state: switch n { 1 => { defer { continue :state 2; } }, _ => {} } };
+                                                                          ^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/defer.omen:14:43: error: 'break' can't leave a 'defer'
+    const unknown_label = fn() void { defer { break :nowhere; } };
+                                              ^^^^^^^^^^^^^^^
+tests/bare/wrong/defer.omen:16:44: error: 'return' can't leave a 'defer'
+    const inside = fn() void { defer { defer { return; } } };
+                                               ^^^^^^^
+tests/bare/wrong/defer.omen:17:68: error: 'break' only works inside a loop
+    const after = fn() void { while true { { defer note(1); } break; } break; };
+                                                                       ^^^^^^
+tests/bare/wrong/defer.omen:19:36: error: this value isn't used; assign it to '_' to ignore it
+    const not_void = fn() void { defer 1; };
+                                       ^
+tests/bare/wrong/defer.omen:20:41: error: this value isn't used; assign it to '_' to ignore it
+    const not_void_call = fn() void { defer with_value(); };
+                                            ^^^^^^^^^^^^
+tests/bare/wrong/defer.omen:21:35: error: unknown name 'missing'
+    const unknown = fn() void { defer missing(); };
+                                      ^^^^^^^
+tests/bare/wrong/defer.omen:22:43: error: expected i32, found bool
+    const wrong_type = fn() void { defer note(true); };
+                                              ^^^^
+tests/bare/wrong/defer.omen:24:38: error: unknown name 'x'
+    const later = fn() void { defer note(x); const x = 1; };
+                                         ^
+tests/bare/wrong/defer.omen:25:61: error: unknown name 'x'
+    const own_scope = fn() Result { defer(.ok(x)) note(x); note(x); return .none; };
+                                                                ^
+tests/bare/wrong/defer.omen:26:49: error: 'x' can't be changed; only a 'var' can
+    const constant = fn() void { const x = 1; defer x = 2; };
+                                                    ^
+tests/bare/wrong/defer.omen:28:40: error: 'matches_void' returns nothing, so there is nothing to match
+    const matches_void = fn() void { defer(.ok) note(1); };
+                                           ^^^
+tests/bare/wrong/defer.omen:29:45: error: 'matches_never' never returns, so there is nothing to match
+    const matches_never = fn() noreturn { defer(.ok) note(1); while true { } };
+                                                ^^^
+tests/bare/wrong/defer.omen:30:40: error: Result has no variant '.missing'
+    const no_variant = fn() Result { defer(.missing) note(1); return .none; };
+                                           ^^^^^^^^
+tests/bare/wrong/defer.omen:31:40: error: '.none' has no value to match
+    const no_payload = fn() Result { defer(.none(x)) note(x); return .none; };
+                                           ^^^^^^^^
+tests/bare/wrong/defer.omen:32:47: error: expected i32, found bool
+    const wrong_payload = fn() Result { defer(.ok(true)) note(1); return .none; };
+                                                  ^^^^
+tests/bare/wrong/defer.omen:33:51: error: this can't be changed, because it is 'const'
+    const by_pointer = fn() Result { defer(.ok(*x)) { x.* = 1; } return .none; };
+                                                      ^^^
+tests/bare/wrong/defer.omen:34:38: error: '.ok' can't match i32
+    const not_a_union = fn() i32 { defer(.ok) note(1); return 1; };
+                                         ^^^
+tests/bare/wrong/defer.omen:35:46: error: expected a function to call, found i32
+    const shown = fn() Result { defer(.ok(note)) note(1); return .none; };
+                                                 ^^^^
+tests/bare/wrong/defer.omen:37:18: error: 'defer' with a pattern only works inside a function
+    comptime { defer(.ok) note(1); }
+                     ^^^
+tests/bare/wrong/defer.omen:38:20: error: 'return' only works inside a function
+    comptime { defer { return; } }
+                       ^^^^^^^
+tests/bare/wrong/defer.omen:39:58: error: division by zero
+    const known = comptime { var x: i32 = 1; { defer x = x / 0; } x };
+                                                             ^
+tests/bare/wrong/defer.omen:40:83: error: three
+    const jumps = comptime { var x: i32 = 0; while true { defer { x += 1; if x == 3 { @compileError("three"); } } } x };
+                                                                                      ^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/defer.omen:41:66: error: two
+    const failing = fn(n: i32) Result { defer(.err(e)) { if e == 2 { @compileError("two"); } } return if n == 1 { .err(2) } else { .none }; };
+                                                                     ^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/defer.omen:43:55: error: division by zero
+    const divide = fn(n: i32) i32 { defer { const y = 1 / n; _ = y; } return n; };
+                                                          ^
+tests/bare/wrong/defer.omen:44:26: note: needed here
+    const divided = comptime divide(0);
+                             ^^^^^^^^^
+tests/bare/wrong/defer.omen:45:36: error: this takes too long to run while compiling
+    const endless = comptime { defer { while true { } } 1 };
+                                       ^^^^^^^^^^^^^^

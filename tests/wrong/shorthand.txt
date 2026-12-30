@@ -1,0 +1,24 @@
+tests/wrong/shorthand.omen:14:43: error: '.n' has to be a S here, but it is i32
+        const main = fn() void { const s: S = .n; };
+                                              ^^
+tests/wrong/shorthand.omen:25:43: error: 'v' is a 'var', so it needs its type in front, as in 'S.v'
+        const main = fn() void { const s: S = .v; };
+                                              ^^
+tests/wrong/shorthand.omen:36:43: error: S has nothing named 'x'
+        const main = fn() void { const s: S = .x; };
+                                              ^^
+tests/wrong/shorthand.omen:47:43: error: '.get(...)' has to return a S here, but it returns i32
+        const main = fn() void { const s: S = .get(.a); };
+                                              ^^^^^^^^
+tests/wrong/shorthand.omen:58:43: error: '.make' has to be a S here, but it is fn() S
+        const main = fn() void { const s: S = .make; };
+                                              ^^^^^
+tests/wrong/shorthand.omen:69:43: error: 'make' takes 0 argument(s), found 1
+        const main = fn() void { const s: S = .make(1); };
+                                              ^^^^^^^^
+tests/wrong/shorthand.omen:80:43: error: expected a function to call, found S
+        const main = fn() void { const s: S = .a(); };
+                                              ^^^^
+tests/wrong/shorthand.omen:82:86: error: the value of 'a' depends on itself
+    const c8 = struct { const S = struct { x: i32, pub const a: S = .b; pub const b: S = .a; }; };
+                                                                                         ^^

@@ -1,0 +1,42 @@
+tests/wrong/unions.omen:15:69: error: the type of '.a' isn't known here
+    const f1 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const x = .a; };
+                                                                        ^^
+tests/wrong/unions.omen:16:63: error: E has nothing named 'z'
+    const f2 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = E.z; };
+                                                                  ^^^
+tests/wrong/unions.omen:17:68: error: E has no variant '.z'
+    const f3 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = e == .z; };
+                                                                       ^^
+tests/wrong/unions.omen:18:63: error: '.n' needs a value of type i32
+    const f4 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = U.n; };
+                                                                  ^^^
+tests/wrong/unions.omen:19:63: error: '.none' doesn't take a value
+    const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = U.none(1); };
+                                                                  ^^^^^^^^^
+tests/wrong/unions.omen:20:63: error: use 'switch' or 'if const' to get at '.n'
+    const f6 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = u.n; };
+                                                                  ^^^
+tests/wrong/unions.omen:21:63: error: U can't be compared like this; use only the name of a variant, as in 'x == .n', or a pattern
+    const f7 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = u == u; };
+                                                                  ^^^^^^
+tests/wrong/unions.omen:22:63: error: U can't be compared like this; use only the name of a variant, as in 'x == .n', or a pattern
+    const f8 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = u == .n(3); };
+                                                                  ^^^^^^^^^^
+tests/wrong/unions.omen:23:68: error: U has no variant '.x'
+    const f9 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = u == .x; };
+                                                                       ^^
+tests/wrong/unions.omen:24:64: error: U has no variant '.x'
+    const f10 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = .x != u; };
+                                                                   ^^
+tests/wrong/unions.omen:25:64: error: U can't be compared like this
+    const f11 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = .none < u; };
+                                                                   ^^^^^^^^^
+tests/wrong/unions.omen:26:69: error: '@tag' needs a union, found usize
+    const f12 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = @tag(i); };
+                                                                        ^
+tests/wrong/unions.omen:27:76: error: expected ?i32, found a whole number
+    const f13 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const x: ?i32 = 5; };
+                                                                               ^
+tests/wrong/unions.omen:28:64: error: expected a number, found ?i32
+    const f14 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = o + 1; };
+                                                                   ^

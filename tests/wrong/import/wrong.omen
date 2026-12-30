@@ -1,0 +1,2 @@
+pub const fine = 1;
+const x: i32 = true;

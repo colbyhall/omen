@@ -1,0 +1,23 @@
+// Arrays, slices and pointers.
+
+const main = fn() void { };
+
+const P = struct {
+    x: i32,
+    y: i32 = 2,
+    const get = fn(self: P) i32 { return self.x; };
+    const set = fn(self: *P) void { self.x = 1; };
+    const free = fn() void { };
+};
+const E = enum { a, b, c };
+const U = union(enum) { n: i32, e: E, p: P, none };
+
+const f1 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const a: [3]i32 = .{ 1, 2 }; };
+const f2 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const a: [_]i32 = .{ 1, 2 }; _ = a[2]; };
+const f3 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const a: [_]i32 = .{ 1, 2 }; for *x in a { x.* = 1; } };
+const f4 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const a: []const i32 = .{ 1, 2 }; };
+const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const a: []i32 = &.{ 1, 2 }; };
+const f6 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const s: []u8 = "abc"; };
+const f7 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = "abc"[1..9]; };
+const f8 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const x: i32 = 1; const q: *i32 = &x; };
+const f9 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for n in 0.. { } };

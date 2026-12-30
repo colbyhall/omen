@@ -1,0 +1,3 @@
+tests/bare/wrong/endless.omen:3:11: error: 'A' contains itself; use a pointer
+    const A = struct { a: ?A };
+              ^^^^^^^^^^^^^^^^

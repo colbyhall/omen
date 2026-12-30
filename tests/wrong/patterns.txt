@@ -1,0 +1,15 @@
+tests/wrong/patterns.omen:15:78: error: every part of 'a | b' needs the same name, but this part doesn't have 'x'
+    const f1 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n(x) | .n(3) => {}, _ => {} } };
+                                                                                 ^^^^^
+tests/wrong/patterns.omen:16:78: error: every part of 'a | b' needs the same name, but this part doesn't have 'x'
+    const f2 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n(x) | .n(y) => {}, _ => {} } };
+                                                                                 ^^^^^
+tests/wrong/patterns.omen:17:78: error: every part of 'a | b' needs the same name, but the first part doesn't have 'x'
+    const f3 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .none | .n(x) => {}, _ => {} } };
+                                                                                 ^^^^^
+tests/wrong/patterns.omen:18:78: error: 'x' is E here, but i32 in the first part of 'a | b'
+    const f4 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n(x) | .e(x) => {}, _ => {} } };
+                                                                                 ^^^^^
+tests/wrong/patterns.omen:19:77: error: every part of 'a | b' needs the same name, but the first part doesn't have 'x'
+    const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n(3 | x) => {}, _ => {} } };
+                                                                                ^

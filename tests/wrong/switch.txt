@@ -1,0 +1,24 @@
+tests/wrong/switch.omen:15:66: error: this 'switch' doesn't handle '.c'
+    const f1 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch e { .a => {}, .b => {} } };
+                                                                     ^
+tests/wrong/switch.omen:16:95: error: this can never match, since the arms above handle it
+    const f2 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch e { .a | .b => {}, .c => {}, _ => {} } };
+                                                                                                  ^
+tests/wrong/switch.omen:17:66: error: this 'switch' doesn't handle '.e(.b)'
+    const f3 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n => {}, .e(.a) => {}, .p => {}, .none => {} } };
+                                                                     ^
+tests/wrong/switch.omen:18:66: error: this 'switch' doesn't handle '10'
+    const f4 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch @cast(u8, i) { 0..=9 => {}, 11..=255 => {} } };
+                                                                     ^^^^^^^^^^^^
+tests/wrong/switch.omen:19:94: error: this can never match, since the arms above handle it
+    const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch @cast(u8, i) { 0..=9 => {}, 3..=8 => {}, _ => {} } };
+                                                                                                 ^^^^^
+tests/wrong/switch.omen:20:81: error: this 'continue' needs the next value to switch on
+    const f6 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { s: switch e { .a => { continue :s; }, _ => {} } };
+                                                                                    ^^^^^^^^^^^^
+tests/wrong/switch.omen:23:38: error: this 'switch' doesn't handle 'true'
+    const g1 = fn(b: bool) void { switch b { false => {} } };
+                                         ^
+tests/wrong/switch.omen:24:38: error: this 'switch' doesn't handle 'false'
+    const g2 = fn(b: bool) void { switch b { true => {} } };
+                                         ^

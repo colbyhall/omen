@@ -1,0 +1,5 @@
+// Every part of a loop needs a name.
+
+const main = fn() void { };
+
+const f1 = fn(a: i32, b: u8, c: bool, d: f64) i32 { comptime for x in "ab", "abc" { } return a; };

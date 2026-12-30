@@ -1,0 +1,33 @@
+tests/wrong/packed.omen:5:58: error: 'b' doesn't fit: this needs 9 bits, but u8 has 8
+    const c1 = struct { const T = packed struct(u8) { a: u8, b: bool }; };
+                                                             ^^^^^^^
+tests/wrong/packed.omen:6:55: error: a packed struct can't hold f32, only 'bool', integers, enums and packed structs
+    const c2 = struct { const T = packed struct(u64) { a: f32 }; };
+                                                          ^^^
+tests/wrong/packed.omen:7:45: error: a packed struct is stored as an unsigned integer, not as i8
+    const c3 = struct { const T = packed struct(i8) { a: bool }; };
+                                                ^^
+tests/wrong/packed.omen:8:54: error: the fields of 'T' depend on themselves
+    const c4 = struct { const T = packed struct(u8) { a: T }; };
+                                                         ^
+tests/wrong/packed.omen:9:31: error: u8 has 8 bits, but u32 has 32
+    const c5 = struct { const x = @bitCast(u32, @cast(u8, 1)); };
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/packed.omen:10:31: error: '@bitCast' makes numbers and packed structs, not bool
+    const c6 = struct { const x = @bitCast(bool, 1); };
+                                  ^^^^^^^^^^^^^^^^^
+tests/wrong/packed.omen:11:44: error: '@bitCast' takes numbers and packed structs, not bool
+    const c7 = struct { const x = @bitCast(u8, true); };
+                                               ^^^^
+tests/wrong/packed.omen:12:68: error: this number needs a type, since it's only known when the program runs
+    const c8 = struct { const f = fn(a: bool) u8 { return @bitCast(u8, if a { 1 } else { 2 }); }; };
+                                                                       ^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/packed.omen:13:144: error: a field of a packed struct has no address
+    const c9 = struct { const T = packed struct(u8) { a: bool = false, pub const c: T = .{}; }; const main = fn() void { var t: T = .c; const p = &t.a; }; };
+                                                                                                                                                   ^^^
+tests/wrong/packed.omen:14:140: error: expected bool, found a whole number
+    const c10 = struct { const T = packed struct(u8) { a: bool = false, pub const c: T = .{}; }; const main = fn() void { var t: T = .c; t.a = 1; }; };
+                                                                                                                                               ^
+tests/wrong/packed.omen:15:134: error: this can't be changed, because it is 'const'
+    const c11 = struct { const T = packed struct(u8) { a: bool = false, pub const c: T = .{}; }; const main = fn() void { var t: T = .c; T.c.a = true; }; };
+                                                                                                                                         ^^^^^

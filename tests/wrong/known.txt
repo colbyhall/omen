@@ -1,0 +1,24 @@
+tests/wrong/known.omen:5:63: error: expected usize, found i32; use '@cast(usize, ...)' to convert it
+    const f1 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: [a]u8 = .{}; };
+                                                                  ^
+tests/wrong/known.omen:6:72: error: 'a' isn't known while compiling
+    const f2 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x = comptime a + 1; return x; };
+                                                                           ^
+tests/wrong/known.omen:7:62: error: this runs while compiling, so it can't leave the code around it
+    const f3 = fn(a: i32, b: u8, c: bool, d: f64) i32 { comptime { return 1; } return a; };
+                                                                 ^^^^^^^^^^^^^
+tests/wrong/known.omen:8:62: error: '@print' only works when the program runs
+    const f4 = fn(a: i32, b: u8, c: bool, d: f64) i32 { comptime @print(1); return a; };
+                                                                 ^^^^^^^^^
+tests/wrong/known.omen:9:47: error: 'g' is a 'var', so its value isn't known while compiling
+    const c5 = struct { var g: i32 = 4; const x = g; };
+                                                  ^
+tests/wrong/known.omen:10:37: error: what this points to can't change after compiling, so it has to be '*const' instead of *i32
+    const c6 = struct { const x: *i32 = { var n: i32 = 1; &n }; };
+                                        ^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/known.omen:11:63: error: a variable can't hold a type, which only exists while compiling
+    const f7 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const T = if c { i32 } else { u8 }; return a; };
+                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/known.omen:12:60: error: this 'switch' doesn't handle every type; add a '_' arm
+    const f8 = fn(a: i32, b: u8, c: bool, d: f64) i32 { switch i32 { i32 => {}, u8 => {} } return a; };
+                                                               ^^^

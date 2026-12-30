@@ -1,0 +1,343 @@
+// Runs every test of the compiler and the standard library.
+//
+//   ./omen-out/omen run tests/all.omen
+//   ./omen-out/omen run tests/all.omen -- panic     only those with this in their name
+//   ./omen-out/omen run tests/all.omen -- --save    first look at what is printed now,
+//                                                   since from then on that is right
+//
+// It tests the compiler in omen-out/omen. What a program should do is in its comments:
+//
+//   //= 1 2     it prints 1 and then 2, on separate lines
+//   //== 1 2    it prints all of this on one line
+//   //! text    it stops with this message
+//
+// What the compiler should print about a file is in a .txt file with the same name.
+// `--save` writes those.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const process = std.process;
+const string = std.string;
+const mem = std.mem;
+const Allocator = mem.Allocator;
+const ArrayList = std.ArrayList;
+
+const compiler = "omen-out/omen";
+// How many run at the same time.
+const at_once = 8;
+const time_limit_ms = 300000;
+
+const Text = union(enum) {
+    exactly: []const u8,
+    // Each of these is somewhere in it.
+    contains: []const []const u8,
+    // It is in this file.
+    saved: []const u8,
+};
+
+const Test = struct {
+    // For the compiler.
+    arguments: []const []const u8,
+    exit_code: u8 = 0,
+    stdout: Text = .exactly(""),
+    stderr: Text = .exactly(""),
+    // Whether stdout is C, which only has to be fine for the C compiler.
+    prints_c: bool = false,
+};
+
+const add_all = fn(self: *Tests) void {
+    const gpa = self.gpa;
+    // What is next to the code it is about.
+    self.add(.{ .arguments = &.{ "test", "compiler/omen.omen" }, .stdout = .contains(&.{" passed\n"}) });
+    self.add(.{ .arguments = &.{ "test", "std" }, .stdout = .contains(&.{" passed\n"}) });
+
+    // Whole programs.
+    for path in self.files("tests/run") { self.add(.{ .arguments = self.list(&.{ "run", path }), .stdout = self.comments(path) }); }
+    for path in self.files("tests/panic") {
+        const source = self.read(path);
+        const .some(message) = string.cut(source, "//! ") else { fail("{s} doesn't say what it stops with\n", .{path}); };
+        // Either the message, or the place and the message.
+        const has_place = string.contains(message.after, "panic: ");
+        const wanted = std.fmt.alloc(gpa, "{s}{s}", .{ if has_place { "" } else { "panic: " }, message.after });
+        self.add(.{ .arguments = self.list(&.{ "run", path }), .exit_code = 1, .stdout = self.comments(path), .stderr = .contains(self.list(&.{wanted})) });
+    }
+    self.add(.{ .arguments = &.{ "run", "examples/calc.omen" }, .stderr = .saved("tests/examples/calc.txt") });
+    self.add(.{ .arguments = &.{ "run", "examples/fib.omen" }, .stdout = .saved("tests/examples/fib.txt") });
+    self.add(.{ .arguments = &.{ "run", "tests/output/large.omen" }, .stdout = .exactly(large_output(gpa)) });
+    // With code in C.
+    self.add(.{ .arguments = &.{ "run", "tests/c/main.omen", "tests/c/helper.c" }, .stdout = self.comments("tests/c/main.omen") });
+    // It needs a library, so it is only compiled.
+    self.add(.{ .arguments = &.{ "c", "examples/breakout/main.omen" }, .prints_c = true });
+    self.add(.{
+        .arguments = &.{ "run", "tests/process/args.omen", "--", "one", "two words", "", "é", "--", "-x" },
+        .stdout = self.comments("tests/process/args.omen"),
+    });
+    self.add(.{ .arguments = &.{ "run", "tests/process/exit.omen" }, .exit_code = 3, .stdout = .exactly("no line end") });
+    self.add(.{ .arguments = &.{ "run", "tests/process/run.omen" }, .stdout = self.comments("tests/process/run.omen") });
+
+    // `test` blocks.
+    self.add(.{ .arguments = &.{ "test", "tests/testing/passing.omen" }, .stdout = .exactly("8 passed\n") });
+    self.add(.{ .arguments = &.{ "test", "tests/testing/failing.omen" }, .exit_code = 1, .stdout = .saved("tests/testing/failing.txt") });
+
+    // Programs without the standard library, which are only compiled.
+    for path in self.files("tests/bare") { self.add(.{ .arguments = self.list(&.{ "c", "--bare", path }), .prints_c = true }); }
+
+    // Mistakes.
+    for path in self.files("tests/bare/wrong") {
+        self.add(.{ .arguments = self.list(&.{ "c", "--bare", path }), .exit_code = 1, .stderr = self.saved(path) });
+    }
+    for path in self.files("tests/wrong") {
+        self.add(.{ .arguments = self.list(&.{ "c", path }), .exit_code = 1, .stderr = self.saved(path) });
+    }
+
+    // Other systems.
+    const systems: [_]struct { name: []const u8, has: []const []const u8 } = .{
+        .{ .name = "aarch64-macos", .has = &.{ "defined(__APPLE__)", "defined(__aarch64__)", "\"__error\"" } },
+        .{ .name = "x86_64-macos", .has = &.{ "defined(__APPLE__)", "defined(__x86_64__)", "\"__error\"" } },
+        .{ .name = "aarch64-linux", .has = &.{ "defined(__linux__)", "defined(__aarch64__)", "\"__errno_location\"" } },
+        .{ .name = "x86_64-linux", .has = &.{ "defined(__linux__)", "defined(__x86_64__)", "\"__errno_location\"" } },
+    };
+    for system in systems {
+        self.add(.{ .arguments = self.list(&.{ "c", "--target", system.name, "tests/run/builtin.omen" }), .stdout = .contains(system.has) });
+    }
+    // The same processor, so that only the system is wrong.
+    const other = @tagName(builtin.arch) ++ if builtin.os == .macos { "-linux" } else { "-macos" };
+    self.add(.{
+        .arguments = self.list(&.{ "build", "--target", other, "examples/fib.omen" }),
+        .exit_code = 2,
+        .stderr = .contains(&.{"'build' only works for this system"}),
+    });
+
+    // The other commands.
+    self.add(.{ .arguments = &.{ "tokens", "tests/tokens/broken.omen" }, .stdout = .saved("tests/tokens/broken.txt") });
+    self.add(.{ .arguments = &.{ "parse", "examples/calc.omen" }, .stdout = .saved("tests/examples/calc_tree.txt") });
+};
+
+const large_output = fn(gpa: Allocator) []const u8 {
+    var text: ArrayList(u8) = .empty;
+    for i in 0..5000 { text.append_slice(gpa, std.fmt.alloc(gpa, "line {d}\n", .{i})); }
+    const xs: [20000]u8 = @splat('x');
+    text.append_slice(gpa, std.fmt.alloc(gpa, "<{s}>\n{s}{s}x\n", .{ xs[0..xs.len], xs[0..8192], xs[0..8192] }));
+    return text.items;
+};
+
+// ---- Running them ----
+
+const main = fn() void {
+    var arena: std.heap.Arena = .init(std.heap.default);
+    const gpa = arena.allocator();
+    var self: Tests = .{ .gpa = gpa };
+    for argument in process.args(gpa)[1..] {
+        if mem.eql(u8, argument, "--save") {
+            self.saves = true;
+        } else if string.starts_with(argument, "-") {
+            fail("'{s}' isn't an option; see the top of tests/all.omen\n", .{argument});
+        } else {
+            self.words.append(gpa, argument);
+        }
+    }
+    if const .err(problem) = std.fs.info(compiler) { fail("can't find {s}: {any}; run ./bootstrap.sh first\n", .{ compiler, problem }); }
+    add_all(&self);
+
+    // Always a few at once. They are waited for in order, so that the output is always
+    // in the same order too.
+    var children: ArrayList(process.Child) = .empty;
+    for one, i in self.list_.items, 0.. {
+        while children.items.len < self.list_.items.len && children.items.len < i + at_once {
+            children.append(gpa, self.start(self.list_.items[children.items.len]));
+        }
+        const .ok(output) = children.items[i].collect(gpa) else .err(problem) { fail("can't wait for {s}: {any}\n", .{ compiler, problem }); };
+        self.check(one, output);
+        std.io.flush();
+    }
+
+    const count = self.list_.items.len;
+    if count == 0 { fail("no test has this in its name\n", .{}); }
+    if self.saved_count > 0 { std.io.print("saved {d} file(s); look at what changed in them\n", .{self.saved_count}); }
+    if self.failed > 0 {
+        std.io.print("{d} passed, {d} failed\n", .{ count - self.failed, self.failed });
+        process.exit(1);
+    }
+    std.io.print("{d} passed\n", .{count});
+};
+
+const fail = fn(comptime format: []const u8, args: anytype) noreturn {
+    std.io.write(.stderr, format, args);
+    process.exit(2);
+};
+
+const Tests = struct {
+    gpa: Allocator,
+    // Only tests with one of these in their name run, if there are any.
+    words: ArrayList([]const u8) = .empty,
+    saves: bool = false,
+    list_: ArrayList(Test) = .empty,
+    // What the programs are called, which run at the same time in the same folder.
+    programs: ArrayList([]const u8) = .empty,
+    failed: usize = 0,
+    saved_count: usize = 0,
+    // Whether the test that is checked now has failed.
+    has_failed: bool = false,
+
+    const add = fn(self: *Tests, one: Test) void {
+        if mem.eql(u8, one.arguments[0], "run") {
+            const path = one.arguments[1];
+            const start_ = if const .some(slash) = string.find_last(path, "/") { slash + 1 } else { 0 };
+            const name = path[start_..];
+            for other in self.programs.items { if mem.eql(u8, other, name) { fail("two test programs are called '{s}'\n", .{name}); } }
+            self.programs.append(self.gpa, name);
+        }
+        const name = string.join(self.gpa, one.arguments, " ");
+        var is_wanted = self.words.items.len == 0;
+        for word in self.words.items { if string.contains(name, word) { is_wanted = true; } }
+        if is_wanted { self.list_.append(self.gpa, one); }
+    };
+
+    // A list that is still there later.
+    const list = fn(self: *Tests, items: []const []const u8) []const []const u8 {
+        const copy = self.gpa.alloc([]const u8, items.len);
+        mem.copy([]const u8, copy, items);
+        return copy;
+    };
+
+    // Every program in a folder, but not in the folders in it.
+    const files = fn(self: *Tests, folder: []const u8) []const []const u8 {
+        const .ok(entries) = std.fs.list(self.gpa, folder) else .err(problem) { fail("can't list {s}: {any}\n", .{ folder, problem }); };
+        var paths: ArrayList([]const u8) = .empty;
+        for entry in entries {
+            if string.ends_with(entry.name, ".omen") { paths.append(self.gpa, std.fmt.alloc(self.gpa, "{s}/{s}", .{ folder, entry.name })); }
+        }
+        return paths.items;
+    };
+
+    const read = fn(self: *Tests, path: []const u8) []const u8 {
+        const .ok(text) = std.fs.read(self.gpa, path) else .err(problem) { fail("can't read {s}: {any}\n", .{ path, problem }); };
+        return text;
+    };
+
+    // What the program prints, from its comments.
+    const comments = fn(self: *Tests, path: []const u8) Text {
+        var output: ArrayList(u8) = .empty;
+        var lines = string.lines(self.read(path));
+        while const .some(line) = lines.next() {
+            if const .some(whole) = string.cut(line, "//== ") {
+                output.append_slice(self.gpa, whole.after);
+                output.append(self.gpa, '\n');
+            } else if const .some(values) = string.cut(line, "//= ") {
+                output.append_slice(self.gpa, string.replace(self.gpa, values.after, " ", "\n"));
+                output.append(self.gpa, '\n');
+            }
+        }
+        return .exactly(output.items);
+    };
+
+    const saved = fn(self: *Tests, path: []const u8) Text {
+        return .saved(std.fmt.alloc(self.gpa, "{s}.txt", .{path[0..path.len - ".omen".len]}));
+    };
+
+    const start = fn(self: *Tests, one: Test) process.Child {
+        var arguments: ArrayList([]const u8) = .empty;
+        arguments.append(self.gpa, compiler);
+        arguments.append_slice(self.gpa, one.arguments);
+        const streams: process.Streams = .{ .stdin = .ignore, .stdout = .pipe, .stderr = .pipe };
+        const .ok(child) = process.spawn(arguments.items, streams, .{ .timeout_ms = .some(time_limit_ms) }) else .err(problem) {
+            fail("can't run {s}: {any}\n", .{ compiler, problem });
+        };
+        return child;
+    };
+
+    const check = fn(self: *Tests, one: Test, output: process.Output) void {
+        self.has_failed = false;
+        switch output.ended {
+            .exited(code) => if code != one.exit_code {
+                self.report(one, "its exit code is {d} instead of {d}", .{ code, one.exit_code });
+            },
+            .signal(number) => self.report(one, "it was stopped by signal {d}", .{number}),
+            .timed_out => self.report(one, "it took too long", .{}),
+        }
+        // If it ended in another way, all of what it printed can be about that.
+        const ended_well = !self.has_failed;
+        if one.prints_c {
+            if ended_well { self.check_c(one, output.stdout); }
+        } else {
+            self.compare(one, "stdout", output.stdout, one.stdout, ended_well);
+        }
+        self.compare(one, "stderr", output.stderr, one.stderr, ended_well);
+        if self.has_failed { self.failed += 1; }
+    };
+
+    // The name of the test comes before the first thing that is wrong with it.
+    const report = fn(self: *Tests, one: Test, comptime format: []const u8, args: anytype) void {
+        if !self.has_failed { std.io.print("failed: omen {s}\n", .{string.join(self.gpa, one.arguments, " ")}); }
+        self.has_failed = true;
+        std.io.print("    " ++ format ++ "\n", args);
+    };
+
+    const compare = fn(self: *Tests, one: Test, name: []const u8, found: []const u8, wanted: Text, can_save: bool) void {
+        const text = switch wanted {
+            .exactly(text) => text,
+            .contains(parts) => {
+                for part in parts {
+                    if string.contains(found, part) { continue; }
+                    self.report(one, "{s} should have this in it:", .{name});
+                    print_indented(part);
+                    std.io.print("    but it is:\n", .{});
+                    print_indented(found);
+                    return;
+                }
+                return;
+            },
+            .saved(path) => {
+                const before: []const u8 = if const .ok(text) = std.fs.read(self.gpa, path) { text } else { "" };
+                if self.saves && can_save && !mem.eql(u8, before, found) {
+                    if const .err(problem) = std.fs.write(path, found) { fail("can't write {s}: {any}\n", .{ path, problem }); }
+                    self.saved_count += 1;
+                    return;
+                }
+                before
+            },
+        };
+        if mem.eql(u8, found, text) { return; }
+
+        // Only the first line that isn't the same. The others are often wrong because
+        // of that one.
+        var found_lines = string.split(found, "\n");
+        var wanted_lines = string.split(text, "\n");
+        var number: usize = 1;
+        while true {
+            const found_line = found_lines.next();
+            const wanted_line = wanted_lines.next();
+            const is_same = if const .some(a) = found_line { if const .some(b) = wanted_line { mem.eql(u8, a, b) } else { false } } else { false };
+            if is_same { number += 1; continue; }
+            self.report(one, "line {d} of {s} isn't right", .{ number, name });
+            print_line("wanted", wanted_line);
+            print_line("found ", found_line);
+            return;
+        }
+    };
+
+    // Only looks for mistakes in it.
+    const check_c = fn(self: *Tests, one: Test, code: []const u8) void {
+        const path = "omen-out/all-check.c";
+        if const .err(problem) = std.fs.write(path, code) { fail("can't write {s}: {any}\n", .{ path, problem }); }
+        const .ok(output) = process.capture(self.gpa, &.{ "cc", "-std=c11", "-w", "-fsyntax-only", path }, .{}) else .err(problem) {
+            fail("can't run the C compiler 'cc': {any}\n", .{problem});
+        };
+        if const .exited(0) = output.ended { return; }
+        self.report(one, "the C compiler doesn't accept its C:", .{});
+        print_indented(output.stderr);
+    };
+};
+
+const print_line = fn(name: []const u8, line: ?[]const u8) void {
+    if const .some(text) = line {
+        std.io.print("        {s}: {s}\n", .{ name, text });
+    } else {
+        std.io.print("        {s} nothing, since it ends there\n", .{name});
+    }
+};
+
+const print_indented = fn(text: []const u8) void {
+    var lines = string.lines(text);
+    while const .some(line) = lines.next() { std.io.print("        {s}\n", .{line}); }
+};

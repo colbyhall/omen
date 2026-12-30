@@ -1,0 +1,82 @@
+// `.name` for a constant of a struct.
+
+const main = fn() void { };
+
+const c1 = struct {
+    const S = struct {
+        x: i32,
+        pub const n: i32 = 1;
+        pub const a: S = .{ .x = 1 };
+        pub var v = S.{ .x = 2 };
+        pub const make = fn() S { return .a; };
+        pub const get = fn(s: S) i32 { return s.x; };
+    };
+    const main = fn() void { const s: S = .n; };
+};
+const c2 = struct {
+    const S = struct {
+        x: i32,
+        pub const n: i32 = 1;
+        pub const a: S = .{ .x = 1 };
+        pub var v = S.{ .x = 2 };
+        pub const make = fn() S { return .a; };
+        pub const get = fn(s: S) i32 { return s.x; };
+    };
+    const main = fn() void { const s: S = .v; };
+};
+const c3 = struct {
+    const S = struct {
+        x: i32,
+        pub const n: i32 = 1;
+        pub const a: S = .{ .x = 1 };
+        pub var v = S.{ .x = 2 };
+        pub const make = fn() S { return .a; };
+        pub const get = fn(s: S) i32 { return s.x; };
+    };
+    const main = fn() void { const s: S = .x; };
+};
+const c4 = struct {
+    const S = struct {
+        x: i32,
+        pub const n: i32 = 1;
+        pub const a: S = .{ .x = 1 };
+        pub var v = S.{ .x = 2 };
+        pub const make = fn() S { return .a; };
+        pub const get = fn(s: S) i32 { return s.x; };
+    };
+    const main = fn() void { const s: S = .get(.a); };
+};
+const c5 = struct {
+    const S = struct {
+        x: i32,
+        pub const n: i32 = 1;
+        pub const a: S = .{ .x = 1 };
+        pub var v = S.{ .x = 2 };
+        pub const make = fn() S { return .a; };
+        pub const get = fn(s: S) i32 { return s.x; };
+    };
+    const main = fn() void { const s: S = .make; };
+};
+const c6 = struct {
+    const S = struct {
+        x: i32,
+        pub const n: i32 = 1;
+        pub const a: S = .{ .x = 1 };
+        pub var v = S.{ .x = 2 };
+        pub const make = fn() S { return .a; };
+        pub const get = fn(s: S) i32 { return s.x; };
+    };
+    const main = fn() void { const s: S = .make(1); };
+};
+const c7 = struct {
+    const S = struct {
+        x: i32,
+        pub const n: i32 = 1;
+        pub const a: S = .{ .x = 1 };
+        pub var v = S.{ .x = 2 };
+        pub const make = fn() S { return .a; };
+        pub const get = fn(s: S) i32 { return s.x; };
+    };
+    const main = fn() void { const s: S = .a(); };
+};
+const c8 = struct { const S = struct { x: i32, pub const a: S = .b; pub const b: S = .a; }; };

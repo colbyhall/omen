@@ -1,0 +1,231 @@
+tests/bare/wrong/variants.omen:7:35: error: 'a' and 'b' are both 1
+    const same_number = enum { a = 1, b = 1 };
+                                      ^^^^^
+tests/bare/wrong/variants.omen:8:36: error: 'a' and 'c' are both 2
+    const after = enum { a = 2, b = 1, c };
+                                       ^
+tests/bare/wrong/variants.omen:9:19: error: 256 doesn't fit in u8
+    const too_small = enum(u8) { a = 256 };
+                      ^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/variants.omen:10:22: error: an enum is stored as an integer, not as bool
+    const not_int = enum(bool) { a };
+                         ^^^^
+tests/bare/wrong/variants.omen:11:31: error: expected a whole number, found bool
+    const not_number = enum { a = true };
+                                  ^^^^
+tests/bare/wrong/variants.omen:12:69: error: this number is too big
+    const largest = enum { a = 340282366920938463463374607431768211455, b };
+                                                                        ^
+tests/bare/wrong/variants.omen:13:42: error: a union's field can't have a value
+    const no_default = union(enum) { a: u8 = 1 };
+                                             ^
+tests/bare/wrong/variants.omen:14:18: error: -1 doesn't fit in u8
+    const negative = enum(u8) { a = -1 };
+                     ^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/variants.omen:15:28: error: unknown name 'later'
+    const unknown = enum { a = later };
+                               ^^^^^
+tests/bare/wrong/variants.omen:17:37: error: E has no variant '.d'
+    const a1 = fn() void { const e: E = .d; };
+                                        ^^
+tests/bare/wrong/variants.omen:18:34: error: the type of '.a' isn't known here
+    const a2 = fn() void { const e = .a; };
+                                     ^^
+tests/bare/wrong/variants.omen:19:34: error: the type of '.a' isn't known here
+    const a3 = fn() void { const e = .a(1); };
+                                     ^^
+tests/bare/wrong/variants.omen:20:37: error: '.a' doesn't take a value
+    const a4 = fn() void { const e: E = .a(1); };
+                                        ^^^^^
+tests/bare/wrong/variants.omen:21:37: error: '.some' needs a value of type u8
+    const a5 = fn() void { const e: U = .some; };
+                                        ^^^^^
+tests/bare/wrong/variants.omen:22:37: error: '.some' takes 1 value, found 2
+    const a6 = fn() void { const e: U = .some(1, 2); };
+                                        ^^^^^^^^^^^
+tests/bare/wrong/variants.omen:23:43: error: 300 doesn't fit in u8
+    const a7 = fn() void { const e: U = .some(300); };
+                                              ^^^
+tests/bare/wrong/variants.omen:24:39: error: expected i32, found the variant '.some'
+    const a8 = fn() void { const e: i32 = .some; };
+                                          ^^^^^
+tests/bare/wrong/variants.omen:25:32: error: use 'switch' or 'if const' to get at '.some'
+    const a9 = fn(u: U) void { _ = u.some; };
+                                   ^^^^^^
+tests/bare/wrong/variants.omen:26:32: error: U has no field 'other'
+    const b1 = fn(u: U) void { _ = u.other; };
+                                   ^^^^^^^
+tests/bare/wrong/variants.omen:27:32: error: 'f' belongs to the type, so call it or use 'U.f'
+    const b2 = fn(u: U) void { _ = u.f; };
+                                   ^^^
+tests/bare/wrong/variants.omen:28:28: error: 'f' doesn't take a U first, so it can't be called on one
+    const b3 = fn(u: U) void { u.f(); };
+                               ^^^^^
+tests/bare/wrong/variants.omen:29:35: error: U can't be compared like this; use only the name of a variant, as in 'x == .none', or a pattern
+    const b4 = fn(u: U) bool { return u == u; };
+                                      ^^^^^^
+tests/bare/wrong/variants.omen:30:35: error: E can't be compared like this
+    const b5 = fn(e: E) bool { return e < e; };
+                                      ^^^^^
+tests/bare/wrong/variants.omen:31:28: error: E has nothing named 'z'
+    const b6 = fn() void { _ = E.z; };
+                               ^^^
+tests/bare/wrong/variants.omen:32:35: error: this 'switch' doesn't handle '.c'
+    const b7 = fn(e: E) void { switch e { .a => {}, .b => {} } };
+                                      ^
+tests/bare/wrong/variants.omen:33:49: error: this can never match, since the arms above handle it
+    const b8 = fn(e: E) void { switch e { .a => {}, .a => {}, _ => {} } };
+                                                    ^^
+tests/bare/wrong/variants.omen:34:48: error: this can never match, since the arms above handle it
+    const b9 = fn(e: E) void { switch e { _ => {}, .a => {} } };
+                                                   ^^
+tests/bare/wrong/variants.omen:35:36: error: this 'switch' doesn't handle '100'
+    const c1 = fn(n: u8) void { switch n { 0..=99 | 101..=255 => {} } };
+                                       ^
+tests/bare/wrong/variants.omen:36:38: error: this 'switch' doesn't handle '-170141183460469231731687303715884105728'
+    const c2 = fn(n: i128) void { switch n { 0 => {} } };
+                                         ^
+tests/bare/wrong/variants.omen:37:40: error: this range is backwards, so it matches nothing
+    const c3 = fn(n: u8) void { switch n { 9..=3 => {}, _ => {} } };
+                                           ^^^^^
+tests/bare/wrong/variants.omen:38:40: error: 256 doesn't fit in u8
+    const c4 = fn(n: u8) void { switch n { 256 => {}, _ => {} } };
+                                           ^^^
+tests/bare/wrong/variants.omen:39:38: error: this 'switch' doesn't handle 'false'
+    const c5 = fn(b: bool) void { switch b { true => {} } };
+                                         ^
+tests/bare/wrong/variants.omen:40:42: error: a range only matches whole numbers
+    const c6 = fn(b: bool) void { switch b { true..=false => {}, _ => {} } };
+                                             ^^^^^^^^^^^^
+tests/bare/wrong/variants.omen:41:37: error: 'switch' doesn't work on f32
+    const c7 = fn(f: f32) void { switch f { 1.0 => {}, _ => {} } };
+                                        ^
+tests/bare/wrong/variants.omen:42:35: error: this 'switch' doesn't handle '.some(10)'
+    const c8 = fn(u: U) void { switch u { .some(0..=9) => {}, .none | .pair(_) | .inner(_) => {} } };
+                                      ^
+tests/bare/wrong/variants.omen:43:39: error: '.none' has no value to match
+    const c9 = fn(u: U) void { switch u { .none(x) => {}, _ => {} } };
+                                          ^^^^^^^^
+tests/bare/wrong/variants.omen:44:36: error: 'switch' doesn't work on *U; use '.*' to look at what it points to
+    const d1 = fn(u: *U) void { switch u { .none => {}, _ => {} } };
+                                       ^
+tests/bare/wrong/variants.omen:45:38: error: '.none' can't match *U; use '.*' to look at what it points to
+    const d2 = fn(u: *U) void { if const .none = u {} };
+                                         ^^^^^
+tests/bare/wrong/variants.omen:46:50: error: every part of 'a | b' needs the same name, but this part doesn't have 'x'
+    const d3 = fn(u: U) void { switch u { .some(x) | .none => {}, _ => {} } };
+                                                     ^^^^^
+tests/bare/wrong/variants.omen:47:47: error: every part of 'a | b' needs the same name, but the first part doesn't have 'x'
+    const d4 = fn(u: U) void { switch u { .none | .some(x) => {}, _ => {} } };
+                                                  ^^^^^^^^
+tests/bare/wrong/variants.omen:48:51: error: 'x' is u8 here, but E in the first part of 'a | b'
+    const d5 = fn(u: U) void { switch u { .inner(x) | .some(x) => {}, _ => {} } };
+                                                      ^^^^^^^^
+tests/bare/wrong/variants.omen:49:50: error: every part of 'a | b' needs the same name, but this part doesn't have 'x'
+    const d6 = fn(u: U) void { switch u { .some(x) | .some(y) => {}, _ => {} } };
+                                                     ^^^^^^^^
+tests/bare/wrong/variants.omen:50:53: error: unknown name 'x'
+    const d7 = fn(u: U) void { if const .some(x) = u {} x; };
+                                                        ^
+tests/bare/wrong/variants.omen:51:55: error: this 'else' has to leave, for example with 'return'
+    const d8 = fn(o: ?u8) void { const .some(x) = o else {}; };
+                                                          ^
+tests/bare/wrong/variants.omen:52:36: error: this always matches, so 'else' would never run
+    const d9 = fn(o: One) void { const .only(x) = o else { return; }; };
+                                       ^^^^^^^^
+tests/bare/wrong/variants.omen:53:52: error: this 'else' doesn't handle '.pair'
+    const e1 = fn(o: U) void { const .some(x) = o else .none { return; }; };
+                                                       ^^^^^
+tests/bare/wrong/variants.omen:54:54: error: this can never match, since the pattern before it handles it
+    const e2 = fn(o: ?u8) void { const .some(x) = o else .some(y) { return; }; };
+                                                         ^^^^^^^^
+tests/bare/wrong/variants.omen:56:70: error: expected u8, found bool
+    const e4 = fn(o: ?u8) u8 { return switch o { .some(x) => x, .none => true }; };
+                                                                         ^^^^
+tests/bare/wrong/variants.omen:57:59: error: this value isn't used; assign it to '_' to ignore it
+    const e5 = fn(o: ?u8) u8 { return if const .some(x) = o { x }; };
+                                                              ^
+tests/bare/wrong/variants.omen:58:35: error: expected u8, found ?u8
+    const e6 = fn(o: ?u8) u8 { return o; };
+                                      ^
+tests/bare/wrong/variants.omen:59:35: error: expected ?u8, found u8
+    const e7 = fn(o: u8) ?u8 { return o; };
+                                      ^
+tests/bare/wrong/variants.omen:60:34: error: an enum converts to and from whole numbers, not from E to f32
+    const e8 = fn(e: E) f32 { return @cast(f32, e); };
+                                     ^^^^^^^^^^^^^
+tests/bare/wrong/variants.omen:61:34: error: an enum converts to and from whole numbers, not from f32 to E
+    const e9 = fn(e: f32) E { return @cast(E, e); };
+                                     ^^^^^^^^^^^
+tests/bare/wrong/variants.omen:62:28: error: no variant of E has the number 7
+    const f1 = fn() E { return @cast(E, 7); };
+                               ^^^^^^^^^^^
+tests/bare/wrong/variants.omen:63:42: error: '@tagName' needs an enum or a union, found u8
+    const f2 = fn(e: u8) void { _ = @tagName(e); };
+                                             ^
+tests/bare/wrong/variants.omen:64:32: error: U has no variant '.zzz'
+    const f3 = fn(e: U) void { _ = @variant(e, "zzz"); };
+                                   ^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/variants.omen:65:32: error: '.none' has no value
+    const f4 = fn(e: U) void { _ = @variant(e, "none"); };
+                                   ^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/variants.omen:66:44: error: expected []const u8, found a whole number
+    const f5 = fn(e: U) void { _ = @variant(e, 1); };
+                                               ^
+tests/bare/wrong/variants.omen:67:32: error: expected an array or a slice, found U
+    const f6 = fn(e: U) void { _ = e[0]; };
+                                   ^
+tests/bare/wrong/variants.omen:68:47: error: this 'continue' needs the next value to switch on
+    const f7 = fn(e: E) void { a: switch e { _ => continue :a } };
+                                                  ^^^^^^^^^^^
+tests/bare/wrong/variants.omen:69:59: error: expected E, found a whole number
+    const f8 = fn(e: E) void { a: switch e { _ => continue :a 1 } };
+                                                              ^
+tests/bare/wrong/variants.omen:70:33: error: 'continue' needs a loop or a 'switch', and 'a' is a block
+    const f9 = fn(e: E) void { a: { continue :a; } };
+                                    ^^^^^^^^^^^^
+tests/bare/wrong/variants.omen:71:46: error: expected E, found a whole number
+    const g1 = fn(e: ?E) void { switch e { .some(1) => {}, _ => {} } };
+                                                 ^
+tests/bare/wrong/variants.omen:73:71: error: expected i32, found bool
+    const g3 = fn(e: E) i32 { return a: switch e { .a => 1, _ => break :a true }; };
+                                                                          ^^^^
+tests/bare/wrong/variants.omen:74:38: error: 'x' needs a type, as in 'const x: i32 = ...'
+    const g4 = fn(e: E) void { const x = switch e { .a => 1, _ => 2 }; };
+                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/variants.omen:75:53: error: this can never match, since the arms above handle it
+    const g5 = fn(t: bool) void { switch u8 { u8 => {}, u8 => {}, _ => {} } };
+                                                        ^^
+tests/bare/wrong/variants.omen:76:38: error: this 'switch' doesn't handle every type; add a '_' arm
+    const g6 = fn(t: bool) void { switch u8 { u8 => {} } };
+                                         ^^
+tests/bare/wrong/variants.omen:77:58: error: this can't be changed, because it is 'const'
+    const g7 = fn(o: ?u8) void { while const .some(*x) = o { x.* = 1; } };
+                                                             ^^^
+tests/bare/wrong/variants.omen:78:54: error: 'x' can't be changed; only a 'var' can
+    const g8 = fn(o: ?u8) void { if const .some(x) = o { x = 1; } };
+                                                         ^
+tests/bare/wrong/variants.omen:79:33: error: '.some' can't match a whole number
+    const g9 = fn() void { if const .some(x) = 1 {} };
+                                    ^^^^^^^^
+tests/bare/wrong/variants.omen:80:33: error: expected u8, found i8; use '@cast(u8, ...)' to convert it
+    const h2 = fn(e: E) u8 { return @cast(i8, e); };
+                                    ^^^^^^^^^^^^
+tests/bare/wrong/variants.omen:81:36: error: this 'switch' doesn't handle '.some(.c)'
+    const h3 = fn(e: ?E) void { switch e { .some(.a) => {}, .none => {}, .some(.a | .b) => {} } };
+                                       ^
+tests/bare/wrong/variants.omen:82:104: error: this can never match, since the arms above handle it
+    const h4 = fn(e: ?E) void { switch e { .some(.a) => {}, .none => {}, .some(.b) => {}, .some(.c) => {}, .some(_) => {} } };
+                                                                                                           ^^^^^^^^
+tests/bare/wrong/variants.omen:83:32: error: E has no field 'x'
+    const h5 = fn(e: E) void { _ = e.x; };
+                                   ^^^
+tests/bare/wrong/variants.omen:84:32: error: '.some' needs a value of type u8
+    const h6 = fn(u: U) void { _ = U.some; };
+                                   ^^^^^^
+tests/bare/wrong/variants.omen:85:32: error: U has nothing named 'other'
+    const h7 = fn(u: U) void { _ = U.other(1); };
+                                   ^^^^^^^
+tests/bare/wrong/variants.omen:86:40: error: this 'switch' doesn't handle '.some(.some(false))'
+    const h8 = fn(o: ??bool) void { switch o { .some(.some(true)) | .none => {} } };
+                                           ^

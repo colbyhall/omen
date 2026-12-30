@@ -116,7 +116,16 @@ There is also a Breakout game, which needs SDL 3. With Homebrew on an Apple sili
 | `editors/vscode/` | syntax highlighting for VS Code |
 | `tests/` | programs that should work, fail or stop, with what they should print |
 
-`zig build test` runs every test and checks that both compilers agree. It needs
+Run every test, or only those with a word in their name:
+
+```sh
+./omen-out/omen run tests/all.omen
+./omen-out/omen run tests/all.omen -- panic
+```
+
+What a program should print is in its comments, and what the compiler should say about
+one with mistakes is in a `.txt` file next to it. The top of `tests/all.omen` has more
+about that. `zig build test` also checks that both compilers agree, and needs
 [Zig](https://ziglang.org) 0.16.0.
 
 The compiler and the standard library can only use what the compiler in `bootstrap/`

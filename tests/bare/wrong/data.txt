@@ -1,0 +1,255 @@
+tests/bare/wrong/data.omen:5:32: error: there is already a field named 'x'
+    const twice = struct { x: i32, x: i32 };
+                                   ^^^^^^
+tests/bare/wrong/data.omen:6:23: error: 'x' is both a field and a declaration
+    const both = struct { x: i32, const x = 1; };
+                          ^^^^^^
+tests/bare/wrong/data.omen:7:29: error: a field can't be 'void'
+    const nothing = struct { x: void };
+                                ^^^^
+tests/bare/wrong/data.omen:8:28: error: the fields of 'loops' depend on themselves
+    const loops = struct { x: [@sizeOf(loops)]u8 };
+                               ^^^^^^^^^^^^^^
+tests/bare/wrong/data.omen:9:38: error: 300 doesn't fit in u8
+    const bad_default = struct { x: u8 = 300 };
+                                         ^^^
+tests/bare/wrong/data.omen:10:29: error: unknown name 'i31'
+    const no_type = struct { x: i31 };
+                                ^^^
+tests/bare/wrong/data.omen:12:37: error: the field 'x' is missing
+    const a1 = fn() void { const p: P = .{ .y = 1 }; };
+                                        ^^^^^^^^^^^
+tests/bare/wrong/data.omen:13:53: error: P has no field 'z'
+    const a2 = fn() void { const p: P = .{ .x = 1, .z = 1 }; };
+                                                        ^
+tests/bare/wrong/data.omen:14:53: error: 'x' is given twice
+    const a3 = fn() void { const p: P = .{ .x = 1, .x = 1 }; };
+                                                        ^
+tests/bare/wrong/data.omen:15:40: error: the fields of P need names, as in '.x = 1'
+    const a4 = fn() void { const p: P = .{ 1 }; };
+                                           ^
+tests/bare/wrong/data.omen:16:41: error: [2]u8 needs 2 item(s), found 1
+    const a5 = fn() void { const p: [2]u8 = .{ 1 }; };
+                                            ^^^^^^
+tests/bare/wrong/data.omen:17:49: error: the items of an array don't have names
+    const a6 = fn() void { const p: [2]u8 = .{ .a = 1, .b = 2 }; };
+                                                    ^
+tests/bare/wrong/data.omen:18:46: error: a slice points to its items, so write '&.{ ... }'
+    const a7 = fn() void { const p: []const u8 = .{ 1 }; };
+                                                 ^^^^^^
+tests/bare/wrong/data.omen:19:37: error: E is made with one of its variants, as in '.name'
+    const a8 = fn() void { const p: E = .{ 1 }; };
+                                        ^^^^^^
+tests/bare/wrong/data.omen:20:39: error: expected i32, found a literal with fields or items
+    const a9 = fn() void { const p: i32 = .{ 1 }; };
+                                          ^^^^^^
+tests/bare/wrong/data.omen:21:32: error: P has no field 'z'
+    const b1 = fn(p: P) void { _ = p.z; };
+                                   ^^^
+tests/bare/wrong/data.omen:22:32: error: 'zero' belongs to the type, so call it or use 'P.zero'
+    const b2 = fn(p: P) void { _ = p.zero; };
+                                   ^^^^^^
+tests/bare/wrong/data.omen:23:28: error: this can't be changed, because it is 'const'
+    const b3 = fn(p: P) void { p.x = 1; };
+                               ^^^
+tests/bare/wrong/data.omen:24:35: error: this can't be changed, because it is 'const'
+    const b4 = fn(p: *const P) void { p.x = 1; };
+                                      ^^^
+tests/bare/wrong/data.omen:25:32: error: 'x' is a field, not a function
+    const b5 = fn(p: P) void { _ = p.x(); };
+                                   ^^^^^
+tests/bare/wrong/data.omen:26:32: error: 'zero' is P, not a function
+    const b6 = fn(p: P) void { _ = p.zero(); };
+                                   ^^^^^^^^
+tests/bare/wrong/data.omen:27:32: error: P has nothing named 'none'
+    const b7 = fn(p: P) void { _ = p.none(); };
+                                   ^^^^^^^^
+tests/bare/wrong/data.omen:28:34: error: i32 has no functions, so there is no 'none'
+    const b8 = fn(p: i32) void { _ = p.none(); };
+                                     ^^^^^^^^
+tests/bare/wrong/data.omen:29:32: error: 'get' takes 0 argument(s), found 1
+    const b9 = fn(p: P) void { _ = p.get(1); };
+                                   ^^^^^^^^
+tests/bare/wrong/data.omen:30:33: error: '.*' needs a pointer, found P
+    const c1 = fn(p: *P) void { _ = p.*.*; };
+                                    ^^^
+tests/bare/wrong/data.omen:31:36: error: what *void points to isn't known; use '@ptrCast' first
+    const c2 = fn(p: *void) void { _ = p.*; };
+                                       ^^^
+tests/bare/wrong/data.omen:32:29: error: this needs a type before anything can point to it
+    const c3 = fn() void { _ = &1; };
+                                ^
+tests/bare/wrong/data.omen:33:29: error: this has no value to point to
+    const c4 = fn() void { _ = &c3(); };
+                                ^^^^
+tests/bare/wrong/data.omen:34:37: error: this can't be changed, because it is 'const'
+    const c5 = fn(p: []const u8) void { p[0] = 1; };
+                                        ^^^^
+tests/bare/wrong/data.omen:35:38: error: there is no item 3, since the length is 3
+    const c6 = fn(p: [3]u8) void { _ = p[3]; };
+                                         ^
+tests/bare/wrong/data.omen:36:34: error: expected an array or a slice, found i32
+    const c7 = fn(p: i32) void { _ = p[3]; };
+                                     ^
+tests/bare/wrong/data.omen:37:36: error: [*]u8 has no length, so this needs an end
+    const c8 = fn(p: [*]u8) void { _ = p[1..]; };
+                                       ^^^^^^
+tests/bare/wrong/data.omen:38:28: error: 2..1 is outside a length of 3
+    const c9 = fn() void { _ = "abc"[2..1]; };
+                               ^^^^^^^^^^^
+tests/bare/wrong/data.omen:39:28: error: 0..4 is outside a length of 3
+    const d1 = fn() void { _ = "abc"[0..4]; };
+                               ^^^^^^^^^^^
+tests/bare/wrong/data.omen:40:34: error: there is no item 3, since the length is 3
+    const d2 = fn() void { _ = "abc"[3]; };
+                                     ^
+tests/bare/wrong/data.omen:41:51: error: there is no item 2, since the length is 2
+    const d3 = fn() void { const x = .{ 1, 2 }; _ = x[2]; };
+                                                      ^
+tests/bare/wrong/data.omen:42:50: error: 'a' is given twice
+    const d4 = fn() void { const x = .{ .a = 1, .a = 2 }; };
+                                                     ^
+tests/bare/wrong/data.omen:43:31: error: this has no value
+    const d5 = fn() void { _ = .{ d4() }; };
+                                  ^^^^
+tests/bare/wrong/data.omen:44:28: error: []const u8 and [2]u16 don't mix
+    const d6 = fn() void { _ = "a" ++ table; };
+                               ^^^^^^^^^^^^
+tests/bare/wrong/data.omen:45:35: error: '++' joins arrays and slices, found a whole number
+    const d7 = fn() void { _ = "a" ++ 1; };
+                                      ^
+tests/bare/wrong/data.omen:46:33: error: '[_]' needs a literal to count, as in '.{ 1, 2 }'
+    const d9 = fn() void { const x: [_]u8 = "a"; };
+                                    ^^^^^
+tests/bare/wrong/data.omen:47:18: error: '[_]' only works as the type of a declaration
+    const e1 = fn(x: [_]u8) void {};
+                     ^^^^^
+tests/bare/wrong/data.omen:48:20: error: 'void' has no values, so it can't be used here
+    const e2 = fn(x: []void) void {};
+                       ^^^^
+tests/bare/wrong/data.omen:49:19: error: 'void' has no values, so it can't be used here
+    const e3 = fn(x: ?void) void {};
+                      ^^^^
+tests/bare/wrong/data.omen:50:44: error: expected []u8, found []const u8
+    const e4 = fn(p: []const u8) []u8 { return p; };
+                                               ^
+tests/bare/wrong/data.omen:51:40: error: expected *P, found *const P
+    const e5 = fn(p: *const P) *P { return p; };
+                                           ^
+tests/bare/wrong/data.omen:52:36: error: expected *i32, found *P
+    const e6 = fn(p: *P) *i32 { return p; };
+                                       ^
+tests/bare/wrong/data.omen:53:35: error: P can't be compared like this
+    const e7 = fn(p: P) bool { return p == p; };
+                                      ^^^^^^
+tests/bare/wrong/data.omen:54:47: error: []u8 can't be compared like this
+    const e8 = fn(p: []u8, q: []u8) bool { return p == q; };
+                                                  ^^^^^^
+tests/bare/wrong/data.omen:55:45: error: *u8 can't be compared like this
+    const e9 = fn(p: *u8, q: *u8) bool { return p < q; };
+                                                ^^^^^
+tests/bare/wrong/data.omen:56:28: error: '@splat' needs to know what it fills, as in 'const a: [4]u8 = @splat(0)'
+    const f1 = fn() void { _ = @splat(1); };
+                               ^^^^^^^^^
+tests/bare/wrong/data.omen:57:39: error: '@splat' fills an array, but this should be i32
+    const f2 = fn() void { const x: i32 = @splat(1); };
+                                          ^^^^^^^^^
+tests/bare/wrong/data.omen:58:43: error: *const u8 can't change what it points to, but *u32 could
+    const f3 = fn(p: *const u8) *u32 { return @ptrCast(*u32, p); };
+                                              ^^^^^^^^^^^^^^^^^
+tests/bare/wrong/data.omen:59:51: error: expected a pointer, found u8
+    const f4 = fn(p: u8) *u32 { return @ptrCast(*u32, p); };
+                                                      ^
+tests/bare/wrong/data.omen:60:36: error: '@ptrCast' makes a pointer, not u32
+    const f5 = fn(p: *u8) u32 { return @ptrCast(u32, p); };
+                                       ^^^^^^^^^^^^^^^^
+tests/bare/wrong/data.omen:61:32: error: P has no field 'z'
+    const f6 = fn(p: P) void { _ = @field(p, "z"); };
+                                   ^^^^^^^^^^^^^^
+tests/bare/wrong/data.omen:62:37: error: expected an array or a slice, found P
+    const f7 = fn(p: P) void { for x in p { _ = x; } };
+                                        ^
+tests/bare/wrong/data.omen:63:51: error: this can't be changed, because it is 'const'
+    const f8 = fn(p: []const u8) void { for *x in p { x.* = 1; } };
+                                                      ^^^
+tests/bare/wrong/data.omen:64:24: error: because
+    const f9 = fn() void { @compileError("because"); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/data.omen:65:31: error: expected []const u8, found a whole number
+    const g1 = fn() void { @panic(1); };
+                                  ^
+tests/bare/wrong/data.omen:66:28: error: can't read 'tests/bare/wrong/missing.txt'
+    const g2 = fn() void { _ = @embedFile("missing.txt"); };
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/data.omen:67:28: error: i32 has no field 'y'
+    const g3 = fn(p: P) void { p.x.y += 1; };
+                               ^^^^^
+tests/bare/wrong/data.omen:68:40: error: expected P, found i32
+    const g4 = fn(p: P) i32 { const x: P = p.get(); return 1; };
+                                           ^^^^^^^
+tests/bare/wrong/data.omen:69:37: error: P has nothing named 'other'
+    const g5 = fn() void { const x: P = .other; };
+                                        ^^^^^^
+tests/bare/wrong/data.omen:70:37: error: '.get' has to be a P here, but it is fn(P) i32
+    const g6 = fn() void { const x: P = .get; };
+                                        ^^^^
+tests/bare/wrong/data.omen:71:24: error: this can't be changed, because it is 'const'
+    const g7 = fn() void { P.zero.x = 1; };
+                           ^^^^^^^^
+tests/bare/wrong/data.omen:72:24: error: this can't be changed, because it is 'const'
+    const g8 = fn() void { "abc"[0] = 1; };
+                           ^^^^^^^^
+tests/bare/wrong/data.omen:73:42: error: this can't be changed, because it is 'const'
+    const g9 = fn() void { const x = .{ 1 }; x.@"0" = 2; };
+                                             ^^^^^^
+tests/bare/wrong/data.omen:74:28: error: '@bitCast' makes numbers and packed structs, not P
+    const h1 = fn() void { _ = @bitCast(P, 1); };
+                               ^^^^^^^^^^^^^^
+tests/bare/wrong/data.omen:75:46: error: '@bitCast' takes numbers and packed structs, not P
+    const h2 = fn(p: P) void { _ = @bitCast(u64, p); };
+                                                 ^
+tests/bare/wrong/data.omen:76:32: error: expected a number, found P
+    const h3 = fn(p: P) void { _ = p + 1; };
+                                   ^
+tests/bare/wrong/data.omen:77:28: error: expected a function to call, found P
+    const h4 = fn(p: P) void { p(); };
+                               ^
+tests/bare/wrong/data.omen:78:28: error: this value isn't used; assign it to '_' to ignore it
+    const h5 = fn(p: P) void { p.get(); };
+                               ^^^^^^^
+tests/bare/wrong/data.omen:79:33: error: expected u8, found *const P
+    const h6 = fn(p: P) u8 { return &p; };
+                                    ^^
+tests/bare/wrong/data.omen:80:29: error: P has no field 'missing'
+    const h7 = fn(p: *P) void { p.missing += 1; };
+                                ^^^^^^^^^
+tests/bare/wrong/data.omen:81:42: error: 'n' isn't known while compiling
+    const h8 = fn(n: usize) void { const x: [n]u8 = @splat(1); };
+                                             ^
+tests/bare/wrong/data.omen:83:22: error: C has no slices; pass '.ptr' and '.len' instead of []const u8
+    const i1 = extern fn([]const u8) void;
+                         ^^^^^^^^^^
+tests/bare/wrong/data.omen:84:22: error: C can't take an array itself; pass a pointer instead of [3]u8
+    const i2 = extern fn([3]u8) void;
+                         ^^^^^
+tests/bare/wrong/data.omen:85:22: error: C doesn't know ?u8; only an optional pointer or function works
+    const i3 = extern fn(?u8) void;
+                         ^^^
+tests/bare/wrong/data.omen:86:22: error: C doesn't know ?u8; only an optional pointer or function works
+    const i4 = extern fn(fn(?u8) void) void;
+                         ^^^^^^^^^^^^
+tests/bare/wrong/data.omen:87:28: error: 'changing' is a 'var', so its value isn't known while compiling
+    const i5: [3]u8 = .{ 1, 2, pointer.* };
+                               ^^^^^^^^^
+tests/bare/wrong/data.omen:88:18: error: there is no item 3, since the length is 2
+    const i6 = known[3];
+                     ^
+tests/bare/wrong/data.omen:89:33: error: this can't be changed, because it is 'const'
+    const i7 = fn(p: *[3]u8) void { p.len = 2; };
+                                    ^^^^^
+tests/bare/wrong/data.omen:90:28: error: P has nothing named 'move'
+    const j1 = fn(p: P) void { p.move(1); };
+                               ^^^^^^^^^
+tests/bare/wrong/data.omen:96:21: error: 'changing' is a 'var', so its value isn't known while compiling
+    const at_comptime = global.*;
+                        ^^^^^^^^

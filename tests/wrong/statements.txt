@@ -1,0 +1,36 @@
+tests/wrong/statements.omen:5:53: error: this value isn't used; assign it to '_' to ignore it
+    const f1 = fn(a: i32, b: u8, c: bool, d: f64) i32 { a + 1; return a; };
+                                                        ^^^^^
+tests/wrong/statements.omen:6:53: error: 'break' only works inside a loop
+    const f2 = fn(a: i32, b: u8, c: bool, d: f64) i32 { break; return a; };
+                                                        ^^^^^^
+tests/wrong/statements.omen:7:63: error: nothing around this is labeled 'x'
+    const f3 = fn(a: i32, b: u8, c: bool, d: f64) i32 { while c { break :x; } return a; };
+                                                                  ^^^^^^^^^
+tests/wrong/statements.omen:8:69: error: a loop has no value, so 'break' can't give it one
+    const f4 = fn(a: i32, b: u8, c: bool, d: f64) i32 { while c { break 1; } return a; };
+                                                                        ^
+tests/wrong/statements.omen:9:80: error: this 'break' needs a value of type i32
+    const f5 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: i32 = x: { if c { break :x; } 1 }; return x; };
+                                                                                   ^^^^^^^^^
+tests/wrong/statements.omen:10:60: error: 'f6' takes 4 argument(s), found 1
+    const f6 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return f6(1); };
+                                                               ^^^^^
+tests/wrong/statements.omen:11:60: error: expected a function to call, found i32
+    const f7 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return a(); };
+                                                               ^
+tests/wrong/statements.omen:12:72: error: 'f8' can reach its end without returning i32
+    const f8 = fn(a: i32, b: u8, c: bool, d: f64) i32 { if c { return 1; } };
+                                                                           ^
+tests/wrong/statements.omen:13:84: error: 'f9' can reach its end without returning i32
+    const f9 = fn(a: i32, b: u8, c: bool, d: f64) i32 { while true { if c { break; } } };
+                                                                                       ^
+tests/wrong/statements.omen:14:54: error: 'f10' has to return i32
+    const f10 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return; };
+                                                         ^^^^^^^
+tests/wrong/statements.omen:15:71: error: unknown name 'x'
+    const f11 = fn(a: i32, b: u8, c: bool, d: f64) i32 { if c { return 1; x } return a; };
+                                                                          ^
+tests/wrong/statements.omen:16:64: error: unknown name 'nope'
+    const f12 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return a; nope(); };
+                                                                   ^^^^

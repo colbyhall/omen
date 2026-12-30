@@ -1,0 +1,2 @@
+pub const a = @import("dir/a.omen");
+pub const two = a.one + 1;

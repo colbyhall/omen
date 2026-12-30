@@ -1,0 +1,3 @@
+tests/bare/wrong/empty.omen:1:1: error: the program needs a 'main' function
+    
+    ^

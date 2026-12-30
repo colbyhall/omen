@@ -1,0 +1,33 @@
+tests/wrong/values.omen:5:60: error: expected i32, found bool
+    const f1 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return c; };
+                                                               ^
+tests/wrong/values.omen:6:60: error: expected i32, found f64; use '@cast(i32, ...)' to convert it
+    const f2 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return d; };
+                                                               ^
+tests/wrong/values.omen:7:89: error: i32 and u32 don't mix; convert one with '@cast'
+    const f3 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: u32 = 1; var y = x; return a + y; };
+                                                                                            ^^^^^
+tests/wrong/values.omen:8:64: error: expected a number, found bool
+    const f4 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return a + c; };
+                                                                   ^
+tests/wrong/values.omen:9:56: error: expected bool, found i32
+    const f5 = fn(a: i32, b: u8, c: bool, d: f64) i32 { if a { } return 1; };
+                                                           ^
+tests/wrong/values.omen:10:60: error: expected i32, found a decimal number; use '@cast(i32, ...)' to convert it
+    const f6 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return 1.5; };
+                                                               ^^^
+tests/wrong/values.omen:11:62: error: expected a type, found i32
+    const f7 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: a = 1; return x; };
+                                                                 ^
+tests/wrong/values.omen:12:60: error: u8 can't be negative; use a signed type
+    const f8 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return -b; };
+                                                               ^^
+tests/wrong/values.omen:13:60: error: this operator only works on whole numbers, not f64
+    const f9 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return d & 1.0; };
+                                                               ^^^^^^^
+tests/wrong/values.omen:14:62: error: 'x' needs a type, as in 'var x: i32 = ...'
+    const f10 = fn(a: i32, b: u8, c: bool, d: f64) i32 { var x = 1; return x; };
+                                                                 ^
+tests/wrong/values.omen:15:64: error: 'x' needs a type, as in 'const x: i32 = ...'
+    const f11 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x = if c { 1 } else { 2 }; return x; };
+                                                                   ^^^^^^^^^^^^^^^^^^^^^

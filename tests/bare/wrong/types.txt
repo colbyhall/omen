@@ -1,0 +1,3 @@
+tests/bare/wrong/types.omen:42:12: error: character is empty or not closed
+    const an = '';
+               ^^

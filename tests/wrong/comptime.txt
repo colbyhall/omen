@@ -1,0 +1,21 @@
+tests/wrong/comptime.omen:5:70: error: 256 doesn't fit in u8
+    const c1 = struct { const x: u8 = { var a: u8 = 250; for _ in 0..9 { a += 1; } a }; };
+                                                                         ^^^^^^^
+tests/wrong/comptime.omen:6:53: error: division by zero
+    const c2 = struct { const x = { var a: i32 = 0; 5 / a }; };
+                                                        ^
+tests/wrong/comptime.omen:7:33: error: this takes too long to run while compiling
+    const c3 = struct { const x = { while true { } }; };
+                                    ^^^^^^^^^^^^^^
+tests/wrong/comptime.omen:8:55: error: this keeps calling itself while compiling
+    const c4 = struct { const f = fn(n: u32) u32 { return f(n); }; const x = f(1); };
+                                                          ^^^^
+tests/wrong/comptime.omen:8:55: note: needed here
+    const c4 = struct { const f = fn(n: u32) u32 { return f(n); }; const x = f(1); };
+                                                          ^^^^
+tests/wrong/comptime.omen:8:74: note: needed here
+    const c4 = struct { const f = fn(n: u32) u32 { return f(n); }; const x = f(1); };
+                                                                             ^^^^
+tests/wrong/comptime.omen:9:48: error: ab
+    const c5 = struct { comptime { if 1 + 1 == 2 { @compileError("a" ++ "b"); } } };
+                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^

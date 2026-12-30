@@ -110,7 +110,7 @@ pub fn build(b: *std.Build) void {
     const own = addCommand(b, exe, "build", "compiler/omen.omen");
     const both: Both = .{ .b = b, .exe = exe, .own_path = b.pathFromRoot("omen-out/omen"), .own = &own.step, .test_step = test_step };
     // Both have to find the same tokens and make the same trees.
-    _ = both.compare(&.{"tokens"}, "tests/tokens/broken.txt", 0);
+    _ = both.compare(&.{"tokens"}, "tests/tokens/broken.omen", 0);
     for ([_][]const u8{ "compiler", "compiler/checker", "examples", "src", "src/std", "tests/bare", "tests/run", "tests/testing", "tests/wrong" }) |place| {
         for (sourceFiles(b, place)) |path| {
             _ = both.compare(&.{"tokens"}, path, 0);
@@ -212,7 +212,7 @@ const Both = struct {
         for ([_]*std.Build.Step.Run{ zig, own }, &outputs) |run, *output| {
             run.addArgs(command);
             run.addFileArg(b.path(path));
-            for ([_][]const u8{ "tests/bare", "tests/bare/more", "tests/bare/wrong/names", "tests/run/import" }) |directory| {
+            for ([_][]const u8{ "tests/bare", "tests/bare/more", "tests/bare/wrong/names", "tests/run/import", "tests/wrong/import", "tests/wrong/import/dir" }) |directory| {
                 for (sourceFiles(b, directory)) |file| run.addFileInput(b.path(file));
             }
             if (std.mem.startsWith(u8, path, "compiler/")) for ([_][]const u8{ "compiler", "compiler/checker" }) |directory| {

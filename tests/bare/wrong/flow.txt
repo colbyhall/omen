@@ -1,0 +1,186 @@
+tests/bare/wrong/flow.omen:4:26: error: 'return' only works inside a function
+    const return_nothing = { return; };
+                             ^^^^^^^
+tests/bare/wrong/flow.omen:5:26: error: 'no_end' can reach its end without returning i32
+    const no_end = fn() i32 {};
+                             ^
+tests/bare/wrong/flow.omen:6:56: error: 'no_end_if' can reach its end without returning i32
+    const no_end_if = fn(x: bool) i32 { if x { return 1; } };
+                                                           ^
+tests/bare/wrong/flow.omen:7:61: error: 'no_end_loop' can reach its end without returning i32
+    const no_end_loop = fn(x: bool) i32 { while x { return 1; } };
+                                                                ^
+tests/bare/wrong/flow.omen:8:55: error: 'no_end_break' can reach its end without returning i32
+    const no_end_break = fn() i32 { while true { break; } };
+                                                          ^
+tests/bare/wrong/flow.omen:9:35: error: 'never_ends' can reach its end, but it is 'noreturn'
+    const never_ends = fn() noreturn {};
+                                      ^
+tests/bare/wrong/flow.omen:10:39: error: 'never_returns' is 'noreturn', so it can't return
+    const never_returns = fn() noreturn { return; };
+                                          ^^^^^^^
+tests/bare/wrong/flow.omen:11:28: error: 'break' only works inside a loop
+    const breaks = fn() void { break; };
+                               ^^^^^^
+tests/bare/wrong/flow.omen:12:31: error: 'continue' only works inside a loop
+    const continues = fn() void { continue; };
+                                  ^^^^^^^^^
+tests/bare/wrong/flow.omen:13:47: error: nothing around this is labeled 'there'
+    const breaks_label = fn() void { while true { break :there; } };
+                                                  ^^^^^^^^^^^^^
+tests/bare/wrong/flow.omen:14:46: error: 'continue' needs a loop or a 'switch', and 'there' is a block
+    const continues_block = fn() void { there: { continue :there; } };
+                                                 ^^^^^^^^^^^^^^^^
+tests/bare/wrong/flow.omen:15:51: error: a loop has no value, so 'break' can't give it one
+    const loop_value = fn() void { while true { break 5; } };
+                                                      ^
+tests/bare/wrong/flow.omen:16:71: error: a loop has no value, so 'break' can't give it one
+    const loop_value_label = fn() void { there: while true { break :there 5; } };
+                                                                          ^
+tests/bare/wrong/flow.omen:17:72: error: 'continue' only takes a value for a labeled 'switch'
+    const continue_value = fn() void { there: while true { continue :there 5; } };
+                                                                           ^
+tests/bare/wrong/flow.omen:18:57: error: this 'break' needs a value of type i32
+    const block_value = fn() void { const x: i32 = there: { break :there; }; };
+                                                            ^^^^^^^^^^^^^
+tests/bare/wrong/flow.omen:19:76: error: expected i32, found bool
+    const block_value_wrong = fn() void { const x: i32 = there: { break :there true; }; };
+                                                                               ^^^^
+tests/bare/wrong/flow.omen:20:96: error: expected i32, found bool
+    const block_types = fn(x: bool) void { const y = there: { if x { break :there @cast(i32, 1); } true }; };
+                                                                                                   ^^^^
+tests/bare/wrong/flow.omen:21:81: error: give the result of this block a type, as in 'const x: i32 = ...'
+    const block_literal = fn(x: bool) void { const y = there: { if x { break :there 1; } 2 }; };
+                                                                                    ^
+tests/bare/wrong/flow.omen:22:60: error: this block can reach its end without a value
+    const block_end = fn(x: bool) void { const y: i32 = there: { if x { break :there 1; } }; };
+                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/flow.omen:23:96: error: this 'break' needs a value of type i32
+    const block_mixed = fn(x: bool) void { const y = there: { if x { break :there @cast(i32, 1); } break :there; }; };
+                                                                                                   ^^^^^^^^^^^^^
+tests/bare/wrong/flow.omen:24:36: error: this value isn't used; assign it to '_' to ignore it
+    const block_unused = fn() void { { 5 } };
+                                       ^
+tests/bare/wrong/flow.omen:25:45: error: this value isn't used; assign it to '_' to ignore it
+    const if_unused = fn(x: bool) void { if x { 5 } };
+                                                ^
+tests/bare/wrong/flow.omen:26:50: error: this value isn't used; assign it to '_' to ignore it
+    const if_unused_else = fn(x: bool) void { if x { 5 } else { 6 } };
+                                                     ^
+tests/bare/wrong/flow.omen:27:50: error: this value isn't used; assign it to '_' to ignore it
+    const loop_unused = fn(x: bool) void { while x { 5 } };
+                                                     ^
+tests/bare/wrong/flow.omen:28:40: error: this value isn't used; assign it to '_' to ignore it
+    const value_unused = fn(x: i32) void { x; };
+                                           ^
+tests/bare/wrong/flow.omen:29:39: error: this value isn't used; assign it to '_' to ignore it
+    const call_unused = fn(x: i32) void { some(); };
+                                          ^^^^^^
+tests/bare/wrong/flow.omen:31:41: error: expected bool, found i32
+    const conditions = fn(x: i32) void { if x { } };
+                                            ^
+tests/bare/wrong/flow.omen:32:50: error: expected bool, found i32
+    const conditions_while = fn(x: i32) void { while x { } };
+                                                     ^
+tests/bare/wrong/flow.omen:33:33: error: this loop has no end; give one of its ranges an end
+    const for_endless = fn() void { for x in 0.. { } };
+                                    ^^^^^^^^^^^^^^^^
+tests/bare/wrong/flow.omen:34:41: error: a range needs whole numbers, found a decimal number
+    const for_floats = fn() void { for x in 0..1.5 { } };
+                                            ^
+tests/bare/wrong/flow.omen:35:39: error: a range needs whole numbers, found bool
+    const for_bool = fn() void { for x in true..false { } };
+                                          ^^^^
+tests/bare/wrong/flow.omen:36:57: error: i32 and u32 don't mix; convert one with '@cast'
+    const for_mixed = fn(a: i32, b: u32) void { for x in a..b { } };
+                                                            ^
+tests/bare/wrong/flow.omen:37:43: error: the numbers in a range have no address, so remove the '*'
+    const for_pointer = fn() void { for *x in 0..5 { } };
+                                              ^
+tests/bare/wrong/flow.omen:38:31: error: 'x' is already declared here
+    const for_twice = fn() void { for x, x in 0..5, 0..5 { } };
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/flow.omen:39:43: error: -1 doesn't fit in usize
+    const for_negative = fn() void { for x in -1..5 { } };
+                                              ^^
+tests/bare/wrong/flow.omen:40:49: error: 'x' can't be changed; only a 'var' can
+    const for_changes = fn() void { for x in 0..5 { x = 1; } };
+                                                    ^
+tests/bare/wrong/flow.omen:41:53: error: 'x' can't be changed; only a 'var' can
+    const assigns_const = fn() void { const x: i32 = 5; x = 6; };
+                                                        ^
+tests/bare/wrong/flow.omen:42:53: error: 'x' can't be changed; only a 'var' can
+    const assigns_late = fn(y: i32) void { const x = y; x += 6; };
+                                                        ^
+tests/bare/wrong/flow.omen:43:41: error: 'x' can't be changed; only a 'var' can
+    const assigns_param = fn(x: i32) void { x = 6; };
+                                            ^
+tests/bare/wrong/flow.omen:44:36: error: 'some' can't be changed; only a 'var' can
+    const assigns_global = fn() void { some = some; };
+                                       ^^^^
+tests/bare/wrong/flow.omen:45:34: error: this can't be assigned to
+    const assigns_call = fn() void { some() = 5; };
+                                     ^^^^^^
+tests/bare/wrong/flow.omen:46:36: error: this can't be changed, because it is 'const'
+    const assigns_number = fn() void { 5 = 5; };
+                                       ^
+tests/bare/wrong/flow.omen:47:39: error: this can't be assigned to
+    const assigns_sum = fn(x: i32) void { x + 1 = 5; };
+                                          ^^^^^
+tests/bare/wrong/flow.omen:48:55: error: expected i32, found bool
+    const assigns_wrong = fn() void { var x: i32 = 5; x = true; };
+                                                          ^^^^
+tests/bare/wrong/flow.omen:49:59: error: expected i32, found a decimal number; use '@cast(i32, ...)' to convert it
+    const assigns_wrong_op = fn() void { var x: i32 = 5; x += 1.5; };
+                                                              ^^^
+tests/bare/wrong/flow.omen:50:56: error: expected i32, found i64; use '@cast(i32, ...)' to convert it
+    const assigns_wide = fn(y: i64) void { var x: i32 = 5; x += y; };
+                                                           ^^^^^^^
+tests/bare/wrong/flow.omen:51:48: error: expected a number, found bool
+    const assigns_bool = fn() void { var x = true; x += true; };
+                                                   ^
+tests/bare/wrong/flow.omen:52:37: error: '_' only works with '='
+    const assigns_nothing = fn() void { _ += 5; };
+                                        ^
+tests/bare/wrong/flow.omen:53:64: error: 'x' belongs to the function around this one; functions don't capture
+    const captures = fn(x: i32) void { const f = fn() i32 { return x; }; };
+                                                                   ^
+tests/bare/wrong/flow.omen:54:43: error: unknown name 'missing'
+    const after_return = fn() i32 { return 1; missing(); };
+                                              ^^^^^^^
+tests/bare/wrong/flow.omen:55:22: error: a parameter can't be 'void'
+    const params = fn(x: void) void {};
+                         ^^^^
+tests/bare/wrong/flow.omen:56:27: error: a parameter that takes a type has to be 'comptime'
+    const params_type = fn(x: type) void {};
+                              ^^^^
+tests/bare/wrong/flow.omen:57:31: error: 'noreturn' only works as what a function returns
+    const params_noreturn = fn(x: noreturn) void {};
+                                  ^^^^^^^^
+tests/bare/wrong/flow.omen:58:23: error: a parameter can't be 'void'
+    const type_params: fn(void) void = 5;
+                          ^^^^
+tests/bare/wrong/flow.omen:59:24: error: a function that takes this is generic, so it has no type of its own
+    const type_generic: fn(type) void = 5;
+                           ^^^^
+tests/bare/wrong/flow.omen:60:20: error: a function that takes this is generic, so it has no type of its own
+    const type_any: fn(anytype) void = 5;
+                       ^^^^^^^
+tests/bare/wrong/flow.omen:61:23: error: 'a b' can't be a name in C
+    const c_name = extern("a b") fn() void;
+                          ^^^^^
+tests/bare/wrong/flow.omen:62:29: error: '1a' can't be a name in C
+    const c_name_digit = extern("1a") fn() void;
+                                ^^^^
+tests/bare/wrong/flow.omen:63:32: error: a function that takes this is generic, so it has no type of its own
+    const c_type = extern fn(x: fn(type) i32) void;
+                                   ^^^^
+tests/bare/wrong/flow.omen:64:30: error: a type only exists while compiling, so C can't use it
+    const c_return = extern fn() type;
+                                 ^^^^
+tests/bare/wrong/flow.omen:65:31: error: this needs its name in C, as in 'extern("puts") fn'
+    const c_unnamed = fn() void { extern fn() void; };
+                                  ^^^^^^^^^^^^^^^^
+tests/bare/wrong/flow.omen:66:71: error: a whole number has no field 'a'
+    const local_const = fn(x: i32) void { comptime const y = 5; const z = y.a; };
+                                                                          ^^^

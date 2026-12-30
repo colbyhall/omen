@@ -1,0 +1,39 @@
+tests/wrong/pointers.omen:15:95: error: what *void points to isn't known; use '@ptrCast' first
+    const f1 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { var n = i; const v: *void = &n; _ = v.*; };
+                                                                                                  ^^^
+tests/wrong/pointers.omen:16:76: error: expected *void, found *const usize
+    const f2 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const v: *void = &i; };
+                                                                               ^^
+tests/wrong/pointers.omen:17:110: error: expected *const usize, found *const void
+    const f3 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const v: *const void = &i; const n: *const usize = v; };
+                                                                                                                 ^
+tests/wrong/pointers.omen:18:69: error: 'void' has no values, so it can't be used here
+    const f4 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const v: ?void = .none; };
+                                                                        ^^^^
+tests/wrong/pointers.omen:19:69: error: *const P can't change what it points to, but *u32 could
+    const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const p = @ptrCast(*u32, &p); };
+                                                                        ^^^^^^^^^^^^^^^^^^
+tests/wrong/pointers.omen:20:84: error: [*]const u8 has no length, so this needs an end
+    const f6 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const s = "abc".ptr; _ = s[1..]; };
+                                                                                       ^^^^^^
+tests/wrong/pointers.omen:21:68: error: expected an array or a slice, found [*]const u8
+    const f7 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for x in "abc".ptr { } };
+                                                                       ^^^^^^^^^
+tests/wrong/pointers.omen:22:63: error: a type only exists while compiling, so it has no size
+    const f8 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = @sizeOf(type); };
+                                                                  ^^^^^^^^^^^^^
+tests/wrong/pointers.omen:23:63: error: '.none' has no value
+    const f9 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = @variant(u, "none"); };
+                                                                  ^^^^^^^^^^^^^^^^^^^
+tests/wrong/pointers.omen:24:64: error: U has no variant '.zip'
+    const f10 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = @variant(u, "zip"); };
+                                                                   ^^^^^^^^^^^^^^^^^^
+tests/wrong/pointers.omen:25:73: error: '@tagName' needs an enum or a union, found usize
+    const f11 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = @tagName(i); };
+                                                                            ^
+tests/wrong/pointers.omen:26:71: error: no
+    const f12 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { comptime { @panic("no"); } };
+                                                                          ^^^^^^^^^^^^
+tests/wrong/pointers.omen:27:60: error: '@runtime' is unknown or not supported by the compiler yet
+    const f13 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { @runtime("free", 1); };
+                                                               ^^^^^^^^^^^^^^^^^^^

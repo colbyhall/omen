@@ -1,0 +1,210 @@
+tests/wrong/types.omen:8:12: error: there are two fields named 'x'
+    const a1 = @Struct(&.{ .{ .name = "x", .type = i32 }, .{ .name = "x", .type = u8 } });
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:9:12: error: field 0 has an empty name
+    const a2 = @Struct(&.{.{ .name = "", .type = i32 }});
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:10:12: error: the field 'x' can't be 'void'
+    const a3 = @Struct(&.{.{ .name = "x", .type = void }});
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:11:12: error: the default of 'x': 300 doesn't fit in u8
+    const a4 = @Struct(&.{.{ .name = "x", .type = u8, .default = .some(300) }});
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:12:12: error: the default of 'x': expected u8, found []const u8
+    const a5 = @Struct(&.{.{ .name = "x", .type = u8, .default = .some("text") }});
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:13:20: error: expected []const Field, found a whole number
+    const a6 = @Struct(5);
+                       ^
+tests/wrong/types.omen:14:23: error: expected Field, found a whole number
+    const a7 = @Struct(&.{5});
+                          ^
+tests/wrong/types.omen:15:23: error: the field 'type' is missing
+    const a8 = @Struct(&.{.{ .name = "x" }});
+                          ^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:16:12: error: 'x' and 'y' are both 1
+    const a9 = @Enum(u8, &.{ .{ .name = "x", .value = 1 }, .{ .name = "y", .value = 1 } });
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:17:13: error: 256 doesn't fit in u8
+    const a10 = @Enum(u8, &.{.{ .name = "x", .value = 256 }});
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:18:19: error: an enum is stored as an integer, not as f32
+    const a11 = @Enum(f32, &.{});
+                      ^^^
+tests/wrong/types.omen:19:47: error: expected a type, found a whole number
+    const a12 = @Union(&.{.{ .name = "x", .type = 5 }});
+                                                  ^
+tests/wrong/types.omen:20:90: error: the field 'y' is missing
+    const a13: @Struct(&.{ .{ .name = "x", .type = i32 }, .{ .name = "y", .type = i32 } }) = .{ .x = 1 };
+                                                                                             ^^^^^^^^^^^
+tests/wrong/types.omen:21:90: error: union(enum) { x: i32, n } has no variant '.y'
+    const a14: @Union(&.{ .{ .name = "x", .type = i32 }, .{ .name = "n", .type = void } }) = .y;
+                                                                                             ^^
+tests/wrong/types.omen:23:13: error: information about enums with values this large is not supported by the compiler yet
+    const a15 = @typeInfo(Large);
+                ^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:24:23: error: expected a type, found a whole number
+    const a16 = @typeInfo(5);
+                          ^
+tests/wrong/types.omen:25:13: error: struct { a: i32, b: i32, c: i32, d: i32, ... } has nothing named 'nothing'
+    const a17 = @Struct(&.{ .{ .name = "a", .type = i32 }, .{ .name = "b", .type = i32 }, .{ .name = "c", .type = i32 },
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:28:20: error: expected Named, found a whole number
+    const a18: Named = 5;
+                       ^
+tests/wrong/types.omen:29:57: error: expected struct { b: i32 }, found a whole number
+    const a19: @Struct(&.{.{ .name = "b", .type = i32 }}) = 5;
+                                                            ^
+tests/wrong/types.omen:32:50: error: needs a struct, not i32
+        const .@"struct"(info) = @typeInfo(T) else { @compileError("needs a struct, not " ++ @typeName(T)); };
+                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:40:11: note: needed here
+    const b1: Optional(i32) = .{};
+              ^^^^^^^^^^^^^
+tests/wrong/types.omen:36:49: error: 'child' isn't known while compiling
+            field.* = .{ .name = old.name, .type = ?child, .default = .some(.none) };
+                                                    ^^^^^
+tests/wrong/types.omen:41:11: note: needed here
+    const b2: Optional(struct { x: i32 }) = .{ .x = 5, .y = 1 };
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:44:40: error: U has no variant '.c'
+    const c1 = fn(u: U) bool { return u == .c; };
+                                           ^^
+tests/wrong/types.omen:45:35: error: U has no variant '.c'
+    const c2 = fn(u: U) bool { return .c != u; };
+                                      ^^
+tests/wrong/types.omen:46:46: error: Tag(U) has no variant '.c'
+    const c3 = fn(u: U) bool { return @tag(u) == .c; };
+                                                 ^^
+tests/wrong/types.omen:47:39: error: expected i32, found Tag(U)
+    const c4 = fn(u: U) i32 { return @tag(u); };
+                                          ^
+tests/wrong/types.omen:48:39: error: '@tag' needs a union, found a whole number
+    const c5 = fn(u: U) i32 { return @tag(5); };
+                                          ^
+tests/wrong/types.omen:49:43: error: '.none' doesn't take a value
+    const c6 = fn(u: ?i32) bool { return u == .none(5); };
+                                              ^^^^^^^^
+tests/wrong/types.omen:51:12: error: this has no value to give 'c8'
+    const c8 = comptime { @print(5); };
+               ^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:52:47: error: this 'switch' doesn't handle '.b'
+    const c9 = fn(u: U) bool { return switch @tag(u) { .a => true }; };
+                                                  ^
+tests/wrong/types.omen:58:53: error: 'text' isn't known while compiling
+    const d5 = fn(text: []const u8) void { std.io.print(text, .{}); };
+                                                        ^^^^
+tests/wrong/types.omen:59:48: error: 'append' changes this, so it has to be a 'var'
+    const d6 = fn(list: std.ArrayList(i32)) void { list.append(std.heap.default, 5); };
+                                                   ^^^^
+tests/wrong/types.omen:60:63: error: expected i32, found []const u8
+    const d7 = fn(map: std.HashMap(i32, u8)) ?u8 { return map.get("text"); };
+                                                                  ^^^^^^
+tests/wrong/types.omen:62:60: error: a whole number has no field 'missing'
+    const d9 = fn(value: anytype) void { std.io.print("{d}", .{value.missing}); };
+                                                               ^^^^^^^^^^^^^
+tests/wrong/types.omen:63:25: note: needed here
+    const d10 = fn() void { d9(5); };
+                            ^^^^^
+tests/wrong/types.omen:64:25: error: std has nothing named 'nothing'
+    const d11 = fn() void { std.nothing(); };
+                            ^^^^^^^^^^^
+tests/wrong/types.omen:65:49: error: std has nothing named 'array_list'
+    const d12 = fn(list: std.ArrayList(i32)) void { std.array_list.grow(5); };
+                                                    ^^^^^^^^^^^^^^
+tests/wrong/types.omen:66:96: error: expected i32, found []const u8
+    const e1 = fn(value: anytype) i32 { const .int(info) = @typeInfo(@TypeOf(value)) else { return "text"; }; return info.bits; };
+                                                                                                   ^^^^^^
+tests/wrong/types.omen:67:30: note: needed here
+    const e2 = fn() i32 { return e1(1.5) + e1(@cast(u8, 1)); };
+                                 ^^^^^^^
+tests/wrong/types.omen:68:13: error: use 'switch' or 'if const' to get at '.struct'
+    const any = @typeInfo(struct { x: i32 = 5 }).@"struct".fields[0].default;
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:78:90: error: expected a number, found []const u8
+        comptime for field in info.fields { if const .some(default) = field.default { sum += default; } }
+                                                                                             ^^^^^^^
+tests/wrong/types.omen:84:12: error: the type of this isn't known here; use 'comptime for', or a 'comptime' parameter
+        return default + 1;
+               ^^^^^^^
+<std>/std.omen:62:14: error: 'Tag' needs a union, not i32
+            _ => @compileError("'Tag' needs a union, not " ++ @typeName(T)),
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:50:21: note: needed here
+    const c7 = fn(u: U) std.Tag(i32) { return u; };
+                        ^^^^^^^^^^^^
+<std>/algo.omen:212:78: error: i32 has no field 'x'
+            pub const less = fn(self: @This(), a: T, b: T) bool { return is_less(@field(a, name), @field(b, name)); };
+                                                                                 ^^^^^^^^^^^^^^^
+<std>/algo.omen:29:22: note: needed here
+        sort_with(items, ByField(ItemOf(@TypeOf(items)), name).{});
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:61:35: note: needed here
+    const d8 = fn(list: []i32) void { std.algo.sort_by_field(list, "x"); };
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:102:32: error: this format needs more values than it is given
+                if used == count { @compileError("this format needs more values than it is given"); }
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:32:27: note: needed here
+        comptime for piece in parse(format, args.len) {
+                              ^^^^^^^^^^^^^^^^^^^^^^^
+<std>/io.omen:15:13: note: needed here
+                fmt.write(&output, format, args);
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/io.omen:9:5: note: needed here
+        write(.stdout, format, args);
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:54:24: note: needed here
+    const d1 = fn() void { std.io.print("{d} {d}", .{1}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:108:27: error: this format needs fewer values than it is given
+            if used < count { @compileError("this format needs fewer values than it is given"); }
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:32:27: note: needed here
+        comptime for piece in parse(format, args.len) {
+                              ^^^^^^^^^^^^^^^^^^^^^^^
+<std>/io.omen:15:13: note: needed here
+                fmt.write(&output, format, args);
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/io.omen:9:5: note: needed here
+        write(.stdout, format, args);
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:55:24: note: needed here
+    const d2 = fn() void { std.io.print("{d}", .{ 1, 2 }); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:122:5: error: unknown format '{q}'
+        @compileError("unknown format '{" ++ name ++ "}'");
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:103:73: note: needed here
+                pieces = pieces ++ &.{Piece.value(.{ .index = used, .kind = parse_kind(format[i + 1..end]) })};
+                                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:32:27: note: needed here
+        comptime for piece in parse(format, args.len) {
+                              ^^^^^^^^^^^^^^^^^^^^^^^
+<std>/io.omen:15:13: note: needed here
+                fmt.write(&output, format, args);
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/io.omen:9:5: note: needed here
+        write(.stdout, format, args);
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:57:24: note: needed here
+    const d4 = fn() void { std.io.print("{q}", .{1}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:155:5: error: '{d}' can't write []const u8
+        @compileError("'{" ++ kind ++ "}' can't write " ++ @typeName(T));
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:136:18: note: needed here
+                _ => mismatch("d", T),
+                     ^^^^^^^^^^^^^^^^
+<std>/fmt.omen:35:30: note: needed here
+                .value(value) => write_value(writer, value.kind, args[value.index]),
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/io.omen:15:13: note: needed here
+                fmt.write(&output, format, args);
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/io.omen:9:5: note: needed here
+        write(.stdout, format, args);
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:56:24: note: needed here
+    const d3 = fn() void { std.io.print("{d}", .{"text"}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

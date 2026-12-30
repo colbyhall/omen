@@ -1,0 +1,3 @@
+tests/bare/wrong/twice.omen:5:27: error: 'B' contains itself; use a pointer
+    const Size = struct { x: [@sizeOf(B)]u8 };
+                              ^^^^^^^^^^

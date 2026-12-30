@@ -1,0 +1,6 @@
+// Strings next to each other.
+
+const main = fn() void { };
+
+const f1 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const s = "a" "\q" "b"; return a; };
+const f2 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const s = "\x4" "1"; return a; };

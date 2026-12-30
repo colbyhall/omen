@@ -1,0 +1,10 @@
+// Functions in C.
+
+const main = fn() void { };
+
+const c1 = struct { const f = extern fn(x: []const u8) void; };
+const c2 = struct { const f = extern fn(x: [4]u8) void; };
+const c3 = struct { const f = extern fn() ?i32; };
+const c4 = struct { const f = extern("a b") fn() void; };
+const c5 = struct { const s: struct { f: fn() void } = .{ .f = extern fn() void }; };
+const c6 = struct { const f = extern fn() i32; const x = f(); };

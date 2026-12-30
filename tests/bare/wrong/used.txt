@@ -1,0 +1,3 @@
+tests/bare/wrong/used.omen:3:43: error: '++' only works on values that are known while compiling
+    const join = fn(p: []const u8) void { _ = "a" ++ p; };
+                                              ^^^^^^^^

@@ -1,0 +1,19 @@
+Nothing here is a program. It is for comparing tokens, so most of it is broken.
+
+<<= >>= +%= +|= -%= -|= *%= *|= ..= .. .* -> => == != <= >= << >> && || ++ +% +| -% -| *% *| += -= *= /= %= &= |= ^= ( ) { } [ ] , ; : . ? + - * / % & | ^ ~ ! < > =
+<<=>>=+%=+|=-%=-|=*%=*|=..=...*->=>==!=<=>=<<>>&&||+++%+|-%-|*%*|+=-=*=/=%=&=|=^=(){}[],;:.?+-*/%&|^~!<>=
+break comptime const continue defer else enum extern false fn for if in packed pub return struct switch true try union var while
+iff _if i2 If _ __ a1_b @"struct" @typeInfo @_x @ @1 @@ @" @"open
+0 7 1_000 1.5 1e9 2.5e-3 1E+2 0xff_00 0xAbC 0b101 0o17 0.. 1..=2 1.max 1.5.2 1.e2
+12abc 0x 0b12 0o8 0xfg 0b 0b_1 1__0 1_ 1e 1e+ 1.5_ 1_.5 1e5_ 0x1.5 1_000_u8 0x1__2
+"" "a" "a \" b" "\\" "\x41\n" "unclosed
+"unclosed \
+'a' '\'' '\\' '"' '' ''' 'ab' 'unclosed
+'unclosed \
+a $ b # ` \ ? Ã© â†’ ðŸ˜€ // Ã© "comment" 'x
+//
+/ / /// //
+a//b
+"Ã©ðŸ˜€" 'Ã©' @"Ã©" aÃ©
+ÿ € Ã a â† b ðŸ˜ c øˆ
+"ÿ" ðŸ

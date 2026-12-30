@@ -1,0 +1,26 @@
+// Making and using structs.
+
+const main = fn() void { };
+
+const P = struct {
+    x: i32,
+    y: i32 = 2,
+    const get = fn(self: P) i32 { return self.x; };
+    const set = fn(self: *P) void { self.x = 1; };
+    const free = fn() void { };
+};
+const E = enum { a, b, c };
+const U = union(enum) { n: i32, e: E, p: P, none };
+
+const f1 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = P.{ .y = 1 }; };
+const f2 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = P.{ .x = 1, .z = 1 }; };
+const f3 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = P.{ .x = 1, .x = 2 }; };
+const f4 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = P.{ 1, 2 }; };
+const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = p.q; };
+const f6 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = p == p; };
+const f7 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { p.x = 2; };
+const f8 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { p.set(); };
+const f9 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { p.free(); };
+const f10 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = p.get; };
+const f11 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const x = .{ .a = 1, .a = 2 }; };
+const f12 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const x = .{ 1, 2 }; _ = x[2]; };

@@ -1,0 +1,3 @@
+tests/bare/wrong/main_type.omen:1:1: error: 'main' must be 'fn() void'
+    const main = fn(x: i32) void {};
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

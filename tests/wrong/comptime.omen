@@ -1,0 +1,9 @@
+// Code that goes wrong while it runs in the compiler.
+
+const main = fn() void { };
+
+const c1 = struct { const x: u8 = { var a: u8 = 250; for _ in 0..9 { a += 1; } a }; };
+const c2 = struct { const x = { var a: i32 = 0; 5 / a }; };
+const c3 = struct { const x = { while true { } }; };
+const c4 = struct { const f = fn(n: u32) u32 { return f(n); }; const x = f(1); };
+const c5 = struct { comptime { if 1 + 1 == 2 { @compileError("a" ++ "b"); } } };

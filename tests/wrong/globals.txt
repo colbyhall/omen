@@ -1,0 +1,18 @@
+tests/wrong/globals.omen:5:61: error: 'g' is a 'var', so its value isn't known while compiling
+    const c1 = struct { var g: i32 = 1; const p = &g; const x = p.*; };
+                                                                ^^^
+tests/wrong/globals.omen:6:65: error: 'g' is a 'var', so its value isn't known while compiling
+    const c2 = struct { var g: [2]i32 = .{ 1, 2 }; const s: []i32 = &g; };
+                                                                    ^^
+tests/wrong/globals.omen:7:34: error: 'g' is a 'var', so its value isn't known while compiling
+    const c3 = struct { var g: i32 = g; };
+                                     ^
+tests/wrong/globals.omen:8:30: error: the value of 'g' depends on itself
+    const c4 = struct { var g = &g; };
+                                 ^
+tests/wrong/globals.omen:9:79: error: expected *i32, found *const i32
+    const c5 = struct { var g: i32 = 1; const p: *const i32 = &g; const q: *i32 = p; };
+                                                                                  ^
+tests/wrong/globals.omen:10:44: error: the value of 'a' depends on itself
+    const c6 = struct { const a = b; const b = a; };
+                                               ^

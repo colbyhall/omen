@@ -1,0 +1,24 @@
+tests/wrong/try.omen:5:85: error: this value isn't used; assign it to '_' to ignore it
+    const c1 = struct { const f = fn() ?i32 { return .some(1); }; const g = fn() ?i32 { try(.some) f(); return .none; }; };
+                                                                                        ^^^^^^^^^^^^^^
+tests/wrong/try.omen:6:91: error: 'try' passes on '.none' by returning it, but 'g' returns i32
+    const c2 = struct { const f = fn() ?i32 { return .some(1); }; const g = fn() i32 { return try(.some) f(); }; };
+                                                                                              ^^^^^^^^^^^^^^
+tests/wrong/try.omen:7:109: error: 'try' needs a union, found a whole number
+    const c3 = struct { const f = fn() ?i32 { return .some(1); }; const g = fn() ?i32 { return .some(try(.some) 5); }; };
+                                                                                                                ^
+tests/wrong/try.omen:8:102: error: ?i32 has no variant '.ok'
+    const c4 = struct { const f = fn() ?i32 { return .some(1); }; const g = fn() ?i32 { return .some(try(.ok) f()); }; };
+                                                                                                         ^^^
+tests/wrong/try.omen:9:97: error: 'try' can't leave a 'defer'
+    const c5 = struct { const f = fn() ?i32 { return .some(1); }; const g = fn() ?i32 { defer { _ = try(.some) f(); } return .none; }; };
+                                                                                                    ^^^^^^^^^^^^^^
+tests/wrong/try.omen:10:73: error: 'try' only works inside a function
+    const c6 = struct { const f = fn() ?i32 { return .some(1); }; const x = try(.some) f(); };
+                                                                            ^^^^^^^^^^^^^^
+tests/wrong/try.omen:11:223: error: 'try' can't pass on '.err', since ?i32 has no variant with that name
+    const c7 = struct { const f = fn() ?i32 { return .some(1); }; const A = union(enum) { ok: i32, err: u8 }; const B = union(enum) { ok: i32, err: i8 }; const a = fn() A { return .ok(1); }; const g = fn() ?i32 { return .some(try(.ok) a()); }; };
+                                                                                                                                                                                                                                  ^^^^^^^^^^^^
+tests/wrong/try.omen:12:218: error: 'try' can't pass on '.err': it holds u8, but in B it holds i8
+    const c8 = struct { const f = fn() ?i32 { return .some(1); }; const A = union(enum) { ok: i32, err: u8 }; const B = union(enum) { ok: i32, err: i8 }; const a = fn() A { return .ok(1); }; const g = fn() B { return .ok(try(.ok) a()); }; };
+                                                                                                                                                                                                                             ^^^^^^^^^^^^

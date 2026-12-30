@@ -1,0 +1,12 @@
+// `try` with a pattern.
+
+const main = fn() void { };
+
+const c1 = struct { const f = fn() ?i32 { return .some(1); }; const g = fn() ?i32 { try(.some) f(); return .none; }; };
+const c2 = struct { const f = fn() ?i32 { return .some(1); }; const g = fn() i32 { return try(.some) f(); }; };
+const c3 = struct { const f = fn() ?i32 { return .some(1); }; const g = fn() ?i32 { return .some(try(.some) 5); }; };
+const c4 = struct { const f = fn() ?i32 { return .some(1); }; const g = fn() ?i32 { return .some(try(.ok) f()); }; };
+const c5 = struct { const f = fn() ?i32 { return .some(1); }; const g = fn() ?i32 { defer { _ = try(.some) f(); } return .none; }; };
+const c6 = struct { const f = fn() ?i32 { return .some(1); }; const x = try(.some) f(); };
+const c7 = struct { const f = fn() ?i32 { return .some(1); }; const A = union(enum) { ok: i32, err: u8 }; const B = union(enum) { ok: i32, err: i8 }; const a = fn() A { return .ok(1); }; const g = fn() ?i32 { return .some(try(.ok) a()); }; };
+const c8 = struct { const f = fn() ?i32 { return .some(1); }; const A = union(enum) { ok: i32, err: u8 }; const B = union(enum) { ok: i32, err: i8 }; const a = fn() A { return .ok(1); }; const g = fn() B { return .ok(try(.ok) a()); }; };

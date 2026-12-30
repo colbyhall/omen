@@ -1,0 +1,237 @@
+tests/bare/wrong/generics.omen:3:60: error: bool can't be compared like this
+    const max = fn(comptime T: type, a: T, b: T) T { return if a > b { a } else { b }; };
+                                                               ^^^^^
+tests/bare/wrong/generics.omen:35:54: note: needed here
+    const calls4 = fn(a: i32, b: u8, c: bool) void { _ = max(bool, c, c); };
+                                                         ^^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:4:58: error: expected a number, found bool
+    const twice = fn(value: anytype) @TypeOf(value) { return value + value; };
+                                                             ^^^^^
+tests/bare/wrong/generics.omen:37:54: note: needed here
+    const calls6 = fn(a: i32, b: u8, c: bool) void { _ = twice(c); };
+                                                         ^^^^^^^^
+tests/bare/wrong/generics.omen:5:22: error: a parameter that takes a type has to be 'comptime'
+    const forgot = fn(T: type) void { };
+                         ^^^^
+tests/bare/wrong/generics.omen:10:65: error: expected i32, found bool
+        const set = fn(self: *Pair, value: anytype) void { self.x = value; };
+                                                                    ^^^^^
+tests/bare/wrong/generics.omen:46:48: note: needed here
+    const methods2 = fn(p: Pair) void { var q = p; q.set(true); };
+                                                   ^^^^^^^^^^^
+tests/bare/wrong/generics.omen:16:47: error: expected usize, found i32; use '@cast(usize, ...)' to convert it
+    const generic_value = fn(comptime n: i32, x: [n]u8) void { };
+                                                  ^
+tests/bare/wrong/generics.omen:43:51: note: needed here
+    const calls12 = fn(a: i32, b: u8, c: bool) void { generic_value(-1, .{}); };
+                                                      ^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:20:66: error: expected a number, found []const u8
+            const wrong = fn(self: @This()) i32 { return self.item + "a"; };
+                                                                     ^^^
+tests/bare/wrong/generics.omen:69:43: note: needed here
+    const lists1 = fn(a: i32) void { const x: List(i32) = .{ .item = a }; };
+                                              ^^^^^^^^^
+tests/bare/wrong/generics.omen:24:47: error: this keeps calling itself while compiling
+    const deep = fn(comptime n: u32) u32 { return deep(n + 1); };
+                                                  ^^^^^^^^^^^
+tests/bare/wrong/generics.omen:24:47: note: needed here
+    const deep = fn(comptime n: u32) u32 { return deep(n + 1); };
+                                                  ^^^^^^^^^^^
+tests/bare/wrong/generics.omen:75:38: note: needed here
+    const lists7 = fn(a: i32) void { _ = deep(0); };
+                                         ^^^^^^^
+tests/bare/wrong/generics.omen:25:43: error: i32 has no field 'missing'
+    const inner = fn(x: anytype) i32 { return x.missing; };
+                                              ^^^^^^^^^
+tests/bare/wrong/generics.omen:76:75: note: needed here
+    const lists8 = fn(a: i32) void { const x: List(i32) = .{ .item = a }; _ = inner(a) + middle(x); };
+                                                                              ^^^^^^^^
+tests/bare/wrong/generics.omen:25:43: error: List(i32) has no field 'missing'
+    const inner = fn(x: anytype) i32 { return x.missing; };
+                                              ^^^^^^^^^
+tests/bare/wrong/generics.omen:26:44: note: needed here
+    const middle = fn(x: anytype) i32 { return inner(x); };
+                                               ^^^^^^^^
+tests/bare/wrong/generics.omen:76:86: note: needed here
+    const lists8 = fn(a: i32) void { const x: List(i32) = .{ .item = a }; _ = inner(a) + middle(x); };
+                                                                                         ^^^^^^^^^
+tests/bare/wrong/generics.omen:27:55: error: only for u8, not i32
+    const only = fn(comptime T: type) type { if T != u8 { @compileError("only for u8, not " ++ @typeName(T)); } return T; };
+                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:78:51: note: needed here
+    const lists10 = fn(a: i32) void { _ = only(u8) == only(i32); };
+                                                      ^^^^^^^^^
+tests/bare/wrong/generics.omen:28:45: error: 'makes_void(i32)' can reach its end without returning i32
+    const makes_void = fn(comptime T: type) T { };
+                                                ^
+tests/bare/wrong/generics.omen:79:39: note: needed here
+    const lists11 = fn(a: i32) void { _ = makes_void(i32); };
+                                          ^^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:29:66: error: there is already a field named 'a'
+    const Broken = fn(comptime T: type) type { return struct { a: T, a: T }; };
+                                                                     ^^^^
+tests/bare/wrong/generics.omen:81:44: note: needed here
+    const lists13 = fn(a: i32) void { const b: Broken(u8) = .{}; };
+                                               ^^^^^^^^^^
+tests/bare/wrong/generics.omen:32:54: error: 'max' takes 3 argument(s), found 2
+    const calls1 = fn(a: i32, b: u8, c: bool) void { _ = max(i32, a); };
+                                                         ^^^^^^^^^^^
+tests/bare/wrong/generics.omen:33:58: error: expected a type, found a whole number
+    const calls2 = fn(a: i32, b: u8, c: bool) void { _ = max(5, a, a); };
+                                                             ^
+tests/bare/wrong/generics.omen:34:66: error: expected i32, found bool
+    const calls3 = fn(a: i32, b: u8, c: bool) void { _ = max(i32, b, c); };
+                                                                     ^
+tests/bare/wrong/generics.omen:38:60: error: this has no value to pass
+    const calls7 = fn(a: i32, b: u8, c: bool) void { _ = twice(nothing()); };
+                                                               ^^^^^^^^^
+tests/bare/wrong/generics.omen:39:79: error: this number needs a type, since it's only known when the program runs
+    const calls8 = fn(a: i32, b: u8, c: bool) void { _ = twice(@panic("stops")) + 1; };
+                                                                                  ^
+tests/bare/wrong/generics.omen:41:59: error: expected a type, found i32
+    const calls10 = fn(a: i32, b: u8, c: bool) void { _ = max(a, a, a); };
+                                                              ^
+tests/bare/wrong/generics.omen:42:65: error: 'a' isn't known while compiling
+    const calls11 = fn(a: i32, b: u8, c: bool) void { generic_value(a, .{}); };
+                                                                    ^
+tests/bare/wrong/generics.omen:45:37: error: 'set' changes this, so it has to be a 'var'
+    const methods1 = fn(p: Pair) void { p.set(5); };
+                                        ^
+tests/bare/wrong/generics.omen:47:48: error: 'set' takes 1 argument(s), found 2
+    const methods3 = fn(p: Pair) void { var q = p; q.set(1, 2); };
+                                                   ^^^^^^^^^^^
+tests/bare/wrong/generics.omen:48:48: error: 'other' doesn't take a Pair first, so it can't be called on one
+    const methods4 = fn(p: Pair) void { var q = p; q.other(5); };
+                                                   ^^^^^^^^^^
+tests/bare/wrong/generics.omen:49:48: error: 'none' doesn't take a Pair first, so it can't be called on one
+    const methods5 = fn(p: Pair) void { var q = p; q.none(); };
+                                                   ^^^^^^^^
+tests/bare/wrong/generics.omen:50:52: error: 'any' takes 0 argument(s), found 1
+    const methods6 = fn(p: Pair) void { var q = p; _ = q.any(1); };
+                                                       ^^^^^^^^
+tests/bare/wrong/generics.omen:52:48: error: 'x' is a field, not a function
+    const methods8 = fn(p: Pair) void { var q = p; q.x(1); };
+                                                   ^^^^^^
+tests/bare/wrong/generics.omen:53:54: error: unknown name 'c'
+    const methods9 = fn(p: Pair) void { _ = p.f(1) + p.f(c); };
+                                                         ^
+tests/bare/wrong/generics.omen:54:38: error: a generic function has no field 'x'
+    const methods10 = fn(p: Pair) void { twice.x = 5; };
+                                         ^^^^^^^
+tests/bare/wrong/generics.omen:55:43: error: expected fn(i32) i32, found a generic function; wrap it in one that isn't
+    const values1 = fn(a: i32) void { _ = run(twice); };
+                                              ^^^^^
+tests/bare/wrong/generics.omen:56:43: error: a variable can't hold a generic function, which only exists while compiling
+    const values2 = fn(a: i32) void { var f = twice; };
+                                              ^^^^^
+tests/bare/wrong/generics.omen:57:46: error: this needs a type before anything can point to it
+    const values3 = fn(a: i32) void { const g = &twice; };
+                                                 ^^^^^
+tests/bare/wrong/generics.omen:58:39: error: a generic function can't be compared like this
+    const values4 = fn(a: i32) void { _ = twice == twice; };
+                                          ^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:59:53: error: a function that takes this is generic, so it has no type of its own
+    const values5 = fn(a: i32) void { const list: [2]fn(anytype) void = .{ 1, 2 }; };
+                                                        ^^^^^^^
+tests/bare/wrong/generics.omen:60:56: error: a function that takes this is generic, so it has no type of its own
+    const values6 = fn(a: i32) void { const h: fn(comptime i32) void = nothing; };
+                                                           ^^^
+tests/bare/wrong/generics.omen:61:39: error: '[_]' only works as the type of a declaration
+    const values7 = fn(a: i32) void { _ = [_]anytype; };
+                                          ^^^^^^^^^^
+tests/bare/wrong/generics.omen:62:54: error: a variable can't hold anytype, which only exists while compiling
+    const values8 = fn(a: i32) void { const x: anytype = a; };
+                                                         ^
+tests/bare/wrong/generics.omen:63:39: error: unknown name 'x'
+    const values9 = fn(a: i32) void { _ = x + 1; };
+                                          ^
+tests/bare/wrong/generics.omen:65:50: error: a variable can't hold a type, which only exists while compiling
+    const values11 = fn(a: i32) void { var t: type = i32; };
+                                                     ^^^
+tests/bare/wrong/generics.omen:66:46: error: a variable can't hold a type, which only exists while compiling
+    const values12 = fn(a: i32) void { const u = if a > 1 { i32 } else { u8 }; };
+                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:67:49: error: anytype only exists while compiling, so it has no size
+    const values13 = fn(a: i32) void { const size = @sizeOf(anytype); };
+                                                    ^^^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:68:40: error: a generic function only exists while compiling, so it has no size
+    const values14 = fn(a: i32) void { _ = @sizeOf(@TypeOf(twice)); };
+                                           ^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:72:65: error: expected u8, found i32; use '@cast(u8, ...)' to convert it
+    const lists4 = fn(a: i32) void { const y: List(u8) = .{ .item = a }; };
+                                                                    ^
+tests/bare/wrong/generics.omen:74:48: error: expected a type, found a whole number
+    const lists6 = fn(a: i32) void { const z: List(5) = 1; };
+                                                   ^
+tests/bare/wrong/generics.omen:82:67: error: expected Again(u8), found a whole number
+    const lists14 = fn(a: i32) void { const c: Again(u8) = .{ .next = 1 }; };
+                                                                      ^
+tests/bare/wrong/generics.omen:84:73: error: 'list' isn't known while compiling
+    const unrolled1 = fn(list: []const u8, a: i32) void { comptime for x in list { } };
+                                                                            ^^^^
+tests/bare/wrong/generics.omen:85:74: error: these items are constants, so remove the '*'
+    const unrolled2 = fn(list: []const u8, a: i32) void { comptime for *x in three { } };
+                                                                             ^^^^^
+tests/bare/wrong/generics.omen:86:74: error: the numbers in a range have no address, so remove the '*'
+    const unrolled3 = fn(list: []const u8, a: i32) void { comptime for *x in 0..3 { } };
+                                                                             ^
+tests/bare/wrong/generics.omen:87:76: error: 'a' isn't known while compiling
+    const unrolled4 = fn(list: []const u8, a: i32) void { comptime for x in 0..a { } };
+                                                                               ^
+tests/bare/wrong/generics.omen:88:55: error: this loop has no end; give one of its ranges an end
+    const unrolled5 = fn(list: []const u8, a: i32) void { comptime for x in 0.. { } };
+                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:89:73: error: this range ends before it starts
+    const unrolled6 = fn(list: []const u8, a: i32) void { comptime for x in 5..2 { } };
+                                                                            ^
+tests/bare/wrong/generics.omen:90:55: error: 20000 rounds are too many to unroll
+    const unrolled7 = fn(list: []const u8, a: i32) void { comptime for x in 0..20000 { } };
+                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:91:55: error: the inputs of this loop have different lengths
+    const unrolled8 = fn(list: []const u8, a: i32) void { comptime for x, y in three, 0..2 { } };
+                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:92:73: error: a range needs whole numbers, found a decimal number
+    const unrolled9 = fn(list: []const u8, a: i32) void { comptime for x in 1.5..2 { } };
+                                                                            ^^^
+tests/bare/wrong/generics.omen:93:80: error: bool and a whole number don't mix
+    const unrolled10 = fn(list: []const u8, a: i32) void { comptime for x in true..2 { } };
+                                                                                   ^
+tests/bare/wrong/generics.omen:94:74: error: expected an array or a slice, found a whole number
+    const unrolled11 = fn(list: []const u8, a: i32) void { comptime for x in 5 { } };
+                                                                             ^
+tests/bare/wrong/generics.omen:95:95: error: expected bool, found a whole number
+    const unrolled12 = fn(list: []const u8, a: i32) void { comptime for T in three { const x: T = 5; } };
+                                                                                                  ^
+tests/bare/wrong/generics.omen:96:88: error: a loop has no value, so 'break' can't give it one
+    const unrolled13 = fn(list: []const u8, a: i32) void { comptime for T in three { break 5; } };
+                                                                                           ^
+tests/bare/wrong/generics.omen:97:91: error: 'continue' only takes a value for a labeled 'switch'
+    const unrolled14 = fn(list: []const u8, a: i32) void { comptime for T in three { continue 5; } };
+                                                                                              ^
+tests/bare/wrong/generics.omen:98:88: error: this value isn't used; assign it to '_' to ignore it
+    const unrolled15 = fn(list: []const u8, a: i32) void { comptime loop: for T in three { T } };
+                                                                                           ^
+tests/bare/wrong/generics.omen:99:76: error: expected i32, but this has no value
+    const unrolled16 = fn(list: []const u8, a: i32) void { const result: i32 = comptime for T in three { }; };
+                                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:106:1: error: 'continues' can reach its end without returning i32
+    };
+    ^
+tests/bare/wrong/generics.omen:109:1: error: 'breaks' can reach its end without returning i32
+    };
+    ^
+tests/bare/wrong/generics.omen:110:59: error: a program compiled with '--bare' can't look into types
+    const info1 = fn(u: union(enum) { a: i32, b }) bool { _ = @typeInfo(i32); };
+                                                              ^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:111:59: error: a program compiled with '--bare' can't look into types
+    const info2 = fn(u: union(enum) { a: i32, b }) bool { _ = @Struct(&.{}); };
+                                                              ^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:113:64: error: '@tag' needs a union, found a whole number
+    const info4 = fn(u: union(enum) { a: i32, b }) bool { _ = @tag(5); };
+                                                                   ^
+<std>/std.omen:53:12: error: a program compiled with '--bare' can't look into types
+        switch @typeInfo(T) {
+               ^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:112:64: note: needed here
+    const info3 = fn(u: union(enum) { a: i32, b }) bool { _ = @tag(u); };
+                                                                   ^

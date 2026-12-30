@@ -1,0 +1,3 @@
+// Needs a type for every parameter.
+
+const main = fn(x: anytype) void { };

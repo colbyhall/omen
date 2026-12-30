@@ -1,0 +1,72 @@
+tests/wrong/expect.omen:6:38: error: expected bool, found a whole number
+    const not_bool = fn() void { @expect(1); };
+                                         ^
+tests/wrong/expect.omen:7:29: error: '@expect' takes 1 argument(s), found 0
+    const nothing = fn() void { @expect(); };
+                                ^^^^^^^^^
+tests/wrong/expect.omen:8:25: error: '@expect' takes 1 argument(s), found 2
+    const two = fn() void { @expect(true, false); };
+                            ^^^^^^^^^^^^^^^^^^^^
+tests/wrong/expect.omen:9:25: error: '@expectEqual' takes 2 argument(s), found 1
+    const one = fn() void { @expectEqual(1); };
+                            ^^^^^^^^^^^^^^^
+tests/wrong/expect.omen:10:28: error: a whole number and bool don't mix
+    const unlike = fn() void { @expectEqual(1, true); };
+                               ^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/expect.omen:11:64: error: expected i32, found u32; use '@cast(i32, ...)' to convert it
+    const unlike_types = fn(a: i32, b: u32) void { @expectEqual(a, b); };
+                                                                   ^
+tests/wrong/expect.omen:12:55: error: expected i32, found bool
+    const unlike_bool = fn(a: i32) void { @expectEqual(a, true); };
+                                                          ^^^^
+tests/wrong/expect.omen:13:42: error: the type of '.a' isn't known here
+    const no_type = fn() void { @expectEqual(.a, .a); };
+                                             ^^
+tests/wrong/expect.omen:14:50: error: expected i32, found []const u8
+    const second = fn(a: i32) void { @expectEqual(a, "a"); };
+                                                     ^^^
+tests/wrong/expect.omen:17:49: error: i32 and u32 don't mix; convert one with '@cast'
+    const mixed = fn(a: i32, b: u32) void { @expect(a == b); };
+                                                    ^^^^^^
+tests/wrong/expect.omen:18:45: error: Point can't be compared like this
+    const structs = fn(a: Point) void { @expect(a == a); };
+                                                ^^^^^^
+tests/wrong/expect.omen:19:42: error: expected i32, but this has no value
+    const value = fn() void { const x: i32 = @expect(true); };
+                                             ^^^^^^^^^^^^^
+tests/wrong/expect.omen:21:12: error: this isn't what was expected
+    comptime { @expect(1 + 1 == 3); }
+               ^^^^^^^^^^^^^^^^^^^
+tests/wrong/expect.omen:22:12: error: this isn't what was expected
+    comptime { @expect(false); }
+               ^^^^^^^^^^^^^^
+tests/wrong/expect.omen:23:12: error: this isn't what was expected
+    comptime { @expectEqual(1 + 1, 3); }
+               ^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/expect.omen:24:32: error: this isn't what was expected
+    const check = fn(n: i32) i32 { @expect(n > 0); @expectEqual(n, 1); return n; };
+                                   ^^^^^^^^^^^^^^
+tests/wrong/expect.omen:26:23: note: needed here
+    const less = comptime check(0);
+                          ^^^^^^^^
+tests/wrong/expect.omen:24:48: error: this isn't what was expected
+    const check = fn(n: i32) i32 { @expect(n > 0); @expectEqual(n, 1); return n; };
+                                                   ^^^^^^^^^^^^^^^^^^
+tests/wrong/expect.omen:27:23: note: needed here
+    const more = comptime check(2);
+                          ^^^^^^^^
+<std>/testing.omen:83:94: error: 'place' isn't known while compiling
+        stop("{s}: this isn't what was expected\n    expected: {any}\n    found:    {any}\n", .{ place, wanted, found });
+                                                                                                 ^^^^^
+tests/wrong/expect.omen:15:27: note: needed here
+    const types = fn() void { @expectEqual(Point, i32); };
+                              ^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/hash.omen:11:41: error: a parameter that takes a type has to be 'comptime'
+    pub const eql = fn(comptime T: type, a: T, b: T) bool {
+                                            ^
+<std>/testing.omen:58:66: note: needed here
+    pub const is_equal = fn(a: anytype, b: @TypeOf(a)) bool { return hash.eql(@TypeOf(a), a, b); };
+                                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/expect.omen:15:27: note: needed here
+    const types = fn() void { @expectEqual(Point, i32); };
+                              ^^^^^^^^^^^^^^^^^^^^^^^^

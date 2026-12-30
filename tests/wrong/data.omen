@@ -1,0 +1,16 @@
+// Making types from data.
+
+const main = fn() void { };
+
+const c1 = struct { const T = @Struct(&.{.{ .name = "x", .type = i32, .default = .some(true) }}); };
+const c2 = struct { const T = @Struct(&.{.{ .name = "x", .type = u8, .default = .some(300) }}); };
+const c3 = struct { const T = @Struct(&.{ .{ .name = "x", .type = u8 }, .{ .name = "x", .type = i8 } }); };
+const c4 = struct { const T = @Struct(&.{.{ .name = "", .type = u8 }}); };
+const c5 = struct { const T = @Struct(&.{.{ .name = "x", .type = void }}); };
+const c6 = struct { const T = @Enum(u8, &.{.{ .name = "x", .value = 300 }}); };
+const c7 = struct { const T = @Enum(u8, &.{ .{ .name = "x", .value = 3 }, .{ .name = "y", .value = 3 } }); };
+const f8 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const E = @Enum(f32, &.{}); return 1; };
+const f9 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const S = @Struct(3); return 1; };
+const f10 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: anytype = a; return 1; };
+const f11 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: anytype = .none; return 1; };
+const f12 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return comptime { var t: i32 = 0; const l: [_]anytype = .{ 1, 2 }; for n in l { t = n; } t }; };

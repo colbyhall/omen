@@ -1,0 +1,10 @@
+// Pointers to a `var` outside functions.
+
+const main = fn() void { };
+
+const c1 = struct { var g: i32 = 1; const p = &g; const x = p.*; };
+const c2 = struct { var g: [2]i32 = .{ 1, 2 }; const s: []i32 = &g; };
+const c3 = struct { var g: i32 = g; };
+const c4 = struct { var g = &g; };
+const c5 = struct { var g: i32 = 1; const p: *const i32 = &g; const q: *i32 = p; };
+const c6 = struct { const a = b; const b = a; };

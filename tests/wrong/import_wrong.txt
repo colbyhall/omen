@@ -1,0 +1,3 @@
+tests/wrong/import/wrong.omen:2:16: error: expected i32, found bool
+    const x: i32 = true;
+                   ^^^^

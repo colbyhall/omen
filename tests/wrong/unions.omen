@@ -1,0 +1,28 @@
+// Unions, enums and optionals.
+
+const main = fn() void { };
+
+const P = struct {
+    x: i32,
+    y: i32 = 2,
+    const get = fn(self: P) i32 { return self.x; };
+    const set = fn(self: *P) void { self.x = 1; };
+    const free = fn() void { };
+};
+const E = enum { a, b, c };
+const U = union(enum) { n: i32, e: E, p: P, none };
+
+const f1 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const x = .a; };
+const f2 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = E.z; };
+const f3 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = e == .z; };
+const f4 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = U.n; };
+const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = U.none(1); };
+const f6 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = u.n; };
+const f7 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = u == u; };
+const f8 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = u == .n(3); };
+const f9 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = u == .x; };
+const f10 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = .x != u; };
+const f11 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = .none < u; };
+const f12 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = @tag(i); };
+const f13 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const x: ?i32 = 5; };
+const f14 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = o + 1; };

@@ -1,0 +1,24 @@
+// `switch` has to handle everything, and only once.
+
+const main = fn() void { };
+
+const P = struct {
+    x: i32,
+    y: i32 = 2,
+    const get = fn(self: P) i32 { return self.x; };
+    const set = fn(self: *P) void { self.x = 1; };
+    const free = fn() void { };
+};
+const E = enum { a, b, c };
+const U = union(enum) { n: i32, e: E, p: P, none };
+
+const f1 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch e { .a => {}, .b => {} } };
+const f2 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch e { .a | .b => {}, .c => {}, _ => {} } };
+const f3 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n => {}, .e(.a) => {}, .p => {}, .none => {} } };
+const f4 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch @cast(u8, i) { 0..=9 => {}, 11..=255 => {} } };
+const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch @cast(u8, i) { 0..=9 => {}, 3..=8 => {}, _ => {} } };
+const f6 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { s: switch e { .a => { continue :s; }, _ => {} } };
+
+// The value that is missing.
+const g1 = fn(b: bool) void { switch b { false => {} } };
+const g2 = fn(b: bool) void { switch b { true => {} } };

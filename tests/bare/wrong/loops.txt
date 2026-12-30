@@ -1,0 +1,3 @@
+tests/bare/wrong/loops.omen:5:71: error: this loop has 1 name(s) but 2 input(s)
+    const f1 = fn(a: i32, b: u8, c: bool, d: f64) i32 { comptime for x in "ab", "abc" { } return a; };
+                                                                          ^^^^^^^^^^^

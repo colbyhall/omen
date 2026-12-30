@@ -1,0 +1,6 @@
+// The mistake is in the other file, though what is used of it is fine.
+
+const a = @import("import/wrong.omen");
+const b = a.fine;
+
+const main = fn() void { };

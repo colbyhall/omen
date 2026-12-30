@@ -28,11 +28,9 @@ jobs:
         with:
           persist-credentials: false
       - run: ./bootstrap.sh check
-      - run: ./omen-out/omen test std
-      - run: ./omen-out/omen test compiler/omen.omen
-      - run: ./omen-out/omen run examples/calc.omen
+      - run: ./omen-out/omen run tests/all.omen
 
-  # Every test, and whether both compilers agree.
+  # The tests of the compiler in Zig, and whether both compilers agree.
   tests:
     strategy:
       fail-fast: false

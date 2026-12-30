@@ -1,0 +1,36 @@
+tests/wrong/structs.omen:15:63: error: the field 'x' is missing
+    const f1 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = P.{ .y = 1 }; };
+                                                                  ^^^^^^^^^^^^
+tests/wrong/structs.omen:16:80: error: P has no field 'z'
+    const f2 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = P.{ .x = 1, .z = 1 }; };
+                                                                                   ^
+tests/wrong/structs.omen:17:80: error: 'x' is given twice
+    const f3 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = P.{ .x = 1, .x = 2 }; };
+                                                                                   ^
+tests/wrong/structs.omen:18:67: error: the fields of P need names, as in '.x = 1'
+    const f4 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = P.{ 1, 2 }; };
+                                                                      ^
+tests/wrong/structs.omen:19:63: error: P has no field 'q'
+    const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = p.q; };
+                                                                  ^^^
+tests/wrong/structs.omen:20:63: error: P can't be compared like this
+    const f6 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = p == p; };
+                                                                  ^^^^^^
+tests/wrong/structs.omen:21:59: error: this can't be changed, because it is 'const'
+    const f7 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { p.x = 2; };
+                                                              ^^^
+tests/wrong/structs.omen:22:59: error: 'set' changes this, so it has to be a 'var'
+    const f8 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { p.set(); };
+                                                              ^
+tests/wrong/structs.omen:23:59: error: 'free' doesn't take a P first, so it can't be called on one
+    const f9 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { p.free(); };
+                                                              ^^^^^^^^
+tests/wrong/structs.omen:24:64: error: 'get' belongs to the type, so call it or use 'P.get'
+    const f10 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = p.get; };
+                                                                   ^^^^^
+tests/wrong/structs.omen:25:86: error: 'a' is given twice
+    const f11 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const x = .{ .a = 1, .a = 2 }; };
+                                                                                         ^
+tests/wrong/structs.omen:26:87: error: there is no item 2, since the length is 2
+    const f12 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const x = .{ 1, 2 }; _ = x[2]; };
+                                                                                          ^

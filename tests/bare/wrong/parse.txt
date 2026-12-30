@@ -1,0 +1,3 @@
+tests/bare/wrong/parse.omen:1:36: error: string is not closed
+    const main = fn() void { const x = "a; };
+                                       ^^^^^^

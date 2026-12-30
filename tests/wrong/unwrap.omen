@@ -1,0 +1,11 @@
+// `const` with a pattern and `else`.
+
+const main = fn() void { };
+
+const c1 = struct { const U = union(enum) { n: i32, b: bool, none }; const One = union(enum) { a: i32 }; const f = fn(u: U, one: One) i32 { const .n(x) = u else { }; return x; }; };
+const c2 = struct { const U = union(enum) { n: i32, b: bool, none }; const One = union(enum) { a: i32 }; const f = fn(u: U, one: One) i32 { const .n(x) = u else { return x; }; return x; }; };
+const c3 = struct { const U = union(enum) { n: i32, b: bool, none }; const One = union(enum) { a: i32 }; const f = fn(u: U, one: One) i32 { const .n(x) = u else .none { return 0; }; return x; }; };
+const c4 = struct { const U = union(enum) { n: i32, b: bool, none }; const One = union(enum) { a: i32 }; const f = fn(u: U, one: One) i32 { const .n(x) = u else .n(1) { return 0; }; return x; }; };
+const c5 = struct { const U = union(enum) { n: i32, b: bool, none }; const One = union(enum) { a: i32 }; const f = fn(u: U, one: One) i32 { const .a(x) = one else { return 0; }; return x; }; };
+const c6 = struct { const U = union(enum) { n: i32, b: bool, none }; const One = union(enum) { a: i32 }; const f = fn(u: U, one: One) i32 { const x = 1; const .n(x) = u else { return 0; }; return x; }; };
+const c7 = struct { const U = union(enum) { n: i32, b: bool, none }; const One = union(enum) { a: i32 }; const f = fn(u: U, one: One) i32 { const .n(x) = u else { return 0; }; x = 1; return x; }; };

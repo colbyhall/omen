@@ -1,0 +1,18 @@
+tests/wrong/imports.omen:5:71: error: 'hidden' is private to tests/wrong/import/dir/a.omen, because it isn't 'pub'
+    const c1 = struct { const a = @import("import/dir/a.omen"); const x = a.hidden; };
+                                                                          ^^^^^^^^
+tests/wrong/imports.omen:6:97: error: 'secret' is private to tests/wrong/import/dir/a.omen, because it isn't 'pub'
+    const c2 = struct { const a = @import("import/dir/a.omen"); const x = a.P.{ .x = 1 }; const y = x.secret(); };
+                                                                                                    ^^^^^^^^^^
+tests/wrong/imports.omen:7:71: error: a has nothing named 'nope'
+    const c3 = struct { const a = @import("import/dir/a.omen"); const x = a.nope; };
+                                                                          ^^^^^^
+tests/wrong/imports.omen:8:71: error: can't read 'tests/wrong/nope.omen'
+    const c4 = struct { const a = @import("import/dir/a.omen"); const x = @import("nope.omen"); };
+                                                                          ^^^^^^^^^^^^^^^^^^^^
+tests/wrong/imports.omen:9:71: error: can't read 'tests/wrong/dir/nope.txt'
+    const c5 = struct { const a = @import("import/dir/a.omen"); const x = @embedFile("dir/nope.txt"); };
+                                                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/imports.omen:10:69: error: Os has no variant '.windows'
+    const c6 = struct { const b = @import("builtin"); const x = b.os == .windows; };
+                                                                        ^^^^^^^^

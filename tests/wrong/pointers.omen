@@ -1,0 +1,27 @@
+// `*void`, and the built-in functions for pointers.
+
+const main = fn() void { };
+
+const P = struct {
+    x: i32,
+    y: i32 = 2,
+    const get = fn(self: P) i32 { return self.x; };
+    const set = fn(self: *P) void { self.x = 1; };
+    const free = fn() void { };
+};
+const E = enum { a, b, c };
+const U = union(enum) { n: i32, e: E, p: P, none };
+
+const f1 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { var n = i; const v: *void = &n; _ = v.*; };
+const f2 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const v: *void = &i; };
+const f3 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const v: *const void = &i; const n: *const usize = v; };
+const f4 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const v: ?void = .none; };
+const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const p = @ptrCast(*u32, &p); };
+const f6 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const s = "abc".ptr; _ = s[1..]; };
+const f7 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for x in "abc".ptr { } };
+const f8 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = @sizeOf(type); };
+const f9 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = @variant(u, "none"); };
+const f10 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = @variant(u, "zip"); };
+const f11 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = @tagName(i); };
+const f12 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { comptime { @panic("no"); } };
+const f13 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { @runtime("free", 1); };

@@ -1,0 +1,12 @@
+// `defer`, with and without a pattern.
+
+const main = fn() void { };
+
+const f1 = fn(a: i32, b: u8, c: bool, d: f64) i32 { defer { return 1; } return a; };
+const f2 = fn(a: i32, b: u8, c: bool, d: f64) i32 { while true { defer { break; } } return a; };
+const f3 = fn(a: i32, b: u8, c: bool, d: f64) i32 { x: while true { defer { continue :x; } } return a; };
+const f4 = fn(a: i32, b: u8, c: bool, d: f64) i32 { defer a; return a; };
+const f5 = fn(a: i32, b: u8, c: bool, d: f64) i32 { defer(.none) { } return a; };
+const c6 = struct { const main = fn() void { defer(.none) { } }; };
+const c7 = struct { const x = { defer(.none) { } 5 }; };
+const c8 = struct { const f = fn() ?i32 { defer(.some(*p)) p.* = 1; return .none; }; };

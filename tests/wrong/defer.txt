@@ -1,0 +1,24 @@
+tests/wrong/defer.omen:5:61: error: 'return' can't leave a 'defer'
+    const f1 = fn(a: i32, b: u8, c: bool, d: f64) i32 { defer { return 1; } return a; };
+                                                                ^^^^^^^^^
+tests/wrong/defer.omen:6:74: error: 'break' can't leave a 'defer'
+    const f2 = fn(a: i32, b: u8, c: bool, d: f64) i32 { while true { defer { break; } } return a; };
+                                                                             ^^^^^^
+tests/wrong/defer.omen:7:77: error: 'continue' can't leave a 'defer'
+    const f3 = fn(a: i32, b: u8, c: bool, d: f64) i32 { x: while true { defer { continue :x; } } return a; };
+                                                                                ^^^^^^^^^^^^
+tests/wrong/defer.omen:8:59: error: this value isn't used; assign it to '_' to ignore it
+    const f4 = fn(a: i32, b: u8, c: bool, d: f64) i32 { defer a; return a; };
+                                                              ^
+tests/wrong/defer.omen:9:59: error: '.none' can't match i32
+    const f5 = fn(a: i32, b: u8, c: bool, d: f64) i32 { defer(.none) { } return a; };
+                                                              ^^^^^
+tests/wrong/defer.omen:10:52: error: 'main' returns nothing, so there is nothing to match
+    const c6 = struct { const main = fn() void { defer(.none) { } }; };
+                                                       ^^^^^
+tests/wrong/defer.omen:11:39: error: 'defer' with a pattern only works inside a function
+    const c7 = struct { const x = { defer(.none) { } 5 }; };
+                                          ^^^^^
+tests/wrong/defer.omen:12:60: error: this can't be changed, because it is 'const'
+    const c8 = struct { const f = fn() ?i32 { defer(.some(*p)) p.* = 1; return .none; }; };
+                                                               ^^^

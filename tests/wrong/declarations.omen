@@ -1,0 +1,13 @@
+// Declaring types.
+
+const main = fn() void { };
+
+const c1 = struct { const A = struct { x: i32 = A.{}.x }; };
+const c2 = struct { const A = struct { x: i32, x: u8 }; };
+const c3 = struct { const A = struct { x: i32, const x = 1; }; };
+const c4 = struct { const A = enum { a = 1, b = 0, c }; };
+const c5 = struct { const A = enum { a = 340282366920938463463374607431768211455, b }; };
+const c6 = struct { const A = enum(u8) { a = 256 }; };
+const c7 = struct { const U = union { a: i32 }; };
+const f8 = fn(a: i32, b: u8, c: bool, d: f64) i32 { comptime var x: i32 = 1; return x; };
+const c9 = struct { const S = struct { a: void }; };

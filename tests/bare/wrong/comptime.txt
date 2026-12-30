@@ -1,0 +1,252 @@
+tests/bare/wrong/comptime.omen:9:44: error: this takes too long to run while compiling
+    const endless = fn() u32 { var i: u32 = 0; while true { i +%= 1; } };
+                                               ^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:10:12: note: needed here
+    const c1 = endless();
+               ^^^^^^^^^
+tests/bare/wrong/comptime.omen:11:40: error: this keeps calling itself while compiling
+    const deeper = fn(n: u32) u32 { return deeper(n +% 1); };
+                                           ^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:11:40: note: needed here
+    const deeper = fn(n: u32) u32 { return deeper(n +% 1); };
+                                           ^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:12:12: note: needed here
+    const c2 = deeper(0);
+               ^^^^^^^^^
+tests/bare/wrong/comptime.omen:13:12: error: 'getpid' is a C function, so it only works when the program runs
+    const c3 = getpid();
+               ^^^^^^^^
+tests/bare/wrong/comptime.omen:13:12: note: needed here
+    const c3 = getpid();
+               ^^^^^^^^
+tests/bare/wrong/comptime.omen:14:21: error: 'getpid' is a C function, so it only works when the program runs
+    const c4 = comptime getpid();
+                        ^^^^^^^^
+tests/bare/wrong/comptime.omen:14:21: note: needed here
+    const c4 = comptime getpid();
+                        ^^^^^^^^
+tests/bare/wrong/comptime.omen:16:32: error: 'global' is a 'var', so its value isn't known while compiling
+    const read = fn() i32 { return global; };
+                                   ^^^^^^
+tests/bare/wrong/comptime.omen:17:12: note: needed here
+    const c5 = read();
+               ^^^^^^
+tests/bare/wrong/comptime.omen:18:48: error: 'global' is a 'var', so its value isn't known while compiling
+    const through = fn(p: *const i32) i32 { return p.*; };
+                                                   ^^^
+tests/bare/wrong/comptime.omen:19:12: note: needed here
+    const c6 = through(&global);
+               ^^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:22:60: error: there is no item 3, since the length is 3
+    const at = fn(list: []const u8, i: usize) u8 { return list[i]; };
+                                                               ^
+tests/bare/wrong/comptime.omen:23:12: note: needed here
+    const c8 = at("abc", 3);
+               ^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:22:60: error: there is no item 7, since the length is 3
+    const at = fn(list: []const u8, i: usize) u8 { return list[i]; };
+                                                               ^
+tests/bare/wrong/comptime.omen:102:48: note: needed here
+    const sees7 = fn(x: i32) i32 { return comptime at("abc", 7); };
+                                                   ^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:24:79: error: there is no item 9, since the length is 3
+    const at_array = fn(i: usize) u8 { const list: [3]u8 = @splat(1); return list[i]; };
+                                                                                  ^
+tests/bare/wrong/comptime.omen:25:12: note: needed here
+    const c9 = at_array(9);
+               ^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:26:60: error: there is no item 2, since the length is 2
+    const at_many = fn(p: [*]const u8, i: usize) u8 { return p[i]; };
+                                                               ^
+tests/bare/wrong/comptime.omen:27:13: note: needed here
+    const c10 = at_many("abc"[1..].ptr, 2);
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:28:75: error: 3..2 is outside a length of 5
+    const part = fn(list: []const u8, a: usize, b: usize) []const u8 { return list[a..b]; };
+                                                                              ^^^^^^^^^^
+tests/bare/wrong/comptime.omen:29:13: note: needed here
+    const c11 = part("hello", 3, 2);
+                ^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:28:75: error: 3..6 is outside a length of 5
+    const part = fn(list: []const u8, a: usize, b: usize) []const u8 { return list[a..b]; };
+                                                                              ^^^^^^^^^^
+tests/bare/wrong/comptime.omen:30:13: note: needed here
+    const c12 = part("hello", 3, 6);
+                ^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:31:88: error: this slice has no room for 3 item(s)
+    const longer = fn() usize { var list: [3]u8 = @splat(1); var s = list[1..]; s.len = 2; s.len = 3; return s.len; };
+                                                                                           ^^^^^
+tests/bare/wrong/comptime.omen:32:13: note: needed here
+    const c13 = longer();
+                ^^^^^^^^
+tests/bare/wrong/comptime.omen:34:52: error: division by zero
+    const divide = fn(a: i32, b: i32) i32 { return a / b + a % b; };
+                                                       ^
+tests/bare/wrong/comptime.omen:35:13: note: needed here
+    const c14 = divide(1, 0);
+                ^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:36:42: error: 300 doesn't fit in u8
+    const add = fn(a: u8, b: u8) u8 { return a + b; };
+                                             ^^^^^
+tests/bare/wrong/comptime.omen:37:13: note: needed here
+    const c15 = add(200, 100);
+                ^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:36:42: error: 256 doesn't fit in u8
+    const add = fn(a: u8, b: u8) u8 { return a + b; };
+                                             ^^^^^
+tests/bare/wrong/comptime.omen:110:22: note: needed here
+    comptime { const n = add(255, 1); }
+                         ^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:38:50: error: can't shift u8 by 8 bits
+    const shift = fn(a: u8, b: i32) u8 { return a << b; };
+                                                     ^
+tests/bare/wrong/comptime.omen:39:13: note: needed here
+    const c16 = shift(1, 8);
+                ^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:38:50: error: can't shift u8 by -1 bits
+    const shift = fn(a: u8, b: i32) u8 { return a << b; };
+                                                     ^
+tests/bare/wrong/comptime.omen:40:13: note: needed here
+    const c17 = shift(1, -1);
+                ^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:41:37: error: 128 doesn't fit in i8
+    const minus = fn(a: i8) i8 { return -a; };
+                                        ^^
+tests/bare/wrong/comptime.omen:42:13: note: needed here
+    const c18 = minus(-128);
+                ^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:43:39: error: -1 doesn't fit in u8
+    const narrow = fn(a: i32) u8 { return @cast(u8, a); };
+                                          ^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:44:13: note: needed here
+    const c19 = narrow(-1);
+                ^^^^^^^^^^
+tests/bare/wrong/comptime.omen:45:38: error: no variant of Kind has the number 7
+    const kind = fn(a: u8) Kind { return @cast(Kind, a); };
+                                         ^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:46:13: note: needed here
+    const c20 = kind(7);
+                ^^^^^^^
+tests/bare/wrong/comptime.omen:47:39: error: this doesn't fit in i32
+    const whole = fn(a: f64) i32 { return @cast(i32, a); };
+                                          ^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:48:13: note: needed here
+    const c21 = whole(1e300);
+                ^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:47:39: error: 10000000000 doesn't fit in i32
+    const whole = fn(a: f64) i32 { return @cast(i32, a); };
+                                          ^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:49:13: note: needed here
+    const c22 = whole(1e10);
+                ^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:51:89: error: the inputs of this loop have different lengths
+    const lengths = fn(a: []const u8, b: []const u8) u32 { var n: u32 = 0; for x, y in a, b { n += x * y; } return n; };
+                                                                                            ^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:52:13: note: needed here
+    const c23 = lengths("ab", "abc");
+                ^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:53:69: error: this range ends before it starts
+    const backwards = fn(a: u32, b: u32) u32 { var n: u32 = 0; for i in a..b { n += i; } return n; };
+                                                                        ^
+tests/bare/wrong/comptime.omen:54:13: note: needed here
+    const c24 = backwards(5, 4);
+                ^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:56:43: error: too much: x
+    const stops = fn(x: i32) i32 { if x > 1 { @panic("too much: " ++ "x"); } return x; };
+                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:57:13: note: needed here
+    const c25 = stops(2);
+                ^^^^^^^^
+tests/bare/wrong/comptime.omen:58:45: error: not this one
+    const refuses = fn(x: i32) i32 { if x > 1 { @compileError("not this one"); } return x; };
+                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:60:52: error: a pointer can only change its type when the program runs
+    const cast = fn(p: *const i32) *const u32 { return @ptrCast(*const u32, p); };
+                                                       ^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:62:13: note: needed here
+    const c27 = cast(&two);
+                ^^^^^^^^^^
+tests/bare/wrong/comptime.omen:65:13: error: what this points to can't change after compiling, so it has to be '*const' instead of *i32
+    const c28 = dangling();
+                ^^^^^^^^^^
+tests/bare/wrong/comptime.omen:67:13: error: what this points to can't change after compiling, so it has to be '[]const' instead of []i32
+    const c29 = dangling_part();
+                ^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:69:13: error: what this points to can't change after compiling, so it has to be '[*]const' instead of [*]i32
+    const c30 = dangling_many();
+                ^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:72:13: error: what this points to can't change after compiling, so it has to be '*const' instead of *i32
+    const c31 = held();
+                ^^^^^^
+tests/bare/wrong/comptime.omen:75:13: error: this value is nested too deeply, or points back to itself
+    const c32 = ring();
+                ^^^^^^
+tests/bare/wrong/comptime.omen:79:45: error: this array is too large to change while compiling
+    const huge = fn() u8 { var x: [3000000]u8 = @splat(1); x[5] = 2; return x[5]; };
+                                                ^^^^^^^^^
+tests/bare/wrong/comptime.omen:80:13: note: needed here
+    const c34 = huge();
+                ^^^^^^
+tests/bare/wrong/comptime.omen:82:39: error: the value of 'itself' depends on itself
+    const uses_itself = fn() u32 { return itself; };
+                                          ^^^^^^
+tests/bare/wrong/comptime.omen:83:41: error: 'running' has to run while it is still being compiled
+    const running = fn() u32 { const list: [running()]u8 = @splat(0); return list.len; };
+                                            ^^^^^^^^^
+tests/bare/wrong/comptime.omen:83:41: note: needed here
+    const running = fn() u32 { const list: [running()]u8 = @splat(0); return list.len; };
+                                            ^^^^^^^^^
+tests/bare/wrong/comptime.omen:86:13: error: this has no value to give 'c36'
+    const c36 = nothing();
+                ^^^^^^^^^
+tests/bare/wrong/comptime.omen:87:20: error: '++' joins arrays and slices, found void
+    const c37 = "a" ++ nothing();
+                       ^^^^^^^^^
+tests/bare/wrong/comptime.omen:88:38: error: expected i32, found bool
+    const wrong_body = fn() i32 { return true; };
+                                         ^^^^
+tests/bare/wrong/comptime.omen:91:72: error: no point
+    const no_value = fn(shape: Shape) i32 { const .point(p) = shape else { @panic("no point"); }; return p.x; };
+                                                                           ^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:92:13: note: needed here
+    const c40 = no_value(.none);
+                ^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:96:48: error: 'x' isn't known while compiling
+    const sees1 = fn(x: i32) i32 { return comptime x + 1; };
+                                                   ^
+tests/bare/wrong/comptime.omen:97:48: error: this runs while compiling, so it can't leave the code around it
+    const sees2 = fn(x: i32) i32 { return comptime { return 5; }; };
+                                                   ^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:98:45: error: expected usize, found i32; use '@cast(usize, ...)' to convert it
+    const sees3 = fn(x: i32) i32 { const list: [x]u8 = @splat(0); return 1; };
+                                                ^
+tests/bare/wrong/comptime.omen:99:47: error: 'x' isn't known while compiling
+    const sees4 = fn(x: usize) i32 { const list: [x]u8 = @splat(0); return 1; };
+                                                  ^
+tests/bare/wrong/comptime.omen:100:56: error: 'break' only works inside a loop
+    const sees5 = fn(x: i32) i32 { while true { comptime { break; } } };
+                                                           ^^^^^^
+tests/bare/wrong/comptime.omen:101:53: error: 'x' isn't known while compiling
+    const sees6 = fn(x: i32) i32 { return comptime { if x == 1 { return 5; } 6 }; };
+                                                        ^
+tests/bare/wrong/comptime.omen:104:41: error: never here
+    const sees9 = fn(x: bool) void { if x { @compileError("never here"); } };
+                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:106:43: error: 'comptime var' is not supported by the compiler yet
+    const sees11 = fn(x: i32) void { comptime var y: i32 = 5; };
+                                              ^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:107:44: error: 'comptime var' is not supported by the compiler yet
+    const sees12 = fn(x: ?i32) void { comptime var .some(y) = x else { return; }; };
+                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/comptime.omen:108:61: error: 'x' isn't known while compiling
+    const sees13 = fn(x: ?i32) void { comptime const .some(y) = x else { return; }; };
+                                                                ^
+tests/bare/wrong/comptime.omen:109:15: error: 'global' is a 'var', so its value isn't known while compiling
+    comptime { if global == 5 { } }
+                  ^^^^^^
+tests/bare/wrong/comptime.omen:111:12: error: 'return' only works inside a function
+    comptime { return; }
+               ^^^^^^^
+tests/bare/wrong/comptime.omen:112:12: error: this value isn't used; assign it to '_' to ignore it
+    comptime { 5 }
+               ^

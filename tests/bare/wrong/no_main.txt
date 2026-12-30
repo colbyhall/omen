@@ -1,0 +1,3 @@
+tests/bare/wrong/no_main.omen:1:1: error: the program needs a 'main' function
+    const x = 5;
+    ^

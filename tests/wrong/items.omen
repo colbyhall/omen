@@ -1,0 +1,8 @@
+// A loop over what only exists while compiling. This is only looked for in code that is
+// used, and if nothing else is wrong.
+
+const P = struct { x: i32 };
+
+const main = fn() void {
+    if const .@"struct"(info) = @typeInfo(P) { for field in info.fields { @print(field.name); } }
+};

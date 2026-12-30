@@ -1,4 +1,4 @@
-// build.zig checks that the exit code is 3.
+// The exit code has to be 3.
 const std = @import("std");
 
 const main = fn() void {

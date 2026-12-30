@@ -1,0 +1,3 @@
+tests/wrong/itself.omen:5:31: error: 'A' contains itself; use a pointer
+    const c1 = struct { const A = struct { a: ?A }; };
+                                  ^^^^^^^^^^^^^^^^

@@ -1,0 +1,10 @@
+// Importing files.
+
+const main = fn() void { };
+
+const c1 = struct { const a = @import("import/dir/a.omen"); const x = a.hidden; };
+const c2 = struct { const a = @import("import/dir/a.omen"); const x = a.P.{ .x = 1 }; const y = x.secret(); };
+const c3 = struct { const a = @import("import/dir/a.omen"); const x = a.nope; };
+const c4 = struct { const a = @import("import/dir/a.omen"); const x = @import("nope.omen"); };
+const c5 = struct { const a = @import("import/dir/a.omen"); const x = @embedFile("dir/nope.txt"); };
+const c6 = struct { const b = @import("builtin"); const x = b.os == .windows; };

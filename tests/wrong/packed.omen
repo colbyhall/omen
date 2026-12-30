@@ -1,0 +1,15 @@
+// Packed structs and `@bitCast`.
+
+const main = fn() void { };
+
+const c1 = struct { const T = packed struct(u8) { a: u8, b: bool }; };
+const c2 = struct { const T = packed struct(u64) { a: f32 }; };
+const c3 = struct { const T = packed struct(i8) { a: bool }; };
+const c4 = struct { const T = packed struct(u8) { a: T }; };
+const c5 = struct { const x = @bitCast(u32, @cast(u8, 1)); };
+const c6 = struct { const x = @bitCast(bool, 1); };
+const c7 = struct { const x = @bitCast(u8, true); };
+const c8 = struct { const f = fn(a: bool) u8 { return @bitCast(u8, if a { 1 } else { 2 }); }; };
+const c9 = struct { const T = packed struct(u8) { a: bool = false, pub const c: T = .{}; }; const main = fn() void { var t: T = .c; const p = &t.a; }; };
+const c10 = struct { const T = packed struct(u8) { a: bool = false, pub const c: T = .{}; }; const main = fn() void { var t: T = .c; t.a = 1; }; };
+const c11 = struct { const T = packed struct(u8) { a: bool = false, pub const c: T = .{}; }; const main = fn() void { var t: T = .c; T.c.a = true; }; };

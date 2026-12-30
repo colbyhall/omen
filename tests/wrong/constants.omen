@@ -1,0 +1,24 @@
+// Numbers that are known while compiling.
+
+const main = fn() void { };
+
+const f1 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: u8 = 256; return x; };
+const f2 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: u8 = 200; return x + 100; };
+const f3 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return a / 0; };
+const f4 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const E = enum { x, y }; return @cast(i32, @cast(E, 2)); };
+const f5 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const E = enum { x = 300 }; return @cast(u8, E.x); };
+const f6 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const E = enum { x }; return @cast(E, d); };
+const f7 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const E = enum { x }; return @cast(f32, E.x); };
+const f8 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x = @splat(0); };
+const f9 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: []const u8 = @splat(0); };
+const f10 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: [4]u8 = @splat(300); };
+const f11 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x = comptime { var y: [9000000]u8 = @splat(0); y[0] }; };
+const f12 = fn(a: i32, b: u8, c: bool, d: f64) i32 { var x: i32 = 1; return switch a { 1 => x = 2, _ => 3 }; };
+const f13 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return @cast(u8, -1); };
+const f14 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: u128 = -1; };
+const f15 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: i128 = 1 << 127; };
+const f16 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: u128 = 340282366920938463463374607431768211456; };
+const f17 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x = 340282366920938463463374607431768211455 + 1; };
+const f18 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return 1 << 128; };
+const f19 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return b << 8; };
+const f20 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return 1 << a; };

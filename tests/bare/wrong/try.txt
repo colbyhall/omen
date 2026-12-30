@@ -1,0 +1,81 @@
+tests/bare/wrong/try.omen:15:38: error: 'try' passes on '.err' by returning it, but 'returns_void' returns void
+    const returns_void = fn() void { _ = try(.ok) get(); };
+                                         ^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:16:39: error: 'try' passes on '.err' by returning it, but 'returns_int' returns i32
+    const returns_int = fn() i32 { return try(.ok) get(); };
+                                          ^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:17:52: error: 'try' passes on '.err' by returning it, but 'returns_struct' returns Point
+    const returns_struct = fn() Point { return .{ .x = try(.ok) get() }; };
+                                                       ^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:18:48: error: 'try' can't pass on '.err', since ?i32 has no variant with that name
+    const returns_other = fn() ?i32 { return .some(try(.ok) get()); };
+                                                   ^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:19:47: error: 'try' can't pass on '.err': it holds Bad, but in Other it holds u8
+    const returns_wrong = fn() Other { return .ok(try(.ok) get()); };
+                                                  ^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:20:49: error: 'try' can't pass on '.none', since Result has no variant with that name
+    const returns_option = fn() Result { return .ok(try(.some) option()); };
+                                                    ^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:21:44: error: 'try' can't pass on '.green', since Shade has no variant with that name
+    const returns_shade = fn(c: Color) Shade { try(.red) c; return .blue; };
+                                               ^^^^^^^^^^^
+tests/bare/wrong/try.omen:22:43: error: 'try' passes on '.err' by returning it, but 'returns_never' returns noreturn
+    const returns_never = fn() noreturn { _ = try(.ok) get(); while true { } };
+                                              ^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:23:55: error: 'try' needs a union, found a whole number
+    const not_a_union = fn() Result { return .ok(try(.ok) 1); };
+                                                          ^
+tests/bare/wrong/try.omen:24:67: error: 'try' needs a union, found *Result
+    const not_a_pointer = fn(r: *Result) Result { return .ok(try(.ok) r); };
+                                                                      ^
+tests/bare/wrong/try.omen:25:61: error: 'try' needs a union, found Point
+    const of_struct = fn(p: Point) Result { return .ok(try(.ok) p); };
+                                                                ^
+tests/bare/wrong/try.omen:26:51: error: 'try' needs a union, found void
+    const of_void = fn() Result { return .ok(try(.ok) nothing()); };
+                                                      ^^^^^^^^^
+tests/bare/wrong/try.omen:28:49: error: Result has no variant '.some'
+    const no_variant = fn() Result { return .ok(try(.some) get()); };
+                                                    ^^^^^
+tests/bare/wrong/try.omen:29:51: error: the type of '.ok' isn't known here
+    const no_type = fn() Result { return .ok(try(.ok) .ok(1)); };
+                                                      ^^^
+tests/bare/wrong/try.omen:30:53: error: this has no value to give 'x'
+    const nothing_used = fn(c: Color) Color { const x = try(.red) c; return .red; };
+                                                        ^^^^^^^^^^^
+tests/bare/wrong/try.omen:31:32: error: this value isn't used; assign it to '_' to ignore it
+    const not_used = fn() Result { try(.ok) get(); return get(); };
+                                   ^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:32:50: error: expected bool, found i32
+    const other_type = fn() Result { const x: bool = try(.ok) get(); return get(); };
+                                                     ^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:33:51: error: unknown name 'missing'
+    const unknown = fn() Result { return .ok(try(.ok) missing()); };
+                                                      ^^^^^^^
+tests/bare/wrong/try.omen:34:60: error: 'try' passes on '.none' by returning it, but 'known_bad' returns i32
+    const known_bad = fn() i32 { const x: ?i32 = .none; return try(.some) comptime { option_of(1) }; };
+                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:36:47: error: 'try' can't pass on '.err': it holds Bad, but in Other it holds u8
+    const known_payload = fn() Other { return .ok(try(.ok) comptime bad_result()); };
+                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:39:17: error: 'try' only works inside a function
+    const outside = try(.ok) get();
+                    ^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:40:16: error: 'try' only works inside a function
+    comptime { _ = try(.ok) get(); }
+                   ^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:42:56: error: ?i32 has no variant '.ok'
+    const generic = fn(comptime T: type, x: T) T { _ = try(.ok) x; return x; };
+                                                           ^^^
+tests/bare/wrong/try.omen:44:43: note: needed here
+    const uses_other = fn(x: ?i32) void { _ = generic(?i32, x); };
+                                              ^^^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:42:61: error: 'try' needs a union, found i32
+    const generic = fn(comptime T: type, x: T) T { _ = try(.ok) x; return x; };
+                                                                ^
+tests/bare/wrong/try.omen:43:38: note: needed here
+    const uses_generic = fn() void { _ = generic(i32, 1); _ = generic(Result, get()); };
+                                         ^^^^^^^^^^^^^^^
+tests/bare/wrong/try.omen:45:64: error: failed
+    const large = comptime { switch deep(3) { .ok(x) => x, .err => @compileError("failed") } };
+                                                                   ^^^^^^^^^^^^^^^^^^^^^^^

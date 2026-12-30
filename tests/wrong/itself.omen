@@ -1,0 +1,5 @@
+// A type that contains itself. This is only looked for if nothing else is wrong.
+
+const main = fn() void { };
+
+const c1 = struct { const A = struct { a: ?A }; };

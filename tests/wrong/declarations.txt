@@ -1,0 +1,27 @@
+tests/wrong/declarations.omen:5:49: error: the fields of 'A' depend on themselves
+    const c1 = struct { const A = struct { x: i32 = A.{}.x }; };
+                                                    ^^^^
+tests/wrong/declarations.omen:6:48: error: there is already a field named 'x'
+    const c2 = struct { const A = struct { x: i32, x: u8 }; };
+                                                   ^^^^^
+tests/wrong/declarations.omen:7:40: error: 'x' is both a field and a declaration
+    const c3 = struct { const A = struct { x: i32, const x = 1; }; };
+                                           ^^^^^^
+tests/wrong/declarations.omen:8:52: error: 'a' and 'c' are both 1
+    const c4 = struct { const A = enum { a = 1, b = 0, c }; };
+                                                       ^
+tests/wrong/declarations.omen:9:83: error: this number is too big
+    const c5 = struct { const A = enum { a = 340282366920938463463374607431768211455, b }; };
+                                                                                      ^
+tests/wrong/declarations.omen:10:31: error: 256 doesn't fit in u8
+    const c6 = struct { const A = enum(u8) { a = 256 }; };
+                                  ^^^^^^^^^^^^^^^^^^^^
+tests/wrong/declarations.omen:11:31: error: unions without '(enum)' are not supported by the compiler yet
+    const c7 = struct { const U = union { a: i32 }; };
+                                  ^^^^^^^^^^^^^^^^
+tests/wrong/declarations.omen:12:62: error: 'comptime var' is not supported by the compiler yet
+    const f8 = fn(a: i32, b: u8, c: bool, d: f64) i32 { comptime var x: i32 = 1; return x; };
+                                                                 ^^^^^^^^^^^^^^^
+tests/wrong/declarations.omen:13:43: error: a field can't be 'void'
+    const c9 = struct { const S = struct { a: void }; };
+                                              ^^^^

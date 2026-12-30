@@ -1,0 +1,36 @@
+tests/wrong/data.omen:5:31: error: the default of 'x': expected i32, found bool
+    const c1 = struct { const T = @Struct(&.{.{ .name = "x", .type = i32, .default = .some(true) }}); };
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/data.omen:6:31: error: the default of 'x': 300 doesn't fit in u8
+    const c2 = struct { const T = @Struct(&.{.{ .name = "x", .type = u8, .default = .some(300) }}); };
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/data.omen:7:31: error: there are two fields named 'x'
+    const c3 = struct { const T = @Struct(&.{ .{ .name = "x", .type = u8 }, .{ .name = "x", .type = i8 } }); };
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/data.omen:8:31: error: field 0 has an empty name
+    const c4 = struct { const T = @Struct(&.{.{ .name = "", .type = u8 }}); };
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/data.omen:9:31: error: the field 'x' can't be 'void'
+    const c5 = struct { const T = @Struct(&.{.{ .name = "x", .type = void }}); };
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/data.omen:10:31: error: 300 doesn't fit in u8
+    const c6 = struct { const T = @Enum(u8, &.{.{ .name = "x", .value = 300 }}); };
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/data.omen:11:31: error: 'x' and 'y' are both 3
+    const c7 = struct { const T = @Enum(u8, &.{ .{ .name = "x", .value = 3 }, .{ .name = "y", .value = 3 } }); };
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/data.omen:12:69: error: an enum is stored as an integer, not as f32
+    const f8 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const E = @Enum(f32, &.{}); return 1; };
+                                                                        ^^^
+tests/wrong/data.omen:13:71: error: expected []const Field, found a whole number
+    const f9 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const S = @Struct(3); return 1; };
+                                                                          ^
+tests/wrong/data.omen:14:73: error: a variable can't hold anytype, which only exists while compiling
+    const f10 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: anytype = a; return 1; };
+                                                                            ^
+tests/wrong/data.omen:15:73: error: the type of '.none' isn't known here
+    const f11 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: anytype = .none; return 1; };
+                                                                            ^^^^^
+tests/wrong/data.omen:16:138: error: the type of this isn't known here; use 'comptime for', or a 'comptime' parameter
+    const f12 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return comptime { var t: i32 = 0; const l: [_]anytype = .{ 1, 2 }; for n in l { t = n; } t }; };
+                                                                                                                                             ^

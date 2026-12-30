@@ -1,0 +1,60 @@
+tests/wrong/constants.omen:5:67: error: 256 doesn't fit in u8
+    const f1 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: u8 = 256; return x; };
+                                                                      ^^^
+tests/wrong/constants.omen:6:79: error: 300 doesn't fit in u8
+    const f2 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: u8 = 200; return x + 100; };
+                                                                                  ^^^^^^^
+tests/wrong/constants.omen:7:64: error: division by zero
+    const f3 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return a / 0; };
+                                                                   ^
+tests/wrong/constants.omen:8:96: error: no variant of E has the number 2
+    const f4 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const E = enum { x, y }; return @cast(i32, @cast(E, 2)); };
+                                                                                                   ^^^^^^^^^^^
+tests/wrong/constants.omen:9:88: error: 300 doesn't fit in u8
+    const f5 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const E = enum { x = 300 }; return @cast(u8, E.x); };
+                                                                                           ^^^^^^^^^^^^^^
+tests/wrong/constants.omen:10:82: error: an enum converts to and from whole numbers, not from f64 to E
+    const f6 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const E = enum { x }; return @cast(E, d); };
+                                                                                     ^^^^^^^^^^^
+tests/wrong/constants.omen:11:82: error: an enum converts to and from whole numbers, not from E to f32
+    const f7 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const E = enum { x }; return @cast(f32, E.x); };
+                                                                                     ^^^^^^^^^^^^^^^
+tests/wrong/constants.omen:12:63: error: '@splat' needs to know what it fills, as in 'const a: [4]u8 = @splat(0)'
+    const f8 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x = @splat(0); };
+                                                                  ^^^^^^^^^
+tests/wrong/constants.omen:13:75: error: '@splat' fills an array, but this should be []const u8
+    const f9 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: []const u8 = @splat(0); };
+                                                                              ^^^^^^^^^
+tests/wrong/constants.omen:14:78: error: 300 doesn't fit in u8
+    const f10 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: [4]u8 = @splat(300); };
+                                                                                 ^^^
+tests/wrong/constants.omen:15:96: error: this array is too large to change while compiling
+    const f11 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x = comptime { var y: [9000000]u8 = @splat(0); y[0] }; };
+                                                                                                   ^^^^^^^^^
+tests/wrong/constants.omen:16:93: error: expected i32, but this has no value
+    const f12 = fn(a: i32, b: u8, c: bool, d: f64) i32 { var x: i32 = 1; return switch a { 1 => x = 2, _ => 3 }; };
+                                                                                                ^^^^^
+tests/wrong/constants.omen:17:61: error: -1 doesn't fit in u8
+    const f13 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return @cast(u8, -1); };
+                                                                ^^^^^^^^^^^^^
+tests/wrong/constants.omen:18:70: error: -1 doesn't fit in u128
+    const f14 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: u128 = -1; };
+                                                                         ^^
+tests/wrong/constants.omen:19:70: error: 170141183460469231731687303715884105728 doesn't fit in i128
+    const f15 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: i128 = 1 << 127; };
+                                                                         ^^^^^^^^
+tests/wrong/constants.omen:20:70: error: this number is too big
+    const f16 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: u128 = 340282366920938463463374607431768211456; };
+                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/constants.omen:21:64: error: this number is too big
+    const f17 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x = 340282366920938463463374607431768211455 + 1; };
+                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/constants.omen:22:66: error: can't shift a whole number by 128 bits
+    const f18 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return 1 << 128; };
+                                                                     ^^^
+tests/wrong/constants.omen:23:66: error: can't shift u8 by 8 bits
+    const f19 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return b << 8; };
+                                                                     ^
+tests/wrong/constants.omen:24:61: error: this number needs a type, as in '@cast(u32, 1)'
+    const f20 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return 1 << a; };
+                                                                ^

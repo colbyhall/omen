@@ -1,4 +1,4 @@
-// build.zig runs this with these arguments: one "two words" "" é -- -x
+// The tests run this with these arguments: one "two words" "" é -- -x
 const std = @import("std");
 
 const main = fn() void {
