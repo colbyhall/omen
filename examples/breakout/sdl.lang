@@ -1,0 +1,147 @@
+// The parts of SDL 3 that the game needs.
+const std = @import("std");
+
+const SDL_Init = extern fn(flags: u32) bool;
+const SDL_Quit = extern fn() void;
+const SDL_GetError = extern fn() [*]const u8;
+const SDL_CreateWindowAndRenderer = extern fn(
+    title: [*]const u8, width: i32, height: i32, flags: u64, window: *?*void, renderer: *?*void,
+) bool;
+const SDL_DestroyWindow = extern fn(window: *void) void;
+const SDL_DestroyRenderer = extern fn(renderer: *void) void;
+const SDL_SetRenderVSync = extern fn(renderer: *void, vsync: i32) bool;
+const SDL_SetRenderDrawBlendMode = extern fn(renderer: *void, mode: u32) bool;
+const SDL_SetRenderDrawColor = extern fn(renderer: *void, r: u8, g: u8, b: u8, a: u8) bool;
+const SDL_SetRenderScale = extern fn(renderer: *void, x: f32, y: f32) bool;
+const SDL_RenderClear = extern fn(renderer: *void) bool;
+const SDL_RenderFillRect = extern fn(renderer: *void, rect: *const Rect) bool;
+const SDL_RenderDebugText = extern fn(renderer: *void, x: f32, y: f32, text: [*]const u8) bool;
+const SDL_RenderPresent = extern fn(renderer: *void) bool;
+const SDL_PollEvent = extern fn(event: *RawEvent) bool;
+const SDL_GetKeyboardState = extern fn(count: ?*i32) [*]const bool;
+
+// In seconds, since SDL started.
+pub const time = fn() f64 {
+    return @cast(f64, SDL_GetTicksNS()) / 1e9;
+};
+const SDL_GetTicksNS = extern fn() u64;
+
+pub const Rect = struct { x: f32, y: f32, w: f32, h: f32 };
+pub const Color = struct { r: u8, g: u8, b: u8, a: u8 = 255 };
+
+// ---- Window ----
+
+pub const Window = struct {
+    window: *void,
+    renderer: *void,
+
+    pub const Result = std.Result(Window, []const u8);
+
+    pub const open = fn(title: [*]const u8, width: i32, height: i32) Result {
+        const video = 0x20;
+        if !SDL_Init(video) { return .err(last_error()); }
+
+        var window: ?*void = .none;
+        var renderer: ?*void = .none;
+        if !SDL_CreateWindowAndRenderer(title, width, height, 0, &window, &renderer) { return .err(last_error()); }
+        const .some(w) = window else { return .err("no window"); };
+        const .some(r) = renderer else { return .err("no renderer"); };
+
+        // Without these it still works, just less smoothly.
+        _ = SDL_SetRenderVSync(r, 1);
+        const blend = 1;
+        _ = SDL_SetRenderDrawBlendMode(r, blend);
+        return .ok(.{ .window = w, .renderer = r });
+    };
+
+    pub const close = fn(self: Window) void {
+        SDL_DestroyRenderer(self.renderer);
+        SDL_DestroyWindow(self.window);
+        SDL_Quit();
+    };
+
+    pub const clear = fn(self: Window, color: Color) void {
+        self.set_color(color);
+        _ = SDL_RenderClear(self.renderer);
+    };
+
+    pub const fill = fn(self: Window, rect: Rect, color: Color) void {
+        self.set_color(color);
+        _ = SDL_RenderFillRect(self.renderer, &rect);
+    };
+
+    // Every letter is `8 * scale` wide and high. The text ends with a zero.
+    pub const write = fn(self: Window, x: f32, y: f32, scale: f32, text: []const u8, color: Color) void {
+        self.set_color(color);
+        _ = SDL_SetRenderScale(self.renderer, scale, scale);
+        _ = SDL_RenderDebugText(self.renderer, x / scale, y / scale, text.ptr);
+        _ = SDL_SetRenderScale(self.renderer, 1, 1);
+    };
+
+    // Shows everything drawn since the last time.
+    pub const present = fn(self: Window) void {
+        _ = SDL_RenderPresent(self.renderer);
+    };
+
+    const set_color = fn(self: Window, c: Color) void {
+        _ = SDL_SetRenderDrawColor(self.renderer, c.r, c.g, c.b, c.a);
+    };
+};
+
+const last_error = fn() []const u8 {
+    return std.c.text(SDL_GetError());
+};
+
+// ---- Input ----
+
+// The numbers that SDL gives to places on the keyboard.
+pub const Key = enum(u32) { a = 4, d = 7, escape = 41, space = 44, right = 79, left = 80 };
+
+pub const is_down = fn(key: Key) bool {
+    const keys = SDL_GetKeyboardState(.none);
+    return switch key {
+        .a => keys[4],
+        .d => keys[7],
+        .escape => keys[41],
+        .space => keys[44],
+        .right => keys[79],
+        .left => keys[80],
+    };
+};
+
+pub const Event = union(enum) { quit, key: Key, other };
+
+// In C this is a union of every kind of event. These are the fields of a key.
+const RawEvent = struct {
+    kind: u32 = 0,
+    reserved: u32 = 0,
+    timestamp: u64 = 0,
+    window: u32 = 0,
+    which: u32 = 0,
+    scancode: u32 = 0,
+    key: u32 = 0,
+    modifiers: u16 = 0,
+    raw: u16 = 0,
+    is_down: bool = false,
+    is_repeat: bool = false,
+    rest: [90]u8 = std.mem.filled(u8, 90, 0),
+};
+
+comptime {
+    if @sizeOf(RawEvent) != 128 { @compileError("SDL_Event has 128 bytes"); }
+}
+
+// The next thing that happened, if there is one.
+pub const poll = fn() ?Event {
+    var event = RawEvent.{};
+    if !SDL_PollEvent(&event) { return .none; }
+    return .some(switch event.kind {
+        0x100 => .quit,
+        0x300 => switch event.scancode {
+            41 => .key(.escape),
+            44 => .key(.space),
+            _ => .other,
+        },
+        _ => .other,
+    });
+};
