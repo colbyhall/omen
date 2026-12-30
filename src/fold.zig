@@ -77,6 +77,7 @@ pub fn compareValues(op: Token.Tag, a: Value, b: Value) ?bool {
         .bool => |value| (value == b.bool) == (op == .equal_equal),
         .type => |value| value.eql(b.type) == (op == .equal_equal),
         .variant => |value| (value.index == b.variant.index) == (op == .equal_equal),
+        .function => |value| (value == b.function) == (op == .equal_equal),
         .pointer => null,
         else => unreachable,
     };

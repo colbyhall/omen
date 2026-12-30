@@ -170,3 +170,10 @@ test "errors" {
     try expectError("const a = { for b, c in d { } };", "d", "this loop has 2 name(s) but 1 input(s)");
     try expectError("a,", "a", "field 'a' needs a type");
 }
+
+test "a function type leaves the block after it alone" {
+    try expectExpr("fn() fn(i32) bool { return f; }", "(fn () (fn (i32) bool) (block\n  (return f)))");
+    try expectBody("if t == fn() void { a(); }", "  (if (== t (fn () void)) (block\n    (call a)))");
+    try expectBody("if t == (fn() void { }) { a(); }", "  (if (== t (fn () void (block))) (block\n    (call a)))");
+    try expectBody("if f(fn() void { }) { a(); }", "  (if (call f (fn () void (block))) (block\n    (call a)))");
+}

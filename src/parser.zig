@@ -53,6 +53,9 @@ const Parser = struct {
     tokens: []const Token,
     index: usize = 0,
     diagnostic: *Diagnostic,
+    /// Whether a `{` after `fn() T` starts its body. If not, it belongs to what
+    /// is around it, as in `if t == fn() void { ... }`.
+    takes_body: bool = true,
 
     // ---- Tokens ----
 
@@ -422,12 +425,12 @@ const Parser = struct {
     }
 
     fn parseCondition(self: *Parser) Error!ast.Condition {
-        if (self.peek() != .kw_const and self.peek() != .kw_var) return .{ .value = try self.parseExpr() };
+        if (self.peek() != .kw_const and self.peek() != .kw_var) return .{ .value = try self.parseHead() };
         const is_var = self.advance().tag == .kw_var;
         if (self.peek() != .dot) return self.failExpected("a pattern such as '.some(x)'");
         const pattern = try self.parsePattern(.top);
         try self.expect(.equal);
-        return .{ .binding = .{ .is_var = is_var, .pattern = pattern, .value = try self.parseExpr() } };
+        return .{ .binding = .{ .is_var = is_var, .pattern = pattern, .value = try self.parseHead() } };
     }
 
     fn parseIf(self: *Parser) Error!*Expr {
@@ -458,10 +461,10 @@ const Parser = struct {
         const inputs_start = self.start();
         var inputs: std.ArrayList(ast.Input) = .empty;
         while (true) {
-            const first = try self.parseExpr();
+            const first = try self.parseHead();
             if (self.eat(.dot_dot)) {
                 const open = self.peek() == .comma or self.peek() == .l_brace;
-                const end = if (open) null else try self.parseExpr();
+                const end = if (open) null else try self.parseHead();
                 try inputs.append(self.arena, .{ .range = .{ .start = first, .end = end } });
             } else {
                 try inputs.append(self.arena, .{ .value = first });
@@ -484,7 +487,7 @@ const Parser = struct {
 
     fn parseSwitch(self: *Parser, from: u32, label: ?[]const u8) Error!*Expr {
         try self.expect(.kw_switch);
-        const operand = try self.parseExpr();
+        const operand = try self.parseHead();
         try self.expect(.l_brace);
         var arms: std.ArrayList(ast.Arm) = .empty;
         while (self.peek() != .r_brace) {
@@ -573,6 +576,17 @@ const Parser = struct {
     // ---- Expressions ----
 
     fn parseExpr(self: *Parser) Error!*Expr {
+        const saved = self.takes_body;
+        defer self.takes_body = saved;
+        self.takes_body = true;
+        return self.parseBinary(1);
+    }
+
+    /// An expression with a `{` after it that isn't part of it.
+    fn parseHead(self: *Parser) Error!*Expr {
+        const saved = self.takes_body;
+        defer self.takes_body = saved;
+        self.takes_body = false;
         return self.parseBinary(1);
     }
 
@@ -813,9 +827,12 @@ const Parser = struct {
             .l_brace, .semicolon, .comma, .r_paren => return self.failExpected("a return type, such as 'void'"),
             else => {},
         }
+        const takes_body = self.takes_body;
+        defer self.takes_body = takes_body;
+        self.takes_body = false;
         const return_type = try self.parsePrefix();
         var body: ?*ast.Block = null;
-        if (self.peek() == .l_brace) {
+        if (takes_body and self.peek() == .l_brace) {
             if (unnamed) |span| return self.failAt(span, "this parameter needs a name, as in 'x: T'", .{});
             body = try self.parseBlock(null, .function);
         }

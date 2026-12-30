@@ -22,12 +22,12 @@ pub const Arena = struct {
     pub const deinit = fn(self: *Arena) void {
         while const .some(block) = self.last {
             self.last = block.previous;
-            self.child.destroy(block);
+            self.child.free_bytes(@ptrCast([*]u8, block)[0..@sizeOf(Block) + block.size]);
         }
     };
 
     pub const allocator = fn(self: *Arena) Allocator {
-        return .arena(self);
+        return Allocator.from(self);
     };
 
     pub const alloc_bytes = fn(self: *Arena, size: usize) [*]u8 {
@@ -37,6 +37,9 @@ pub const Arena = struct {
         }
         return take(self.grow(needed), needed);
     };
+
+    // Only `deinit` frees anything.
+    pub const free_bytes = fn(self: *Arena, bytes: []u8) void { };
 
     const take = fn(block: *Block, size: usize) [*]u8 {
         const start = @sizeOf(Block) + block.used;

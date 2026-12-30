@@ -1,9 +1,41 @@
-const heap = @import("heap.lang");
-
 // Hands out memory. Running out of it stops the program.
 pub const Allocator = union(enum) {
+    // The memory of the operating system.
     system,
-    arena: *heap.Arena,
+    // Made by `from`.
+    custom: struct { state: *u8, functions: *const Functions },
+
+    const Functions = struct {
+        alloc: fn(state: *u8, size: usize) [*]u8,
+        free: fn(state: *u8, bytes: []u8) void,
+    };
+
+    // Uses a type of your own, which needs these two functions:
+    //
+    //   pub const alloc_bytes = fn(self: *T, size: usize) [*]u8
+    //   pub const free_bytes = fn(self: *T, bytes: []u8) void
+    //
+    // The memory has to be aligned to 8 bytes. `self` has to stay where it is
+    // for as long as the allocator is used.
+    pub const from = fn(self: anytype) Allocator {
+        const .pointer(info) = @typeInfo(@TypeOf(self)) else {
+            @compileError("'from' takes a pointer, not " ++ @typeName(@TypeOf(self)));
+        };
+        if info.is_const { @compileError("'from' can't take a const pointer"); }
+        const T = info.child;
+        const wrapped = struct {
+            const alloc = fn(state: *u8, size: usize) [*]u8 {
+                return T.alloc_bytes(@ptrCast(*T, state), size);
+            };
+            const free = fn(state: *u8, bytes: []u8) void {
+                T.free_bytes(@ptrCast(*T, state), bytes);
+            };
+        };
+        return .custom(.{
+            .state = @ptrCast(*u8, self),
+            .functions = &Functions.{ .alloc = wrapped.alloc, .free = wrapped.free },
+        });
+    };
 
     // The memory holds whatever was there before.
     pub const alloc = fn(self: Allocator, comptime T: type, count: usize) []T {
@@ -17,7 +49,8 @@ pub const Allocator = union(enum) {
             @compileError("'free' takes a slice, not " ++ @typeName(@TypeOf(items)) ++ "; use 'destroy' for a pointer");
         };
         if info.is_const { @compileError("'free' can't take a const slice"); }
-        if items.len > 0 { self.free_bytes(@ptrCast([*]u8, items.ptr)); }
+        const size = @sizeOf(info.child) * items.len;
+        if size > 0 { self.free_bytes(@ptrCast([*]u8, items.ptr)[0..size]); }
     };
 
     pub const create = fn(self: Allocator, comptime T: type) *T {
@@ -29,21 +62,22 @@ pub const Allocator = union(enum) {
             @compileError("'destroy' takes a pointer, not " ++ @typeName(@TypeOf(pointer)));
         };
         if info.is_const { @compileError("'destroy' can't take a const pointer"); }
-        self.free_bytes(@ptrCast([*]u8, pointer));
+        self.free_bytes(@ptrCast([*]u8, pointer)[0..@sizeOf(info.child)]);
     };
 
     // Aligned for every type.
     pub const alloc_bytes = fn(self: Allocator, size: usize) [*]u8 {
         return switch self {
             .system => @runtime("alloc", size),
-            .arena(arena) => arena.alloc_bytes(size),
+            .custom(c) => c.functions.alloc(c.state, size),
         };
     };
 
-    pub const free_bytes = fn(self: Allocator, bytes: [*]u8) void {
+    // Takes everything that one `alloc_bytes` returned.
+    pub const free_bytes = fn(self: Allocator, bytes: []u8) void {
         switch self {
-            .system => @runtime("free", bytes),
-            .arena(_) => {},
+            .system => @runtime("free", bytes.ptr),
+            .custom(c) => c.functions.free(c.state, bytes),
         }
     };
 };

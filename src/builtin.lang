@@ -6,7 +6,9 @@ pub const TypeInfo = union(enum) {
     bool,
     void,
     type,
-    function,
+    function: struct { params: []const type, return_type: type },
+    // Has 'comptime' or 'anytype' parameters.
+    generic_function,
     // Number literals that have no other type yet.
     comptime_int,
     comptime_float,

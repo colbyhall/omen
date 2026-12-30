@@ -25,7 +25,9 @@ pub fn generate(arena: Allocator, program: typed.Program, files: *const Files) E
             try g.cType(global.type), try g.name(global.name, global.id), try g.initializer(global.type, global.value),
         });
     }
-    for (program.functions) |function| try g.out.print(arena, "{s};\n", .{try g.signature(function)});
+    // Constants can point to functions.
+    var prototypes: std.ArrayList(u8) = .empty;
+    for (program.functions) |function| try prototypes.print(arena, "{s};\n", .{try g.signature(function)});
     for (program.functions) |function| {
         try g.out.print(arena, "\n{s} {{", .{try g.signature(function)});
         const before = g.out;
@@ -62,7 +64,7 @@ pub fn generate(arena: Allocator, program: typed.Program, files: *const Files) E
     try file.appendSlice(arena, "};\n");
     try file.appendSlice(arena, @embedFile("runtime.h"));
     try file.append(arena, '\n');
-    for ([_][]const u8{ g.forward.items, g.definitions.items, layouts.items, g.helpers.items, g.statics.items, g.out.items }) |part| {
+    for ([_][]const u8{ g.forward.items, g.definitions.items, layouts.items, g.helpers.items, prototypes.items, g.statics.items, g.out.items }) |part| {
         try file.appendSlice(arena, part);
         if (part.len > 0) try file.append(arena, '\n');
     }
@@ -80,6 +82,8 @@ const Generator = struct {
     types: std.StringArrayHashMapUnmanaged(struct { type: Type, defined: bool }) = .empty,
     /// Names of slice types, by the C name of their items.
     slices: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// Names of function types.
+    signatures: std.AutoHashMapUnmanaged(*const Type.Signature, []const u8) = .empty,
     /// Names of constants, by their type and value.
     constants: std.StringHashMapUnmanaged([]const u8) = .empty,
     enum_names: std.AutoHashMapUnmanaged(*const typed.Container, void) = .empty,
@@ -171,7 +175,21 @@ const Generator = struct {
             .float => |bits| return if (bits == 32) "float" else "double",
             .bool => return "bool",
             .void, .noreturn => return "void",
-            .comptime_int, .comptime_float, .type, .function => unreachable,
+            .comptime_int, .comptime_float, .type, .generic_function => unreachable,
+            .function => |f| {
+                if (self.signatures.get(f)) |known| return known;
+                var params: std.ArrayList(u8) = .empty;
+                for (f.params, 0..) |param, i| {
+                    try params.print(self.arena, "{s}{s}", .{ if (i > 0) ", " else "", try self.cType(param) });
+                }
+                const result = try self.cType(f.return_type);
+                const text = try self.format("fn{d}", .{self.signatures.count() + 1});
+                try self.signatures.put(self.arena, f, text);
+                try self.forward.print(self.arena, "typedef {s} (*{s})({s});\n", .{
+                    result, text, if (params.items.len == 0) "void" else params.items,
+                });
+                return text;
+            },
             .pointer, .many_pointer => |p| {
                 const child = try self.cType(p.child);
                 return self.format("{s}{s}*", .{ child, if (child[child.len - 1] == '*') "" else " " });
@@ -307,6 +325,7 @@ const Generator = struct {
         const a = self.arena;
         switch (t) {
             .int, .float, .bool => return self.scalar(t, value),
+            .function => return self.name(value.function.name, value.function.id),
             .pointer => |p| return self.format("({s})&{s}", .{ try self.cType(t), try self.static(p.child, value.pointer.*) }),
             .slice => |p| {
                 const slice = value.slice;
@@ -361,6 +380,7 @@ const Generator = struct {
     fn literal(self: *Generator, t: Type, value: typed.Value) Error![]const u8 {
         const text = switch (t) {
             .array => return self.static(t, value),
+            .function => return self.initializer(t, value),
             .slice => try self.initializer(t, value),
             .container => |c| if (c.kind == .@"enum") return self.tag(c, value.variant.index) else if (t.isNullable())
                 return self.format("(({s}){s})", .{ try self.cType(t), try self.initializer(t, value) })
@@ -543,7 +563,7 @@ const Generator = struct {
     }
 
     fn exprInner(self: *Generator, node: *const Node) Error![]const u8 {
-        const t = if (node.type == .function or node.type == .type) unreachable else try self.cType(node.type);
+        const t = if (node.type == .type) unreachable else try self.cType(node.type);
         switch (node.kind) {
             .constant => |value| return self.literal(node.type, value),
             .local, .global, .field, .len, .index, .deref => return self.place(node),
@@ -671,6 +691,16 @@ const Generator = struct {
                     try self.name(call.function.name, call.function.id),
                     try std.mem.join(self.arena, ", ", args),
                 });
+                if (node.type != .void) return text;
+                try self.line("{s};", .{text});
+                return "";
+            },
+            .call_value => |call| {
+                const nodes = try self.arena.alloc(*Node, call.args.len + 1);
+                nodes[0] = call.callee;
+                @memcpy(nodes[1..], call.args);
+                const values = try self.operands(nodes);
+                const text = try self.format("{s}({s})", .{ values[0], try std.mem.join(self.arena, ", ", values[1..]) });
                 if (node.type != .void) return text;
                 try self.line("{s};", .{text});
                 return "";
@@ -1105,7 +1135,7 @@ fn hasEffects(node: *const Node) bool {
         .variant => |v| v.payload != null and hasEffects(v.payload.?),
         .matches => |m| hasEffects(m.operand),
         .ptr_cast => |c| hasEffects(c.operand),
-        .call, .print, .panic, .runtime, .block, .loop, .switch_ => true,
+        .call, .call_value, .print, .panic, .runtime, .block, .loop, .switch_ => true,
         .concat, .compile_error => unreachable,
     };
 }

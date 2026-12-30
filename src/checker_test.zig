@@ -372,6 +372,17 @@ fn expectErrorElsewhere(source: []const u8, path: []const u8, message: []const u
     try std.testing.expectEqualStrings(path, files.find(diagnostics.items[0].span.start).path);
 }
 
+test "mistakes with functions as values" {
+    const main = "const main = fn() void { }; const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; ";
+    try expectErrors("const main = fn(x: anytype) void { };", &.{.{ "const main = fn(x: anytype) void { };", "'main' must be 'fn() void'" }});
+    try expectErrors(main ++ "const h: fn(i32) void = g;", &.{.{ "g", "expected fn(i32) void, found a generic function; wrap it in one that isn't" }});
+    try expectErrors(main ++ "const h: fn(u32) i32 = f;", &.{.{ "f", "expected fn(u32) i32, found fn(i32) i32" }});
+    try expectErrors(main ++ "const T = fn(comptime T: type) void;", &.{.{ "type", "a function that takes this is generic, so it has no type of its own" }});
+    try expectErrors(main ++ "const h = fn() void { var v = f; _ = v(1, 2); };", &.{.{ "v(1, 2)", "this function takes 1 argument(s), found 2" }});
+    try expectErrors(main ++ "const h = fn() void { var v = g; };", &.{.{ "g", "a variable can't hold a generic function, which only exists while compiling" }});
+    try expectErrors(main ++ "const t = fn() type { return i32; }; const h = fn() void { var v = t; };", &.{.{ "t", "a variable can't hold fn() type, which only exists while compiling" }});
+}
+
 test "mistakes with pointers and built-in functions" {
     try expectDataError("const p = @ptrCast(*u32, &p);", "@ptrCast(*u32, &p)", "*const P can't change what it points to, but *u32 could");
     try expectDataError("const s = \"abc\".ptr; _ = s[1..];", "s[1..]", "[*]const u8 has no length, so this needs an end");

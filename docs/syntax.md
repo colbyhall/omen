@@ -464,6 +464,22 @@ Cleanup and unwrapping:
   `if @TypeOf(x) == bool { return 0; }` can guard the code below it. Code right
   after a plain `return`, `break` or `continue` is still checked.
 
+Functions as values:
+
+- `fn(i32) bool` is an ordinary type. A variable, a field, an array or a `?T` can
+  hold a function, with no `*const` in front as in Zig. Only the exact same
+  type fits, and `==` tells whether two are the same function.
+- A function with `comptime` or `anytype` parameters is generic. It has no type
+  of its own, so it can be called or passed as `comptime` or `anytype`, but not
+  stored.
+- `x.f(1)` calls a function in the field `f` with only `1`. A function declared
+  in the type of `x` also gets `x`.
+- The function is worked out before its arguments.
+- After `if`, `while`, `for`, `switch` and a return type, `fn() void` is a type,
+  and the `{` after it belongs to what is around it. Parentheses make it a
+  function with a body.
+- A known function passed as `anytype` stays known, so calls to it are direct.
+
 Files:
 
 - The path in `@import("dir/a.lang")` starts from the file it is written in.
@@ -502,14 +518,15 @@ The standard library so far:
   checked while compiling: `{s}` text, `{d}` numbers, `{x}` base 16, `{c}` a
   character, and `{any}` anything, looking like the code that would make it.
 - `std.fmt.parse_int(T, text)` and `parse_float(T, text)` return a `?T`.
-- `std.mem.Allocator` has `alloc`, `free`, `create` and `destroy`. It is a union
-  of `std.heap.default` and `std.heap.Arena`, so programs can't add their own
-  kind until there are function types.
+- `std.mem.Allocator` has `alloc`, `free`, `create` and `destroy`. There are
+  `std.heap.default` and `std.heap.Arena`. `Allocator.from(&x)` makes one from
+  any type with `pub` functions `alloc_bytes(self: *T, size: usize) [*]u8` and
+  `free_bytes(self: *T, bytes: []u8) void`.
 - `std.mem` also has `eql`, `copy` and `filled`.
 
 Not in the compiler yet: names inside `a | b` patterns, `*name` in a labeled
-`switch`, unions without `(enum)`, `comptime var`, function types, `@bitCast`,
-calling C functions, and information about functions in `@typeInfo`.
+`switch`, unions without `(enum)`, `comptime var`, `@bitCast`, and calling C
+functions.
 
 ## Open
 

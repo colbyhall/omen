@@ -15,6 +15,18 @@ pub fn function(checker: *Checker, f: *const typed.Function, functions: *Functio
     return check(checker, f.body, functions);
 }
 
+/// Adds every function in a known value.
+pub fn addValue(checker: *Checker, value: typed.Value, functions: *Functions) Error!void {
+    switch (value) {
+        .function => |f| try functions.put(checker.arena, f, {}),
+        .aggregate => |items| for (items) |item| try addValue(checker, item, functions),
+        .variant => |v| if (v.payload) |payload| try addValue(checker, payload.*, functions),
+        .pointer => |target| try addValue(checker, target.*, functions),
+        .slice => |s| try addValue(checker, s.array.value, functions),
+        .int, .float, .bool, .void, .type, .bytes => {},
+    }
+}
+
 fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void {
     if (try checker.isComptimeOnly(node.type)) {
         if (node.type.isLiteral()) {
@@ -23,7 +35,8 @@ fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void
         return checker.fail(node.span, "{f} only exists while compiling, so this has to be known then", .{node.type});
     }
     switch (node.kind) {
-        .constant, .local, .global => {},
+        .constant => |value| try addValue(checker, value, functions),
+        .local, .global => {},
         .field => |f| try check(checker, f.base, functions),
         .len,
         .ptr,
@@ -61,6 +74,10 @@ fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void
         .compile_error => |message| return checker.fail(message.span, "this text has to be known while compiling", .{}),
         .call => |call| {
             try functions.put(checker.arena, call.function, {});
+            for (call.args) |arg| try check(checker, arg, functions);
+        },
+        .call_value => |call| {
+            try check(checker, call.callee, functions);
             for (call.args) |arg| try check(checker, arg, functions);
         },
         .matches => |m| try check(checker, m.operand, functions),

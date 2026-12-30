@@ -174,7 +174,7 @@ const write_any = fn(writer: *Writer, value: anytype) void {
             writer.add(if info.fields.len > 0 { " }" } else { "}" });
         },
         // What they point to may lead back here.
-        .pointer(_) | .many_pointer(_) => writer.add(@typeName(T)),
+        .pointer(_) | .many_pointer(_) | .function(_) => writer.add(@typeName(T)),
         _ => @compileError("can't write " ++ @typeName(T)),
     }
 };

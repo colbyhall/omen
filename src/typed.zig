@@ -20,8 +20,12 @@ pub const Type = union(enum) {
     comptime_int,
     comptime_float,
     type,
-    function,
+    /// A function with `comptime` or `anytype` parameters. Each call picks a
+    /// version of it, so there is nothing to point to.
+    generic_function,
 
+    /// `fn(A, B) C`. Stored as a pointer to the code.
+    function: *const Signature,
     pointer: *const Pointer,
     slice: *const Pointer,
     /// `[*]T`: like a slice, but without a length.
@@ -29,6 +33,7 @@ pub const Type = union(enum) {
     array: *const Array,
     container: *Container,
 
+    pub const Signature = struct { params: []const Type, return_type: Type };
     pub const Pointer = struct { is_const: bool, child: Type };
     pub const Array = struct { len: u64, child: Type };
 
@@ -75,10 +80,10 @@ pub const Type = union(enum) {
         return if (t == .container and t.container.kind != .@"struct") t.container else null;
     }
 
-    /// `?*T` and `?[*]T` are stored as a pointer that can be null.
+    /// An option of a pointer or a function is stored as a pointer that can be null.
     pub fn isNullable(t: Type) bool {
         const child = (t.variants() orelse return false).optional_child orelse return false;
-        return child == .pointer or child == .many_pointer;
+        return child == .pointer or child == .many_pointer or child == .function;
     }
 
     pub fn named(name: []const u8) ?Type {
@@ -102,6 +107,19 @@ pub const Type = union(enum) {
         return names.get(name);
     }
 
+    /// As a part of another type, where "a type" would read badly.
+    fn inner(t: Type) Inner {
+        return .{ .type = t };
+    }
+
+    const Inner = struct {
+        type: Type,
+
+        pub fn format(self: Inner, w: *std.Io.Writer) std.Io.Writer.Error!void {
+            if (self.type == .type) try w.writeAll("type") else try self.type.format(w);
+        }
+    };
+
     pub fn format(t: Type, w: *std.Io.Writer) std.Io.Writer.Error!void {
         switch (t) {
             .int => |int| {
@@ -111,14 +129,19 @@ pub const Type = union(enum) {
             .float => |bits| try w.print("f{d}", .{bits}),
             .comptime_int => try w.writeAll("a whole number"),
             .comptime_float => try w.writeAll("a decimal number"),
-            .function => try w.writeAll("a function"),
+            .generic_function => try w.writeAll("a generic function"),
+            .function => |f| {
+                try w.writeAll("fn(");
+                for (f.params, 0..) |param, i| try w.print("{s}{f}", .{ if (i > 0) ", " else "", param.inner() });
+                try w.print(") {f}", .{f.return_type.inner()});
+            },
             .type => try w.writeAll("a type"),
             .bool, .void, .noreturn => try w.writeAll(@tagName(t)),
-            .pointer => |p| try w.print("*{s}{f}", .{ if (p.is_const) "const " else "", p.child }),
-            .slice => |p| try w.print("[]{s}{f}", .{ if (p.is_const) "const " else "", p.child }),
-            .many_pointer => |p| try w.print("[*]{s}{f}", .{ if (p.is_const) "const " else "", p.child }),
-            .array => |a| try w.print("[{d}]{f}", .{ a.len, a.child }),
-            .container => |c| if (c.optional_child) |child| try w.print("?{f}", .{child}) else try w.writeAll(c.name),
+            .pointer => |p| try w.print("*{s}{f}", .{ if (p.is_const) "const " else "", p.child.inner() }),
+            .slice => |p| try w.print("[]{s}{f}", .{ if (p.is_const) "const " else "", p.child.inner() }),
+            .many_pointer => |p| try w.print("[*]{s}{f}", .{ if (p.is_const) "const " else "", p.child.inner() }),
+            .array => |a| try w.print("[{d}]{f}", .{ a.len, a.child.inner() }),
+            .container => |c| if (c.optional_child) |child| try w.print("?{f}", .{child.inner()}) else try w.writeAll(c.name),
         }
     }
 };
@@ -281,6 +304,8 @@ pub const Node = struct {
         /// `@compileError`, for code that only runs while compiling.
         compile_error: *Node,
         call: struct { function: *Function, args: []const *Node },
+        /// Of a function that is only known when this runs.
+        call_value: struct { callee: *Node, args: []const *Node },
         print: *Node,
         /// `@panic`, with a string.
         panic: *Node,

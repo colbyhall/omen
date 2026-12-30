@@ -166,6 +166,22 @@ fn placeOf(node: *const Node) Place {
     };
 }
 
+/// Function types hold a list, which the automatic way doesn't look into.
+const SignatureContext = struct {
+    pub fn hash(_: SignatureContext, key: Type.Signature) u64 {
+        var hasher = std.hash.Wyhash.init(0);
+        for (key.params) |param| std.hash.autoHash(&hasher, param);
+        std.hash.autoHash(&hasher, key.return_type);
+        return hasher.final();
+    }
+
+    pub fn eql(_: SignatureContext, a: Type.Signature, b: Type.Signature) bool {
+        if (a.params.len != b.params.len or !a.return_type.eql(b.return_type)) return false;
+        for (a.params, b.params) |x, y| if (!x.eql(y)) return false;
+        return true;
+    }
+};
+
 const Conversion = enum { widen, to_const, array_to_slice };
 
 /// How to turn one type into another without losing anything.
@@ -206,6 +222,7 @@ pub const Checker = struct {
     containers: std.ArrayList(*ContainerSource) = .empty,
     sources: std.AutoHashMapUnmanaged(*const typed.Container, *ContainerSource) = .empty,
     derived: std.AutoHashMapUnmanaged(Derived, Type) = .empty,
+    signatures: std.HashMapUnmanaged(Type.Signature, Type, SignatureContext, 80) = .empty,
     /// The types of literals like `.{ 1, 2 }`. Each is created only once.
     anonymous: std.ArrayList(*typed.Container) = .empty,
     /// Null while it is being worked out.
@@ -306,6 +323,14 @@ pub const Checker = struct {
         return result.value_ptr.*;
     }
 
+    /// The type of a function, also created only once.
+    fn functionType(self: *Checker, params: []const Type, return_type: Type) Error!Type {
+        const signature: Type.Signature = .{ .params = params, .return_type = return_type };
+        const result = try self.signatures.getOrPut(self.arena, signature);
+        if (!result.found_existing) result.value_ptr.* = .{ .function = try self.create(signature) };
+        return result.value_ptr.*;
+    }
+
     /// Whether values of this type only exist while compiling.
     pub fn isComptimeOnly(self: *Checker, t: Type) Error!bool {
         var seen: std.AutoHashMapUnmanaged(*const typed.Container, void) = .empty;
@@ -314,7 +339,11 @@ pub const Checker = struct {
 
     fn findComptimeOnly(self: *Checker, seen: *std.AutoHashMapUnmanaged(*const typed.Container, void), t: Type) Error!bool {
         switch (t) {
-            .comptime_int, .comptime_float, .type, .function => return true,
+            .comptime_int, .comptime_float, .type, .generic_function => return true,
+            .function => |f| {
+                for (f.params) |param| if (try self.findComptimeOnly(seen, param)) return true;
+                return self.findComptimeOnly(seen, f.return_type);
+            },
             .pointer, .slice, .many_pointer => |p| return self.findComptimeOnly(seen, p.child),
             .array => |a| return self.findComptimeOnly(seen, a.child),
             .container => |container| {
@@ -542,13 +571,14 @@ pub const Checker = struct {
         const declaration = main.global;
         if (declaration.value != .function) return self.fail(declaration.source.span, "'main' must be a function", .{});
         const function = declaration.value.function;
-        if (function.params.len != 0 or function.return_type != .void) {
+        if (!declaration.type.eql(try self.functionType(&.{}, .void))) {
             return self.fail(declaration.source.span, "'main' must be 'fn() void'", .{});
         }
-        // Only what `main` ends up calling is part of the program. The rest may
+        // Only what `main` ends up using is part of the program. The rest may
         // be for use while compiling.
         var functions: std.AutoArrayHashMapUnmanaged(*typed.Function, void) = .empty;
         try functions.put(self.arena, function, {});
+        for (self.globals.items) |global| try verify.addValue(self, global.value, &functions);
         var next: usize = 0;
         while (next < functions.count()) : (next += 1) {
             const f = functions.keys()[next];
@@ -810,14 +840,13 @@ pub const Checker = struct {
 
     fn checkFunction(self: *Checker, expr: *const ast.Expr, name: []const u8) Error!*Node {
         const source = expr.kind.function;
-        const body = source.body orelse return self.unsupported(expr.span, "function types are");
+        const body = source.body orelse return self.checkFunctionType(expr.span, source.params, source.return_type);
         const function = try self.create(typed.Function{
             .id = self.newId(),
             .name = name,
             .params = &.{},
             .return_type = .void,
         });
-        const value = try self.constant(expr.span, .function, .{ .function = function });
         for (source.params) |param| if (param.is_comptime or isAnytype(param.type)) {
             try self.generics.put(self.arena, function, try self.create(Generic{
                 .name = name,
@@ -827,7 +856,7 @@ pub const Checker = struct {
                 .body = body,
                 .scope = self.scope,
             }));
-            return value;
+            return self.constant(expr.span, .generic_function, .{ .function = function });
         };
 
         const scope = try self.create(Scope{ .parent = self.scope });
@@ -836,14 +865,29 @@ pub const Checker = struct {
         self.function = function;
 
         const params = try self.arena.alloc(*typed.Local, source.params.len);
-        for (source.params, params) |param, *slot| {
-            const t = try self.paramType(param);
-            slot.* = try self.declareParam(function, param, t);
+        const types = try self.arena.alloc(Type, source.params.len);
+        for (source.params, params, types) |param, *slot, *t| {
+            t.* = try self.paramType(param);
+            slot.* = try self.declareParam(function, param, t.*);
         }
         function.params = params;
         function.return_type = try self.typeValue(source.return_type);
         try self.addBody(function, body, scope);
-        return value;
+        return self.constant(expr.span, try self.functionType(types, function.return_type), .{ .function = function });
+    }
+
+    /// `fn(A, B) C`, without a body.
+    fn checkFunctionType(self: *Checker, span: Span, params: []const ast.Param, return_type: *const ast.Expr) Error!*Node {
+        const types = try self.arena.alloc(Type, params.len);
+        for (params, types) |param, *t| {
+            const is_generic = param.is_comptime or isAnytype(param.type);
+            if (!is_generic) t.* = try self.typeValue(param.type);
+            if (is_generic or t.* == .type) {
+                return self.fail(param.type.span, "a function that takes this is generic, so it has no type of its own", .{});
+            }
+            if (t.* == .void) return self.fail(param.type.span, "a parameter can't be 'void'", .{});
+        }
+        return self.constant(span, .type, .{ .type = try self.functionType(types, try self.typeValue(return_type)) });
     }
 
     fn paramType(self: *Checker, param: ast.Param) Error!Type {
@@ -942,7 +986,9 @@ pub const Checker = struct {
             try key.append(self.arena, .{ .type = value.type });
             const saved = self.enter(scope, trace);
             defer self.leave(saved);
-            if (param.is_comptime or try self.isComptimeOnly(value.type)) {
+            // Knowing which function it is saves looking it up at every call.
+            const is_known_function = isAnytype(param.type) and value.type == .function and value.constant() != null;
+            if (param.is_comptime or is_known_function or try self.isComptimeOnly(value.type)) {
                 self.leave(saved);
                 const result = try self.valueOf(value);
                 self.scope = scope;
@@ -1749,21 +1795,22 @@ pub const Checker = struct {
     /// `receiver` is what comes before the dot in `a.f()`. It is passed first.
     fn callFunction(self: *Checker, span: Span, callee: *Node, receiver: ?*Node, args: []const *ast.Expr) Error!*Node {
         const known = callee.constant();
-        if (known == null or known.? != .function) {
-            return self.fail(callee.span, "expected a function to call, found {f}", .{callee.type});
+        if (callee.type == .generic_function) {
+            const value = known orelse return self.fail(callee.span, "this function is generic, so it has to be known here", .{});
+            return self.callGeneric(span, self.generics.get(value.function).?, receiver, args);
         }
-        const function = known.?.function;
-        if (self.generics.get(function)) |generic| return self.callGeneric(span, generic, receiver, args);
+        if (callee.type != .function) return self.fail(callee.span, "expected a function to call, found {f}", .{callee.type});
+        const signature = callee.type.function;
         const implied = @intFromBool(receiver != null);
-        if (args.len + implied != function.params.len) {
-            return self.fail(span, "'{s}' takes {d} argument(s), found {d}", .{ function.name, function.params.len - implied, args.len });
+        if (args.len + implied != signature.params.len) {
+            const name = if (known) |value| try std.fmt.allocPrint(self.arena, "'{s}'", .{value.function.name}) else "this function";
+            return self.fail(span, "{s} takes {d} argument(s), found {d}", .{ name, signature.params.len - implied, args.len });
         }
-        const values = try self.arena.alloc(*Node, function.params.len);
+        const values = try self.arena.alloc(*Node, signature.params.len);
         if (receiver) |first| values[0] = first;
-        for (args, function.params[implied..], values[implied..]) |arg, param, *value| {
-            value.* = try self.checkAs(arg, param.type);
-        }
-        return self.callNode(span, function, values);
+        for (args, signature.params[implied..], values[implied..]) |arg, param, *value| value.* = try self.checkAs(arg, param);
+        if (known) |value| return self.callNode(span, value.function, values);
+        return self.node(span, signature.return_type, .{ .call_value = .{ .callee = callee, .args = values } });
     }
 
     /// `base.name(args)`, where `base` is a value or a pointer to one.
@@ -1772,14 +1819,23 @@ pub const Checker = struct {
         const name_span: Span = .{ .start = base.span.start, .end = span.end };
         if (t != .container) return self.fail(name_span, "{f} has no functions, so there is no '{s}'", .{ t, name });
         try self.resolveFields(t.container, span);
-        if (t.container.kind == .@"struct" and t.container.find(name) != null) {
+        if (t.container.kind == .@"struct") if (t.container.find(name)) |index| {
+            // A function in a field doesn't know what it is a field of.
+            const field = t.container.fields[index].type;
+            if (field == .function or field == .generic_function) {
+                return self.callFunction(span, try self.fieldOf(name_span, base, name), null, args);
+            }
             return self.fail(name_span, "'{s}' is a field, not a function", .{name});
-        }
+        };
         const callee = try self.namespaceMember(name_span, t, name);
-        if (callee.type != .function) return self.fail(name_span, "'{s}' is {f}, not a function", .{ name, callee.type });
-        const function = callee.constant().?.function;
-        var first: Type = if (function.params.len == 0) .void else function.params[0].type;
-        if (self.generics.get(function)) |generic| {
+        var first: Type = .void;
+        if (callee.type == .function) {
+            const params = callee.type.function.params;
+            if (params.len > 0) first = params[0];
+        } else if (callee.type != .generic_function) {
+            return self.fail(name_span, "'{s}' is {f}, not a function", .{ name, callee.type });
+        } else {
+            const generic = self.generics.get(callee.constant().?.function).?;
             if (isAnytype(generic.params[0].type)) return self.callFunction(span, callee, base, args);
             const saved = self.enter(generic.scope, try self.pushTrace(span));
             defer self.leave(saved);
@@ -1960,7 +2016,7 @@ pub const Checker = struct {
             .int => |int| return .{ .size = int.bits / 8, .alignment = int.bits / 8 },
             .float => |bits| return .{ .size = bits / 8, .alignment = bits / 8 },
             .bool => return .{ .size = 1, .alignment = 1 },
-            .pointer, .many_pointer => return .{ .size = 8, .alignment = 8 },
+            .pointer, .many_pointer, .function => return .{ .size = 8, .alignment = 8 },
             .slice => return .{ .size = 16, .alignment = 8 },
             .array => |array| {
                 const child = try self.layoutOf(span, array.child);
@@ -1998,7 +2054,7 @@ pub const Checker = struct {
                 try self.layouts.put(self.arena, container, result);
                 return result;
             },
-            .void, .noreturn, .type, .function, .comptime_int, .comptime_float => {
+            .void, .noreturn, .type, .generic_function, .comptime_int, .comptime_float => {
                 return self.fail(span, "{f} isn't stored anywhere, so it has no size", .{t});
             },
         }
@@ -2070,7 +2126,7 @@ pub const Checker = struct {
 
     fn addressOf(self: *Checker, span: Span, value: *Node) Error!*Node {
         if (value.type == .noreturn) return value;
-        if (value.type.isLiteral() or value.type == .function) return self.fail(value.span, "this needs a type before anything can point to it", .{});
+        if (value.type.isLiteral() or value.type == .generic_function) return self.fail(value.span, "this needs a type before anything can point to it", .{});
         if (value.type == .void) return self.fail(value.span, "this has no value to point to", .{});
         const t = try self.derive(.{ .pointer = .{ .is_const = placeOf(value) != .variable, .child = value.type } });
         if (value.constant()) |known| {
@@ -2491,7 +2547,20 @@ pub const Checker = struct {
         const name, const payload: ?[]const Value = switch (t) {
             .int => |int| .{ "int", &.{ .{ .bool = int.signed }, .{ .int = int.bits } } },
             .float => |bits| .{ "float", &.{.{ .int = bits }} },
-            .bool, .void, .type, .function, .comptime_int, .comptime_float => .{ @tagName(t), null },
+            .bool, .void, .type, .generic_function, .comptime_int, .comptime_float => .{ @tagName(t), null },
+            .function => |f| payload: {
+                const params = try self.arena.alloc(Value, f.params.len);
+                for (f.params, params) |param, *value| value.* = .{ .type = param };
+                const array = try self.derive(.{ .array = .{ .len = params.len, .child = .type } });
+                break :payload .{ "function", &.{
+                    .{ .slice = .{
+                        .array = try self.create(typed.Constant{ .type = array, .value = .{ .aggregate = params } }),
+                        .start = 0,
+                        .len = params.len,
+                    } },
+                    .{ .type = f.return_type },
+                } };
+            },
             .noreturn => return self.fail(span, "this never finishes, so it has no type", .{}),
             .pointer, .slice, .many_pointer => |p| .{ @tagName(t), &.{ .{ .bool = p.is_const }, .{ .type = p.child } } },
             .array => |a| .{ "array", &.{ .{ .int = a.len }, .{ .type = a.child } } },
@@ -2855,7 +2924,7 @@ pub const Checker = struct {
         const right = try self.coerce(right_, t);
         if (t == .noreturn) return self.sequence(span, left, right);
         const has_equality = switch (t) {
-            .bool, .type, .pointer => true,
+            .bool, .type, .pointer, .function => true,
             .container => |c| c.kind == .@"enum",
             else => false,
         };
@@ -2948,6 +3017,9 @@ pub const Checker = struct {
             });
         }
         if (from == .void) return self.fail(value.span, "expected {f}, but this has no value", .{to});
+        if (from == .generic_function and to == .function) {
+            return self.fail(value.span, "expected {f}, found a generic function; wrap it in one that isn't", .{to});
+        }
         if (from.isNumber() and (to == .int or to == .float)) {
             return self.fail(value.span, "expected {f}, found {f}; use '@cast({f}, ...)' to convert it", .{ to, from, to });
         }

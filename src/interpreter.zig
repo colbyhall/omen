@@ -277,6 +277,10 @@ const Interpreter = struct {
                 return self.fail(span, "{s}", .{try self.checker.stringBytes(message)});
             },
             .call => |call| return self.callFunction(span, call.function, call.args),
+            .call_value => |call| {
+                const callee = try self.eval(call.callee);
+                return self.callFunction(span, callee.function, call.args);
+            },
             .print => return self.fail(span, "'@print' only works when the program runs", .{}),
             .runtime => return self.fail(span, "this only works when the program runs", .{}),
             .ptr_cast => return self.fail(span, "'@ptrCast' only works when the program runs", .{}),
