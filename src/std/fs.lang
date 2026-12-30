@@ -3,11 +3,14 @@
 
 const algo = @import("algo.lang");
 const array_list = @import("array_list.lang");
+const c = @import("c.lang");
 const fmt = @import("fmt.lang");
+const heap = @import("heap.lang");
 const io = @import("io.lang");
 const mem = @import("mem.lang");
 const os = @import("os.lang");
 const std = @import("std.lang");
+const testing = @import("testing.lang");
 const Allocator = mem.Allocator;
 
 pub const Error = os.Error;
@@ -229,3 +232,265 @@ pub const Writer = struct {
         if const .err(problem) = self.file.write(bytes) { self.failed = .some(problem); }
     };
 };
+
+// ---- Tests ----
+
+const mkdtemp = extern fn(template: [*]u8) ?[*]u8;
+
+// A new folder for one test. It stays there if the test fails.
+const TestFolder = struct {
+    gpa: Allocator,
+    root: []const u8,
+
+    // Nothing here is freed, so this needs an arena.
+    const make = fn(gpa: Allocator) TestFolder {
+        const .some(root) = mkdtemp(c.string(gpa, "/tmp/lang-test-XXXXXX").ptr) else {
+            @panic("can't make a folder for this test");
+        };
+        return .{ .gpa = gpa, .root = c.text(root) };
+    };
+
+    const at = fn(self: TestFolder, name: []const u8) []const u8 {
+        return fmt.alloc(self.gpa, "{s}/{s}", .{ self.root, name });
+    };
+
+    const delete = fn(self: TestFolder) void { self.delete_all(self.root); };
+
+    const delete_all = fn(self: TestFolder, path: []const u8) void {
+        if const .ok(entries) = list(self.gpa, path) {
+            for entry in entries {
+                const inner = fmt.alloc(self.gpa, "{s}/{s}", .{ path, entry.name });
+                if entry.kind == .directory { self.delete_all(inner); } else { _ = remove(inner); }
+            }
+        }
+        @expectEqual(remove(path), .ok);
+    };
+};
+
+test "write and read" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const folder = TestFolder.make(arena.allocator());
+    defer folder.delete();
+    const path = folder.at("notes.txt");
+    @expectEqual(read(testing.gpa, path), .err(.not_found));
+
+    // The last ones are larger than any buffer, and `write` replaces what was there.
+    const sizes: [_]usize = .{ 3, 0, 4096, 300000, 1 };
+    for size in sizes {
+        const bytes = arena.allocator().alloc(u8, size);
+        for *byte, i in bytes, 0.. { byte.* = @truncate(u8, i * 7 + i / 256); }
+        try(.ok) write(path, bytes);
+        const copy = try(.ok) read(testing.gpa, path);
+        defer testing.gpa.free(copy);
+        @expect(mem.eql(u8, copy, bytes));
+        const about = try(.ok) info(path);
+        @expect(about.size == size);
+        @expect(about.kind == .file);
+    }
+}
+
+test "folders" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const folder = TestFolder.make(arena.allocator());
+    defer folder.delete();
+    try(.ok) make_path(folder.at("a/b//c/"));
+    try(.ok) make_path(folder.at("a/b/c"));
+    try(.ok) write(folder.at("a/z"), "");
+    try(.ok) write(folder.at("a/C"), "");
+    const entries = try(.ok) list(testing.gpa, folder.at("a"));
+    defer free_list(testing.gpa, entries);
+    @expect(entries.len == 3);
+    // By their bytes, so capital letters come first.
+    @expect(entries[0].kind == .file);
+    @expectEqual(entries[0].name, "C");
+    @expectEqual(entries[1].name, "b");
+    @expect(entries[1].kind == .directory);
+    @expectEqual(entries[2].name, "z");
+
+    const none = try(.ok) list(testing.gpa, folder.at("a/b/c"));
+    defer free_list(testing.gpa, none);
+    @expect(none.len == 0);
+}
+
+test "rename and remove" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const folder = TestFolder.make(gpa);
+    defer folder.delete();
+    try(.ok) write(folder.at("a"), "new");
+    try(.ok) write(folder.at("b"), "old");
+    try(.ok) rename(folder.at("a"), folder.at("b"));
+    @expectEqual(try(.ok) read(gpa, folder.at("b")), "new");
+    @expectEqual(info(folder.at("a")), .err(.not_found));
+    try(.ok) remove(folder.at("b"));
+    @expectEqual(remove(folder.at("b")), .err(.not_found));
+}
+
+test "what goes wrong" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const folder = TestFolder.make(gpa);
+    defer folder.delete();
+    const file = folder.at("file");
+    try(.ok) write(file, "x");
+    // The list that was started is freed again.
+    @expectEqual(read(testing.gpa, folder.root), .err(.is_directory));
+    @expectEqual(write(folder.root, ""), .err(.is_directory));
+    @expectEqual(list(testing.gpa, file), .err(.not_directory));
+    @expectEqual(list(testing.gpa, folder.at("no")), .err(.not_found));
+    @expectEqual(make_path(file), .err(.already_exists));
+    @expectEqual(make_path(folder.at("file/more")), .err(.not_directory));
+    @expectEqual(make_path(""), .err(.not_found));
+    @expectEqual(remove(folder.root), .err(.not_empty));
+    // C would only see what is before the zero.
+    @expectEqual(info(folder.at("file\0.png")), .err(.other(22)));
+}
+
+test "modes" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const folder = TestFolder.make(gpa);
+    defer folder.delete();
+    const path = folder.at("log");
+    @expectEqual(File.open(path, .reading), .err(.not_found));
+    for _ in 0..2 {
+        const file = try(.ok) File.open(path, .appending);
+        defer file.close();
+        try(.ok) file.write("ab");
+    }
+    @expectEqual(try(.ok) read(gpa, path), "abab");
+    @expectEqual(File.open(path, .{ .write = true, .create = true, .exclusive = true }), .err(.already_exists));
+
+    // Changes a part, and leaves the rest.
+    const file = try(.ok) File.open(path, .{ .read = true, .write = true });
+    defer file.close();
+    try(.ok) file.seek(1);
+    try(.ok) file.write("X");
+    try(.ok) file.sync();
+    var buffer: [8]u8 = @splat(0);
+    @expectEqual(try(.ok) file.read(&buffer), "ab");
+    @expectEqual(try(.ok) file.read(&buffer), "");
+    try(.ok) file.seek(0);
+    @expectEqual(try(.ok) file.read(&buffer), "aXab");
+}
+
+test "a writer collects small pieces" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const folder = TestFolder.make(gpa);
+    defer folder.delete();
+    const path = folder.at("numbers");
+    const file = try(.ok) File.open(path, .writing);
+    defer file.close();
+    var out = file.writer();
+    var wanted: array_list.ArrayList(u8) = .empty;
+    const large: [5000]u8 = @splat('x');
+    for i in 0..3000 {
+        out.print("{d},", .{i});
+        wanted.append_slice(gpa, fmt.alloc(gpa, "{d},", .{i}));
+        if i % 1000 == 0 {
+            out.add(&large);
+            wanted.append_slice(gpa, &large);
+        }
+    }
+    try(.ok) out.flush();
+    @expect(mem.eql(u8, try(.ok) read(gpa, path), wanted.items));
+
+    // The first error stays.
+    const closed = try(.ok) File.open(path, .reading);
+    defer closed.close();
+    var broken = closed.writer();
+    broken.add("lost");
+    @expectEqual(broken.flush(), .err(.other(9)));
+    @expectEqual(broken.flush(), .err(.other(9)));
+
+    // Nothing is written after it, even if that would work again.
+    const other = folder.at("other");
+    const fine = try(.ok) File.open(other, .writing);
+    defer fine.close();
+    var stopped = fine.writer();
+    stopped.failed = .some(.no_space);
+    stopped.add("more");
+    @expectEqual(stopped.flush(), .err(.no_space));
+    @expectEqual(try(.ok) read(gpa, other), "");
+}
+
+const symlink = extern fn(to: [*]const u8, path: [*]const u8) i32;
+const chmod = extern fn(path: [*]const u8, mode: u16) i32;
+
+test "links" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const folder = TestFolder.make(gpa);
+    defer folder.delete();
+    // More than one byte in a name is fine.
+    try(.ok) write(folder.at("caf\xc3\xa9"), "abc");
+    @expect(symlink("caf\xc3\xa9\0".ptr, c.string(gpa, folder.at("link")).ptr) == 0);
+    const entries = try(.ok) list(gpa, folder.root);
+    @expect(entries.len == 2);
+    @expectEqual(entries[0].name, "caf\xc3\xa9");
+    @expect(entries[1].kind == .link);
+    // `info` follows it, but `remove` doesn't.
+    const about = try(.ok) info(folder.at("link"));
+    @expect(about.kind == .file);
+    @expect(about.size == 3);
+    try(.ok) remove(folder.at("link"));
+    @expectEqual(try(.ok) read(gpa, folder.at("caf\xc3\xa9")), "abc");
+}
+
+test "without permission" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const folder = TestFolder.make(gpa);
+    defer folder.delete();
+    const path = folder.at("closed");
+    try(.ok) write(path, "x");
+    @expect(chmod(c.string(gpa, path).ptr, 0) == 0);
+    @expectEqual(read(testing.gpa, path), .err(.no_permission));
+}
+
+test "a path that is too long" {
+    const path: [5000]u8 = @splat('a');
+    const .err(.other(_)) = info(&path) else { @panic("this path is fine?"); };
+}
+
+test "moving a folder takes everything along" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const folder = TestFolder.make(gpa);
+    defer folder.delete();
+    try(.ok) make_path(folder.at("a/b"));
+    try(.ok) write(folder.at("a/b/file"), "abc");
+    try(.ok) rename(folder.at("a"), folder.at("moved"));
+    @expectEqual(try(.ok) read(gpa, folder.at("moved/b/file")), "abc");
+    @expectEqual(info(folder.at("a")), .err(.not_found));
+}
+
+test "reading in parts" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const folder = TestFolder.make(arena.allocator());
+    defer folder.delete();
+    const path = folder.at("letters");
+    try(.ok) write(path, "abcdefghij");
+    const file = try(.ok) File.open(path, .reading);
+    defer file.close();
+    var buffer: [4]u8 = @splat(0);
+    @expectEqual(try(.ok) file.read(&buffer), "abcd");
+    @expectEqual(try(.ok) file.read(&buffer), "efgh");
+    @expectEqual(try(.ok) file.read(&buffer), "ij");
+    @expectEqual(try(.ok) file.read(&buffer), "");
+    const about = try(.ok) file.info();
+    @expect(about.size == 10);
+    // Later than 2020.
+    @expect(about.modified > 1577836800000000000);
+}

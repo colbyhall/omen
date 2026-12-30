@@ -1,4 +1,6 @@
+const heap = @import("heap.lang");
 const mem = @import("mem.lang");
+const testing = @import("testing.lang");
 const Allocator = mem.Allocator;
 
 // A list that grows, stored as one array. It starts out as
@@ -109,3 +111,119 @@ pub const ArrayList = fn(comptime T: type) type {
         };
     };
 };
+
+// ---- Tests ----
+
+test "append" {
+    const gpa = testing.gpa;
+    var list: ArrayList(usize) = .empty;
+    defer list.deinit(gpa);
+    for i in 0..1000 { list.append(gpa, i * 3); }
+    @expect(list.items.len == 1000);
+    @expect(list.capacity >= 1000);
+    for item, i in list.items, 0.. { @expect(item == i * 3); }
+    list.append_slice(gpa, &.{ 7, 8 });
+    list.append_slice(gpa, &.{});
+    @expectEqual(list.items[999..], &.{ 2997, 7, 8 });
+}
+
+test "insert and remove" {
+    const gpa = testing.gpa;
+    var list: ArrayList(u8) = .empty;
+    defer list.deinit(gpa);
+    list.insert(gpa, 0, 'c');
+    list.insert(gpa, 0, 'a');
+    list.insert(gpa, 1, 'b');
+    list.insert(gpa, 3, 'd');
+    @expectEqual(list.items, "abcd");
+    @expect(list.remove(1) == 'b');
+    @expectEqual(list.items, "acd");
+    @expect(list.swap_remove(0) == 'a');
+    @expectEqual(list.items, "dc");
+    @expect(list.swap_remove(1) == 'c');
+    @expect(list.remove(0) == 'd');
+    @expectEqual(list.items, "");
+}
+
+test "pop" {
+    const gpa = testing.gpa;
+    var list: ArrayList(i32) = .empty;
+    defer list.deinit(gpa);
+    @expectEqual(list.pop(), .none);
+    list.append(gpa, 5);
+    @expectEqual(list.pop(), .some(5));
+    @expectEqual(list.pop(), .none);
+}
+
+test "clear and reserve" {
+    const gpa = testing.gpa;
+    var list: ArrayList(i32) = .empty;
+    defer list.deinit(gpa);
+    list.reserve(gpa, 100);
+    const capacity = list.capacity;
+    const memory = &list.items.ptr[0];
+    @expect(capacity >= 100);
+    for i in 0..100 { list.append(gpa, @cast(i32, i)); }
+    list.clear();
+    @expect(list.items.len == 0);
+    // Nothing moved, and there is still as much room.
+    @expect(list.capacity == capacity);
+    @expect(&list.items.ptr[0] == memory);
+}
+
+test "to_slice" {
+    const gpa = testing.gpa;
+    var list: ArrayList(i32) = .empty;
+    for i in 0..9 { list.append(gpa, @cast(i32, i)); }
+    const items = list.to_slice(gpa);
+    defer gpa.free(items);
+    @expectEqual(items, &.{ 0, 1, 2, 3, 4, 5, 6, 7, 8 });
+
+    // The list can be used again.
+    @expect(list.capacity == 0);
+    list.append(gpa, 1);
+    list.clear();
+    const none = list.to_slice(gpa);
+    @expect(none.len == 0);
+    gpa.free(none);
+}
+
+test "in an arena, where a list has to be copied to grow" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var list: ArrayList(usize) = .empty;
+    for i in 0..5000 {
+        // Takes the place that the list would grow into.
+        gpa.create(u8).* = 1;
+        list.append(gpa, i);
+    }
+    for item, i in list.items, 0.. { @expect(item == i); }
+}
+
+const Node = struct {
+    value: usize,
+    children: ArrayList(Node) = .empty,
+
+    const sum = fn(self: Node) usize {
+        var total = self.value;
+        for child in self.children.items { total += child.sum(); }
+        return total;
+    };
+
+    const deinit = fn(self: Node, gpa: Allocator) void {
+        for child in self.children.items { child.deinit(gpa); }
+        self.children.deinit(gpa);
+    };
+};
+
+test "lists in lists" {
+    const gpa = testing.gpa;
+    var root: Node = .{ .value = 1 };
+    defer root.deinit(gpa);
+    for i in 0..20 {
+        root.children.append(gpa, .{ .value = i });
+        root.children.items[i].children.append(gpa, .{ .value = 100 });
+    }
+    @expect(root.sum() == 2191);
+}

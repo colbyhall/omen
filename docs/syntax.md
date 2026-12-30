@@ -548,8 +548,8 @@ test "half rounds down" {
 ```
 
 `lang test file.lang` runs the tests in a file and in what it imports, except for
-the standard library. It needs no `main`. Everything else skips tests, without
-looking for mistakes in them.
+the standard library, which has `lang test std`. It needs no `main`. Everything else
+skips tests, without looking for mistakes in them.
 
 - A test goes next to the functions of a file, not inside a type. Everywhere else,
   `test` is a name like any other.

@@ -3,6 +3,7 @@
 const c = @import("c.lang");
 const mem = @import("mem.lang");
 const os = @import("os.lang");
+const testing = @import("testing.lang");
 
 // What the program was started with. The first one is its own name, as it was typed.
 //
@@ -17,3 +18,13 @@ pub const args = fn(gpa: mem.Allocator) [][]const u8 {
 // Ends the program right here. What was printed is still written, but no `defer`
 // runs. A `code` of 0 means that everything went well.
 pub const exit = fn(code: u8) noreturn { os.exit(code); };
+
+// ---- Tests ----
+
+test "args" {
+    const list = args(testing.gpa);
+    defer testing.gpa.free(list);
+    // Its own name, and the number of this test.
+    @expect(list.len == 2);
+    @expect(list[0].len > 0);
+}

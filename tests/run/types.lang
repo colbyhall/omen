@@ -165,8 +165,26 @@ const anything = fn() void {
     //== true
 };
 
+// ---- Enums and numbers ----
+
+const Key = enum(i16) { left = -2, right = 300, up };
+
+const enums = fn() void {
+    var key = Key.right;
+    print("{d} {d} {d}\n", .{ @cast(i16, key), @cast(u64, key), @cast(i8, Key.left) });
+    //== 300 300 -2
+    var number: i64 = 301;
+    print("{any} {any}\n", .{ @cast(Key, number), comptime @cast(Key, -2) });
+    //== .up .left
+    key = @cast(Key, @cast(i16, key) + 1);
+    number = @cast(i64, key);
+    print("{any} {d}\n", .{ key, number });
+    //== .up 301
+};
+
 const main = fn() void {
     structs();
     variants();
     anything();
+    enums();
 };

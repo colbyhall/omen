@@ -1,205 +1,224 @@
+// The standard library as other programs see it. What it does is tested next to its
+// code, by `lang test std`. This is about what those can't notice: something that
+// isn't `pub`, or that only works in its own file.
 const std = @import("std");
 const print = std.io.print;
-const Allocator = std.mem.Allocator;
 
-const Color = enum { red, green };
-const Point = struct { x: i32, y: f32 = 0.5 };
-const Shape = union(enum) { circle: f64, named: struct { name: []const u8, at: Point }, nothing };
+const Player = struct { name: []const u8, score: i32 };
 
-const formats = fn() void {
-    print("plain\n", .{});
-    //== plain
-    print("{d} {d} {d} {d}\n", .{ 1, -20, 2.5, @cast(u8, 255) });
-    //== 1 -20 2.5 255
-    print("{s}|{c}|{x}|{x}\n", .{ "text", 'c', 255, @cast(i8, -128) });
-    //== text|c|ff|-80
-    print("{{}} {{{d}}}\n", .{7});
-    //== {} {7}
-    print("{d} {d} {d}\n", .{ @cast(i64, -9223372036854775807) - 1, @cast(u64, 18446744073709551615), 0 });
-    //== -9223372036854775808 18446744073709551615 0
-    print("{d} {d} {d} {d}\n", .{ 50.0, 1e21, @cast(f32, 0.1), 1e-7 });
-    //== 50 1e21 0.1 1e-7
+const higher_score = fn(a: Player, b: Player) bool { return a.score > b.score; };
 
-    print("{any} {any} {any}\n", .{ true, Color.green, "a \"b\"\n\x01\\" });
-    //== true .green "a \"b\"\n\x01\\"
-    print("{any} {any}\n", .{ Point.{ .x = 1 }, .{ 1, .{}, .{ .a = 2 } } });
-    //== .{ .x = 1, .y = 0.5 } .{ 1, .{}, .{ .a = 2 } }
-    const shape = Shape.named(.{ .name = "dot", .at = .{ .x = -1 } });
-    print("{any} {any} {any}\n", .{ shape, Shape.circle(1.5), Shape.nothing });
-    //== .named(.{ .name = "dot", .at = .{ .x = -1, .y = 0.5 } }) .circle(1.5) .nothing
-    const some: ?i32 = .some(3);
-    const none: ?i32 = .none;
-    const numbers: [3]u8 = .{ 1, 2, 3 };
-    const words: [3][]const u8 = .{ "a", "b", "c" };
-    print("{any} {any} {any} {any}\n", .{ some, none, numbers, words[1..] });
-    //== .some(3) .none .{ 1, 2, 3 } &.{ "b", "c" }
-    print("{any}\n", .{&some});
-    //== *const ?i32
+const ByScore = struct {
+    scores: []const i32,
 
-    // Longer than what is collected before writing.
-    const line = "0123456789012345678901234567890123456789012345678901234567890123456789";
-    print("{s}{s}{s}{s}\n", .{ line, line, line, line ++ line ++ line ++ line });
-    //== 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789
+    pub const less = fn(self: ByScore, a: usize, b: usize) bool { return self.scores[a] < self.scores[b]; };
 };
 
-const parsing = fn() void {
-    const int = std.fmt.parse_int;
-    print("{any} {any} {any} {any}\n", .{ int(u8, "255"), int(u8, "256"), int(u8, "-0"), int(u8, "-1") });
-    //== .some(255) .none .some(0) .none
-    print("{any} {any} {any} {any}\n", .{ int(i8, "127"), int(i8, "128"), int(i8, "-128"), int(i8, "-129") });
-    //== .some(127) .none .some(-128) .none
-    print("{any} {any} {any}\n", .{ int(i64, "-9223372036854775808"), int(i64, "9223372036854775808"), int(u64, "18446744073709551616") });
-    //== .some(-9223372036854775808) .none .none
-    print("{any} {any} {any} {any}\n", .{ int(i32, ""), int(i32, "-"), int(i32, "+5"), int(i32, "1 ") });
-    //== .none .none .some(5) .none
-    print("{any}\n", .{comptime int(u32, "12")});
-    //== .some(12)
+const algo = fn(gpa: std.mem.Allocator) void {
+    const algo = std.algo;
+    var numbers: [4]i32 = .{ 3, -1, 5, 2 };
+    algo.sort(&numbers);
+    algo.sort_stable(gpa, &numbers);
+    print("{any} {any}\n", .{ numbers, algo.is_sorted(&numbers) });
+    //== .{ -1, 2, 3, 5 } true
+    print("{any} {any} {any}\n", .{ algo.index_of(&numbers, 3), algo.search(&numbers, 5), algo.contains(&numbers, 4) });
+    //== .some(2) .some(3) false
+    print("{any} {any}\n", .{ algo.min_of(&numbers), algo.max_of(&numbers) });
+    //== .some(-1) .some(5)
+    algo.reverse(&numbers);
+    algo.swap(&numbers[0], &numbers[1]);
+    print("{any} {any}\n", .{ numbers, algo.is_less(1, 2) });
+    //== .{ 3, 5, 2, -1 } true
+    print("{d} {d} {d}\n", .{ algo.min(numbers[0], 1), algo.max(numbers[0], 9), algo.clamp(numbers[0], 4, 5) });
+    //== 1 9 4
 
-    const float = std.fmt.parse_float;
-    print("{any} {any} {any} {any}\n", .{ float(f64, "1.5"), float(f64, "-2e3"), float(f32, "0.1"), float(f64, "7") });
-    //== .some(1.5) .some(-2000) .some(0.1) .some(7)
-    print("{any} {any} {any} {any} {any} {any}\n", .{ float(f64, "1."), float(f64, ".5"), float(f64, "1e"), float(f64, "nan"), float(f64, "0x1"), float(f64, "") });
-    //== .none .none .none .none .none .none
+    var players: [3]Player = .{
+        .{ .name = "bob", .score = 5 }, .{ .name = "cy", .score = 9 }, .{ .name = "ada", .score = 5 },
+    };
+    algo.sort_by(&players, higher_score);
+    algo.sort_by_field(&players, "name");
+    algo.sort_stable_by_field(gpa, &players, "score");
+    print("{s} ", .{players[2].name});
+    algo.sort_stable_by(gpa, &players, higher_score);
+    print("{s} {s} {s}\n", .{ players[0].name, players[1].name, players[2].name });
+    //== cy cy ada bob
+    var order: [3]usize = .{ 0, 1, 2 };
+    algo.sort_with(&order, ByScore.{ .scores = &.{ 30, 10, 20 } });
+    algo.sort_stable_with(gpa, &order, ByScore.{ .scores = &.{ 20, 30, 10 } });
+    print("{any}\n", .{order});
+    //== .{ 2, 0, 1 }
 };
 
-const Node = struct { value: u32, next: ?*Node };
+const string = fn(gpa: std.mem.Allocator) void {
+    const string = std.string;
+    const text = " Src/std/std.lang ";
+    const path = string.trim(text);
+    print("[{s}] [{s}] [{s}]\n", .{ path, string.trim_start(text), string.trim_end(text) });
+    //== [Src/std/std.lang] [Src/std/std.lang ] [ Src/std/std.lang]
+    print("{any} {any} {any}\n", .{ string.find(path, "std"), string.find_last(path, "std"), string.contains(path, "/") });
+    //== .some(4) .some(8) true
+    print("{any} {any}\n", .{ string.starts_with(path, "src"), string.ends_with(path, ".lang") });
+    //== false true
+    print("{any}\n", .{string.eql_ignore_case(path, "src/std/STD.lang")});
+    //== true
+    const cut: ?string.Cut = string.cut(path, "/");
+    if const .some(found) = cut { print("{s} {s}\n", .{ found.before, found.after }); }
+    //== Src std/std.lang
+    var parts: string.Split = string.split(path, "/");
+    var lines: string.Lines = string.lines("a\nb");
+    var words: string.Words = string.words(" c d ");
+    print("{any} {any} {any}\n", .{ parts.next(), lines.next(), words.next() });
+    //== .some("Src") .some("a") .some("c")
 
-const list_of = fn(gpa: Allocator, count: u32) ?*Node {
-    var first: ?*Node = .none;
-    for i in 0..count {
-        const node = gpa.create(Node);
-        node.* = .{ .value = i, .next = first };
-        first = .some(node);
-    }
-    return first;
+    const joined = string.join(gpa, &.{ "a", "b" }, "-");
+    defer gpa.free(joined);
+    const replaced = string.replace(gpa, joined, "-", "+");
+    defer gpa.free(replaced);
+    const loud = string.to_upper(gpa, replaced);
+    defer gpa.free(loud);
+    const quiet = string.to_lower(gpa, loud);
+    defer gpa.free(quiet);
+    print("{s} {s} {s} {s}\n", .{ joined, replaced, loud, quiet });
+    //== a-b a+b A+B a+b
 };
 
-const sum = fn(first: ?*Node) u64 {
-    var total: u64 = 0;
-    var next = first;
-    while const .some(node) = next { total += node.value; next = node.next; }
-    return total;
+const AnyCase = struct {
+    pub const hash = fn(key: []const u8) u64 { return std.hash.mix(1, key.len); };
+    pub const eql = fn(a: []const u8, b: []const u8) bool { return std.string.eql_ignore_case(a, b); };
 };
+
+const collections = fn(gpa: std.mem.Allocator) void {
+    var list: std.ArrayList(u8) = .empty;
+    list.reserve(gpa, 9);
+    list.append_slice(gpa, "acd");
+    list.append(gpa, 'e');
+    list.insert(gpa, 1, 'b');
+    print("{s}\n", .{list.items});
+    //== abcde
+    print("{c} {c} {any} {d}\n", .{ list.remove(0), list.swap_remove(0), list.pop(), list.items.len });
+    //== a b .some(100) 2
+    gpa.free(list.to_slice(gpa));
+    list.clear();
+    list.deinit(gpa);
+
+    var ages: std.HashMap([]const u8, u32) = .empty;
+    defer ages.deinit(gpa);
+    ages.reserve(gpa, 5);
+    ages.put(gpa, "ada", 36);
+    ages.get_or_put(gpa, "bob", 4).* += 1;
+    if const .some(age) = ages.get_pointer("ada") { age.* += 1; }
+    print("{any} {any} {any} {d}\n", .{ ages.get("ada"), ages.remove("bob"), ages.contains("bob"), ages.count });
+    //== .some(37) .some(5) false 1
+    var entries = ages.iterator();
+    while const .some(entry) = entries.next() { print("{s} {d}\n", .{ entry.key, entry.value.* }); }
+    //== ada 37
+    ages.clear();
+
+    var any_case: std.HashMapWith([]const u8, i32, AnyCase) = .empty;
+    defer any_case.deinit(gpa);
+    any_case.put(gpa, "Key", 1);
+    print("{any}\n", .{any_case.get("kEY")});
+    //== .some(1)
+    print("{any} {any}\n", .{ std.hash.of("a") == std.hash.of("b"), std.hash.eql([]const u8, "a", "a") });
+    //== false true
+};
+
+const files = fn(gpa: std.mem.Allocator, folder: []const u8) std.Result(void, std.fs.Error) {
+    const fs = std.fs;
+    const path = std.string.join(gpa, &.{ folder, "a/b" }, "/");
+    const file_path = std.string.join(gpa, &.{ path, "file" }, "/");
+    const other_path = std.string.join(gpa, &.{ path, "other" }, "/");
+    try(.ok) fs.make_path(path);
+    const mode: fs.File.Mode = .writing;
+    const file = try(.ok) fs.File.open(file_path, mode);
+    try(.ok) file.write("one ");
+    file.close();
+
+    const appended = try(.ok) fs.File.open(file_path, .appending);
+    var writer: fs.Writer = appended.writer();
+    writer.print("{d}", .{2});
+    writer.add("!");
+    try(.ok) writer.flush();
+    try(.ok) appended.sync();
+    appended.close();
+
+    try(.ok) fs.rename(file_path, other_path);
+    print("{s}\n", .{try(.ok) fs.read(gpa, other_path)});
+    //== one 2!
+    const opened = try(.ok) fs.File.open(other_path, .reading);
+    defer opened.close();
+    var buffer: [2]u8 = @splat(0);
+    try(.ok) opened.seek(4);
+    print("{s} {d}\n", .{ try(.ok) opened.read(&buffer), (try(.ok) opened.info()).size });
+    //== 2! 6
+    const about: fs.Info = try(.ok) fs.info(path);
+    const kind: fs.Kind = about.kind;
+    const entries: []fs.Entry = try(.ok) fs.list(gpa, path);
+    print("{any} {d} {s} {any}\n", .{ kind, entries.len, entries[0].name, entries[0].kind });
+    //== .directory 1 other .file
+    fs.free_list(gpa, entries);
+
+    try(.ok) fs.write(other_path, "");
+    try(.ok) fs.remove(other_path);
+    try(.ok) fs.remove(path);
+    try(.ok) fs.remove(path[0..path.len - 2]);
+    return fs.remove(folder);
+};
+
+const mkdtemp = extern fn(template: [*]u8) ?[*]u8;
 
 const memory = fn() void {
     const gpa = std.heap.default;
-    const items = gpa.alloc(u64, 1000);
-    for *item, i in items, 0.. { item.* = i; }
-    print("{d} {d}\n", .{ items.len, items[999] });
-    //== 1000 999
-    gpa.free(items);
-    gpa.free(gpa.alloc(u8, 0));
-
-    var next = list_of(gpa, 100);
-    print("{d}\n", .{sum(next)});
-    //== 4950
-    while const .some(node) = next { next = node.next; gpa.destroy(node); }
-
-    // Small, odd and large sizes, one arena inside another.
-    var outer = std.heap.Arena.init(gpa);
-    defer outer.deinit();
-    var arena = std.heap.Arena.init(outer.allocator());
+    var arena: std.heap.Arena = .init(gpa);
     defer arena.deinit();
-    const a = arena.allocator();
-    var bytes: usize = 0;
-    var wrong: u32 = 0;
-    for size in 1..300 {
-        const small = a.alloc(u8, size);
-        for *byte in small { byte.* = @truncate(u8, size); }
-        const wide = a.alloc(u64, size);
-        for *item in wide { item.* = size; }
-        for byte in small { if byte != @truncate(u8, size) { wrong += 1; } }
-        bytes += small.len + wide.len * @sizeOf(u64);
-    }
-    print("{d} {d} {d}\n", .{ bytes, wrong, sum(list_of(a, 5000)) });
-    //== 403650 0 12497500
+    const .some(folder) = mkdtemp(std.c.string(arena.allocator(), "/tmp/lang-std-XXXXXX").ptr) else { return; };
+    print("{any}\n", .{files(arena.allocator(), std.c.text(folder))});
+    //== .ok
+
+    const number = gpa.create(u32);
+    number.* = 5;
+    gpa.destroy(number);
+    const some = gpa.alloc(u8, 3);
+    std.mem.copy(u8, some, "abc");
+    print("{any}\n", .{std.mem.eql(u8, some, "abc")});
+    //== true
+    if const .some(more) = gpa.remap(some, 9) { gpa.free(more); } else { gpa.free(some); }
 };
 
-// Counts lines instead of keeping the text.
-const Lines = struct {
-    count: u32 = 0,
+const text = fn(gpa: std.mem.Allocator) void {
+    const fmt = std.fmt;
+    var buffer: [4]u8 = @splat(0);
+    print("{any} {any}\n", .{ fmt.into(&buffer, "{d}", .{12}), fmt.into(&buffer, "{d}", .{12345}) });
+    //== .some("12") .none
+    const line = fmt.alloc(gpa, "{x}", .{255});
+    defer gpa.free(line);
+    print("{s} {any} {any}\n", .{ line, fmt.parse_int(i32, "-7"), fmt.parse_float(f64, "2.50") });
+    //== ff .some(-7) .some(2.5)
 
-    pub const add = fn(self: *Lines, bytes: []const u8) void {
-        for byte in bytes { if byte == '\n' { self.count += 1; } }
-    };
+    const Color = enum { red, green };
+    const color: std.Option(Color) = std.enum_from(Color, 1);
+    const result: std.Result(i32, []const u8) = .err("bad");
+    print("{any} {any}\n", .{ color, result });
+    //== .some(.green) .err("bad")
+    @expect(line.len == 2);
+    @expectEqual(line, "ff");
 };
 
-const into_memory = fn() void {
-    var buffer: [8]u8 = @splat('-');
-    print("{any}\n", .{std.fmt.into(&buffer, "{d}+{s}", .{ -12, "abc" })});
-    //== .some("-12+abc")
-    print("{s}\n", .{buffer[0..]});
-    //== -12+abc-
-    // Exactly full, one too many, and nothing at all.
-    print("{any}\n", .{std.fmt.into(&buffer, "{d}{x}", .{ 123456, 255 })});
-    //== .some("123456ff")
-    print("{any}\n", .{std.fmt.into(&buffer, "{d}{x}", .{ 1234567, 255 })});
-    //== .none
-    print("{any} {any}\n", .{ std.fmt.into(buffer[0..0], "", .{}), std.fmt.into(buffer[0..0], "a", .{}) });
-    //== .some("") .none
-    // A small piece after one that didn't fit isn't kept either.
-    print("{any}\n", .{std.fmt.into(&buffer, "{s}{c}", .{ "123456789", '0' })});
-    //== .none
-    // While compiling too.
-    print("{s}\n", .{comptime text: {
-        var small: [4]u8 = .{ 0, 0, 0, 0 };
-        const .some(text) = std.fmt.into(&small, "{d}", .{42}) else { break :text "?"; };
-        "" ++ text
-    }});
-    //== 42
-
-    const gpa = std.heap.default;
-    const point = std.fmt.alloc(gpa, "{any} at {d}%", .{ Point.{ .x = 3 }, 99.5 });
-    defer gpa.free(point);
-    print("{s} ({d})\n", .{ point, point.len });
-    //== .{ .x = 3, .y = 0.5 } at 99.5% (30)
-    gpa.free(std.fmt.alloc(gpa, "", .{}));
-
-    var lines = Lines.{};
-    std.fmt.write(&lines, "a\n{s}\n", .{"b\nc"});
-    print("{d}\n", .{lines.count});
-    //== 3
-};
-
-const Key = enum(i16) { left = -2, right = 300, up };
-
-const enums = fn() void {
-    var key = Key.right;
-    print("{d} {d} {d}\n", .{ @cast(i16, key), @cast(u64, key), @cast(i8, Key.left) });
-    //== 300 300 -2
-    var number: i64 = 301;
-    print("{any} {any}\n", .{ @cast(Key, number), comptime @cast(Key, -2) });
-    //== .up .left
-    print("{any} {any}\n", .{ std.enum_from(Key, number), std.enum_from(Key, 0) });
-    //== .some(.up) .none
-    // The number can have any type, even one that some variants don't fit in.
-    const small: i8 = -2;
-    const same_bits: u8 = 254;
-    const large: u64 = 0xfffffffffffffffe;
-    print("{any} {any} {any}\n", .{ std.enum_from(Key, small), std.enum_from(Key, same_bits), std.enum_from(Key, large) });
-    //== .some(.left) .none .none
-    key = @cast(Key, @cast(i16, key) + 1);
-    number = @cast(i64, key);
-    print("{any} {d}\n", .{ key, number });
-    //== .up 301
+const streams = fn() void {
+    const fs = std.fs;
+    print("{d} {d} {d}\n", .{ fs.File.stdin.handle, fs.File.stdout.handle, fs.File.stderr.handle });
+    //== 0 1 2
+    const stream: std.io.Stream = .stdout;
+    std.io.write(stream, "{s}\n", .{"written"});
+    //== written
 };
 
 const main = fn() void {
-    formats();
-    parsing();
+    const gpa = std.heap.default;
+    algo(gpa);
+    string(gpa);
+    collections(gpa);
     memory();
-    into_memory();
-    enums();
-    const mem = std.mem;
-    print("{any} {any} {any}\n", .{ mem.eql(u8, "ab", "ab"), mem.eql(u8, "ab", "ac"), mem.eql(u8, "ab", "a") });
-    //== true false false
-    var to: [3]i32 = @splat(9);
-    mem.copy(i32, to[1..], &.{ 1, 2 });
-    print("{any}\n", .{to});
-    //== .{ 9, 1, 2 }
-    const r: std.Result(i32, []const u8) = .err("bad");
-    const o: std.Option(i32) = .some(1);
-    const same: ?i32 = o;
-    print("{any} {any} {s}\n", .{ r, same, @typeName(@TypeOf(r)) });
-    //== .err("bad") .some(1) Result(i32, []const u8)
+    text(gpa);
+    streams();
 };

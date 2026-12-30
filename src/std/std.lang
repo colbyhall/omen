@@ -50,3 +50,34 @@ pub const enum_from = fn(comptime E: type, number: anytype) ?E {
 pub const Result = fn(comptime T: type, comptime E: type) type {
     return union(enum) { ok: T, err: E };
 };
+
+// ---- Tests ----
+
+test "enum_from" {
+    const Color = enum(u8) { red = 1, green = 5 };
+    @expectEqual(enum_from(Color, 5), .some(.green));
+    @expectEqual(enum_from(Color, 2), .none);
+    var number: i32 = -1;
+    @expectEqual(enum_from(Color, number), .none);
+    number = 1;
+    @expectEqual(enum_from(Color, number), .some(.red));
+    @expectEqual(enum_from(Color, @cast(u64, 0xffffffffffffffff)), .none);
+}
+
+test "enum_from with a type that not every variant fits in" {
+    const Key = enum(i16) { left = -2, right = 300 };
+    const small: i8 = -2;
+    @expectEqual(enum_from(Key, small), .some(.left));
+    // The same bits, but another number.
+    const same_bits: u8 = 254;
+    @expectEqual(enum_from(Key, same_bits), .none);
+    const large: u64 = 0xfffffffffffffffe;
+    @expectEqual(enum_from(Key, large), .none);
+}
+
+test "Option and Result" {
+    @expect(Option(i32) == ?i32);
+    // The same every time, with a name that is easy to read.
+    @expect(Result(i32, u8) == Result(i32, u8));
+    @expectEqual(@typeName(Result(i32, []const u8)), "Result(i32, []const u8)");
+}

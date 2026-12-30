@@ -112,3 +112,28 @@ pub const finish = fn() noreturn {
     }
     os.exit(passed);
 };
+
+// ---- Tests ----
+
+test "gpa counts what is used" {
+    const first = gpa.alloc(u32, 10);
+    @expect(blocks_used == 1 && bytes_used == 40);
+    // New memory doesn't happen to be zeros.
+    @expect(first[9] == 0xaaaaaaaa);
+    const second = gpa.create(u8);
+    @expect(blocks_used == 2 && bytes_used == 41);
+    const more = try(.some) gpa.remap(first, 20);
+    @expect(blocks_used == 2 && bytes_used == 81);
+    @expect(more[19] == 0xaaaaaaaa);
+    gpa.free(more);
+    gpa.destroy(second);
+    @expect(blocks_used == 0 && bytes_used == 0);
+}
+
+test "is_equal" {
+    @expect(is_equal("a", "a"));
+    @expect(!is_equal(1.5, 2.5));
+    const some: ?i32 = .some(1);
+    @expect(is_equal(some, .some(1)));
+    @expect(!is_equal(some, .none));
+}

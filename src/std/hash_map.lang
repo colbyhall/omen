@@ -1,5 +1,7 @@
 const hash = @import("hash.lang");
 const mem = @import("mem.lang");
+const string = @import("string.lang");
+const testing = @import("testing.lang");
 const Allocator = mem.Allocator;
 
 // Finds values by key, in no particular order. It works for every key that
@@ -181,3 +183,136 @@ pub const HashMapWith = fn(comptime K: type, comptime V: type, comptime Context:
         };
     };
 };
+
+// ---- Tests ----
+
+test "put, get and remove" {
+    const gpa = testing.gpa;
+    var ages: HashMap([]const u8, i32) = .empty;
+    defer ages.deinit(gpa);
+    @expectEqual(ages.get("ada"), .none);
+    @expectEqual(ages.remove("ada"), .none);
+    ages.put(gpa, "ada", 36);
+    ages.put(gpa, "bob", 5);
+    ages.put(gpa, "ada", 37);
+    @expect(ages.count == 2);
+    @expectEqual(ages.get("ada"), .some(37));
+    @expect(ages.contains("bob"));
+    @expect(!ages.contains("cy"));
+    @expectEqual(ages.remove("ada"), .some(37));
+    @expectEqual(ages.get("ada"), .none);
+    @expect(ages.count == 1);
+}
+
+test "changing a value in place" {
+    const gpa = testing.gpa;
+    var counts: HashMap(u8, u32) = .empty;
+    defer counts.deinit(gpa);
+    for char in "hello" { counts.get_or_put(gpa, char, 0).* += 1; }
+    @expectEqual(counts.get('l'), .some(2));
+    @expectEqual(counts.get('h'), .some(1));
+    const pointer = try(.some) counts.get_pointer('h');
+    pointer.* = 9;
+    @expectEqual(counts.get('h'), .some(9));
+    @expectEqual(counts.get_pointer('x'), .none);
+}
+
+test "iterator" {
+    const gpa = testing.gpa;
+    var map: HashMap(usize, usize) = .empty;
+    defer map.deinit(gpa);
+    var nothing = map.iterator();
+    @expectEqual(nothing.next(), .none);
+    for i in 0..100 { map.put(gpa, i, i * 2); }
+    var seen: [100]bool = @splat(false);
+    var entries = map.iterator();
+    while const .some(entry) = entries.next() {
+        @expect(entry.value.* == entry.key * 2);
+        @expect(!seen[entry.key]);
+        seen[entry.key] = true;
+    }
+    for was_seen in seen { @expect(was_seen); }
+}
+
+test "clear and reserve keep the memory" {
+    const gpa = testing.gpa;
+    var map: HashMap(usize, bool) = .empty;
+    defer map.deinit(gpa);
+    map.reserve(gpa, 100);
+    const capacity = map.capacity;
+    for i in 0..100 { map.put(gpa, i, true); }
+    @expect(map.capacity == capacity);
+    map.clear();
+    @expect(map.count == 0);
+    @expect(!map.contains(5));
+    @expect(map.capacity == capacity);
+}
+
+// Does the same things to a map and to an array with a place for every key.
+const compare = fn(comptime Map: type, comptime keys: usize) void {
+    const gpa = testing.gpa;
+    var map: Map = .empty;
+    defer map.deinit(gpa);
+    var simple: [keys]?u32 = @splat(.none);
+    var count: usize = 0;
+    var random: u32 = 1;
+    for round in 0..20000 {
+        random = random *% 1664525 +% 1013904223;
+        const key: usize = (random >> 8) % keys;
+        // Fill it up, then empty it again.
+        if (random >> 24) % 10 < (if round % 4000 < 2000 { 7 } else { 3 }) {
+            if const .none = simple[key] { count += 1; }
+            simple[key] = .some(random);
+            map.put(gpa, key, random);
+        } else {
+            if const .some(_) = simple[key] { count -= 1; }
+            @expectEqual(map.remove(key), simple[key]);
+            simple[key] = .none;
+        }
+        @expect(map.count == count);
+        if round % 97 != 0 { continue; }
+        for value, i in simple, 0.. { @expectEqual(map.get(i), value); }
+        var found: usize = 0;
+        var entries = map.iterator();
+        while const .some(entry) = entries.next() {
+            @expectEqual(simple[entry.key], .some(entry.value.*));
+            found += 1;
+        }
+        @expect(found == count);
+    }
+};
+
+test "the same as a simple list" {
+    compare(HashMap(usize, u32), 300);
+}
+
+test "even if most hashes are equal" {
+    compare(HashMapWith(usize, u32, struct {
+        pub const hash = fn(key: usize) u64 { return key % 3; };
+        pub const eql = fn(a: usize, b: usize) bool { return a == b; };
+    }), 40);
+}
+
+test "keys with your own idea of equal" {
+    const gpa = testing.gpa;
+    var map: HashMapWith([]const u8, i32, struct {
+        pub const hash = fn(key: []const u8) u64 { return key.len; };
+        pub const eql = fn(a: []const u8, b: []const u8) bool { return string.eql_ignore_case(a, b); };
+    }) = .empty;
+    defer map.deinit(gpa);
+    map.put(gpa, "Content-Type", 1);
+    map.put(gpa, "CONTENT-TYPE", 2);
+    @expect(map.count == 1);
+    @expectEqual(map.get("content-type"), .some(2));
+    @expectEqual(map.get("content_type"), .none);
+}
+
+test "many keys that differ in only a few bits" {
+    const gpa = testing.gpa;
+    var map: HashMap(usize, usize) = .empty;
+    defer map.deinit(gpa);
+    // Like addresses. This takes forever if they end up in the same places.
+    for i in 0..100000 { map.put(gpa, i * 4096, i); }
+    for i in 0..100000 { @expectEqual(map.remove(i * 4096), .some(i)); }
+    @expect(map.count == 0);
+}

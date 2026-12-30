@@ -1,5 +1,6 @@
 const float = @import("float.lang");
 const mem = @import("mem.lang");
+const testing = @import("testing.lang");
 
 // ---- Writing ----
 
@@ -310,3 +311,118 @@ const skip_digits = fn(text: []const u8, start: usize) usize {
     while i < text.len && text[i] >= '0' && text[i] <= '9' { i += 1; }
     return i;
 };
+
+// ---- Tests ----
+
+const Color = enum { red, green };
+const Point = struct { x: i32, y: f32 = 0.5 };
+const Shape = union(enum) { circle: f64, dot: Point, nothing };
+
+const expect_text = fn(comptime format: []const u8, args: anytype, wanted: []const u8) void {
+    const text = alloc(testing.gpa, format, args);
+    defer testing.gpa.free(text);
+    @expectEqual(text, wanted);
+};
+
+test "plain text and braces" {
+    expect_text("", .{}, "");
+    expect_text("plain", .{}, "plain");
+    expect_text("{{}} {{{d}}}", .{7}, "{} {7}");
+    expect_text("{s}{s}", .{ "a", "b" }, "ab");
+}
+
+test "numbers" {
+    expect_text("{d} {d} {d}", .{ 0, -20, 2.5 }, "0 -20 2.5");
+    expect_text("{d}", .{@cast(u64, 18446744073709551615)}, "18446744073709551615");
+    expect_text("{d}", .{@cast(i64, -9223372036854775807) - 1}, "-9223372036854775808");
+    expect_text("{x} {x} {x}", .{ 255, 0, @cast(i8, -128) }, "ff 0 -80");
+    expect_text("{c}{c}", .{ 'o', @cast(u8, 'k') }, "ok");
+}
+
+test "any" {
+    expect_text("{any} {any} {any}", .{ true, Color.green, 1.5 }, "true .green 1.5");
+    expect_text("{any}", .{"a \"b\"\n\r\t\x01\x7f\\"}, "\"a \\\"b\\\"\\n\\r\\t\\x01\\x7f\\\\\"");
+    expect_text("{any} {any}", .{ Point.{ .x = 1 }, .{ 1, .{}, .{ .a = 2 } } }, ".{ .x = 1, .y = 0.5 } .{ 1, .{}, .{ .a = 2 } }");
+    expect_text("{any} {any}", .{ Shape.dot(.{ .x = -1 }), Shape.nothing }, ".dot(.{ .x = -1, .y = 0.5 }) .nothing");
+    const some: ?i32 = .some(3);
+    const none: ?i32 = .none;
+    expect_text("{any} {any}", .{ some, none }, ".some(3) .none");
+    const numbers: [2]u8 = .{ 1, 2 };
+    const words: []const []const u8 = &.{ "a", "b" };
+    expect_text("{any} {any} {any}", .{ numbers, words, words[0..0] }, ".{ 1, 2 } &.{ \"a\", \"b\" } &.{}");
+}
+
+test "into" {
+    var buffer: [4]u8 = @splat('-');
+    @expectEqual(try(.some) into(&buffer, "{d}", .{12}), "12");
+    @expectEqual(buffer[0..], "12--");
+    @expectEqual(try(.some) into(&buffer, "{d}", .{1234}), "1234");
+    @expectEqual(into(&buffer, "{d}", .{12345}), .none);
+    @expectEqual(try(.some) into(buffer[0..0], "", .{}), "");
+    // A small piece after one that didn't fit doesn't make it fit.
+    @expectEqual(into(&buffer, "{s}{c}", .{ "12345", '0' }), .none);
+}
+
+test "parse_int" {
+    @expectEqual(parse_int(u8, "255"), .some(255));
+    @expectEqual(parse_int(u8, "256"), .none);
+    @expectEqual(parse_int(u8, "-0"), .some(0));
+    @expectEqual(parse_int(u8, "-1"), .none);
+    @expectEqual(parse_int(i8, "-128"), .some(-128));
+    @expectEqual(parse_int(i8, "-129"), .none);
+    @expectEqual(parse_int(i8, "128"), .none);
+    @expectEqual(parse_int(i64, "9223372036854775807"), .some(9223372036854775807));
+    @expectEqual(parse_int(i64, "9223372036854775808"), .none);
+    @expectEqual(parse_int(u64, "18446744073709551615"), .some(18446744073709551615));
+    @expectEqual(parse_int(u64, "18446744073709551616"), .none);
+    @expectEqual(parse_int(i32, "+007"), .some(7));
+    const wrong: [_][]const u8 = .{ "", "-", "+", "1 ", " 1", "1.0", "0x1", "--1", "a", "/", ":" };
+    for text in wrong { @expectEqual(parse_int(i32, text), .none); }
+}
+
+test "every small number reads back" {
+    var buffer: [8]u8 = @splat(0);
+    for i in 0..256 {
+        const number = @cast(i32, i) - 128;
+        const text = try(.some) into(&buffer, "{d}", .{number});
+        @expectEqual(parse_int(i8, text), .some(@cast(i8, number)));
+    }
+}
+
+test "parse_float" {
+    @expectEqual(parse_float(f64, "1.5"), .some(1.5));
+    @expectEqual(parse_float(f64, "-2e3"), .some(-2000.0));
+    @expectEqual(parse_float(f64, "+25E-1"), .some(2.5));
+    @expectEqual(parse_float(f32, "0.1"), .some(0.1));
+    const wrong: [_][]const u8 = .{ "", "-", "1.", ".5", "1e", "1e+", "nan", "0x1", "1.5 ", "1..5", "1e5.5" };
+    for text in wrong { @expectEqual(parse_float(f64, text), .none); }
+}
+
+test "pointers and floats" {
+    const number: i32 = 1;
+    expect_text("{any}", .{&number}, "*const i32");
+    expect_text("{d} {d} {d} {d}", .{ 50.0, 1e21, @cast(f32, 0.1), 1e-7 }, "50 1e21 0.1 1e-7");
+}
+
+test "write to a type of your own" {
+    const Lines = struct {
+        count: u32 = 0,
+
+        pub const add = fn(self: *@This(), bytes: []const u8) void {
+            for byte in bytes { if byte == '\n' { self.count += 1; } }
+        };
+    };
+    var lines = Lines.{};
+    write(&lines, "a\n{s}\n", .{"b\nc"});
+    @expect(lines.count == 3);
+}
+
+test "while compiling" {
+    @expectEqual(comptime parse_int(u32, "12"), .some(12));
+    const text = comptime {
+        var buffer: [4]u8 = @splat(0);
+        const .some(text) = into(&buffer, "{d}", .{42}) else { @compileError("this should fit"); };
+        "" ++ text
+    };
+    @expectEqual(text, "42");
+}

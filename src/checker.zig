@@ -554,11 +554,17 @@ pub const Checker = struct {
         const saved = self.enter(&self.root, null);
         defer self.leave(saved);
         const path = try std.fmt.allocPrint(self.arena, "<std>/{s}", .{file_name});
-        const t = if (self.imported.get(path)) |known|
-            known orelse return error.CheckFailed
-        else
-            try self.newFile((try self.files.load(path)).?);
-        return self.namespaceMember(nowhere, t, name);
+        return self.namespaceMember(nowhere, try self.stdFile(path), name);
+    }
+
+    fn stdFile(self: *Checker, path: []const u8) Error!Type {
+        if (self.imported.get(path)) |known| return known orelse error.CheckFailed;
+        return self.newFile((try self.files.load(path)).?);
+    }
+
+    /// Whether this is `lang test std`. Otherwise its tests don't run.
+    fn testsStd(self: *const Checker) bool {
+        return self.files.for_tests and self.files.list.items[0].isStd();
     }
 
     fn program(self: *Checker) Error!typed.Program {
@@ -582,6 +588,10 @@ pub const Checker = struct {
         self.scope = &self.root;
         const file_type = try self.newFile(file);
         const file_scope = self.sources.get(file_type.container).?.scope;
+        // Not all of them import each other.
+        if (self.testsStd()) for (files_.std_paths) |path| {
+            _ = try self.stdFile(path);
+        };
 
         // Checking one thing can add more to any of these lists.
         var declarations: usize = 0;
@@ -705,7 +715,7 @@ pub const Checker = struct {
                 if (!is_lazy) try self.declarations.append(self.arena, declaration);
             },
             .field => {},
-            .test_ => |t| if (self.files.for_tests and !scope.findFile().isStd()) try self.addTest(t.name, t.body, scope),
+            .test_ => |t| if (self.files.for_tests and (!scope.findFile().isStd() or self.testsStd())) try self.addTest(t.name, t.body, scope),
             .comptime_ => |b| try self.comptime_blocks.append(self.arena, .{ .source = b, .scope = scope, .trace = trace }),
         };
         const info = try self.create(ContainerSource{

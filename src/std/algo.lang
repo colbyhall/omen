@@ -6,6 +6,7 @@
 
 const hash = @import("hash.lang");
 const mem = @import("mem.lang");
+const testing = @import("testing.lang");
 const Allocator = mem.Allocator;
 
 // ---- Sorting ----
@@ -406,3 +407,216 @@ const merge_sort = fn(items: anytype, room: @TypeOf(items), order: anytype) void
         to += 1;
     }
 };
+
+// ---- Tests ----
+
+const Item = struct { key: u32, place: usize };
+
+const by_key = fn(a: Item, b: Item) bool { return a.key < b.key; };
+
+// Fills a list in one of several ways, some of which are hard for a simple sort.
+const shapes = 8;
+const fill = fn(items: []Item, shape: usize) void {
+    var random = @cast(u32, items.len + 1);
+    for *item, i in items, 0.. {
+        random = random *% 1664525 +% 1013904223;
+        const place = @cast(u32, i);
+        const rest = @cast(u32, items.len - i);
+        item.* = .{ .place = i, .key = switch shape {
+            0 => random >> 8,
+            1 => (random >> 8) % 5,
+            2 => 1,
+            3 => place,
+            4 => rest,
+            // Down, but two of each.
+            5 => rest / 2,
+            // Up and down again.
+            6 => if place < rest { place } else { rest },
+            // Sorted, except for a few.
+            _ => if random >> 28 == 0 { random >> 8 } else { place },
+        } };
+    }
+};
+
+// Nothing is lost or there twice, and the keys go up. With `keeps_order`, so do the
+// places of equal ones.
+const is_right = fn(items: []const Item, before: []const Item, keeps_order: bool) bool {
+    var seen: [300]bool = @splat(false);
+    for item, i in items, 0.. {
+        if seen[item.place] || before[item.place].key != item.key { return false; }
+        seen[item.place] = true;
+        if i == 0 { continue; }
+        const last = items[i - 1];
+        if last.key > item.key { return false; }
+        if keeps_order && last.key == item.key && last.place > item.place { return false; }
+    }
+    return true;
+};
+
+test "every way to sort" {
+    const order = By(Item, by_key).{};
+    var before_room: [300]Item = @splat(.{ .key = 0, .place = 0 });
+    var room: [300]Item = @splat(.{ .key = 0, .place = 0 });
+    var spare: [150]Item = @splat(.{ .key = 0, .place = 0 });
+    for shape in 0..shapes {
+        var len: usize = 0;
+        while len <= 300 {
+            const before = before_room[0..len];
+            const items = room[0..len];
+            fill(before, shape);
+
+            mem.copy(Item, items, before);
+            sort_by(items, by_key);
+            @expect(is_right(items, before, false));
+            mem.copy(Item, items, before);
+            sort_stable_by(testing.gpa, items, by_key);
+            @expect(is_right(items, before, true));
+
+            // The parts of those, which don't always run.
+            mem.copy(Item, items, before);
+            insertion_sort(items, order);
+            @expect(is_right(items, before, true));
+            mem.copy(Item, items, before);
+            heap_sort(items, order);
+            @expect(is_right(items, before, false));
+            mem.copy(Item, items, before);
+            merge_sort(items, spare[0..], order);
+            @expect(is_right(items, before, true));
+            mem.copy(Item, items, before);
+            quick_sort(items, order, 0, len, 2);
+            @expect(is_right(items, before, false));
+
+            len += if len < 40 { 1 } else { 13 };
+        }
+    }
+}
+
+test "sort uses the usual order" {
+    var words: [4][]const u8 = .{ "pear", "apple", "", "app" };
+    sort(&words);
+    @expectEqual(words, .{ "", "app", "apple", "pear" });
+    @expectEqual(index_of(&words, "apple"), .some(2));
+    var flags: [3]bool = .{ true, false, true };
+    sort(&flags);
+    @expectEqual(flags, .{ false, true, true });
+    var numbers: [4]f32 = .{ 2.5, -1, 0, 2 };
+    sort_stable(testing.gpa, &numbers);
+    @expectEqual(numbers, .{ -1, 0, 2, 2.5 });
+    var items: [2]Item = .{ .{ .key = 2, .place = 0 }, .{ .key = 1, .place = 1 } };
+    sort_by_field(&items, "key");
+    @expect(items[0].key == 1);
+    sort_stable_by_field(testing.gpa, &items, "place");
+    @expect(items[0].key == 2);
+}
+
+test "is_sorted" {
+    const none: [_]i32 = .{};
+    @expect(is_sorted(&none));
+    const up: [_]i32 = .{ 1, 2, 2, 3 };
+    @expect(is_sorted(&up));
+    const down: [_]i32 = .{ 1, 3, 2 };
+    @expect(!is_sorted(&down));
+}
+
+test "searching" {
+    // Twice each, and the odd ones aren't there.
+    var numbers: [100]usize = @splat(0);
+    for *number, i in numbers[0..], 0.. { number.* = i / 2 * 2; }
+    for len in 0..101 {
+        for value in 0..102 {
+            const found = index_of(numbers[0..len], value);
+            @expectEqual(search(numbers[0..len], value), found);
+            @expect(contains(numbers[0..len], value) == (value % 2 == 0 && value < len));
+        }
+    }
+    const items: [_]Item = .{ .{ .key = 2, .place = 0 }, .{ .key = 1, .place = 1 } };
+    @expectEqual(index_of(&items, .{ .key = 1, .place = 1 }), .some(1));
+    @expectEqual(index_of(&items, .{ .key = 1, .place = 0 }), .none);
+}
+
+test "reverse" {
+    var text: [5]u8 = .{ 'a', 'b', 'c', 'd', 'e' };
+    reverse(&text);
+    @expectEqual(text[0..], "edcba");
+    reverse(text[0..4]);
+    @expectEqual(text[0..], "bcdea");
+    reverse(text[0..1]);
+    reverse(text[0..0]);
+    @expectEqual(text[0..], "bcdea");
+}
+
+test "the smallest and the largest" {
+    const none: [_]i32 = .{};
+    @expectEqual(min_of(&none), .none);
+    @expectEqual(max_of(&none), .none);
+    const numbers: [_]i32 = .{ 3, -1, 7, 0 };
+    @expectEqual(min_of(&numbers), .some(-1));
+    @expectEqual(max_of(&numbers), .some(7));
+    const x: i32 = 5;
+    @expect(min(x, 3) == 3);
+    @expect(max(x, 3) == 5);
+    @expect(clamp(x, 0, 4) == 4);
+    @expect(clamp(x, 6, 9) == 6);
+    @expect(clamp(x, 5, 5) == 5);
+}
+
+test "is_less" {
+    const Color = enum { red, green };
+    @expect(is_less("app", "apple"));
+    @expect(is_less("Z", "a"));
+    @expect(!is_less("", ""));
+    @expect(is_less(false, true));
+    @expect(!is_less(true, true));
+    @expect(is_less(Color.red, .green));
+    @expect(is_less(@cast(i8, -1), 0));
+}
+
+// Decides what a value is as late as it can, so that every comparison helps as
+// little as possible.
+const Opponent = struct {
+    values: []u64,
+    solid: *u64,
+    candidate: *usize,
+    count: *u64,
+
+    pub const less = fn(self: Opponent, a: usize, b: usize) bool {
+        const open = self.values.len;
+        self.count.* += 1;
+        if self.values[a] == open && self.values[b] == open {
+            self.values[if a == self.candidate.* { a } else { b }] = self.solid.*;
+            self.solid.* += 1;
+        }
+        if self.values[a] == open {
+            self.candidate.* = a;
+        } else if self.values[b] == open {
+            self.candidate.* = b;
+        }
+        return self.values[a] < self.values[b];
+    };
+};
+
+test "no order makes sort slow" {
+    var values: [5000]u64 = @splat(5000);
+    // So that the list doesn't look sorted.
+    values[0] = 1;
+    values[1] = 2;
+    values[2] = 0;
+    var places: [5000]usize = @splat(0);
+    for *place, i in places[0..], 0.. { place.* = i; }
+    var solid: u64 = 3;
+    var candidate: usize = 0;
+    var count: u64 = 0;
+    sort_with(&places, Opponent.{ .values = &values, .solid = &solid, .candidate = &candidate, .count = &count });
+    // It would be millions without `heap_sort`.
+    @expect(count > 20000);
+    @expect(count < 400000);
+}
+
+test "while compiling" {
+    const sorted = comptime {
+        var numbers: [20]u8 = .{ 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10 };
+        sort(&numbers);
+        numbers
+    };
+    for number, i in sorted, 0.. { @expect(number == i); }
+}

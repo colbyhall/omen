@@ -19,6 +19,12 @@ const main = fn() void {
     print("until now\n", .{});
     //== no line end, until now
 
+    // Writing to the file directly doesn't come before it.
+    print("one\n", .{});
+    const .ok = std.fs.File.stdout.write("two\n") else { return; };
+    print("three\n", .{});
+    //= one two three
+
     // Code in C can end the program too.
     print("last", .{});
     std.io.write_all(.stdout, "\n");

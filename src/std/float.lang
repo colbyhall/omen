@@ -3,6 +3,7 @@
 // ways can't tell which number is the closest.
 
 const table = @import("float_table.lang");
+const testing = @import("testing.lang");
 
 // How the bits of a type are used. A number is a whole number times a power of 2.
 const Layout = struct {
@@ -537,3 +538,182 @@ const Number = struct {
         self.trim();
     };
 };
+
+// ---- Tests ----
+
+const text_of = fn(buffer: *[32]u8, bits: u64, comptime T: type) []u8 {
+    return write(buffer, @bitCast(T, @cast(BitsOf(T), bits)));
+};
+
+// Every way to read a number has to find the same one.
+const reads_back = fn(comptime T: type, bits: u64) bool {
+    const layout = comptime layout_of(T);
+    var buffer: [32]u8 = @splat(0);
+    const text = text_of(&buffer, bits, T);
+    if @cast(u64, @bitCast(BitsOf(T), read(T, text))) != bits { return false; }
+
+    const without_sign = bits & ((1 << (@sizeOf(T) * 8 - 1)) - 1);
+    const decimal = Decimal.from(text);
+    if decimal.count == 0 { return without_sign == 0; }
+    if const .some(quick) = decimal.quick(layout) {
+        if quick != without_sign { return false; }
+    }
+    return closest(&decimal, layout) == without_sign;
+};
+
+test "numbers read back as they were" {
+    var random: u64 = 1;
+    for _ in 0..1000 {
+        random = random *% 6364136223846793005 +% 1442695040888963407;
+        const bits = random ^ random >> 32;
+        // The others are infinite or no number.
+        if bits >> 52 & 0x7ff != 0x7ff { @expect(reads_back(f64, bits)); }
+        const small = bits & 0xffffffff;
+        if small >> 23 & 0xff != 0xff { @expect(reads_back(f32, small)); }
+    }
+}
+
+test "the ends of what there is" {
+    // The smallest ones, those where one more bit is used, and the largest.
+    const starts: [_]u64 = .{ 0, 0x0010000000000000 - 5, 0x7ff0000000000000 - 10 };
+    for start in starts {
+        for i in 0..10 { @expect(reads_back(f64, start + i)); }
+    }
+    const small_starts: [_]u64 = .{ 0, 0x00800000 - 5, 0x7f800000 - 10 };
+    for start in small_starts {
+        for i in 0..10 { @expect(reads_back(f32, start + i)); }
+    }
+    // Every power of 2.
+    for exponent in 0..0x7ff { @expect(reads_back(f64, @cast(u64, exponent) << 52)); }
+}
+
+test "as few digits as possible" {
+    const expect_text = fn(value: f64, wanted: []const u8) void {
+        var buffer: [32]u8 = @splat(0);
+        @expectEqual(write(&buffer, value), wanted);
+    };
+    expect_text(0.0, "0");
+    expect_text(0.1, "0.1");
+    expect_text(-2.5, "-2.5");
+    expect_text(100.0, "100");
+    expect_text(1.0 / 3.0, "0.3333333333333333");
+    expect_text(1e21, "1e21");
+    expect_text(1.25e-7, "1.25e-7");
+    expect_text(@bitCast(f64, @cast(u64, 0x7ff0000000000000)), "inf");
+    expect_text(@bitCast(f64, @cast(u64, 0xfff0000000000000)), "-inf");
+    expect_text(@bitCast(f64, @cast(u64, 0x7ff8000000000000)), "nan");
+}
+
+test "exactly in the middle of two" {
+    @expect(read(f64, "9007199254740993") == 9007199254740992.0);
+    @expect(read(f64, "9007199254740993.0000000000000000000000000000001") == 9007199254740994.0);
+    @expect(read(f64, "9007199254740995") == 9007199254740996.0);
+    // Rounding to f64 first would make this 16777216.
+    @expect(read(f32, "16777217.0000000001") == 16777218.0);
+}
+
+test "numbers where the rest of a power of 10 changes the result" {
+    const texts: [_][]const u8 = .{ "51212e81", "2333105580565e129", "25665725385348e70" };
+    for text in texts {
+        const decimal = Decimal.from(text);
+        const layout = comptime layout_of(f64);
+        @expectEqual(decimal.quick(layout), .some(closest(&decimal, layout)));
+    }
+}
+
+test "bit_length and multiply_wide" {
+    @expect(bit_length(0) == 0);
+    for i in 0..64 {
+        const power = @cast(u64, 1) << @cast(u64, i);
+        @expect(bit_length(power) == i + 1);
+        @expect(bit_length(power | power - 1) == i + 1);
+    }
+    @expectEqual(multiply_wide(max_u64, max_u64), .{ .high = max_u64 - 1, .low = 1 });
+    @expectEqual(multiply_wide(1 << 32, 1 << 32), .{ .high = 1, .low = 0 });
+    @expectEqual(multiply_wide(3, 5), .{ .high = 0, .low = 15 });
+}
+
+test "large whole numbers" {
+    // `2^count - 1 + 1 == 2^count`, across every border between two parts.
+    for count in 1..200 {
+        var power = Number.from(1);
+        power.shift_left(@cast(u64, count));
+        @expect(power.bits() == count + 1);
+        const one = Number.from(1);
+        var below = power;
+        below.subtract(&one);
+        @expect(below.bits() == count);
+        @expect(below.compare(&power) == .less);
+        @expect(power.compare(&below) == .greater);
+        below.add(&one);
+        @expect(below.compare(&power) == .equal);
+    }
+    // `10^n` is `5^n * 2^n`.
+    var ten = Number.from(1);
+    ten.multiply_power_of_10(100);
+    var five = Number.from(1);
+    for _ in 0..100 { five.multiply(5); }
+    five.shift_left(100);
+    @expect(ten.compare(&five) == .equal);
+
+    var nothing = ten;
+    nothing.subtract(&ten);
+    @expect(nothing.len == 0);
+    @expect(nothing.bits() == 0);
+}
+
+// What text becomes, written again.
+const expect_read = fn(comptime T: type, text: []const u8, wanted: []const u8) void {
+    var buffer: [32]u8 = @splat(0);
+    @expectEqual(write(&buffer, read(T, text)), wanted);
+};
+
+test "ways to write a number" {
+    expect_read(f64, "-0.0", "-0");
+    expect_read(f64, "+1.50", "1.5");
+    expect_read(f64, "007", "7");
+    expect_read(f64, "12e-1", "1.2");
+    expect_read(f64, "1E+2", "100");
+    // Where the exponent starts.
+    expect_read(f64, "0.00001", "0.00001");
+    expect_read(f64, "0.000001", "1e-6");
+    expect_read(f64, "1e20", "100000000000000000000");
+    expect_read(f64, "123456789012345680000", "123456789012345680000");
+    expect_read(f64, "1.5e300", "1.5e300");
+    expect_read(f64, "1e23", "1e23");
+}
+
+test "too large and too small" {
+    expect_read(f64, "1.7976931348623158e308", "1.7976931348623157e308");
+    expect_read(f64, "1.7976931348623159e308", "inf");
+    expect_read(f64, "1e99999999999999999999999", "inf");
+    expect_read(f64, "-1e-99999999999999999999999", "-0");
+    expect_read(f64, "2.4703282292062327e-324", "0");
+    expect_read(f64, "2.4703282292062328e-324", "5e-324");
+    expect_read(f32, "3.5e38", "inf");
+    expect_read(f32, "3.4028235677973366e38", "3.4028235e38");
+    expect_read(f32, "3.4028235677973367e38", "inf");
+}
+
+test "numbers that are known to be hard" {
+    // Between the smallest one with all of its bits and the one below it.
+    expect_read(f64, "2.2250738585072011e-308", "2.225073858507201e-308");
+    expect_read(f64, "2.2250738585072013e-308", "2.2250738585072014e-308");
+    expect_read(f32, "1.1754943157898259e-38", "1.1754944e-38");
+    expect_read(f64, "7.2057594037927944e16", "72057594037927940");
+    expect_read(f64, "0.1428571428571428571428571428571428571428571", "0.14285714285714285");
+}
+
+test "more digits than any number needs" {
+    var text: [1200]u8 = @splat('0');
+    for *slot, char in text[0..17], "9007199254740993." { slot.* = char; }
+    expect_read(f64, &text, "9007199254740992");
+    // The last one decides.
+    text[1199] = '1';
+    expect_read(f64, &text, "9007199254740994");
+}
+
+test "while compiling" {
+    @expect(comptime read(f64, "3.14159265358979323846264338327950288") == 3.141592653589793);
+    @expect(comptime reads_back(f64, 0x3fd5555555555555));
+}

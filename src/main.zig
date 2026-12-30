@@ -25,7 +25,7 @@ const usage =
     \\
     \\'run', 'test' and 'build' pass whatever follows the file to the C compiler, such as
     \\'-lsqlite3' for a library or 'helper.c' for more code. With 'run', what follows
-    \\'--' goes to the program.
+    \\'--' goes to the program. 'lang test std' tests the standard library.
     \\
     \\'--target' is for 'c'. A system is like 'aarch64-macos' or 'x86_64-linux', and
     \\this one if it is left out.
@@ -97,9 +97,11 @@ pub fn main(init: std.process.Init) !u8 {
         return 2;
     }
 
-    const path = rest[0];
+    // The standard library is part of the compiler, so it has no other path.
+    const tests_std = command == .@"test" and std.mem.eql(u8, rest[0], "std");
+    const path = if (tests_std) files_.std_path else rest[0];
     const limit: Io.Limit = .limited(std.math.maxInt(u32));
-    const source = Io.Dir.cwd().readFileAlloc(io, path, arena, limit) catch |e| {
+    const source = if (tests_std) files_.stdSource(path).? else Io.Dir.cwd().readFileAlloc(io, path, arena, limit) catch |e| {
         try err.print("can't read {s}: {t}\n", .{ path, e });
         return 1;
     };

@@ -3,6 +3,8 @@
 // Slices, arrays, structs and unions go by what is in them. A pointer goes by its
 // address, so not by what it points to.
 
+const testing = @import("testing.lang");
+
 // Two values that are equal have the same hash.
 pub const of = fn(value: anytype) u64 { return add(0, value); };
 
@@ -116,3 +118,92 @@ const add_bytes = fn(hash: u64, bytes: []const u8) u64 {
     }
     return if bytes.len % 8 == 0 { result } else { mix(result, word) };
 };
+
+// ---- Tests ----
+
+const Shape = union(enum) { circle: u32, square: u32, nothing, nothing_else };
+const Name = struct { first: []const u8, last: []const u8 };
+
+// Whether both agree that these are equal or not.
+const agree = fn(a: anytype, b: @TypeOf(a), are_equal: bool) bool {
+    return eql(@TypeOf(a), a, b) == are_equal && (of(a) == of(b)) == are_equal;
+};
+
+test "numbers and simple values" {
+    @expect(agree(@cast(i32, -1), -1, true));
+    @expect(agree(@cast(i32, -1), 1, false));
+    @expect(agree(true, false, false));
+    @expect(agree(@cast(u8, 0), 1, false));
+}
+
+test "text goes by what is in it" {
+    var a: [20]u8 = @splat('x');
+    var b: [20]u8 = @splat('x');
+    for len in 0..21 { @expect(agree(a[0..len], b[0..len], true)); }
+    for i in 0..20 {
+        b[i] = 'y';
+        @expect(agree(a[0..], b[0..], false));
+        b[i] = 'x';
+    }
+    @expect(agree("a", "a\0", false));
+    @expect(agree("", "\0", false));
+}
+
+test "structs, unions and optionals" {
+    const name = Name.{ .first = "ab", .last = "c" };
+    @expect(agree(name, .{ .first = "ab", .last = "c" }, true));
+    @expect(agree(name, .{ .first = "a", .last = "bc" }, false));
+
+    @expect(agree(Shape.circle(1), .circle(1), true));
+    @expect(agree(Shape.circle(1), .circle(2), false));
+    @expect(agree(Shape.circle(1), .square(1), false));
+    @expect(agree(Shape.circle(0), .nothing, false));
+    @expect(agree(Shape.nothing, .nothing, true));
+    @expect(agree(Shape.nothing, .nothing_else, false));
+
+    const zero: ?u32 = .some(0);
+    @expect(agree(zero, .some(0), true));
+    @expect(agree(zero, .none, false));
+
+    const Flags = packed struct(u8) { a: bool = false, b: bool = false };
+    @expect(agree(Flags.{ .a = true }, .{ .a = true }, true));
+    @expect(agree(Flags.{ .a = true }, .{ .b = true }, false));
+}
+
+test "pointers go by their address" {
+    var a: i32 = 1;
+    var b: i32 = 1;
+    @expect(agree(&a, &a, true));
+    @expect(agree(&a, &b, false));
+}
+
+test "floats can be compared" {
+    const zero: f64 = 0;
+    @expect(eql(f64, 0.5, 0.5));
+    @expect(eql(f64, zero, -zero));
+    @expect(!eql(f64, zero / zero, zero / zero));
+    @expect(eql([2]f32, .{ 1, 2 }, .{ 1, 2 }));
+}
+
+test "a list in a struct" {
+    const Tree = struct { value: i32, children: []const @This() };
+    const tree: Tree = .{ .value = 1, .children = &.{ .{ .value = 2, .children = &.{} }, .{ .value = 3, .children = &.{} } } };
+    var other = tree;
+    @expect(agree(tree, other, true));
+    other.children = tree.children[1..];
+    @expect(agree(tree, other, false));
+    @expect(agree(tree, tree.children[0], false));
+}
+
+test "arrays" {
+    const Color = enum { red, green };
+    const colors: [2]Color = .{ .red, .green };
+    @expect(agree(colors, .{ .red, .green }, true));
+    @expect(agree(colors, .{ .green, .red }, false));
+}
+
+test "while compiling" {
+    // The same as when the program runs.
+    var text: [5]u8 = .{ 'k', 'n', 'o', 'w', 'n' };
+    @expect(comptime of("known") == of(text[0..]));
+}

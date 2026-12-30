@@ -34,6 +34,14 @@ const std_files = std.StaticStringMap([]const u8).initComptime(.{
     .{ std_directory ++ "/testing.lang", @embedFile("std/testing.lang") },
 });
 
+pub const std_paths = std_files.keys();
+/// What `@import("std")` is.
+pub const std_path = std_directory ++ "/std.lang";
+
+pub fn stdSource(path: []const u8) ?[]const u8 {
+    return std_files.get(path);
+}
+
 pub const File = struct {
     path: []const u8,
     source: []const u8,
@@ -76,14 +84,14 @@ pub const Files = struct {
 
     pub fn load(files: *Files, path: []const u8) error{OutOfMemory}!?*const File {
         if (std.mem.eql(u8, path, builtin_path)) return files.add(path, try files.target.source(files.arena));
-        const source = std_files.get(path) orelse files.read(files.context, files.arena, path) orelse return null;
+        const source = stdSource(path) orelse files.read(files.context, files.arena, path) orelse return null;
         return files.add(path, source);
     }
 
     /// The path of `name` when imported from a file. The same file always gets
     /// the same path.
     pub fn resolve(files: *Files, from: *const File, name: []const u8) error{OutOfMemory}![]const u8 {
-        if (std.mem.eql(u8, name, "std")) return std_directory ++ "/std.lang";
+        if (std.mem.eql(u8, name, "std")) return std_path;
         if (std.mem.eql(u8, name, "builtin")) return builtin_path;
         return std.fs.path.resolvePosix(files.arena, &.{ std.fs.path.dirnamePosix(from.path) orelse "", name });
     }

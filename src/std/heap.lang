@@ -1,5 +1,6 @@
 const mem = @import("mem.lang");
 const os = @import("os.lang");
+const testing = @import("testing.lang");
 const Allocator = mem.Allocator;
 
 // The memory of the operating system.
@@ -109,3 +110,82 @@ pub const Arena = struct {
         return (n + alignment - 1) / alignment * alignment;
     };
 };
+
+// ---- Tests ----
+
+const address_of = fn(pointer: [*]u8) usize {
+    var copy = pointer;
+    return @ptrCast(*usize, &copy).*;
+};
+
+test "large alignments" {
+    var alignment: usize = 1;
+    while alignment <= 65536 {
+        const bytes = default.alloc_bytes(100, alignment)[0..100];
+        @expect(address_of(bytes.ptr) % alignment == 0);
+        bytes[99] = 1;
+        const smaller = try(.some) default.remap_bytes(bytes, alignment, 50);
+        @expect(address_of(smaller) % alignment == 0);
+        default.free_bytes(smaller[0..50], alignment);
+        alignment *= 2;
+    }
+}
+
+test "an arena keeps everything apart" {
+    var arena: Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    // From smaller than a block to larger than the next one.
+    var parts: [200][]u8 = @splat(&.{});
+    for *part, i in parts[0..], 0.. {
+        const alignment = @cast(usize, 1) << @cast(u64, i % 8);
+        part.* = gpa.alloc_bytes(i * i + 1, alignment)[0..i * i + 1];
+        @expect(address_of(part.ptr) % alignment == 0);
+        for *byte in part.* { byte.* = @cast(u8, i); }
+    }
+    for part, i in parts, 0.. {
+        for byte in part { @expect(byte == i); }
+    }
+}
+
+test "an arena only makes the last memory bigger" {
+    var arena: Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const first = gpa.alloc(u8, 10);
+    const last = gpa.alloc(u8, 10);
+    @expectEqual(gpa.remap(first, 11), .none);
+    const more = try(.some) gpa.remap(last, 1000);
+    @expect(&more[0] == &last[0]);
+    // What it doesn't need anymore is used again.
+    const fewer = try(.some) gpa.remap(more, 10);
+    @expect(&gpa.alloc(u8, 1)[0] == &more[10]);
+    // More than there is in a block.
+    @expectEqual(gpa.remap(gpa.alloc(u8, 10), 100000), .none);
+}
+
+test "an arena without any memory" {
+    const arena: Arena = .init(testing.gpa);
+    var copy = arena;
+    copy.deinit();
+}
+
+test "an arena in an arena" {
+    var outer: Arena = .init(testing.gpa);
+    defer outer.deinit();
+    var inner: Arena = .init(outer.allocator());
+    defer inner.deinit();
+    const Node = struct { value: usize, next: ?*@This() };
+    var first: ?*Node = .none;
+    for i in 0..5000 {
+        const node = inner.allocator().create(Node);
+        node.* = .{ .value = i, .next = first };
+        first = .some(node);
+    }
+    var total: usize = 0;
+    while const .some(node) = first {
+        total += node.value;
+        first = node.next;
+    }
+    @expect(total == 12497500);
+}
