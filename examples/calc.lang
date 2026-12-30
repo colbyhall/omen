@@ -1,7 +1,7 @@
 // Evaluates arithmetic such as "2 * (3 + 4)".
 //
-// Nothing can compile this yet. It exists to try out the syntax in
-// docs/syntax.md. The std names are assumed, and running out of memory aborts.
+// Shows most of the syntax in docs/syntax.md. Try it with
+// `zig build run -- run examples/calc.lang`.
 
 const std = @import("std");
 const print = std.debug.print;

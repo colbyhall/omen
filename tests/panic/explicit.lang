@@ -1,0 +1,4 @@
+pub const main = fn() void {
+    @panic("this went wrong");
+};
+//! this went wrong

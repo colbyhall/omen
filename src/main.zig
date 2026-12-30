@@ -7,6 +7,9 @@ const parser = @import("parser.zig");
 const dump = @import("dump.zig");
 const checker = @import("checker.zig");
 const c = @import("c.zig");
+const files_ = @import("files.zig");
+
+const Files = files_.Files;
 
 const usage =
     \\usage: lang <command> <file>
@@ -58,13 +61,18 @@ pub fn main(init: std.process.Init) !u8 {
         return 0;
     }
 
+    var files: Files = .{ .arena = arena, .context = &io, .read = readFile };
+    if (try files.add(path, source) == null) {
+        try err.print("{s} is too big\n", .{path});
+        return 1;
+    }
     var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
     if (command == .parse) {
         var diagnostic: parser.Diagnostic = undefined;
-        const tree = parser.parse(arena, source, &diagnostic) catch |e| switch (e) {
+        const tree = parser.parse(arena, source, 0, &diagnostic) catch |e| switch (e) {
             error.OutOfMemory => return e,
             error.ParseFailed => {
-                try printDiagnostic(err, path, source, diagnostic);
+                try printDiagnostic(err, &files, diagnostic);
                 return 1;
             },
         };
@@ -73,8 +81,8 @@ pub fn main(init: std.process.Init) !u8 {
         return 0;
     }
 
-    const generated = try compileToC(arena, path, source, &diagnostics) orelse {
-        for (diagnostics.items) |diagnostic| try printDiagnostic(err, path, source, diagnostic);
+    const generated = try compileToC(arena, &files, &diagnostics) orelse {
+        for (diagnostics.items) |diagnostic| try printDiagnostic(err, &files, diagnostic);
         return 1;
     };
     if (command == .c) {
@@ -89,8 +97,9 @@ pub fn main(init: std.process.Init) !u8 {
     try Io.Dir.cwd().createDirPath(io, "lang-out");
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = c_path, .data = generated });
 
-    // `-ffp-contract=off` stops C from changing how decimals are rounded.
-    const cc = [_][]const u8{ "cc", "-std=c11", "-O1", "-w", "-ffp-contract=off", "-o", exe_path, c_path, "-lm" };
+    // `-ffp-contract=off` stops C from changing how decimals are rounded, and
+    // `-fno-strict-aliasing` lets memory be used as another type.
+    const cc = [_][]const u8{ "cc", "-std=c11", "-O1", "-w", "-ffp-contract=off", "-fno-strict-aliasing", "-o", exe_path, c_path, "-lm" };
     const cc_status = runProgram(io, &cc) catch |e| {
         try err.print("can't run the C compiler 'cc': {t}\n", .{e});
         return 1;
@@ -113,26 +122,23 @@ fn runProgram(io: Io, argv: []const []const u8) !u8 {
     };
 }
 
-/// Returns null after adding to `diagnostics` if the program has mistakes.
+fn readFile(context: *const anyopaque, arena: Allocator, path: []const u8) ?[]const u8 {
+    const io: *const Io = @ptrCast(@alignCast(context));
+    return Io.Dir.cwd().readFileAlloc(io.*, path, arena, .limited(std.math.maxInt(u32))) catch null;
+}
+
+/// Compiles the first file and whatever it imports. Returns null after adding
+/// to `diagnostics` if the program has mistakes.
 pub fn compileToC(
     arena: Allocator,
-    path: []const u8,
-    source: []const u8,
+    files: *Files,
     diagnostics: *std.ArrayList(parser.Diagnostic),
 ) error{OutOfMemory}!?[]const u8 {
-    var diagnostic: parser.Diagnostic = undefined;
-    const tree = parser.parse(arena, source, &diagnostic) catch |e| switch (e) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.ParseFailed => {
-            try diagnostics.append(arena, diagnostic);
-            return null;
-        },
-    };
     // Code that runs while compiling can be deeply recursive, which the
     // normal stack has no room for.
     var result: error{OutOfMemory}!?[]const u8 = null;
     const thread = std.Thread.spawn(.{ .stack_size = 1 << 30 }, checkAndGenerate, .{
-        &result, arena, tree, path, source, diagnostics,
+        &result, arena, files, diagnostics,
     }) catch return error.OutOfMemory;
     thread.join();
     return result;
@@ -141,40 +147,41 @@ pub fn compileToC(
 fn checkAndGenerate(
     result: *error{OutOfMemory}!?[]const u8,
     arena: Allocator,
-    tree: ast.Container,
-    path: []const u8,
-    source: []const u8,
+    files: *Files,
     diagnostics: *std.ArrayList(parser.Diagnostic),
 ) void {
-    const program = checker.check(arena, tree, diagnostics) catch |e| {
+    const program = checker.check(arena, files, diagnostics) catch |e| {
         result.* = e;
         return;
     };
-    result.* = if (program) |p| (c.generate(arena, p, path, source) catch |e| e) else null;
+    result.* = if (program) |p| (c.generate(arena, p, files) catch |e| e) else null;
 }
 
-fn printDiagnostic(w: *Io.Writer, path: []const u8, source: []const u8, diagnostic: parser.Diagnostic) !void {
-    try printMessage(w, path, source, diagnostic.span, "error", diagnostic.message);
-    for (diagnostic.trace) |span| try printMessage(w, path, source, span, "note", "needed here");
+fn printDiagnostic(w: *Io.Writer, files: *const Files, diagnostic: parser.Diagnostic) !void {
+    try printMessage(w, files, diagnostic.span, "error", diagnostic.message);
+    for (diagnostic.trace) |span| try printMessage(w, files, span, "note", "needed here");
 }
 
-fn printMessage(w: *Io.Writer, path: []const u8, source: []const u8, span: ast.Span, kind: []const u8, message: []const u8) !void {
-    const start = @min(span.start, source.len);
-    const line_start = if (std.mem.lastIndexOfScalar(u8, source[0..start], '\n')) |i| i + 1 else 0;
+fn printMessage(w: *Io.Writer, files: *const Files, span: ast.Span, kind: []const u8, message: []const u8) !void {
+    const file = files.find(span.start);
+    const source = file.source;
+    const at = files.locate(span.start);
+    const start = span.start - file.base;
+    const line_start = start - (at.column - 1);
     const line_end = std.mem.indexOfScalarPos(u8, source, start, '\n') orelse source.len;
-    const line_number = std.mem.count(u8, source[0..line_start], "\n") + 1;
 
-    try w.print("{s}:{d}:{d}: {s}: {s}\n", .{ path, line_number, start - line_start + 1, kind, message });
+    try w.print("{s}:{d}:{d}: {s}: {s}\n", .{ file.path, at.line, at.column, kind, message });
     try w.print("    {s}\n    ", .{source[line_start..line_end]});
     // Keep tabs so the marker lines up.
     for (source[line_start..start]) |char| try w.writeByte(if (char == '\t') '\t' else ' ');
-    const end = @min(span.end, line_end);
+    const end = @min(span.end - file.base, line_end);
     try w.splatByteAll('^', @max(1, end -| start));
     try w.writeByte('\n');
 }
 
 test {
     _ = @import("tokenizer.zig");
+    _ = @import("files.zig");
     _ = @import("parser_test.zig");
     _ = @import("checker_test.zig");
 }

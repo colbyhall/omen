@@ -21,8 +21,9 @@ pub const Diagnostic = struct {
     trace: []const Span = &.{},
 };
 
-/// Parses a whole file, which is the body of a struct.
-pub fn parse(arena: Allocator, source: []const u8, diagnostic: *Diagnostic) Error!ast.Container {
+/// Parses a whole file, which is the body of a struct. `base` is the position
+/// of its first byte.
+pub fn parse(arena: Allocator, source: []const u8, base: u32, diagnostic: *Diagnostic) Error!ast.Container {
     var tokens: std.ArrayList(Token) = .empty;
     var tokenizer: Tokenizer = .{ .source = source };
     while (true) {
@@ -33,6 +34,7 @@ pub fn parse(arena: Allocator, source: []const u8, diagnostic: *Diagnostic) Erro
     var parser: Parser = .{
         .arena = arena,
         .source = source,
+        .base = base,
         .tokens = tokens.items,
         .diagnostic = diagnostic,
     };
@@ -46,6 +48,8 @@ pub fn parse(arena: Allocator, source: []const u8, diagnostic: *Diagnostic) Erro
 const Parser = struct {
     arena: Allocator,
     source: []const u8,
+    base: u32,
+    /// Their positions are inside `source`, so without `base`.
     tokens: []const Token,
     index: usize = 0,
     diagnostic: *Diagnostic,
@@ -76,7 +80,7 @@ const Parser = struct {
         if (self.eat(tag)) return;
         // A missing `;` or `,` belongs at the end of the previous token.
         if ((tag == .semicolon or tag == .comma) and self.index > 0 and !isInvalid(self.peek())) {
-            const end = self.tokens[self.index - 1].end;
+            const end = self.base + self.tokens[self.index - 1].end;
             return self.failAt(.{ .start = end, .end = end }, "expected {s}", .{describe(tag)});
         }
         return self.failExpected(describe(tag));
@@ -108,7 +112,7 @@ const Parser = struct {
 
     fn failExpected(self: *Parser, expected: []const u8) Error {
         const token = self.tokens[self.index];
-        const span: Span = .{ .start = token.start, .end = token.end };
+        const span: Span = .{ .start = self.base + token.start, .end = self.base + token.end };
         const text = token.text(self.source);
         return switch (token.tag) {
             .invalid_character => self.failAt(span, "unexpected character", .{}),
@@ -123,12 +127,12 @@ const Parser = struct {
     // ---- Nodes ----
 
     fn start(self: *const Parser) u32 {
-        return self.tokens[self.index].start;
+        return self.base + self.tokens[self.index].start;
     }
 
     /// From `from` to the end of the last token taken.
     fn spanFrom(self: *const Parser, from: u32) Span {
-        return .{ .start = from, .end = if (self.index == 0) from else self.tokens[self.index - 1].end };
+        return .{ .start = from, .end = if (self.index == 0) from else self.base + self.tokens[self.index - 1].end };
     }
 
     fn newExpr(self: *Parser, from: u32, kind: Expr.Kind) Error!*Expr {
@@ -634,6 +638,13 @@ const Parser = struct {
                     const is_const = self.eat(.kw_const);
                     const child = try self.parseTypeOperand();
                     return self.newExpr(from, .{ .slice_type = .{ .is_const = is_const, .child = child } });
+                }
+                if (self.peek() == .star and self.peekAt(1) == .r_bracket) {
+                    _ = self.advance();
+                    _ = self.advance();
+                    const is_const = self.eat(.kw_const);
+                    const child = try self.parseTypeOperand();
+                    return self.newExpr(from, .{ .many_type = .{ .is_const = is_const, .child = child } });
                 }
                 var len: ?*Expr = null;
                 const token = self.tokens[self.index];

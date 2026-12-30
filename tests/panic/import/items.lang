@@ -1,0 +1,3 @@
+pub const nth = fn(items: []const i32, i: usize) i32 {
+    return items[i];
+};

@@ -12,9 +12,11 @@ pub const TypeInfo = union(enum) {
     comptime_float,
     pointer: Pointer,
     slice: Pointer,
+    // `[*]T`
+    many_pointer: Pointer,
     array: struct { len: usize, child: type },
     optional: struct { child: type },
-    @"struct": struct { fields: []const Field },
+    @"struct": struct { is_tuple: bool, fields: []const Field },
     @"enum": struct { tag: type, fields: []const EnumField },
     @"union": struct { tag: type, fields: []const Field },
 

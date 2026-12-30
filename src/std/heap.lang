@@ -1,0 +1,56 @@
+const mem = @import("mem.lang");
+const Allocator = mem.Allocator;
+
+// The memory of the operating system.
+pub const default: Allocator = .system;
+
+// Hands out memory that is all freed at once.
+pub const Arena = struct {
+    child: Allocator,
+    last: ?*Block = .none,
+
+    // The memory it hands out comes right after this.
+    const Block = struct { previous: ?*Block, size: usize, used: usize };
+
+    const alignment = 8;
+    const first_size = 4096;
+
+    pub const init = fn(child: Allocator) Arena {
+        return .{ .child = child };
+    };
+
+    pub const deinit = fn(self: *Arena) void {
+        while const .some(block) = self.last {
+            self.last = block.previous;
+            self.child.destroy(block);
+        }
+    };
+
+    pub const allocator = fn(self: *Arena) Allocator {
+        return .arena(self);
+    };
+
+    pub const alloc_bytes = fn(self: *Arena, size: usize) [*]u8 {
+        const needed = (size + alignment - 1) / alignment * alignment;
+        if const .some(block) = self.last {
+            if needed <= block.size - block.used { return take(block, needed); }
+        }
+        return take(self.grow(needed), needed);
+    };
+
+    const take = fn(block: *Block, size: usize) [*]u8 {
+        const start = @sizeOf(Block) + block.used;
+        block.used += size;
+        return @ptrCast([*]u8, block)[start..start + size].ptr;
+    };
+
+    // Each block is twice as big as the one before.
+    const grow = fn(self: *Arena, needed: usize) *Block {
+        var size: usize = if const .some(block) = self.last { block.size * 2 } else { first_size };
+        if size < needed { size = needed; }
+        const block = @ptrCast(*Block, self.child.alloc_bytes(@sizeOf(Block) + size));
+        block.* = .{ .previous = self.last, .size = size, .used = 0 };
+        self.last = .some(block);
+        return block;
+    };
+};

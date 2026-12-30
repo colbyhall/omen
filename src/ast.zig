@@ -36,6 +36,8 @@ pub const Expr = struct {
 
         pointer_type: struct { is_const: bool, child: *Expr },
         slice_type: struct { is_const: bool, child: *Expr },
+        /// `[*]T`
+        many_type: struct { is_const: bool, child: *Expr },
         /// `len` is null for `[_]T`.
         array_type: struct { len: ?*Expr, child: *Expr },
         optional_type: *Expr,

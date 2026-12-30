@@ -26,6 +26,7 @@ fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void
         .constant, .local, .global => {},
         .field => |f| try check(checker, f.base, functions),
         .len,
+        .ptr,
         .deref,
         .address,
         .widen,
@@ -37,7 +38,10 @@ fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void
         .not,
         .bit_not,
         .print,
+        .panic,
         => |operand| try check(checker, operand, functions),
+        .ptr_cast => |c| try check(checker, c.operand, functions),
+        .runtime => |r| for (r.args) |arg| try check(checker, arg, functions),
         .index => |i| {
             try check(checker, i.base, functions);
             try check(checker, i.index, functions);
@@ -54,7 +58,7 @@ fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void
             try check(checker, binary.right, functions);
         },
         .concat => return checker.fail(node.span, "'++' only works on values that are known while compiling", .{}),
-        .compile_error => unreachable, // Reported right away outside of `comptime`.
+        .compile_error => |message| return checker.fail(message.span, "this text has to be known while compiling", .{}),
         .call => |call| {
             try functions.put(checker.arena, call.function, {});
             for (call.args) |arg| try check(checker, arg, functions);

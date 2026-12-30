@@ -38,11 +38,27 @@ pub fn build(b: *std.Build) void {
         program.expectStdOutEqual(expectedOutput(b, path));
         test_step.dependOn(&program.step);
     }
+    const calc = addProgram(b, exe, "examples/calc.lang");
+    calc.expectStdErrEqual(
+        \\1 + 2 * 3 => 7
+        \\2 * (3 + 4) => 14
+        \\10 / 4 - -1 => 3.5
+        \\8 / (2 - 2) => divided by zero
+        \\4 + $ => unexpected '$' at 4
+        \\(1 + 2 => missing ')'
+        \\passed = 3
+        \\failed = 3
+        \\percent = 50
+        \\
+    );
+    test_step.dependOn(&calc.step);
     for (sourceFiles(b, "tests/panic")) |path| {
         const program = addProgram(b, exe, path);
         const source = readFile(b, path);
+        // Either the message, or the place and the message.
         const message = source[std.mem.indexOf(u8, source, "//! ").? + 4 ..];
-        program.expectStdErrMatch(b.fmt("panic: {s}", .{message}));
+        const has_place = std.mem.indexOf(u8, message, "panic: ") != null;
+        program.expectStdErrMatch(b.fmt("{s}{s}", .{ if (has_place) "" else "panic: ", message }));
         program.expectExitCode(1);
         test_step.dependOn(&program.step);
     }
@@ -53,6 +69,10 @@ fn addProgram(b: *std.Build, exe: *std.Build.Step.Compile, path: []const u8) *st
     run.addArg("run");
     run.addFileArg(b.path(path));
     run.setCwd(b.path("."));
+    // What the programs import.
+    for ([_][]const u8{ "tests/run/import", "tests/run/import/more", "tests/panic/import" }) |directory| {
+        for (sourceFiles(b, directory)) |file| run.addFileInput(b.path(file));
+    }
     return run;
 }
 

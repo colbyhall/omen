@@ -6,7 +6,7 @@ fn expectTree(source: []const u8, expected: []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var diagnostic: parser.Diagnostic = undefined;
-    const tree = parser.parse(arena.allocator(), source, &diagnostic) catch |e| {
+    const tree = parser.parse(arena.allocator(), source, 0, &diagnostic) catch |e| {
         if (e == error.ParseFailed) std.debug.print("{s}\n", .{diagnostic.message});
         return e;
     };
@@ -30,7 +30,7 @@ fn expectError(source: []const u8, at: []const u8, message: []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var diagnostic: parser.Diagnostic = undefined;
-    try std.testing.expectError(error.ParseFailed, parser.parse(arena.allocator(), source, &diagnostic));
+    try std.testing.expectError(error.ParseFailed, parser.parse(arena.allocator(), source, 0, &diagnostic));
     try std.testing.expectEqualStrings(message, diagnostic.message);
     try std.testing.expectEqualStrings(at, source[diagnostic.span.start..diagnostic.span.end]);
 }
@@ -39,7 +39,7 @@ test "the sample program parses" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var diagnostic: parser.Diagnostic = undefined;
-    const tree = try parser.parse(arena.allocator(), @embedFile("calc.lang"), &diagnostic);
+    const tree = try parser.parse(arena.allocator(), @embedFile("calc.lang"), 0, &diagnostic);
     try std.testing.expect(tree.members.len > 0);
 }
 
@@ -50,7 +50,7 @@ test "every prefix of the sample either parses or gives an error" {
     for (0..source.len) |end| {
         _ = arena.reset(.retain_capacity);
         var diagnostic: parser.Diagnostic = undefined;
-        _ = parser.parse(arena.allocator(), source[0..end], &diagnostic) catch |e| {
+        _ = parser.parse(arena.allocator(), source[0..end], 0, &diagnostic) catch |e| {
             try std.testing.expectEqual(error.ParseFailed, e);
             try std.testing.expect(diagnostic.span.start <= diagnostic.span.end);
             try std.testing.expect(diagnostic.span.end <= end);

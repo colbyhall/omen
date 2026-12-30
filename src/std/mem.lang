@@ -1,0 +1,71 @@
+const heap = @import("heap.lang");
+
+// Hands out memory. Running out of it stops the program.
+pub const Allocator = union(enum) {
+    system,
+    arena: *heap.Arena,
+
+    // The memory holds whatever was there before.
+    pub const alloc = fn(self: Allocator, comptime T: type, count: usize) []T {
+        if count == 0 { return &.{}; }
+        const bytes = self.alloc_bytes(@sizeOf(T) * count);
+        return @ptrCast([*]T, bytes)[0..count];
+    };
+
+    pub const free = fn(self: Allocator, items: anytype) void {
+        const .slice(info) = @typeInfo(@TypeOf(items)) else {
+            @compileError("'free' takes a slice, not " ++ @typeName(@TypeOf(items)) ++ "; use 'destroy' for a pointer");
+        };
+        if info.is_const { @compileError("'free' can't take a const slice"); }
+        if items.len > 0 { self.free_bytes(@ptrCast([*]u8, items.ptr)); }
+    };
+
+    pub const create = fn(self: Allocator, comptime T: type) *T {
+        return @ptrCast(*T, self.alloc_bytes(@sizeOf(T)));
+    };
+
+    pub const destroy = fn(self: Allocator, pointer: anytype) void {
+        const .pointer(info) = @typeInfo(@TypeOf(pointer)) else {
+            @compileError("'destroy' takes a pointer, not " ++ @typeName(@TypeOf(pointer)));
+        };
+        if info.is_const { @compileError("'destroy' can't take a const pointer"); }
+        self.free_bytes(@ptrCast([*]u8, pointer));
+    };
+
+    // Aligned for every type.
+    pub const alloc_bytes = fn(self: Allocator, size: usize) [*]u8 {
+        return switch self {
+            .system => @runtime("alloc", size),
+            .arena(arena) => arena.alloc_bytes(size),
+        };
+    };
+
+    pub const free_bytes = fn(self: Allocator, bytes: [*]u8) void {
+        switch self {
+            .system => @runtime("free", bytes),
+            .arena(_) => {},
+        }
+    };
+};
+
+pub const eql = fn(comptime T: type, a: []const T, b: []const T) bool {
+    if a.len != b.len { return false; }
+    for x, y in a, b {
+        if x != y { return false; }
+    }
+    return true;
+};
+
+// Both have to be equally long, and may not overlap.
+pub const copy = fn(comptime T: type, to: []T, from: []const T) void {
+    for *slot, item in to, from { slot.* = item; }
+};
+
+// An array with the same value everywhere.
+pub const filled = fn(comptime T: type, comptime count: usize, comptime value: T) [count]T {
+    if count == 0 { return .{}; }
+    if count == 1 { return .{value}; }
+    const half = comptime filled(T, count / 2, value);
+    const rest = comptime filled(T, count - count / 2, value);
+    return half ++ rest;
+};

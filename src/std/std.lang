@@ -1,0 +1,16 @@
+// The standard library.
+
+pub const debug = @import("debug.lang");
+pub const fmt = @import("fmt.lang");
+pub const heap = @import("heap.lang");
+pub const io = @import("io.lang");
+pub const mem = @import("mem.lang");
+
+// `?T` is short for this.
+pub const Option = fn(comptime T: type) type {
+    return ?T;
+};
+
+pub const Result = fn(comptime T: type, comptime E: type) type {
+    return union(enum) { ok: T, err: E };
+};

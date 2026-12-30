@@ -1,0 +1,6 @@
+const io = @import("io.lang");
+
+// Writes to stderr. See `fmt.write` for the format.
+pub const print = fn(comptime format: []const u8, args: anytype) void {
+    io.write(.stderr, format, args);
+};

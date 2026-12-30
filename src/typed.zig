@@ -24,6 +24,8 @@ pub const Type = union(enum) {
 
     pointer: *const Pointer,
     slice: *const Pointer,
+    /// `[*]T`: like a slice, but without a length.
+    many_pointer: *const Pointer,
     array: *const Array,
     container: *Container,
 
@@ -73,6 +75,12 @@ pub const Type = union(enum) {
         return if (t == .container and t.container.kind != .@"struct") t.container else null;
     }
 
+    /// `?*T` and `?[*]T` are stored as a pointer that can be null.
+    pub fn isNullable(t: Type) bool {
+        const child = (t.variants() orelse return false).optional_child orelse return false;
+        return child == .pointer or child == .many_pointer;
+    }
+
     pub fn named(name: []const u8) ?Type {
         const names = std.StaticStringMap(Type).initComptime(.{
             .{ "i8", Type{ .int = .{ .signed = true, .bits = 8 } } },
@@ -108,6 +116,7 @@ pub const Type = union(enum) {
             .bool, .void, .noreturn => try w.writeAll(@tagName(t)),
             .pointer => |p| try w.print("*{s}{f}", .{ if (p.is_const) "const " else "", p.child }),
             .slice => |p| try w.print("[]{s}{f}", .{ if (p.is_const) "const " else "", p.child }),
+            .many_pointer => |p| try w.print("[*]{s}{f}", .{ if (p.is_const) "const " else "", p.child }),
             .array => |a| try w.print("[{d}]{f}", .{ a.len, a.child }),
             .container => |c| if (c.optional_child) |child| try w.print("?{f}", .{child}) else try w.writeAll(c.name),
         }
@@ -125,6 +134,8 @@ pub const Container = struct {
     tag: Type.Int = Type.byte.int,
     /// For `?T`: the `T`. It is a union of `some: T` and `none`, in that order.
     optional_child: ?Type = null,
+    /// For `.{ 1, 2 }` without a type. The fields are called `0`, `1` and so on.
+    is_tuple: bool = false,
 
     pub const Field = struct {
         name: []const u8,
@@ -156,7 +167,8 @@ pub const Value = union(enum) {
     bytes: []const u8,
     variant: struct { index: u32, payload: ?*Value = null },
     pointer: *Value,
-    /// The first `len` items after `start` of a constant array.
+    /// The first `len` items after `start` of a constant array. For a `[*]T`,
+    /// `len` means nothing.
     slice: struct { array: *const Constant, start: u64, len: u64 },
 
     pub fn len(value: Value) usize {
@@ -187,7 +199,15 @@ pub const Program = struct {
     globals: []const *Global,
     functions: []const *Function,
     main: *Function,
+    /// What the checker thinks about the size of types, for C to confirm.
+    layouts: []const Layout,
 };
+
+/// How a type is stored, in bytes.
+pub const Layout = struct { type: Type, size: u64, alignment: u64 };
+
+/// C functions that only the standard library can call.
+pub const Runtime = enum { alloc, free, write, float_text, parse_f64, parse_f32 };
 
 /// A `var` outside any function. Constants are replaced by their values.
 pub const Global = struct { id: u32, name: []const u8, type: Type, value: Value };
@@ -224,13 +244,15 @@ pub const Node = struct {
         field: struct { base: *Node, index: u32 },
         /// Of a slice.
         len: *Node,
-        /// The base is a slice or an array.
+        /// Of a slice, but not a place.
+        ptr: *Node,
+        /// The base is a slice, an array or a `[*]T`.
         index: struct { base: *Node, index: *Node },
         deref: *Node,
 
         /// Of a place, or of a copy if the operand isn't one.
         address: *Node,
-        /// The base is a slice or a pointer to an array.
+        /// The base is a slice or a `[*]T`, which always has an end.
         slice: struct { base: *Node, start: *Node, end: ?*Node },
         /// Fields in the order they are written, which is the order they run.
         aggregate: []const Element,
@@ -245,6 +267,8 @@ pub const Node = struct {
         /// `@cast`, which traps if the value doesn't fit.
         cast: *Node,
         truncate: *Node,
+        /// To a pointer to something else.
+        ptr_cast: struct { operand: *Node, alignment: u64 },
         negate: *Node,
         not: *Node,
         bit_not: *Node,
@@ -258,6 +282,9 @@ pub const Node = struct {
         compile_error: *Node,
         call: struct { function: *Function, args: []const *Node },
         print: *Node,
+        /// `@panic`, with a string.
+        panic: *Node,
+        runtime: struct { function: Runtime, args: []const *Node },
         /// `if const pattern = operand`. Only used as a condition.
         matches: struct { operand: *Node, pattern: *Pattern },
         if_: struct { condition: *Node, then: *Node, else_: ?*Node },

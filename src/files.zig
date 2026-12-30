@@ -1,0 +1,89 @@
+//! Every file of a program. Each has its own range of positions, so a position
+//! alone says which file it is in.
+
+const std = @import("std");
+
+const Allocator = std.mem.Allocator;
+
+/// The standard library is part of the compiler.
+const std_directory = "<std>";
+const std_files = std.StaticStringMap([]const u8).initComptime(.{
+    .{ std_directory ++ "/std.lang", @embedFile("std/std.lang") },
+    .{ std_directory ++ "/debug.lang", @embedFile("std/debug.lang") },
+    .{ std_directory ++ "/fmt.lang", @embedFile("std/fmt.lang") },
+    .{ std_directory ++ "/heap.lang", @embedFile("std/heap.lang") },
+    .{ std_directory ++ "/io.lang", @embedFile("std/io.lang") },
+    .{ std_directory ++ "/mem.lang", @embedFile("std/mem.lang") },
+});
+
+pub const File = struct {
+    path: []const u8,
+    source: []const u8,
+    /// The position of the first byte.
+    base: u32,
+
+    pub fn isStd(file: *const File) bool {
+        return std.mem.startsWith(u8, file.path, std_directory ++ "/");
+    }
+
+    /// `src/list.lang` is called `list`.
+    pub fn name(file: *const File) []const u8 {
+        return std.fs.path.stem(file.path);
+    }
+};
+
+/// Lines and columns start at 1.
+pub const Location = struct { index: usize, line: usize, column: usize };
+
+pub const Files = struct {
+    arena: Allocator,
+    list: std.ArrayList(*const File) = .empty,
+    /// Reads a file of the program. Returns null if it can't.
+    context: *const anyopaque,
+    read: *const fn (context: *const anyopaque, arena: Allocator, path: []const u8) ?[]const u8,
+
+    /// Null if there is no room for more positions.
+    pub fn add(files: *Files, path: []const u8, source: []const u8) error{OutOfMemory}!?*const File {
+        // The position after the last byte belongs to the file too.
+        const base = if (files.list.getLastOrNull()) |last| last.base + last.source.len + 1 else 0;
+        if (base + source.len >= std.math.maxInt(u32)) return null;
+        const file = try files.arena.create(File);
+        file.* = .{ .path = path, .source = source, .base = @intCast(base) };
+        try files.list.append(files.arena, file);
+        return file;
+    }
+
+    pub fn load(files: *Files, path: []const u8) error{OutOfMemory}!?*const File {
+        const source = std_files.get(path) orelse files.read(files.context, files.arena, path) orelse return null;
+        return files.add(path, source);
+    }
+
+    /// The path of `name` when imported from a file. The same file always gets
+    /// the same path.
+    pub fn resolve(files: *Files, from: *const File, name: []const u8) error{OutOfMemory}![]const u8 {
+        if (std.mem.eql(u8, name, "std")) return std_directory ++ "/std.lang";
+        return std.fs.path.resolvePosix(files.arena, &.{ std.fs.path.dirnamePosix(from.path) orelse "", name });
+    }
+
+    fn indexOf(files: *const Files, position: u32) usize {
+        var index = files.list.items.len - 1;
+        while (files.list.items[index].base > position) index -= 1;
+        return index;
+    }
+
+    pub fn find(files: *const Files, position: u32) *const File {
+        return files.list.items[files.indexOf(position)];
+    }
+
+    pub fn locate(files: *const Files, position: u32) Location {
+        const index = files.indexOf(position);
+        const file = files.list.items[index];
+        const before = file.source[0..@min(position - file.base, file.source.len)];
+        const line_start = if (std.mem.lastIndexOfScalar(u8, before, '\n')) |i| i + 1 else 0;
+        return .{
+            .index = index,
+            .line = std.mem.count(u8, before, "\n") + 1,
+            .column = before.len - line_start + 1,
+        };
+    }
+};

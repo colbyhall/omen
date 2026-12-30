@@ -464,12 +464,52 @@ Cleanup and unwrapping:
   `if @TypeOf(x) == bool { return 0; }` can guard the code below it. Code right
   after a plain `return`, `break` or `continue` is still checked.
 
-`@print(x)` prints one number, `bool`, string or enum. It is a stand-in until
-there is a standard library.
+Files:
+
+- The path in `@import("dir/a.lang")` starts from the file it is written in.
+  Files can import each other, and a file imported twice is the same type.
+- `@import("std")` is the standard library, which is part of the compiler. Only
+  the parts that a program uses are checked.
+
+Literals without a known type:
+
+- `.{ 1, "a" }` and `.{ .x = 1 }` get a struct type of their own when nothing
+  says what type to use. Whole numbers in them become `i64`, others `f64`. Two
+  with the same names and types have the same type.
+- Without names it is a tuple: `t[0]` with a known index, and `t.len`.
+
+Memory:
+
+- `[*]T` points to items without knowing how many. `items.ptr` gives one, `p[i]`
+  isn't checked, and `p[a..b]` makes a slice, so it needs the end.
+- `@ptrCast` can't remove `const`. It traps if the pointer isn't aligned for the
+  new type.
+- `@sizeOf(T)` and `@alignOf(T)` give what C uses.
+- Running out of memory stops the program, so allocating never fails.
+
+More built-in functions:
+
+- `@panic("...")` stops the program with a message and the place.
+- `@tagName(x)` is the name of the variant that `x` has.
+- `@variant(x, "name")` is a `?T` with what that variant holds. It is for code
+  that goes through `@typeInfo`; otherwise use a pattern.
+- `@print(x)` prints one number, `bool`, string or enum without `std`.
+
+The standard library so far:
+
+- `std.Option(T)`, which is `?T`, and `std.Result(T, E)` with `.ok` and `.err`.
+- `std.debug.print` writes to stderr and `std.io.print` to stdout. Formats are
+  checked while compiling: `{s}` text, `{d}` numbers, `{x}` base 16, `{c}` a
+  character, and `{any}` anything, looking like the code that would make it.
+- `std.fmt.parse_int(T, text)` and `parse_float(T, text)` return a `?T`.
+- `std.mem.Allocator` has `alloc`, `free`, `create` and `destroy`. It is a union
+  of `std.heap.default` and `std.heap.Arena`, so programs can't add their own
+  kind until there are function types.
+- `std.mem` also has `eql`, `copy` and `filled`.
 
 Not in the compiler yet: names inside `a | b` patterns, `*name` in a labeled
-`switch`, unions without `(enum)`, `comptime var`, function types, and information
-about functions in `@typeInfo`.
+`switch`, unions without `(enum)`, `comptime var`, function types, `@bitCast`,
+calling C functions, and information about functions in `@typeInfo`.
 
 ## Open
 

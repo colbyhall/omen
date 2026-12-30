@@ -43,10 +43,14 @@ fn checkResult(checker: *Checker, span: Span, t: Type, value: Value, depth: u32)
             if (!p.is_const) return checker.fail(span, "what this points to can't change after compiling, so it has to be '*const' instead of {f}", .{t});
             try checkResult(checker, span, p.child, value.pointer.*, depth + 1);
         },
-        .slice => |p| {
-            const slice = value.slice;
+        .slice, .many_pointer => |p| {
+            var slice = value.slice;
+            if (t == .many_pointer) slice.len = slice.array.type.array.len - slice.start;
             if (slice.len == 0) return;
-            if (!p.is_const) return checker.fail(span, "what this points to can't change after compiling, so it has to be '[]const' instead of {f}", .{t});
+            if (!p.is_const) {
+                const wanted = if (t == .slice) "[]const" else "[*]const";
+                return checker.fail(span, "what this points to can't change after compiling, so it has to be '{s}' instead of {f}", .{ wanted, t });
+            }
             if (slice.array.value == .bytes) return;
             const start: usize = @intCast(slice.start);
             for (slice.array.value.aggregate[start..][0..@intCast(slice.len)]) |item| {
@@ -159,9 +163,10 @@ const Interpreter = struct {
                 var len: u64 = undefined;
                 var array: Value = undefined;
                 const base = (try self.place(i.base)).*;
-                if (i.base.type == .slice) {
+                if (i.base.type != .array) {
                     start = base.slice.start;
-                    len = base.slice.len;
+                    // A `[*]T` doesn't know, but going past the array is wrong.
+                    len = if (i.base.type == .slice) base.slice.len else base.slice.array.type.array.len - start;
                     array = base.slice.array.value;
                 } else {
                     len = i.base.type.array.len;
@@ -190,9 +195,11 @@ const Interpreter = struct {
             .constant => |value| return value,
             .local, .global, .field, .index, .deref => return self.copy((try self.place(node)).*),
             .len => |base| return .{ .int = (try self.place(base)).slice.len },
+            .ptr => |base| return .{ .slice = (try self.place(base)).slice },
             .address => |operand| return .{ .pointer = try self.place(operand) },
             .slice => |slice| {
-                const base = (try self.eval(slice.base)).slice;
+                var base = (try self.eval(slice.base)).slice;
+                if (slice.base.type == .many_pointer) base.len = base.array.type.array.len - base.start;
                 const start = (try self.eval(slice.start)).int;
                 const end = if (slice.end) |end| (try self.eval(end)).int else base.len;
                 if (start > end or end > base.len) {
@@ -271,6 +278,12 @@ const Interpreter = struct {
             },
             .call => |call| return self.callFunction(span, call.function, call.args),
             .print => return self.fail(span, "'@print' only works when the program runs", .{}),
+            .runtime => return self.fail(span, "this only works when the program runs", .{}),
+            .ptr_cast => return self.fail(span, "'@ptrCast' only works when the program runs", .{}),
+            .panic => |operand| {
+                const message = try self.eval(operand);
+                return self.fail(span, "{s}", .{try self.checker.stringBytes(message)});
+            },
             .matches => return .{ .bool = try self.holds(node) },
             .if_ => |if_| {
                 if (try self.holds(if_.condition)) return self.eval(if_.then);

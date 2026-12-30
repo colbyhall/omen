@@ -1,0 +1,134 @@
+const std = @import("std");
+const print = std.io.print;
+const Allocator = std.mem.Allocator;
+
+const Color = enum { red, green };
+const Point = struct { x: i32, y: f32 = 0.5 };
+const Shape = union(enum) { circle: f64, named: struct { name: []const u8, at: Point }, nothing };
+
+const formats = fn() void {
+    print("plain\n", .{});
+    //== plain
+    print("{d} {d} {d} {d}\n", .{ 1, -20, 2.5, @cast(u8, 255) });
+    //== 1 -20 2.5 255
+    print("{s}|{c}|{x}|{x}\n", .{ "text", 'c', 255, @cast(i8, -128) });
+    //== text|c|ff|-80
+    print("{{}} {{{d}}}\n", .{7});
+    //== {} {7}
+    print("{d} {d} {d}\n", .{ @cast(i64, -9223372036854775807) - 1, @cast(u64, 18446744073709551615), 0 });
+    //== -9223372036854775808 18446744073709551615 0
+    print("{d} {d} {d} {d}\n", .{ 50.0, 1e21, @cast(f32, 0.1), 1e-7 });
+    //== 50 1e21 0.1 1e-7
+
+    print("{any} {any} {any}\n", .{ true, Color.green, "a \"b\"\n\x01\\" });
+    //== true .green "a \"b\"\n\x01\\"
+    print("{any} {any}\n", .{ Point.{ .x = 1 }, .{ 1, .{}, .{ .a = 2 } } });
+    //== .{ .x = 1, .y = 0.5 } .{ 1, .{}, .{ .a = 2 } }
+    const shape = Shape.named(.{ .name = "dot", .at = .{ .x = -1 } });
+    print("{any} {any} {any}\n", .{ shape, Shape.circle(1.5), Shape.nothing });
+    //== .named(.{ .name = "dot", .at = .{ .x = -1, .y = 0.5 } }) .circle(1.5) .nothing
+    const some: ?i32 = .some(3);
+    const none: ?i32 = .none;
+    const numbers: [3]u8 = .{ 1, 2, 3 };
+    const words: [3][]const u8 = .{ "a", "b", "c" };
+    print("{any} {any} {any} {any}\n", .{ some, none, numbers, words[1..] });
+    //== .some(3) .none .{ 1, 2, 3 } &.{ "b", "c" }
+    print("{any}\n", .{&some});
+    //== *const ?i32
+
+    // Longer than what is collected before writing.
+    const line = "0123456789012345678901234567890123456789012345678901234567890123456789";
+    print("{s}{s}{s}{s}\n", .{ line, line, line, line ++ line ++ line ++ line });
+    //== 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789
+};
+
+const parsing = fn() void {
+    const int = std.fmt.parse_int;
+    print("{any} {any} {any} {any}\n", .{ int(u8, "255"), int(u8, "256"), int(u8, "-0"), int(u8, "-1") });
+    //== .some(255) .none .some(0) .none
+    print("{any} {any} {any} {any}\n", .{ int(i8, "127"), int(i8, "128"), int(i8, "-128"), int(i8, "-129") });
+    //== .some(127) .none .some(-128) .none
+    print("{any} {any} {any}\n", .{ int(i64, "-9223372036854775808"), int(i64, "9223372036854775808"), int(u64, "18446744073709551616") });
+    //== .some(-9223372036854775808) .none .none
+    print("{any} {any} {any} {any}\n", .{ int(i32, ""), int(i32, "-"), int(i32, "+5"), int(i32, "1 ") });
+    //== .none .none .some(5) .none
+    print("{any}\n", .{comptime int(u32, "12")});
+    //== .some(12)
+
+    const float = std.fmt.parse_float;
+    print("{any} {any} {any} {any}\n", .{ float(f64, "1.5"), float(f64, "-2e3"), float(f32, "0.1"), float(f64, "7") });
+    //== .some(1.5) .some(-2000) .some(0.1) .some(7)
+    print("{any} {any} {any} {any} {any} {any}\n", .{ float(f64, "1."), float(f64, ".5"), float(f64, "1e"), float(f64, "nan"), float(f64, "0x1"), float(f64, "") });
+    //== .none .none .none .none .none .none
+};
+
+const Node = struct { value: u32, next: ?*Node };
+
+const list_of = fn(gpa: Allocator, count: u32) ?*Node {
+    var first: ?*Node = .none;
+    for i in 0..count {
+        const node = gpa.create(Node);
+        node.* = .{ .value = i, .next = first };
+        first = .some(node);
+    }
+    return first;
+};
+
+const sum = fn(first: ?*Node) u64 {
+    var total: u64 = 0;
+    var next = first;
+    while const .some(node) = next { total += node.value; next = node.next; }
+    return total;
+};
+
+const memory = fn() void {
+    const gpa = std.heap.default;
+    const items = gpa.alloc(u64, 1000);
+    for *item, i in items, 0.. { item.* = i; }
+    print("{d} {d}\n", .{ items.len, items[999] });
+    //== 1000 999
+    gpa.free(items);
+    gpa.free(gpa.alloc(u8, 0));
+
+    var next = list_of(gpa, 100);
+    print("{d}\n", .{sum(next)});
+    //== 4950
+    while const .some(node) = next { next = node.next; gpa.destroy(node); }
+
+    // Small, odd and large sizes, one arena inside another.
+    var outer = std.heap.Arena.init(gpa);
+    defer outer.deinit();
+    var arena = std.heap.Arena.init(outer.allocator());
+    defer arena.deinit();
+    const a = arena.allocator();
+    var bytes: usize = 0;
+    var wrong: u32 = 0;
+    for size in 1..300 {
+        const small = a.alloc(u8, size);
+        for *byte in small { byte.* = @truncate(u8, size); }
+        const wide = a.alloc(u64, size);
+        for *item in wide { item.* = size; }
+        for byte in small { if byte != @truncate(u8, size) { wrong += 1; } }
+        bytes += small.len + wide.len * @sizeOf(u64);
+    }
+    print("{d} {d} {d}\n", .{ bytes, wrong, sum(list_of(a, 5000)) });
+    //== 403650 0 12497500
+};
+
+const main = fn() void {
+    formats();
+    parsing();
+    memory();
+    const mem = std.mem;
+    print("{any} {any} {any}\n", .{ mem.eql(u8, "ab", "ab"), mem.eql(u8, "ab", "ac"), mem.eql(u8, "ab", "a") });
+    //== true false false
+    var to = comptime mem.filled(i32, 3, 9);
+    mem.copy(i32, to[1..], &.{ 1, 2 });
+    print("{any}\n", .{to});
+    //== .{ 9, 1, 2 }
+    const r: std.Result(i32, []const u8) = .err("bad");
+    const o: std.Option(i32) = .some(1);
+    const same: ?i32 = o;
+    print("{any} {any} {s}\n", .{ r, same, @typeName(@TypeOf(r)) });
+    //== .err("bad") .some(1) Result(i32, []const u8)
+};

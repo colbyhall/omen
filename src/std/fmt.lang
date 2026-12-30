@@ -1,0 +1,267 @@
+const io = @import("io.lang");
+const Writer = io.Writer;
+
+// ---- Writing ----
+
+const Kind = enum { any, text, number, character, hex };
+
+const Piece = union(enum) {
+    text: []const u8,
+    value: struct { index: usize, kind: Kind },
+};
+
+// Writes `format` with the values in `args`, which is a literal like `.{ a, b }`.
+//
+//   {s}    text
+//   {d}    a number
+//   {x}    a whole number in base 16
+//   {c}    one character, from a whole number that fits in a u8
+//   {any}  anything, looking like the code that would make it
+//
+// `{{` and `}}` stand for a single brace.
+pub const write = fn(writer: *Writer, comptime format: []const u8, args: anytype) void {
+    comptime for piece in parse(format, args.len) {
+        switch piece {
+            .text(text) => writer.add(text),
+            .value(value) => write_value(writer, value.kind, args[value.index]),
+        }
+    }
+};
+
+const parse = fn(comptime format: []const u8, comptime count: usize) []const Piece {
+    return comptime {
+        var pieces: []const Piece = &.{};
+        var used: usize = 0;
+        var start: usize = 0;
+        var i: usize = 0;
+        while i < format.len {
+            const c = format[i];
+            if c != '{' && c != '}' { i += 1; continue; }
+
+            if i + 1 < format.len && format[i + 1] == c {
+                // One of the two is part of the text.
+                pieces = pieces ++ &.{Piece.text(format[start..i + 1])};
+                i += 2;
+                start = i;
+                continue;
+            }
+            if c == '}' { @compileError("this format has a '}' without a '{'; write '}}' for a brace"); }
+            if start < i { pieces = pieces ++ &.{Piece.text(format[start..i])}; }
+
+            var end = i;
+            while end < format.len && format[end] != '}' { end += 1; }
+            if end == format.len { @compileError("this format has a '{' without a '}'; write '{{' for a brace"); }
+            if used == count { @compileError("this format needs more values than it is given"); }
+            pieces = pieces ++ &.{Piece.value(.{ .index = used, .kind = parse_kind(format[i + 1..end]) })};
+            used += 1;
+            i = end + 1;
+            start = i;
+        }
+        if used < count { @compileError("this format needs fewer values than it is given"); }
+        if start < format.len { pieces = pieces ++ &.{Piece.text(format[start..])}; }
+        pieces
+    };
+};
+
+const parse_kind = fn(name: []const u8) Kind {
+    const eql = @import("mem.lang").eql;
+    if eql(u8, name, "any") { return .any; }
+    if eql(u8, name, "s") { return .text; }
+    if eql(u8, name, "d") { return .number; }
+    if eql(u8, name, "c") { return .character; }
+    if eql(u8, name, "x") { return .hex; }
+    @compileError("unknown format '{" ++ name ++ "}'");
+};
+
+const write_value = fn(writer: *Writer, comptime kind: Kind, value: anytype) void {
+    const T = @TypeOf(value);
+    const info = @typeInfo(T);
+    switch kind {
+        .any => write_any(writer, value),
+        .text => {
+            if T == []const u8 || T == []u8 { writer.add(value); } else { mismatch("s", T); }
+        },
+        .number => switch info {
+            .int(_) => write_int(writer, value, 10),
+            .float(_) => write_float(writer, value),
+            _ => mismatch("d", T),
+        },
+        .character => switch info {
+            // `'a'` alone is an i64, so take every size.
+            .int(_) => writer.add_byte(@cast(u8, value)),
+            _ => mismatch("c", T),
+        },
+        .hex => switch info {
+            .int(_) => write_int(writer, value, 16),
+            _ => mismatch("x", T),
+        },
+    }
+};
+
+const mismatch = fn(comptime kind: []const u8, comptime T: type) void {
+    @compileError("'{" ++ kind ++ "}' can't write " ++ @typeName(T));
+};
+
+const write_int = fn(writer: *Writer, value: anytype, comptime base: u64) void {
+    const .int(info) = @typeInfo(@TypeOf(value)) else { @compileError("expected a whole number"); };
+    if info.signed {
+        if value < 0 {
+            writer.add_byte('-');
+            // The smallest number has no positive counterpart, so add 1 later.
+            write_digits(writer, @cast(u64, -(value + 1)) + 1, base);
+            return;
+        }
+    }
+    write_digits(writer, @cast(u64, value), base);
+};
+
+const write_digits = fn(writer: *Writer, value: u64, comptime base: u64) void {
+    if value >= base { write_digits(writer, value / base, base); }
+    writer.add_byte("0123456789abcdef"[value % base]);
+};
+
+const write_float = fn(writer: *Writer, value: anytype) void {
+    var buffer = comptime @import("mem.lang").filled(u8, 32, 0);
+    const len = @runtime("float_text", buffer[0..].ptr, value, @TypeOf(value) == f32);
+    writer.add(buffer[0..len]);
+};
+
+const write_any = fn(writer: *Writer, value: anytype) void {
+    const T = @TypeOf(value);
+    switch @typeInfo(T) {
+        .int(_) => write_int(writer, value, 10),
+        .float(_) => write_float(writer, value),
+        .bool => writer.add(if value { "true" } else { "false" }),
+        .slice(info) => {
+            if info.child == u8 {
+                write_quoted(writer, value);
+            } else {
+                writer.add("&");
+                write_items(writer, value);
+            }
+        },
+        .array(_) => write_items(writer, &value),
+        .@"enum"(_) => { writer.add("."); writer.add(@tagName(value)); },
+        .@"union"(info) => {
+            writer.add(".");
+            writer.add(@tagName(value));
+            comptime for field in info.fields {
+                if field.type != void {
+                    if const .some(payload) = @variant(value, field.name) {
+                        writer.add("(");
+                        write_any(writer, payload);
+                        writer.add(")");
+                    }
+                }
+            }
+        },
+        .optional(_) => {
+            if const .some(payload) = value {
+                writer.add(".some(");
+                write_any(writer, payload);
+                writer.add(")");
+            } else {
+                writer.add(".none");
+            }
+        },
+        .@"struct"(info) => {
+            writer.add(".{");
+            comptime for field, i in info.fields, 0.. {
+                writer.add(if i > 0 { ", " } else { " " });
+                if !info.is_tuple { writer.add("." ++ field.name ++ " = "); }
+                write_any(writer, @field(value, field.name));
+            }
+            writer.add(if info.fields.len > 0 { " }" } else { "}" });
+        },
+        // What they point to may lead back here.
+        .pointer(_) | .many_pointer(_) => writer.add(@typeName(T)),
+        _ => @compileError("can't write " ++ @typeName(T)),
+    }
+};
+
+const write_items = fn(writer: *Writer, items: anytype) void {
+    writer.add(".{");
+    for item, i in items, 0.. {
+        writer.add(if i > 0 { ", " } else { " " });
+        write_any(writer, item);
+    }
+    writer.add(if items.len > 0 { " }" } else { "}" });
+};
+
+const write_quoted = fn(writer: *Writer, text: []const u8) void {
+    writer.add("\"");
+    for c in text {
+        switch c {
+            '\n' => writer.add("\\n"),
+            '\r' => writer.add("\\r"),
+            '\t' => writer.add("\\t"),
+            '"' => writer.add("\\\""),
+            '\\' => writer.add("\\\\"),
+            0..=31 | 127 => {
+                writer.add("\\x");
+                write_digits(writer, c / 16, 16);
+                write_digits(writer, c % 16, 16);
+            },
+            _ => writer.add_byte(c),
+        }
+    }
+    writer.add("\"");
+};
+
+// ---- Parsing ----
+
+// Digits with an optional sign. None if it is anything else, or doesn't fit.
+pub const parse_int = fn(comptime T: type, text: []const u8) ?T {
+    const .int(info) = @typeInfo(T) else { @compileError("'parse_int' can't make " ++ @typeName(T)); };
+    if text.len == 0 { return .none; }
+    const negative = text[0] == '-';
+    const digits = if negative || text[0] == '+' { text[1..] } else { text };
+    if digits.len == 0 { return .none; }
+
+    var value: u64 = 0;
+    for c in digits {
+        if c < '0' || c > '9' { return .none; }
+        const digit = @cast(u64, c - '0');
+        if value > (max_u64 - digit) / 10 { return .none; }
+        value = value * 10 + digit;
+    }
+
+    const max = comptime @cast(u64, 0xffffffffffffffff) >> (64 - info.bits + if info.signed { 1 } else { 0 });
+    if !negative { return if value <= max { .some(@cast(T, value)) } else { .none }; }
+    if value == 0 { return .some(0); }
+    if !info.signed || value - 1 > max { return .none; }
+    // The smallest number has no positive counterpart.
+    return .some(@cast(T, -@cast(i64, value - 1) - 1));
+};
+
+const max_u64: u64 = 0xffffffffffffffff;
+
+// Digits with an optional sign, fraction and exponent, such as `-1.5e3`.
+pub const parse_float = fn(comptime T: type, text: []const u8) ?T {
+    if T != f32 && T != f64 { @compileError("'parse_float' can't make " ++ @typeName(T)); }
+    var i: usize = 0;
+    if i < text.len && (text[i] == '-' || text[i] == '+') { i += 1; }
+    const whole = skip_digits(text, i);
+    if whole == i { return .none; }
+    i = whole;
+    if i < text.len && text[i] == '.' {
+        const end = skip_digits(text, i + 1);
+        if end == i + 1 { return .none; }
+        i = end;
+    }
+    if i < text.len && (text[i] == 'e' || text[i] == 'E') {
+        i += 1;
+        if i < text.len && (text[i] == '-' || text[i] == '+') { i += 1; }
+        const end = skip_digits(text, i);
+        if end == i { return .none; }
+        i = end;
+    }
+    if i < text.len { return .none; }
+    return .some(if T == f32 { @runtime("parse_f32", text) } else { @runtime("parse_f64", text) });
+};
+
+const skip_digits = fn(text: []const u8, start: usize) usize {
+    var i = start;
+    while i < text.len && text[i] >= '0' && text[i] <= '9' { i += 1; }
+    return i;
+};

@@ -1,6 +1,29 @@
 const std = @import("std");
 const parser = @import("parser.zig");
-const compileToC = @import("main.zig").compileToC;
+const Files = @import("files.zig").Files;
+
+/// What `@import` finds besides the program itself.
+const other_files = std.StaticStringMap([]const u8).initComptime(.{
+    .{ "dir/a.lang", "pub const one = 1; const hidden = 2; pub const b = @import(\"../b.lang\"); pub const P = struct { x: i32, const secret = fn() void { }; };" },
+    .{ "b.lang", "pub const a = @import(\"dir/a.lang\"); pub const two = a.one + 1;" },
+    .{ "broken.lang", "const x = ;" },
+    .{ "wrong.lang", "pub const fine = 1; const x: i32 = true;" },
+});
+
+fn readOther(_: *const anyopaque, _: std.mem.Allocator, path: []const u8) ?[]const u8 {
+    return other_files.get(path);
+}
+
+fn compileToC(
+    arena: std.mem.Allocator,
+    path: []const u8,
+    source: []const u8,
+    diagnostics: *std.ArrayList(parser.Diagnostic),
+) !?[]const u8 {
+    var files: Files = .{ .arena = arena, .context = undefined, .read = readOther };
+    _ = try files.add(path, source);
+    return @import("main.zig").compileToC(arena, &files, diagnostics);
+}
 
 /// Each error is the text it should point to, then its message.
 fn expectErrors(source: []const u8, expected: []const [2][]const u8) !void {
@@ -145,7 +168,8 @@ test "structs" {
     try expectDataError("p.set();", "p", "'set' changes this, so it has to be a 'var'");
     try expectDataError("p.free();", "p.free()", "'free' doesn't take a P first, so it can't be called on one");
     try expectDataError("_ = p.get;", "p.get", "'get' belongs to the type, so call it or use 'P.get'");
-    try expectDataError("const x = .{ 1, 2 };", ".{ 1, 2 }", "the type of this literal isn't known here");
+    try expectDataError("const x = .{ .a = 1, .a = 2 };", "2", "'a' is given twice");
+    try expectDataError("const x = .{ 1, 2 }; _ = x[2];", "2", "there is no item 2, since the length is 2");
 }
 
 test "declaring types" {
@@ -322,4 +346,47 @@ test "code after something that always leaves" {
 test "variants without a value" {
     try expectOk("const main = fn() void { }; const U = union(enum) { a: void, b }; const f = fn() U { return .a; };");
     try expectErrors("const main = fn() void { }; const S = struct { a: void };", &.{.{ "void", "a field can't be 'void'" }});
+}
+
+test "imports" {
+    const a = "const a = @import(\"dir/a.lang\"); ";
+    const main = a ++ "const main = fn() void { }; ";
+    // Files can import each other, and a file is only ever loaded once.
+    try expectOk(main ++ "const x: i32 = a.one + a.b.two; const same = a.b.a == a; comptime { if !same { @compileError(\"no\"); } }");
+    try expectErrors(main ++ "const x = a.hidden;", &.{.{ "a.hidden", "'hidden' is private to dir/a.lang, because it isn't 'pub'" }});
+    try expectErrors(main ++ "const x = a.P.{ .x = 1 }; const y = x.secret();", &.{.{ "x.secret()", "'secret' is private to dir/a.lang, because it isn't 'pub'" }});
+    try expectErrors(main ++ "const x = a.nope;", &.{.{ "a.nope", "a has nothing named 'nope'" }});
+    try expectErrors(main ++ "const x = @import(\"nope.lang\");", &.{.{ "@import(\"nope.lang\")", "can't read 'nope.lang'" }});
+}
+
+/// The program, then what goes wrong in the file it imports.
+fn expectErrorElsewhere(source: []const u8, path: []const u8, message: []const u8) !void {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
+    var files: Files = .{ .arena = arena.allocator(), .context = undefined, .read = readOther };
+    _ = try files.add("test.lang", source);
+    try std.testing.expectEqual(null, try @import("main.zig").compileToC(arena.allocator(), &files, &diagnostics));
+    try std.testing.expectEqual(1, diagnostics.items.len);
+    try std.testing.expectEqualStrings(message, diagnostics.items[0].message);
+    try std.testing.expectEqualStrings(path, files.find(diagnostics.items[0].span.start).path);
+}
+
+test "mistakes with pointers and built-in functions" {
+    try expectDataError("const p = @ptrCast(*u32, &p);", "@ptrCast(*u32, &p)", "*const P can't change what it points to, but *u32 could");
+    try expectDataError("const s = \"abc\".ptr; _ = s[1..];", "s[1..]", "[*]const u8 has no length, so this needs an end");
+    try expectDataError("for x in \"abc\".ptr { }", "\"abc\".ptr", "expected an array or a slice, found [*]const u8");
+    try expectDataError("_ = @sizeOf(type);", "@sizeOf(type)", "a type only exists while compiling, so it has no size");
+    try expectDataError("_ = @variant(u, \"none\");", "@variant(u, \"none\")", "'.none' has no value");
+    try expectDataError("_ = @variant(u, \"zip\");", "@variant(u, \"zip\")", "U has no variant '.zip'");
+    try expectDataError("_ = @tagName(i);", "i", "'@tagName' needs an enum or a union, found usize");
+    try expectDataError("comptime { @panic(\"no\"); }", "@panic(\"no\")", "no");
+    try expectDataError("@runtime(\"free\", 1);", "@runtime(\"free\", 1)", "'@runtime' is unknown or not supported by the compiler yet");
+}
+
+test "mistakes in imported files" {
+    const main = " const main = fn() void { };";
+    // Reported once, however often it is imported.
+    try expectErrorElsewhere("const a = @import(\"broken.lang\"); const b = @import(\"./broken.lang\");" ++ main, "broken.lang", "expected an expression, found ';'");
+    try expectErrorElsewhere("const a = @import(\"wrong.lang\"); const b = a.fine;" ++ main, "wrong.lang", "expected i32, found bool");
 }

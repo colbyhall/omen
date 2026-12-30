@@ -18,19 +18,23 @@ const verify = @import("verify.zig");
 const parser = @import("parser.zig");
 const Diagnostic = @import("parser.zig").Diagnostic;
 const Token = @import("tokenizer.zig").Token;
+const files_ = @import("files.zig");
 
 const Allocator = std.mem.Allocator;
 const Span = ast.Span;
 const Type = typed.Type;
 const Value = typed.Value;
 const Node = typed.Node;
+const File = files_.File;
+const Files = files_.Files;
 
 pub const Error = error{ CheckFailed, OutOfMemory };
 
-/// Returns null after adding to `diagnostics` if the program has mistakes.
-pub fn check(arena: Allocator, file: ast.Container, diagnostics: *std.ArrayList(Diagnostic)) error{OutOfMemory}!?typed.Program {
-    var checker: Checker = .{ .arena = arena, .diagnostics = diagnostics };
-    const program = checker.program(file) catch |e| switch (e) {
+/// Checks the first file and whatever it imports. Returns null after adding to
+/// `diagnostics` if the program has mistakes.
+pub fn check(arena: Allocator, files: *Files, diagnostics: *std.ArrayList(Diagnostic)) error{OutOfMemory}!?typed.Program {
+    var checker: Checker = .{ .arena = arena, .files = files, .diagnostics = diagnostics };
+    const program = checker.program() catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.CheckFailed => null,
     };
@@ -47,9 +51,17 @@ const Scope = struct {
     parent: ?*Scope,
     /// Set for the scope of a struct, enum or union itself.
     container: ?*typed.Container = null,
-    /// Holds the known arguments of a generic function.
-    is_instance: bool = false,
+    /// Set for the scope around a file.
+    file: ?*const File = null,
+    /// Declarations inside are only checked when used. Set for the known
+    /// arguments of a generic function, and for the standard library.
+    is_lazy: bool = false,
     names: std.StringHashMapUnmanaged(Entry) = .empty,
+
+    fn findFile(scope: *const Scope) *const File {
+        var next = scope;
+        while (true) : (next = next.parent.?) if (next.file) |file| return file;
+    }
 };
 
 const Entry = union(enum) {
@@ -73,6 +85,7 @@ const State = enum { waiting, working, done, failed };
 /// order doesn't matter.
 const Declaration = struct {
     source: ast.Declaration,
+    is_pub: bool,
     name: []const u8,
     scope: *Scope,
     trace: ?*const Trace,
@@ -145,7 +158,7 @@ fn placeOf(node: *const Node) Place {
         .field => |f| placeOf(f.base),
         .len => |base| placeOf(base),
         .index => |i| switch (i.base.type) {
-            .slice => |s| if (s.is_const) .fixed else .variable,
+            .slice, .many_pointer => |s| if (s.is_const) .fixed else .variable,
             else => placeOf(i.base),
         },
         .deref => |base| if (base.type == .pointer and !base.type.pointer.is_const) .variable else .fixed,
@@ -169,12 +182,20 @@ fn conversion(from: Type, to: Type) ?Conversion {
             else => return null,
         },
         .slice => |a| return if (to == .slice and to.slice.is_const and a.child.eql(to.slice.child)) .to_const else null,
+        .many_pointer => |a| {
+            return if (to == .many_pointer and to.many_pointer.is_const and a.child.eql(to.many_pointer.child)) .to_const else null;
+        },
         else => return null,
     }
 }
 
 pub const Checker = struct {
     arena: Allocator,
+    files: *Files,
+    /// The struct that each file is, by path. Null if it has mistakes.
+    imported: std.StringHashMapUnmanaged(?Type) = .empty,
+    /// Around every file.
+    root: Scope = .{ .parent = null },
     diagnostics: *std.ArrayList(Diagnostic),
     pending: std.ArrayList(*Pending) = .empty,
     bodies: std.AutoHashMapUnmanaged(*const typed.Function, *Pending) = .empty,
@@ -185,6 +206,11 @@ pub const Checker = struct {
     containers: std.ArrayList(*ContainerSource) = .empty,
     sources: std.AutoHashMapUnmanaged(*const typed.Container, *ContainerSource) = .empty,
     derived: std.AutoHashMapUnmanaged(Derived, Type) = .empty,
+    /// The types of literals like `.{ 1, 2 }`. Each is created only once.
+    anonymous: std.ArrayList(*typed.Container) = .empty,
+    /// Null while it is being worked out.
+    layouts: std.AutoHashMapUnmanaged(*const typed.Container, ?Layout) = .empty,
+    used_layouts: std.ArrayList(typed.Layout) = .empty,
     /// The type of what `@typeInfo` returns.
     type_info: *typed.Container = undefined,
     next_id: u32 = 1,
@@ -198,9 +224,12 @@ pub const Checker = struct {
     /// Whether the code being checked only runs while compiling.
     in_comptime: bool = true,
 
+    const Layout = struct { size: u64, alignment: u64 };
+
     const Derived = union(enum) {
         pointer: typed.Type.Pointer,
         slice: typed.Type.Pointer,
+        many_pointer: typed.Type.Pointer,
         array: typed.Type.Array,
         optional: Type,
     };
@@ -261,6 +290,7 @@ pub const Checker = struct {
         if (!result.found_existing) result.value_ptr.* = switch (key) {
             .pointer => |p| .{ .pointer = try self.create(p) },
             .slice => |p| .{ .slice = try self.create(p) },
+            .many_pointer => |p| .{ .many_pointer = try self.create(p) },
             .array => |a| .{ .array = try self.create(a) },
             .optional => |child| .{ .container = try self.create(typed.Container{
                 .id = self.newId(),
@@ -285,7 +315,7 @@ pub const Checker = struct {
     fn findComptimeOnly(self: *Checker, seen: *std.AutoHashMapUnmanaged(*const typed.Container, void), t: Type) Error!bool {
         switch (t) {
             .comptime_int, .comptime_float, .type, .function => return true,
-            .pointer, .slice => |p| return self.findComptimeOnly(seen, p.child),
+            .pointer, .slice, .many_pointer => |p| return self.findComptimeOnly(seen, p.child),
             .array => |a| return self.findComptimeOnly(seen, a.child),
             .container => |container| {
                 if ((try seen.getOrPut(self.arena, container)).found_existing) return false;
@@ -439,20 +469,42 @@ pub const Checker = struct {
 
     // ---- Outside functions ----
 
-    fn program(self: *Checker, file: ast.Container) Error!typed.Program {
-        var root: Scope = .{ .parent = null };
-        self.scope = &root;
+    /// Makes the struct that a file is.
+    fn newFile(self: *Checker, file: *const File) Error!Type {
+        const path = try self.files.resolve(file, std.fs.path.basenamePosix(file.path));
+        try self.imported.put(self.arena, path, null);
         var mistake: Diagnostic = undefined;
-        const builtin_source = parser.parse(self.arena, @embedFile("builtin.lang"), &mistake) catch |e| switch (e) {
+        const tree = parser.parse(self.arena, file.source, file.base, &mistake) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
-            error.ParseFailed => unreachable, // Checked by the tests.
+            error.ParseFailed => {
+                try self.diagnostics.append(self.arena, mistake);
+                return error.CheckFailed;
+            },
         };
-        const no_span: Span = .{ .start = 0, .end = 0 };
-        const builtins = try self.newContainer(builtin_source, "builtin", no_span);
-        self.type_info = (try self.namespaceMember(no_span, builtins, "TypeInfo")).constant().?.type.container;
+        const scope = try self.create(Scope{ .parent = &self.root, .file = file, .is_lazy = file.isStd() });
+        const saved = self.enter(scope, null);
+        defer self.leave(saved);
+        const t = try self.newContainer(tree, file.name(), .{ .start = file.base, .end = file.base });
+        try self.imported.put(self.arena, path, t);
+        return t;
+    }
 
-        // A file is a struct.
-        const file_type = try self.newContainer(file, "file", no_span);
+    fn import(self: *Checker, span: Span, name: []const u8) Error!Type {
+        const path = try self.files.resolve(self.scope.findFile(), name);
+        if (self.imported.get(path)) |known| return known orelse error.CheckFailed;
+        const file = try self.files.load(path) orelse return self.fail(span, "can't read '{s}'", .{path});
+        return self.newFile(file);
+    }
+
+    fn program(self: *Checker) Error!typed.Program {
+        const file = self.files.list.items[0];
+        self.scope = &self.root;
+        const builtins = try self.newFile((try self.files.add("<std>/builtin.lang", @embedFile("builtin.lang"))).?);
+        self.scope = self.sources.get(builtins.container).?.scope;
+        self.type_info = (try self.namespaceMember(.{ .start = 0, .end = 0 }, builtins, "TypeInfo")).constant().?.type.container;
+
+        self.scope = &self.root;
+        const file_type = try self.newFile(file);
         const file_scope = self.sources.get(file_type.container).?.scope;
 
         // Checking one thing can add more to any of these lists.
@@ -504,7 +556,7 @@ pub const Checker = struct {
             verify.function(self, f, &functions) catch |e| if (e == error.OutOfMemory) return e;
         }
         if (self.diagnostics.items.len > 0) return error.CheckFailed;
-        return .{ .globals = self.globals.items, .functions = functions.keys(), .main = function };
+        return .{ .globals = self.globals.items, .functions = functions.keys(), .main = function, .layouts = self.used_layouts.items };
     }
 
     fn runComptimeBlock(self: *Checker, block: ComptimeBlock) Error!void {
@@ -534,13 +586,14 @@ pub const Checker = struct {
         // types it is used with, so it is only checked when used.
         var outer: ?*const Scope = scope;
         const is_lazy = while (outer) |s| : (outer = s.parent) {
-            if (s.is_instance) break true;
+            if (s.is_lazy) break true;
         } else false;
 
         for (source.members) |member| switch (member) {
             .declaration => |d| {
                 const declaration = try self.create(Declaration{
                     .source = d.declaration,
+                    .is_pub = d.is_pub,
                     .name = d.declaration.target.name,
                     .scope = scope,
                     .trace = trace,
@@ -567,7 +620,7 @@ pub const Checker = struct {
     }
 
     fn resolveFields(self: *Checker, container: *typed.Container, used_at: Span) Error!void {
-        const info = self.sources.get(container) orelse return; // `?T`
+        const info = self.sources.get(container) orelse return; // Already known.
         switch (info.state) {
             .done => return,
             .failed => return error.CheckFailed,
@@ -855,7 +908,7 @@ pub const Checker = struct {
             return self.fail(span, "'{s}' takes {d} argument(s), found {d}", .{ generic.name, generic.params.len - implied, args.len });
         }
         const trace = try self.pushTrace(span);
-        const scope = try self.create(Scope{ .parent = generic.scope, .is_instance = true });
+        const scope = try self.create(Scope{ .parent = generic.scope, .is_lazy = true });
         const function = try self.create(typed.Function{
             .id = self.newId(),
             .name = generic.name,
@@ -1264,9 +1317,7 @@ pub const Checker = struct {
             else
                 try self.node(span, field.type, .{ .local = local });
         }
-        return self.node(span, container.fields[index].type, .{
-            .switch_ = try self.create(typed.Switch{ .id = self.newId(), .operand = operand, .arms = arms }),
-        });
+        return self.switchOn(span, container.fields[index].type, operand, arms);
     }
 
     /// Returns the variant with the same name as this one of `t`.
@@ -1428,7 +1479,7 @@ pub const Checker = struct {
             },
             .literal => |literal| {
                 const t = if (literal.type) |t| try self.typeValue(t) else expected orelse
-                    return self.fail(span, "the type of this literal isn't known here", .{});
+                    return self.checkAnonymous(span, literal.elements);
                 return self.checkLiteral(span, t, literal.elements);
             },
             .field => |field| return self.checkField(span, field.base, field.name),
@@ -1445,6 +1496,9 @@ pub const Checker = struct {
             }),
             .slice_type => |p| return self.constant(span, .type, .{
                 .type = try self.derive(.{ .slice = .{ .is_const = p.is_const, .child = try self.itemType(p.child) } }),
+            }),
+            .many_type => |p| return self.constant(span, .type, .{
+                .type = try self.derive(.{ .many_pointer = .{ .is_const = p.is_const, .child = try self.itemType(p.child) } }),
             }),
             .array_type => |a| {
                 const source = a.len orelse return self.fail(span, "'[_]' only works as the type of a declaration", .{});
@@ -1759,7 +1813,13 @@ pub const Checker = struct {
     /// Something declared inside a type, such as `Point.origin`.
     fn namespaceMember(self: *Checker, span: Span, t: Type, name: []const u8) Error!*Node {
         if (t == .container) if (self.sources.get(t.container)) |source| {
-            if (source.scope.names.get(name)) |entry| return self.useEntry(span, name, entry);
+            if (source.scope.names.get(name)) |entry| {
+                const file = source.scope.findFile();
+                if (!entry.global.is_pub and self.scope.findFile() != file) {
+                    return self.fail(span, "'{s}' is private to {s}, because it isn't 'pub'", .{ name, file.path });
+                }
+                return self.useEntry(span, name, entry);
+            }
         };
         return self.fail(span, "{f} has nothing named '{s}'", .{ t, name });
     }
@@ -1830,11 +1890,126 @@ pub const Checker = struct {
             else => return self.fail(span, "expected {f}, found a literal with fields or items", .{t}),
         }
 
+        return self.aggregate(span, t, total, elements.items);
+    }
+
+    fn aggregate(self: *Checker, span: Span, t: Type, total: usize, elements: []const Node.Element) Error!*Node {
         const values = try self.arena.alloc(Value, total);
-        for (elements.items) |element| {
+        for (elements) |element| {
             values[element.index] = element.value.constant() orelse break;
         } else return self.constant(span, t, .{ .aggregate = values });
-        return self.node(span, t, .{ .aggregate = elements.items });
+        return self.node(span, t, .{ .aggregate = elements });
+    }
+
+    /// `.{ ... }` where nothing says what type it should be. It gets a struct
+    /// of its own, which has numbers for names if the literal has none.
+    fn checkAnonymous(self: *Checker, span: Span, source: []const ast.Element) Error!*Node {
+        // The parser made sure that either all of them have names or none.
+        const is_tuple = source.len == 0 or source[0].name == null;
+        const fields = try self.arena.alloc(typed.Container.Field, source.len);
+        const elements = try self.arena.alloc(Node.Element, source.len);
+        for (source, fields, elements, 0..) |element, *field, *result, i| {
+            const value = try self.withDefaultType(try self.checkExpr(element.value, null));
+            if (value.type == .void) return self.fail(value.span, "this has no value", .{});
+            if (value.type == .noreturn) {
+                var left = value;
+                var before = i;
+                while (before > 0) : (before -= 1) left = try self.sequence(span, elements[before - 1].value, left);
+                return left;
+            }
+            const name = element.name orelse try std.fmt.allocPrint(self.arena, "{d}", .{i});
+            for (fields[0..i]) |other| if (std.mem.eql(u8, other.name, name)) {
+                return self.fail(element.value.span, "'{s}' is given twice", .{name});
+            };
+            field.* = .{ .name = name, .type = value.type };
+            result.* = .{ .index = @intCast(i), .value = value };
+        }
+        return self.aggregate(span, .{ .container = try self.anonymousType(is_tuple, fields) }, source.len, elements);
+    }
+
+    fn anonymousType(self: *Checker, is_tuple: bool, fields: []const typed.Container.Field) Error!*typed.Container {
+        next: for (self.anonymous.items) |other| {
+            if (other.is_tuple != is_tuple or other.fields.len != fields.len) continue;
+            for (other.fields, fields) |a, b| {
+                if (!a.type.eql(b.type) or !std.mem.eql(u8, a.name, b.name)) continue :next;
+            }
+            return other;
+        }
+        var name: std.ArrayList(u8) = .empty;
+        try name.appendSlice(self.arena, ".{");
+        for (fields, 0..) |field, i| {
+            try name.appendSlice(self.arena, if (i > 0) ", " else " ");
+            if (!is_tuple) try name.print(self.arena, ".{s}: ", .{field.name});
+            try name.print(self.arena, "{f}", .{field.type});
+        }
+        try name.appendSlice(self.arena, if (fields.len > 0) " }" else "}");
+        const container = try self.create(typed.Container{
+            .id = self.newId(),
+            .name = name.items,
+            .kind = .@"struct",
+            .fields = fields,
+            .is_tuple = is_tuple,
+        });
+        try self.anonymous.append(self.arena, container);
+        return container;
+    }
+
+    /// How C stores a type.
+    fn layoutOf(self: *Checker, span: Span, t: Type) Error!Layout {
+        switch (t) {
+            .int => |int| return .{ .size = int.bits / 8, .alignment = int.bits / 8 },
+            .float => |bits| return .{ .size = bits / 8, .alignment = bits / 8 },
+            .bool => return .{ .size = 1, .alignment = 1 },
+            .pointer, .many_pointer => return .{ .size = 8, .alignment = 8 },
+            .slice => return .{ .size = 16, .alignment = 8 },
+            .array => |array| {
+                const child = try self.layoutOf(span, array.child);
+                // C has no arrays of length 0.
+                const size = std.math.mul(u64, child.size, @max(array.len, 1)) catch
+                    return self.fail(span, "{f} is too big", .{t});
+                return .{ .size = size, .alignment = child.alignment };
+            },
+            .container => |container| {
+                if (t.isNullable()) return .{ .size = 8, .alignment = 8 };
+                try self.resolveFields(container, span);
+                if (container.kind == .@"enum") return self.layoutOf(span, .{ .int = container.tag });
+                if (self.layouts.get(container)) |known| {
+                    return known orelse self.fail(span, "'{s}' contains itself; use a pointer", .{container.name});
+                }
+                try self.layouts.put(self.arena, container, null);
+
+                const is_union = container.kind == .@"union";
+                var size: u64 = 0;
+                var alignment: u64 = 1;
+                for (container.fields) |field| {
+                    if (field.type == .void) continue;
+                    const one = try self.layoutOf(span, field.type);
+                    alignment = @max(alignment, one.alignment);
+                    size = if (is_union) @max(size, one.size) else std.mem.alignForward(u64, size, one.alignment) +| one.size;
+                }
+                size = std.mem.alignForward(u64, @max(size, 1), alignment);
+                if (is_union) {
+                    const tag = container.tag.bits / 8;
+                    size +|= std.mem.alignForward(u64, tag, alignment);
+                    alignment = @max(alignment, tag);
+                    size = std.mem.alignForward(u64, size, alignment);
+                }
+                const result: Layout = .{ .size = size, .alignment = alignment };
+                try self.layouts.put(self.arena, container, result);
+                return result;
+            },
+            .void, .noreturn, .type, .function, .comptime_int, .comptime_float => {
+                return self.fail(span, "{f} isn't stored anywhere, so it has no size", .{t});
+            },
+        }
+    }
+
+    /// Like `layoutOf`, but lets C confirm the result.
+    fn usedLayout(self: *Checker, span: Span, t: Type) Error!Layout {
+        if (try self.isComptimeOnly(t)) return self.fail(span, "{f} only exists while compiling, so it has no size", .{t});
+        const layout = try self.layoutOf(span, t);
+        try self.used_layouts.append(self.arena, .{ .type = t, .size = layout.size, .alignment = layout.alignment });
+        return layout;
     }
 
     fn checkField(self: *Checker, span: Span, base_source: *const ast.Expr, name: []const u8) Error!*Node {
@@ -1854,6 +2029,7 @@ pub const Checker = struct {
         }
         if (base.type == .pointer) base = try self.deref(base.span, base);
         const is_len = std.mem.eql(u8, name, "len");
+        const is_ptr = std.mem.eql(u8, name, "ptr");
         switch (base.type) {
             .container => |container| {
                 try self.resolveFields(container, span);
@@ -1865,6 +2041,9 @@ pub const Checker = struct {
                 if (self.sources.get(container)) |source| if (source.scope.names.contains(name)) {
                     return self.fail(span, "'{s}' belongs to the type, so call it or use '{f}.{s}'", .{ name, base.type, name });
                 };
+                if (container.is_tuple and is_len) {
+                    return self.constant(span, Type.usize_, .{ .int = container.fields.len });
+                }
                 if (container.find(name) != null) {
                     return self.fail(span, "use 'switch' or 'if const' to get at '.{s}'", .{name});
                 }
@@ -1873,6 +2052,10 @@ pub const Checker = struct {
             .slice => if (is_len) {
                 if (base.constant()) |known| return self.constant(span, Type.usize_, .{ .int = known.slice.len });
                 return self.node(span, Type.usize_, .{ .len = base });
+            } else if (is_ptr) {
+                const t = try self.derive(.{ .many_pointer = base.type.slice.* });
+                if (base.constant()) |known| return self.constant(span, t, known);
+                return self.node(span, t, .{ .ptr = base });
             },
             else => {},
         }
@@ -1898,7 +2081,10 @@ pub const Checker = struct {
 
     /// Checks something with items: a slice, an array, or a pointer to an array.
     fn checkItems(self: *Checker, source: *const ast.Expr) Error!*Node {
-        const base = try self.checkExpr(source, null);
+        return self.itemsOf(try self.checkExpr(source, null));
+    }
+
+    fn itemsOf(self: *Checker, base: *Node) Error!*Node {
         const t = if (base.type == .pointer) base.type.pointer.child else base.type;
         if (t == .slice or t == .array) return if (base.type == .pointer) self.deref(base.span, base) else base;
         if (t == .noreturn) return base;
@@ -1906,9 +2092,19 @@ pub const Checker = struct {
     }
 
     fn checkIndex(self: *Checker, span: Span, base_source: *const ast.Expr, index_source: *const ast.Expr) Error!*Node {
-        const base = try self.checkItems(base_source);
+        var base = try self.checkExpr(base_source, null);
+        const through = if (base.type == .pointer) base.type.pointer.child else base.type;
+        if (through == .container and through.container.is_tuple) {
+            const i = (try self.valueOf(try self.checkAs(index_source, Type.usize_))).int;
+            const count = through.container.fields.len;
+            if (i >= count) return self.fail(index_source.span, "there is no item {d}, since the length is {d}", .{ i, count });
+            return self.fieldOf(span, base, through.container.fields[@intCast(i)].name);
+        }
+        const is_many = base.type == .many_pointer;
+        if (!is_many) base = try self.itemsOf(base);
         const index = try self.checkAs(index_source, Type.usize_);
         if (base.type == .noreturn or index.type == .noreturn) return self.sequence(span, base, index);
+        if (is_many) return self.node(span, base.type.many_pointer.child, .{ .index = .{ .base = base, .index = index } });
         const child = if (base.type == .array) base.type.array.child else base.type.slice.child;
         const len: ?i128 = if (base.type == .array) base.type.array.len else if (base.constant()) |known| known.slice.len else null;
         if (index.constant()) |known| if (len) |limit| {
@@ -1929,11 +2125,20 @@ pub const Checker = struct {
         start_source: *const ast.Expr,
         end_source: ?*const ast.Expr,
     ) Error!*Node {
-        const items = try self.checkItems(base_source);
+        const source_node = try self.checkExpr(base_source, null);
+        const is_many = source_node.type == .many_pointer;
+        if (is_many and end_source == null) {
+            return self.fail(span, "{f} has no length, so this needs an end", .{source_node.type});
+        }
+        const items = if (is_many) source_node else try self.itemsOf(source_node);
         const start = try self.checkAs(start_source, Type.usize_);
         const end = if (end_source) |source| try self.checkAs(source, Type.usize_) else null;
         if (items.type == .noreturn or start.type == .noreturn) return self.sequence(span, items, start);
         if (end != null and end.?.type == .noreturn) return self.sequence(span, start, end.?);
+        if (is_many) {
+            const t = try self.derive(.{ .slice = items.type.many_pointer.* });
+            return self.node(span, t, .{ .slice = .{ .base = items, .start = start, .end = end } });
+        }
         const base = try self.asSlice(items);
         if (base.constant()) |known| if (start.constant()) |first| {
             const last: ?i128 = if (end) |e| (if (e.constant()) |v| v.int else null) else known.slice.len;
@@ -2288,7 +2493,7 @@ pub const Checker = struct {
             .float => |bits| .{ "float", &.{.{ .int = bits }} },
             .bool, .void, .type, .function, .comptime_int, .comptime_float => .{ @tagName(t), null },
             .noreturn => return self.fail(span, "this never finishes, so it has no type", .{}),
-            .pointer, .slice => |p| .{ @tagName(t), &.{ .{ .bool = p.is_const }, .{ .type = p.child } } },
+            .pointer, .slice, .many_pointer => |p| .{ @tagName(t), &.{ .{ .bool = p.is_const }, .{ .type = p.child } } },
             .array => |a| .{ "array", &.{ .{ .int = a.len }, .{ .type = a.child } } },
             .container => |c| payload: {
                 if (c.optional_child) |child| break :payload .{ "optional", &.{.{ .type = child }} };
@@ -2312,7 +2517,7 @@ pub const Checker = struct {
                     .len = items.len,
                 } };
                 break :payload .{ @tagName(c.kind), if (c.kind == .@"struct")
-                    try self.arena.dupe(Value, &.{fields})
+                    try self.arena.dupe(Value, &.{ .{ .bool = c.is_tuple }, fields })
                 else
                     try self.arena.dupe(Value, &.{ .{ .type = .{ .int = c.tag } }, fields }) };
             },
@@ -2332,16 +2537,34 @@ pub const Checker = struct {
             };
             unreachable; // A file is a struct too.
         }
-        const Builtin = enum { cast, truncate, print, TypeOf, typeName, typeInfo, field, compileError };
+        if (std.mem.eql(u8, name, "runtime") and self.scope.findFile().isStd()) return self.checkRuntime(span, args);
+        const Builtin = enum {
+            import,
+            cast,
+            truncate,
+            ptrCast,
+            print,
+            panic,
+            TypeOf,
+            typeName,
+            typeInfo,
+            sizeOf,
+            alignOf,
+            field,
+            tagName,
+            variant,
+            compileError,
+        };
         const builtin = std.meta.stringToEnum(Builtin, name) orelse
             return self.fail(span, "'@{s}' is unknown or not supported by the compiler yet", .{name});
         const count: usize = switch (builtin) {
-            .cast, .truncate, .field => 2,
-            .print, .TypeOf, .typeName, .typeInfo, .compileError => 1,
+            .cast, .truncate, .ptrCast, .field, .variant => 2,
+            .import, .print, .panic, .TypeOf, .typeName, .typeInfo, .sizeOf, .alignOf, .tagName, .compileError => 1,
         };
         if (args.len != count) return self.fail(span, "'@{s}' takes {d} argument(s), found {d}", .{ name, count, args.len });
 
         switch (builtin) {
+            .import => return self.constant(span, .type, .{ .type = try self.import(span, try self.knownString(args[0])) }),
             .TypeOf => {
                 const value = try self.checkExpr(args[0], null);
                 if (value.type == .noreturn) return self.fail(value.span, "this never finishes, so it has no type", .{});
@@ -2360,11 +2583,26 @@ pub const Checker = struct {
                 return self.fieldOf(span, base, try self.knownString(args[1]));
             },
             .compileError => {
-                if (!self.in_comptime) return self.fail(span, "{s}", .{try self.knownString(args[0])});
-                // Whether it is reached turns out when this runs.
                 const message = try self.checkAs(args[0], try self.stringType());
+                if (message.type == .noreturn) return message;
+                if (!self.in_comptime) if (message.constant()) |known| {
+                    return self.fail(span, "{s}", .{try self.stringBytes(known)});
+                };
+                // Whether it is reached turns out when this runs.
                 return self.node(span, .noreturn, .{ .compile_error = message });
             },
+            .panic => {
+                const message = try self.checkAs(args[0], try self.stringType());
+                if (message.type == .noreturn) return message;
+                return self.node(span, .noreturn, .{ .panic = message });
+            },
+            .sizeOf, .alignOf => {
+                const layout = try self.usedLayout(span, try self.typeValue(args[0]));
+                return self.intConstant(span, Type.usize_, if (builtin == .sizeOf) layout.size else layout.alignment);
+            },
+            .ptrCast => return self.checkPtrCast(span, try self.typeValue(args[0]), try self.checkExpr(args[1], null)),
+            .tagName => return self.checkTagName(span, try self.checkExpr(args[0], null)),
+            .variant => return self.checkVariantOf(span, try self.checkExpr(args[0], null), try self.knownString(args[1])),
             .print, .cast, .truncate => {},
         }
 
@@ -2400,6 +2638,103 @@ pub const Checker = struct {
         if (value.type.isLiteral()) return self.coerce(value, to);
         if (value.type.eql(to)) return value;
         return self.node(span, to, .{ .cast = value });
+    }
+
+    fn checkRuntime(self: *Checker, span: Span, args: []const *ast.Expr) Error!*Node {
+        const name = try self.knownString(args[0]);
+        const function = std.meta.stringToEnum(typed.Runtime, name).?;
+        const bytes = try self.derive(.{ .many_pointer = .{ .is_const = false, .child = Type.byte } });
+        const text = try self.stringType();
+        const f64_ = Type.named("f64").?;
+        const params: []const Type, const result: Type = switch (function) {
+            .alloc => .{ &.{Type.usize_}, bytes },
+            .free => .{ &.{bytes}, .void },
+            .write => .{ &.{ .bool, text }, .void },
+            .float_text => .{ &.{ bytes, f64_, .bool }, Type.usize_ },
+            .parse_f64 => .{ &.{text}, f64_ },
+            .parse_f32 => .{ &.{text}, Type.named("f32").? },
+        };
+        const values = try self.arena.alloc(*Node, params.len);
+        for (args[1..], params, values) |arg, param, *value| value.* = try self.checkAs(arg, param);
+        return self.node(span, result, .{ .runtime = .{ .function = function, .args = values } });
+    }
+
+    fn checkPtrCast(self: *Checker, span: Span, to: Type, value: *Node) Error!*Node {
+        if (value.type == .noreturn) return value;
+        const from: typed.Type.Pointer = switch (value.type) {
+            .pointer, .many_pointer => |p| p.*,
+            else => return self.fail(value.span, "expected a pointer, found {f}", .{value.type}),
+        };
+        const target: typed.Type.Pointer = switch (to) {
+            .pointer, .many_pointer => |p| p.*,
+            else => return self.fail(span, "'@ptrCast' makes a pointer, not {f}", .{to}),
+        };
+        if (from.is_const and !target.is_const) {
+            return self.fail(span, "{f} can't change what it points to, but {f} could", .{ value.type, to });
+        }
+        const before = try self.usedLayout(span, from.child);
+        const after = try self.usedLayout(span, target.child);
+        return self.node(span, to, .{
+            .ptr_cast = .{
+                .operand = value,
+                // Only has to be checked if it isn't certain.
+                .alignment = if (after.alignment > before.alignment) after.alignment else 1,
+            },
+        });
+    }
+
+    /// The enum or union that a value is or points to.
+    fn variantsOf(self: *Checker, what: []const u8, value: *Node) Error!struct { *Node, *typed.Container } {
+        const operand = if (value.type == .pointer) try self.deref(value.span, value) else value;
+        const container = operand.type.variants() orelse
+            return self.fail(value.span, "'@{s}' needs an enum or a union, found {f}", .{ what, value.type });
+        try self.resolveFields(container, value.span);
+        return .{ operand, container };
+    }
+
+    /// `@tagName(value)`: a `switch` with a string for each variant.
+    fn checkTagName(self: *Checker, span: Span, value: *Node) Error!*Node {
+        if (value.type == .noreturn) return value;
+        const operand, const container = try self.variantsOf("tagName", value);
+        const t = try self.stringType();
+        if (operand.constant()) |known| return self.constant(span, t, try self.string(container.fields[known.variant.index].name));
+        const arms = try self.arena.alloc(typed.Switch.Arm, container.fields.len);
+        for (container.fields, arms, 0..) |field, *arm, i| arm.* = .{
+            .pattern = .{ .variant = .{ .index = @intCast(i), .payload = null } },
+            .body = try self.constant(span, t, try self.string(field.name)),
+        };
+        return self.switchOn(span, t, operand, arms);
+    }
+
+    /// `@variant(value, "name")`: the payload if that is the variant it has.
+    fn checkVariantOf(self: *Checker, span: Span, value: *Node, name: []const u8) Error!*Node {
+        if (value.type == .noreturn) return value;
+        const operand, const container = try self.variantsOf("variant", value);
+        const index = container.find(name) orelse return self.fail(span, "{f} has no variant '.{s}'", .{ operand.type, name });
+        const payload = container.fields[index].type;
+        if (payload == .void) return self.fail(span, "'.{s}' has no value", .{name});
+        const t = try self.derive(.{ .optional = payload });
+        const none = try self.constant(span, t, .{ .variant = .{ .index = 1 } });
+        if (operand.constant()) |known| {
+            if (known.variant.index != index) return none;
+            return self.constant(span, t, .{ .variant = .{ .index = 0, .payload = known.variant.payload } });
+        }
+        const local = try self.newLocal(name, payload, false);
+        const bind = try self.create(typed.Pattern{ .bind = .{ .local = local, .by_pointer = false } });
+        const arms = try self.arena.dupe(typed.Switch.Arm, &.{
+            .{
+                .pattern = .{ .variant = .{ .index = index, .payload = bind } },
+                .body = try self.node(span, t, .{ .variant = .{ .index = 0, .payload = try self.node(span, payload, .{ .local = local }) } }),
+            },
+            .{ .pattern = .any, .body = none },
+        });
+        return self.switchOn(span, t, operand, if (container.fields.len == 1) arms[0..1] else arms);
+    }
+
+    fn switchOn(self: *Checker, span: Span, t: Type, operand: *Node, arms: []typed.Switch.Arm) Error!*Node {
+        return self.node(span, t, .{
+            .switch_ = try self.create(typed.Switch{ .id = self.newId(), .operand = operand, .arms = arms }),
+        });
     }
 
     pub fn castValue(self: *Checker, span: Span, to: Type, value: Value) Error!Value {

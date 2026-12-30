@@ -243,6 +243,7 @@ const Dumper = struct {
             },
             .pointer_type => |t| try self.typePrefix("*", t.is_const, t.child),
             .slice_type => |t| try self.typePrefix("[]", t.is_const, t.child),
+            .many_type => |t| try self.typePrefix("[*]", t.is_const, t.child),
             .array_type => |t| {
                 try w.writeByte('[');
                 if (t.len) |len| try self.expr(len) else try w.writeByte('_');
