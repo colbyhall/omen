@@ -24,6 +24,7 @@ pub fn addValue(checker: *Checker, value: typed.Value, functions: *Functions) Er
         .variant => |v| if (v.payload) |payload| try addValue(checker, payload.*, functions),
         .pointer => |target| try addValue(checker, target.*, functions),
         .slice => |s| try addValue(checker, s.array.value, functions),
+        .any => |any| try addValue(checker, any.value, functions),
         .int, .float, .bool, .void, .type, .bytes => {},
     }
 }
@@ -73,6 +74,7 @@ fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void
             try check(checker, binary.right, functions);
         },
         .concat => return checker.fail(node.span, "'++' only works on values that are known while compiling", .{}),
+        .box, .make_type => unreachable, // Their types only exist while compiling.
         .compile_error => |message| return checker.fail(message.span, "this text has to be known while compiling", .{}),
         .call => |call| {
             try functions.put(checker.arena, call.function, {});

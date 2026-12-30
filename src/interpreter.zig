@@ -36,7 +36,7 @@ pub fn run(checker: *Checker, node: *const Node) Error!Value {
 
 /// Memory from here is gone when the program runs, so nothing may expect to
 /// change it.
-fn checkResult(checker: *Checker, span: Span, t: Type, value: Value, depth: u32) Error!void {
+pub fn checkResult(checker: *Checker, span: Span, t: Type, value: Value, depth: u32) Error!void {
     if (depth > 500) return checker.fail(span, "this value is nested too deeply, or points back to itself", .{});
     switch (t) {
         .pointer => |p| {
@@ -58,6 +58,7 @@ fn checkResult(checker: *Checker, span: Span, t: Type, value: Value, depth: u32)
                 try checkResult(checker, span, p.child, item, depth + 1);
             }
         },
+        .any => try checkResult(checker, span, value.any.type, value.any.value, depth + 1),
         .array => |a| switch (value) {
             .aggregate => |items| for (items) |item| try checkResult(checker, span, a.child, item, depth + 1),
             .repeat => |r| if (r.count > 0) try checkResult(checker, span, a.child, r.item.*, depth + 1),
@@ -296,6 +297,15 @@ const Interpreter = struct {
                 const a = try self.eval(sides.left);
                 const b = try self.eval(sides.right);
                 return self.checker.concatValue(t, a, b);
+            },
+            .box => |operand| return .{ .any = try self.checker.create(typed.Constant{
+                .type = operand.type,
+                .value = try self.copy(try self.eval(operand)),
+            }) },
+            .make_type => |make| {
+                const fields = try self.eval(make.fields);
+                try checkResult(self.checker, span, make.fields.type, fields, 0);
+                return .{ .type = try self.checker.makeType(span, make.kind, make.tag, fields) };
             },
             .compile_error => |operand| {
                 const message = try self.eval(operand);

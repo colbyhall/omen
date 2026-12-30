@@ -20,6 +20,9 @@ pub const Type = union(enum) {
     comptime_int,
     comptime_float,
     type,
+    /// `anytype`: a value together with its type. Only while compiling. Once the
+    /// value is known, using it gives the value itself.
+    any,
     /// A function with `comptime` or `anytype` parameters. Each call picks a
     /// version of it, so there is nothing to point to.
     generic_function,
@@ -107,6 +110,7 @@ pub const Type = union(enum) {
             .{ "bool", Type.bool },
             .{ "void", Type.void },
             .{ "type", Type.type },
+            .{ "anytype", Type.any },
         });
         return names.get(name);
     }
@@ -140,6 +144,7 @@ pub const Type = union(enum) {
                 try w.print(") {f}", .{f.return_type.inner()});
             },
             .type => try w.writeAll("a type"),
+            .any => try w.writeAll("anytype"),
             .bool, .void, .noreturn => try w.writeAll(@tagName(t)),
             .pointer => |p| try w.print("*{s}{f}", .{ if (p.is_const) "const " else "", p.child.inner() }),
             .slice => |p| try w.print("[]{s}{f}", .{ if (p.is_const) "const " else "", p.child.inner() }),
@@ -151,10 +156,12 @@ pub const Type = union(enum) {
 };
 
 /// A struct, an enum or a union.
+pub const ContainerKind = enum { @"struct", @"enum", @"union" };
+
 pub const Container = struct {
     id: u32,
     name: []const u8,
-    kind: enum { @"struct", @"enum", @"union" },
+    kind: ContainerKind,
     /// Worked out when first needed, since types can refer to each other.
     fields: []const Field = &.{},
     /// How the variant of an enum or union is stored.
@@ -187,6 +194,7 @@ pub const Value = union(enum) {
     bool: bool,
     void,
     type: Type,
+    any: *const Constant,
     function: *Function,
     /// The fields of a struct or the items of an array.
     aggregate: []Value,
@@ -223,7 +231,7 @@ pub const Value = union(enum) {
     }
 };
 
-/// A known array that a slice is part of.
+/// A known array that a slice is part of, or what an `anytype` holds.
 pub const Constant = struct { type: Type, value: Value };
 
 pub const Program = struct {
@@ -315,6 +323,10 @@ pub const Node = struct {
         concat: struct { left: *Node, right: *Node },
         /// `@compileError`, for code that only runs while compiling.
         compile_error: *Node,
+        /// To an `anytype`.
+        box: *Node,
+        /// `@Struct(fields)`, `@Union(fields)` or `@Enum(tag, fields)`
+        make_type: struct { kind: ContainerKind, tag: ?Type.Int, fields: *Node },
         call: struct { function: *Function, args: []const *Node },
         /// Of a function that is only known when this runs.
         call_value: struct { callee: *Node, args: []const *Node },

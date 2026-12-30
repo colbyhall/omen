@@ -1,0 +1,172 @@
+// Types as data: `@typeInfo` in one direction, `@Struct`, `@Union` and `@Enum`
+// in the other.
+const std = @import("std");
+const print = std.io.print;
+const Field = std.TypeInfo.Field;
+const EnumField = std.TypeInfo.EnumField;
+
+// ---- Structs ----
+
+const Player = struct {
+    name: []const u8,
+    hp: i32 = 100,
+    at: [2]f32 = @splat(0.5),
+    target: ?u32 = .none,
+};
+
+// Every field of `T`, but optional.
+const Partial = fn(comptime T: type) type {
+    const .@"struct"(info) = @typeInfo(T) else { @compileError("Partial needs a struct"); };
+    var fields: []const Field = &.{};
+    comptime for f in info.fields {
+        const none: ?f.type = .none;
+        fields = fields ++ &.{Field.{ .name = f.name, .type = ?f.type, .default = .some(none) }};
+    }
+    return @Struct(fields);
+};
+
+const apply = fn(to: anytype, change: anytype) void {
+    const .@"struct"(info) = @typeInfo(@TypeOf(change)) else { @compileError("a change is a struct"); };
+    comptime for f in info.fields {
+        if const .some(value) = @field(change, f.name) { @field(to, f.name) = value; }
+    }
+};
+
+const show_defaults = fn(comptime T: type) void {
+    const .@"struct"(info) = @typeInfo(T) else { @compileError("expected a struct"); };
+    comptime for f in info.fields {
+        if const .some(value) = f.default {
+            print("{s}: {s} = {any}\n", .{ f.name, @typeName(@TypeOf(value)), value });
+        } else {
+            print("{s}: {s}\n", .{ f.name, @typeName(f.type) });
+        }
+    }
+};
+
+const structs = fn() void {
+    var player = Player.{ .name = "ada" };
+    const change = Partial(Player).{ .hp = .some(3), .target = .some(.some(7)) };
+    print("{any}\n", .{change});
+    //== .{ .name = .none, .hp = .some(3), .at = .none, .target = .some(.some(7)) }
+    apply(&player, change);
+    print("{any}\n", .{player});
+    //== .{ .name = "ada", .hp = 3, .at = .{ 0.5, 0.5 }, .target = .some(7) }
+    print("{s} {any}\n", .{ @typeName(Partial(Player)), Partial(Player) == Partial(Player) });
+    //== Partial(Player) true
+
+    show_defaults(Player);
+    //== name: []const u8
+    //== hp: i32 = 100
+    //== at: [2]f32 = .{ 0.5, 0.5 }
+    //== target: ?u32 = .none
+
+    // A copy has the same fields and defaults, but is a type of its own.
+    const .@"struct"(info) = @typeInfo(Player) else { return; };
+    const Copy = @Struct(info.fields);
+    print("{any} {any}\n", .{ Copy.{ .name = "b" }, Copy == Player });
+    //== .{ .name = "b", .hp = 100, .at = .{ 0.5, 0.5 }, .target = .none } false
+
+    // The same list gives the same type, which keeps its first name.
+    const Again = @Struct(info.fields);
+    print("{any} {s} {d}\n", .{ Again == Copy, @typeName(Again), @sizeOf(Copy) });
+    //== true Copy 40
+
+    // Functions go in a struct around it.
+    const Named = struct {
+        data: @Struct(&.{ .{ .name = "big number", .type = u64, .default = .some(6) }, .{ .name = "f", .type = fn(u64) u64 } }),
+
+        const get = fn(self: Named) u64 { return (self.data.f)(self.data.@"big number"); };
+    };
+    const twice = fn(x: u64) u64 { return x * 2; };
+    print("{d}\n", .{Named.{ .data = .{ .f = twice } }.get()});
+    //== 12
+};
+
+// What happens to the list later makes no difference.
+const Early = make: {
+    var pair: [2]i32 = .{ 1, 2 };
+    var fields: [1]Field = .{.{ .name = "pair", .type = [2]i32, .default = .some(pair) }};
+    const T = @Struct(&fields);
+    pair[0] = 9;
+    fields[0].name = "other";
+    fields[0].default = .none;
+    break :make T;
+};
+
+// ---- Enums and unions ----
+
+const split = fn(comptime text: []const u8) []const EnumField {
+    var fields: []const EnumField = &.{};
+    var start: usize = 0;
+    for i in 0..text.len + 1 {
+        if i < text.len && text[i] != ' ' { continue; }
+        fields = fields ++ &.{EnumField.{ .name = text[start..i], .value = @cast(i64, fields.len) - 1 }};
+        start = i + 1;
+    }
+    return fields;
+};
+
+const Color = @Enum(i16, split("red green blue"));
+
+// A union with a variant for every field of a struct.
+const Change = fn(comptime T: type) type {
+    const .@"struct"(info) = @typeInfo(T) else { @compileError("expected a struct"); };
+    var fields: []const std.TypeInfo.UnionField = &.{.{ .name = "nothing", .type = void }};
+    comptime for f in info.fields { fields = fields ++ &.{.{ .name = f.name, .type = f.type }}; }
+    return @Union(fields);
+};
+
+const variants = fn() void {
+    print("{any}\n", .{Early.{}});
+    //== .{ .pair = .{ 1, 2 } }
+
+    var color = Color.blue;
+    print("{any} {d} {d}\n", .{ color, @cast(i16, color), @sizeOf(Color) });
+    //== .blue 1 2
+    color = .red;
+    print("{s} {any}\n", .{ switch color { .red => "r", .green => "g", .blue => "b" }, std.enum_from(Color, 0) });
+    //== r .some(.green)
+
+    const changes: [3]Change(Player) = .{ .hp(5), .nothing, .name("bo") };
+    for change in changes {
+        switch change {
+            .hp(n) => print("hp {d}\n", .{n}),
+            .name(text) => print("name {s}\n", .{text}),
+            _ => print("{any}\n", .{change}),
+        }
+    }
+    //== hp 5
+    //== .nothing
+    //== name bo
+};
+
+// ---- Values of any type ----
+
+const sum = fn(comptime list: []const anytype) i32 {
+    var total: i32 = 0;
+    comptime for item in list {
+        switch @typeInfo(@TypeOf(item)) {
+            .int(_) | .comptime_int => total += item,
+            .slice(_) => total += @cast(i32, item.len),
+            _ => {},
+        }
+    }
+    return total;
+};
+
+const anything = fn() void {
+    const x: anytype = 3;
+    const y: u8 = x;
+    print("{d}\n", .{y + x});
+    //== 6
+    print("{d}\n", .{sum(&.{ 1, "four", true, @cast(u8, 2), i32 })});
+    //== 7
+    print("{any}\n", .{comptime switch @typeInfo(anytype) { .anytype => true, _ => false }});
+    //== true
+};
+
+const main = fn() void {
+    structs();
+    variants();
+    anything();
+};

@@ -7,6 +7,9 @@ pub const heap = @import("heap.lang");
 pub const io = @import("io.lang");
 pub const mem = @import("mem.lang");
 
+// What `@typeInfo` returns, and the lists that `@Struct`, `@Union` and `@Enum` take.
+pub const TypeInfo = @TypeOf(@typeInfo(void));
+
 // `?T` is short for this.
 pub const Option = fn(comptime T: type) type {
     return ?T;

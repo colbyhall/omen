@@ -249,6 +249,46 @@ const max = fn(a: anytype, b: @TypeOf(a)) @TypeOf(a) {
 
 `comptime for` unrolls a loop at compile time. It replaces Zig's `inline for`.
 
+### Types from data
+
+`@typeInfo(T)` turns a type into data, and three builtins make a type from a
+list of fields, like the ones it returns:
+
+```zig
+@Struct(fields)       // []const std.TypeInfo.Field
+@Union(fields)        // []const std.TypeInfo.UnionField
+@Enum(u8, fields)     // []const std.TypeInfo.EnumField
+```
+
+```zig
+// Every field of `T`, but optional.
+const Partial = fn(comptime T: type) type {
+    const .@"struct"(info) = @typeInfo(T) else { @compileError("Partial needs a struct"); };
+    var fields: []const Field = &.{};
+    comptime for f in info.fields {
+        const none: ?f.type = .none;
+        fields = fields ++ &.{Field.{ .name = f.name, .type = ?f.type, .default = .some(none) }};
+    }
+    return @Struct(fields);
+};
+
+const change = Partial(Player).{ .hp = .some(3) };
+```
+
+Other types have their own syntax, so there is no `@Type`. A type made like this
+has no functions; put it in a struct to add some. The same list always gives the
+same type.
+
+### `anytype` values
+
+A field, constant or item can have the type `anytype`, which holds any value
+together with its type. It only exists while compiling. Once the value is known,
+using it gives the value itself, with its own type:
+
+```zig
+if const .some(value) = f.default { print("{s} = {any}\n", .{ f.name, value }); }
+```
+
 ### Errors
 
 Errors are ordinary `union(enum)` types. There are no error sets and no `E!T`
@@ -497,7 +537,8 @@ Running code while compiling:
 - `@compileError` is reported as soon as the code around it is checked. In code
   that only runs while compiling, it has to be reached.
 - `@typeInfo(T)` returns the union in `src/builtin.lang`. Fields are in
-  `.@"struct"(info)` as `info.fields`, each with a `name` and a `type`.
+  `.@"struct"(info)` as `info.fields`, each with a `name`, a `type` and a
+  `default`, which is an `?anytype`. `std.TypeInfo` is the type of that union.
 
 Cleanup and unwrapping:
 

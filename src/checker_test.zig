@@ -428,3 +428,32 @@ test "mistakes in imported files" {
     try expectErrorElsewhere("const a = @import(\"broken.lang\"); const b = @import(\"./broken.lang\");" ++ main, "broken.lang", "expected an expression, found ';'");
     try expectErrorElsewhere("const a = @import(\"wrong.lang\"); const b = a.fine;" ++ main, "wrong.lang", "expected i32, found bool");
 }
+
+test "types from data" {
+    const cases = [_][2][]const u8{
+        .{ "@Struct(&.{.{ .name = \"x\", .type = i32, .default = .some(true) }})", "the default of 'x': expected i32, found bool" },
+        .{ "@Struct(&.{.{ .name = \"x\", .type = u8, .default = .some(300) }})", "the default of 'x': 300 doesn't fit in u8" },
+        .{ "@Struct(&.{ .{ .name = \"x\", .type = u8 }, .{ .name = \"x\", .type = i8 } })", "there are two fields named 'x'" },
+        .{ "@Struct(&.{.{ .name = \"\", .type = u8 }})", "field 0 has an empty name" },
+        .{ "@Struct(&.{.{ .name = \"x\", .type = void }})", "the field 'x' can't be 'void'" },
+        .{ "@Enum(u8, &.{.{ .name = \"x\", .value = 300 }})", "300 doesn't fit in u8" },
+        .{ "@Enum(u8, &.{ .{ .name = \"x\", .value = 3 }, .{ .name = \"y\", .value = 3 } })", "'x' and 'y' are both 3" },
+    };
+    for (cases) |case| {
+        const source = try std.fmt.allocPrint(std.testing.allocator, "const main = fn() void {{ }}; const T = {s};", .{case[0]});
+        defer std.testing.allocator.free(source);
+        try expectErrors(source, &.{case});
+    }
+    try expectBodyError("const E = @Enum(f32, &.{}); return 1;", "f32", "an enum is stored as an integer, not as f32");
+    try expectBodyError("const S = @Struct(3); return 1;", "3", "expected []const Field, found a whole number");
+}
+
+test "anytype values" {
+    try expectBodyError("const x: anytype = a; return 1;", "a", "a variable can't hold anytype, which only exists while compiling");
+    try expectBodyError("const x: anytype = .none; return 1;", ".none", "the type of '.none' isn't known here");
+    try expectBodyError(
+        "return comptime { var t: i32 = 0; const l: [_]anytype = .{ 1, 2 }; for n in l { t = n; } t };",
+        "n",
+        "the type of this isn't known here; use 'comptime for', or a 'comptime' parameter",
+    );
+}

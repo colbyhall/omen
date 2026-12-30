@@ -230,6 +230,9 @@ pub const Checker = struct {
     signatures: std.HashMapUnmanaged(Type.Signature, Type, SignatureContext, 80) = .empty,
     /// The types of literals like `.{ 1, 2 }`. Each is created only once.
     anonymous: std.ArrayList(*typed.Container) = .empty,
+    /// The types from `@Struct` and the like, and those without a name so far.
+    made: std.ArrayList(*typed.Container) = .empty,
+    unnamed: std.AutoHashMapUnmanaged(*const typed.Container, void) = .empty,
     /// Null while it is being worked out.
     layouts: std.AutoHashMapUnmanaged(*const typed.Container, ?Layout) = .empty,
     used_layouts: std.ArrayList(typed.Layout) = .empty,
@@ -303,6 +306,8 @@ pub const Checker = struct {
     }
 
     fn constant(self: *Checker, span: Span, t: Type, value: Value) Error!*Node {
+        // What is in an `anytype` is known here, so use that. `box` keeps it.
+        if (t == .any) return self.constant(span, value.any.type, value.any.value);
         return self.node(span, t, .{ .constant = value });
     }
 
@@ -344,7 +349,7 @@ pub const Checker = struct {
 
     fn findComptimeOnly(self: *Checker, seen: *std.AutoHashMapUnmanaged(*const typed.Container, void), t: Type) Error!bool {
         switch (t) {
-            .comptime_int, .comptime_float, .type, .generic_function => return true,
+            .comptime_int, .comptime_float, .type, .any, .generic_function => return true,
             .function => |f| {
                 for (f.params) |param| if (try self.findComptimeOnly(seen, param)) return true;
                 return self.findComptimeOnly(seen, f.return_type);
@@ -812,6 +817,8 @@ pub const Checker = struct {
             else => try self.checkExpr(source.value, null),
         };
 
+        self.nameMade(value, name);
+
         // Outside functions, a constant always gets a known value in the end.
         const may_vary = source.is_var or (value.constant() == null and where == .inside);
         if (may_vary and try self.isComptimeOnly(value.type)) {
@@ -1114,7 +1121,9 @@ pub const Checker = struct {
             for (args) |arg| if (arg.constant() == null) return call;
             if (self.bodies.get(function).?.state == .working) return call;
         }
-        return self.evaluate(call);
+        const result = try self.evaluate(call);
+        self.nameMade(result, function.name);
+        return result;
     }
 
     // ---- Statements ----
@@ -1556,8 +1565,10 @@ pub const Checker = struct {
     }
 
     /// `expected` is only a hint; the result can have another type.
-    fn checkExpr(self: *Checker, expr: *const ast.Expr, expected: ?Type) Error!*Node {
+    fn checkExpr(self: *Checker, expr: *const ast.Expr, hint: ?Type) Error!*Node {
         const span = expr.span;
+        // `anytype` says nothing about what the value should be.
+        const expected = if (hint != null and hint.? == .any) null else hint;
         switch (expr.kind) {
             .identifier => |name| return self.checkName(span, name),
             .number => |text| {
@@ -1648,11 +1659,11 @@ pub const Checker = struct {
                 },
                 .plus_plus => return self.checkConcat(span, binary.left, binary.right),
                 else => {
-                    const hint = if (expected != null and expected.?.isNumber()) expected else null;
-                    const left = try self.checkExpr(binary.left, hint);
+                    const number = if (expected != null and expected.?.isNumber()) expected else null;
+                    const left = try self.checkExpr(binary.left, number);
                     // How far to shift has nothing to do with the result.
                     const is_shift = binary.op == .less_less or binary.op == .greater_greater;
-                    const right = try self.checkExpr(binary.right, if (is_shift) null else hint);
+                    const right = try self.checkExpr(binary.right, if (is_shift) null else number);
                     return self.arithmetic(span, binary.op, left, right);
                 },
             },
@@ -2073,6 +2084,116 @@ pub const Checker = struct {
         return container;
     }
 
+    /// `@Struct(fields)` and the like.
+    fn checkMakeType(
+        self: *Checker,
+        span: Span,
+        kind: typed.ContainerKind,
+        tag: ?Type.Int,
+        source: *const ast.Expr,
+    ) Error!*Node {
+        try self.resolveFields(self.type_info, span);
+        const parts = self.type_info.fields[self.type_info.find(@tagName(kind)).?].type.container;
+        try self.resolveFields(parts, span);
+        const fields = try self.checkAs(source, parts.fields[parts.fields.len - 1].type);
+        if (fields.type == .noreturn) return fields;
+        if (self.in_comptime and fields.constant() == null) {
+            return self.node(span, .type, .{ .make_type = .{ .kind = kind, .tag = tag, .fields = fields } });
+        }
+        return self.constant(span, .type, .{ .type = try self.makeType(span, kind, tag, try self.valueOf(fields)) });
+    }
+
+    /// The type that a list of fields describes, which follow builtin.lang. The
+    /// same list always gives the same type.
+    pub fn makeType(self: *Checker, span: Span, kind: typed.ContainerKind, tag: ?Type.Int, list: Value) Error!Type {
+        const fields = try self.arena.alloc(typed.Container.Field, @intCast(list.slice.len));
+        for (fields, 0..) |*field, i| {
+            const parts = list.slice.array.value.item(@as(usize, @intCast(list.slice.start)) + i).aggregate;
+            field.* = .{ .name = try self.stringBytes(parts[0]), .type = .void, .tag_value = i };
+            if (field.name.len == 0) return self.fail(span, "field {d} has an empty name", .{i});
+            for (fields[0..i]) |other| if (std.mem.eql(u8, other.name, field.name)) {
+                return self.fail(span, "there are two fields named '{s}'", .{field.name});
+            };
+            switch (kind) {
+                .@"struct" => {
+                    field.type = parts[1].type;
+                    if (field.type == .void) return self.fail(span, "the field '{s}' can't be 'void'", .{field.name});
+                    if (parts[2].variant.payload) |default| {
+                        field.default = try self.defaultValue(span, field.*, default.any.*);
+                    }
+                },
+                .@"union" => field.type = parts[1].type,
+                .@"enum" => {
+                    field.tag_value = parts[1].int;
+                    if (!tag.?.fits(field.tag_value)) {
+                        return self.fail(span, "{d} doesn't fit in {f}", .{ field.tag_value, Type{ .int = tag.? } });
+                    }
+                    for (fields[0..i]) |other| if (other.tag_value == field.tag_value) {
+                        return self.fail(span, "'{s}' and '{s}' are both {d}", .{ other.name, field.name, field.tag_value });
+                    };
+                },
+            }
+        }
+
+        const stored = tag orelse for ([_][]const u8{ "u8", "u16", "u32" }) |name| {
+            const int = Type.named(name).?.int;
+            if (int.fits(fields.len)) break int;
+        } else unreachable;
+        next: for (self.made.items) |other| {
+            if (other.kind != kind or !std.meta.eql(other.tag, stored) or other.fields.len != fields.len) continue;
+            for (other.fields, fields) |a, b| {
+                if (!std.mem.eql(u8, a.name, b.name) or !a.type.eql(b.type) or a.tag_value != b.tag_value) continue :next;
+                if ((a.default == null) != (b.default == null)) continue :next;
+                if (a.default) |default| if (!fold.same(default, b.default.?)) continue :next;
+            }
+            return .{ .container = other };
+        }
+
+        var name: std.ArrayList(u8) = .empty;
+        try name.appendSlice(self.arena, if (kind == .@"union") "union(enum) {" else @tagName(kind));
+        if (kind != .@"union") try name.appendSlice(self.arena, " {");
+        for (fields, 0..) |field, i| {
+            try name.appendSlice(self.arena, if (i > 0) ", " else " ");
+            if (i == 4) {
+                try name.appendSlice(self.arena, "...");
+                break;
+            }
+            try name.appendSlice(self.arena, field.name);
+            if (field.type != .void) try name.print(self.arena, ": {f}", .{field.type});
+        }
+        try name.appendSlice(self.arena, if (fields.len > 0) " }" else "}");
+        const container = try self.create(typed.Container{
+            .id = self.newId(),
+            .name = name.items,
+            .kind = kind,
+            .fields = fields,
+            .tag = stored,
+        });
+        try self.made.append(self.arena, container);
+        try self.unnamed.put(self.arena, container, {});
+        return .{ .container = container };
+    }
+
+    fn defaultValue(self: *Checker, span: Span, field: typed.Container.Field, given: typed.Constant) Error!Value {
+        // The code that made it may still change its copy.
+        const value = try self.constant(span, given.type, try fold.clone(self.arena, given.value));
+        const before = self.diagnostics.items.len;
+        errdefer if (self.diagnostics.items.len > before) {
+            const diagnostic = &self.diagnostics.items[before];
+            diagnostic.message = std.fmt.allocPrint(self.arena, "the default of '{s}': {s}", .{
+                field.name, diagnostic.message,
+            }) catch diagnostic.message;
+        };
+        return self.valueOf(try self.coerce(value, field.type));
+    }
+
+    /// Types made from a list take the name of the first thing that has them.
+    fn nameMade(self: *Checker, value: *const Node, name: []const u8) void {
+        if (value.type != .type) return;
+        const t = (value.constant() orelse return).type;
+        if (t == .container and self.unnamed.remove(t.container)) t.container.name = name;
+    }
+
     /// How C stores a type.
     fn layoutOf(self: *Checker, span: Span, t: Type) Error!Layout {
         switch (t) {
@@ -2117,7 +2238,7 @@ pub const Checker = struct {
                 try self.layouts.put(self.arena, container, result);
                 return result;
             },
-            .void, .noreturn, .type, .generic_function, .comptime_int, .comptime_float => {
+            .void, .noreturn, .type, .any, .generic_function, .comptime_int, .comptime_float => {
                 return self.fail(span, "{f} isn't stored anywhere, so it has no size", .{t});
             },
         }
@@ -2612,6 +2733,7 @@ pub const Checker = struct {
             .int => |int| .{ "int", &.{ .{ .bool = int.signed }, .{ .int = int.bits } } },
             .float => |bits| .{ "float", &.{.{ .int = bits }} },
             .bool, .void, .type, .generic_function, .comptime_int, .comptime_float => .{ @tagName(t), null },
+            .any => .{ "anytype", null },
             .function => |f| payload: {
                 const params = try self.arena.alloc(Value, f.params.len);
                 for (f.params, params) |param, *value| value.* = .{ .type = param };
@@ -2636,7 +2758,19 @@ pub const Checker = struct {
                 try self.resolveFields(parts, span);
                 const items = try self.arena.alloc(Value, c.fields.len);
                 for (c.fields, items) |field, *item| {
-                    const second: Value = if (c.kind != .@"enum") .{ .type = field.type } else .{ .int = field.tag_value };
+                    if (c.kind == .@"struct") {
+                        const default: Value = .{ .variant = if (field.default) |value| .{
+                            .index = 0,
+                            .payload = try self.create(Value{
+                                .any = try self.create(typed.Constant{ .type = field.type, .value = value }),
+                            }),
+                        } else .{ .index = 1 } };
+                        item.* = .{ .aggregate = try self.arena.dupe(Value, &.{
+                            try self.string(field.name), .{ .type = field.type }, default,
+                        }) };
+                        continue;
+                    }
+                    const second: Value = if (c.kind == .@"union") .{ .type = field.type } else .{ .int = field.tag_value };
                     if (second == .int and std.math.cast(i64, second.int) == null) {
                         return self.unsupported(span, "information about enums with values this large is");
                     }
@@ -2677,6 +2811,9 @@ pub const Checker = struct {
             truncate,
             ptrCast,
             splat,
+            Struct,
+            Union,
+            Enum,
             print,
             panic,
             TypeOf,
@@ -2692,8 +2829,8 @@ pub const Checker = struct {
         const builtin = std.meta.stringToEnum(Builtin, name) orelse
             return self.fail(span, "'@{s}' is unknown or not supported by the compiler yet", .{name});
         const count: usize = switch (builtin) {
-            .cast, .truncate, .ptrCast, .field, .variant => 2,
-            .import, .splat, .print, .panic, .TypeOf, .typeName, .typeInfo, .sizeOf, .alignOf, .tagName, .compileError => 1,
+            .cast, .truncate, .ptrCast, .field, .variant, .Enum => 2,
+            .import, .splat, .Struct, .Union, .print, .panic, .TypeOf, .typeName, .typeInfo, .sizeOf, .alignOf, .tagName, .compileError => 1,
         };
         if (args.len != count) return self.fail(span, "'@{s}' takes {d} argument(s), found {d}", .{ name, count, args.len });
 
@@ -2745,6 +2882,13 @@ pub const Checker = struct {
                     return self.constant(span, t, .{ .repeat = .{ .item = try self.create(known), .count = t.array.len } });
                 }
                 return self.node(span, t, .{ .splat = value });
+            },
+            .Struct => return self.checkMakeType(span, .@"struct", null, args[0]),
+            .Union => return self.checkMakeType(span, .@"union", null, args[0]),
+            .Enum => {
+                const tag = try self.typeValue(args[0]);
+                if (tag != .int) return self.fail(args[0].span, "an enum is stored as an integer, not as {f}", .{tag});
+                return self.checkMakeType(span, .@"enum", tag.int, args[1]);
             },
             .tagName => return self.checkTagName(span, try self.checkExpr(args[0], null)),
             .variant => return self.checkVariantOf(span, try self.checkExpr(args[0], null), try self.knownString(args[1])),
@@ -2924,6 +3068,7 @@ pub const Checker = struct {
         var left = left_;
         var right = right_;
         for ([_]*Node{ left, right }) |operand| {
+            if (operand.type == .any) return self.unknownType(operand);
             if (operand.type != .noreturn and !operand.type.isNumber()) {
                 return self.fail(operand.span, "expected a number, found {f}", .{operand.type});
             }
@@ -3058,6 +3203,7 @@ pub const Checker = struct {
         const from = value.type;
         if (from.eql(to) or from == .noreturn) return value;
         if (to == .void) return self.fail(value.span, "this value isn't used; assign it to '_' to ignore it", .{});
+        if (to == .any and from != .void) return self.box(value);
 
         if (value.constant()) |known| {
             if (known == .int and to == .int and (from == .comptime_int or fold.widens(from, to))) {
@@ -3115,6 +3261,7 @@ pub const Checker = struct {
             });
         }
         if (from == .void) return self.fail(value.span, "expected {f}, but this has no value", .{to});
+        if (from == .any) return self.unknownType(value);
         if (from == .generic_function and to == .function) {
             return self.fail(value.span, "expected {f}, found a generic function; wrap it in one that isn't", .{to});
         }
@@ -3122,6 +3269,18 @@ pub const Checker = struct {
             return self.fail(value.span, "expected {f}, found {f}; use '@cast({f}, ...)' to convert it", .{ to, from, to });
         }
         return self.fail(value.span, "expected {f}, found {f}", .{ to, from });
+    }
+
+    fn unknownType(self: *Checker, value: *const Node) Error {
+        return self.fail(value.span, "the type of this isn't known here; use 'comptime for', or a 'comptime' parameter", .{});
+    }
+
+    /// Any value as an `anytype`.
+    fn box(self: *Checker, value: *Node) Error!*Node {
+        const known = value.constant() orelse return self.node(value.span, .any, .{ .box = value });
+        return self.node(value.span, .any, .{
+            .constant = .{ .any = try self.create(typed.Constant{ .type = value.type, .value = known }) },
+        });
     }
 
     fn toVoid(self: *Checker, value: *Node, to: Type) Error!*Node {

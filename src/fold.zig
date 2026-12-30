@@ -108,7 +108,25 @@ pub fn same(a: Value, b: Value) bool {
             }
             return true;
         },
+        .any => |x| return x.type.eql(b.any.type) and same(x.value, b.any.value),
         .int, .bool, .void, .type, .function => return std.meta.eql(a, b),
+    }
+}
+
+/// A copy that shares nothing that can be changed, except through pointers.
+pub fn clone(arena: std.mem.Allocator, value: Value) error{OutOfMemory}!Value {
+    switch (value) {
+        .aggregate => |items| {
+            const copies = try arena.alloc(Value, items.len);
+            for (items, copies) |item, *slot| slot.* = try clone(arena, item);
+            return .{ .aggregate = copies };
+        },
+        .variant => |v| {
+            const payload = try arena.create(Value);
+            payload.* = try clone(arena, (v.payload orelse return value).*);
+            return .{ .variant = .{ .index = v.index, .payload = payload } };
+        },
+        else => return value,
     }
 }
 

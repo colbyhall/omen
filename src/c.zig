@@ -184,7 +184,7 @@ const Generator = struct {
             .float => |bits| return if (bits == 32) "float" else "double",
             .bool => return "bool",
             .void, .noreturn => return "void",
-            .comptime_int, .comptime_float, .type, .generic_function => unreachable,
+            .comptime_int, .comptime_float, .type, .any, .generic_function => unreachable,
             .function => |f| {
                 if (self.signatures.get(f)) |known| return known;
                 var params: std.ArrayList(u8) = .empty;
@@ -662,7 +662,7 @@ const Generator = struct {
                 return saved;
             },
             .matches => unreachable, // Only used as a condition.
-            .concat, .compile_error => unreachable, // Only while compiling.
+            .concat, .compile_error, .box, .make_type => unreachable, // Only while compiling.
             .switch_ => |switch_| return self.switchExpr(node, switch_),
             .widen => |operand| return self.format("(({s}){s})", .{ t, try self.expr(operand) }),
             .truncate => |operand| return self.format("(({s}){s})", .{ t, try self.expr(operand) }),
@@ -1252,7 +1252,7 @@ fn hasEffects(node: *const Node) bool {
         .matches => |m| hasEffects(m.operand),
         .ptr_cast => |c| hasEffects(c.operand),
         .call, .call_value, .print, .panic, .runtime, .block, .loop, .switch_ => true,
-        .concat, .compile_error => unreachable,
+        .concat, .compile_error, .box, .make_type => unreachable,
     };
 }
 
