@@ -204,6 +204,8 @@ const Parser = struct {
 
     fn parseContainer(self: *Parser) Error!*Expr {
         const from = self.start();
+        const is_packed = self.eat(.kw_packed);
+        if (is_packed and self.peek() != .kw_struct) return self.failExpected("'struct' after 'packed'");
         var kind: ContainerKind = switch (self.advance().tag) {
             .kw_struct => .@"struct",
             .kw_enum => .@"enum",
@@ -218,6 +220,11 @@ const Parser = struct {
             } else {
                 tag_type = try self.parsePrefix();
             }
+            try self.expect(.r_paren);
+        }
+        if (is_packed) {
+            if (!self.eat(.l_paren)) return self.failExpected("the size of the packed struct, as in 'packed struct(u32)'");
+            tag_type = try self.parsePrefix();
             try self.expect(.r_paren);
         }
         try self.expect(.l_brace);
@@ -791,7 +798,7 @@ const Parser = struct {
                 if (saved and self.peek() == .l_brace) return self.failExpected("no body, since that is in C");
                 return self.newExpr(from, .{ .extern_ = .{ .name = name, .function = function } });
             },
-            .kw_struct, .kw_enum, .kw_union => return self.parseContainer(),
+            .kw_struct, .kw_packed, .kw_enum, .kw_union => return self.parseContainer(),
             else => return self.failExpected("an expression"),
         }
     }

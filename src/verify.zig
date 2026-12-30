@@ -41,6 +41,11 @@ fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void
         .constant => |value| try addValue(checker, value, functions),
         .local, .global => {},
         .field => |f| try check(checker, f.base, functions),
+        .bits => |b| try check(checker, b.base, functions),
+        .with_bits => |b| {
+            try check(checker, b.base, functions);
+            try check(checker, b.value, functions);
+        },
         .len,
         .ptr,
         .deref,
@@ -51,6 +56,7 @@ fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void
         .splat,
         .cast,
         .truncate,
+        .bit_cast,
         .negate,
         .not,
         .bit_not,

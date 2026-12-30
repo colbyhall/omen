@@ -1,0 +1,145 @@
+// `packed struct` and `@bitCast`.
+const std = @import("std");
+const print = std.io.print;
+
+const Kind = enum(u8) { none, small, large };
+const Pair = packed struct(u8) { a: bool = false, b: bool = false };
+
+const Flags = packed struct(u32) {
+    ready: bool = false,
+    count: u8 = 0,
+    offset: i8 = 0,
+    kind: Kind = .small,
+    done: bool = false,
+
+    pub const all: Flags = .{ .ready = true, .count = 255, .offset = -1, .kind = .large, .done = true };
+
+    const bump = fn(self: *Flags) void { self.count += 1; };
+    const total = fn(self: Flags) i32 { return @cast(i32, self.offset) + self.count; };
+};
+
+const Nested = packed struct(u16) { left: Pair = .{}, right: Pair = .{ .b = true } };
+
+const basics = fn() void {
+    // The first field is the lowest bit.
+    var flags: Flags = .{ .ready = true, .offset = -3 };
+    print("{x} {d} {any}\n", .{ @bitCast(u32, flags), @sizeOf(Flags), flags });
+    //== 3fa01 4 .{ .ready = true, .count = 0, .offset = -3, .kind = .small, .done = false }
+
+    flags.offset = -128;
+    flags.kind = .large;
+    flags.count += 9;
+    flags.bump();
+    flags.ready = !flags.ready;
+    print("{any} {d}\n", .{ flags, flags.total() });
+    //== .{ .ready = false, .count = 10, .offset = -128, .kind = .large, .done = false } -118
+    print("{x} {any}\n", .{ @bitCast(u32, Flags.all), Flags.all == .all });
+    //== 205ffff true
+    switch flags.kind {
+        .large => print("large\n", .{}),
+        _ => print("not large\n", .{}),
+    }
+    //== large
+
+    var nested: Nested = .{};
+    nested.left.a = true;
+    nested.right.a = nested.left.a;
+    nested.right.b = false;
+    print("{d} {any}\n", .{ @bitCast(u16, nested), nested.left == nested.right });
+    //== 257 true
+};
+
+// A value can change the struct that it is assigned to.
+const change = fn(flags: *Flags) bool {
+    flags.count = 99;
+    return true;
+};
+
+const next = fn(index: *usize) usize {
+    index.* += 1;
+    return index.* - 1;
+};
+
+var shared: Flags = .{};
+
+const places = fn() void {
+    var flags: Flags = .{};
+    flags.done = change(&flags);
+    print("{d} {any}\n", .{ flags.count, flags.done });
+    //== 99 true
+
+    // What comes before the field runs only once.
+    var list: [3]struct { flags: Flags, rest: i32 } = @splat(.{ .flags = .{}, .rest = 0 });
+    var index: usize = 0;
+    list[next(&index)].flags.count += 4;
+    list[next(&index)].flags.ready = true;
+    print("{d} {d} {any} {d}\n", .{ index, list[0].flags.count, list[1].flags.ready, @bitCast(u32, list[2].flags) });
+    //== 2 4 true 131072
+
+    for *item in list { item.flags.kind = .none; }
+    print("{any}\n", .{list[0].flags.kind});
+    //== .none
+    shared.count = 3;
+    const pointer = &shared;
+    pointer.count *= 2;
+    print("{d}\n", .{shared.count});
+    //== 6
+};
+
+// Bits without a field are 0, unless they come from a number.
+const unknown_bits = fn() void {
+    var number: u32 = 0xf0000001;
+    var flags = @bitCast(Flags, number);
+    flags.ready = false;
+    flags.count = 1;
+    print("{x} {any}\n", .{ @bitCast(u32, flags), flags == Flags.{ .count = 1, .kind = .none } });
+    //== f0000002 false
+};
+
+const known = fn() void {
+    const flags = comptime {
+        var flags: Flags = .{ .kind = .none };
+        flags.count = 254;
+        flags.bump();
+        flags.offset = -1;
+        flags.done = change(&flags);
+        flags
+    };
+    print("{any} {d}\n", .{ flags, comptime @bitCast(u32, flags) });
+    //== .{ .ready = false, .count = 99, .offset = -1, .kind = .none, .done = true } 33685190
+    const .@"struct"(info) = @typeInfo(Flags) else { return; };
+    const .@"struct"(plain) = @typeInfo(struct { a: bool }) else { return; };
+    print("{any} {any}\n", .{ comptime is_u32(info.backing), comptime is_u32(plain.backing) });
+    //== true false
+
+    var map: std.HashMap(Flags, i32) = .empty;
+    defer map.deinit(std.heap.default);
+    map.put(std.heap.default, .all, 1);
+    print("{any} {any}\n", .{ map.get(.all), map.get(@bitCast(Flags, 0xffffffff - 0xfff80000 + 0x80000000)) });
+    //== .some(1) .none
+};
+
+const is_u32 = fn(comptime T: ?type) bool {
+    const .some(t) = T else { return false; };
+    return t == u32;
+};
+
+const casts = fn() void {
+    var x: f32 = 1.5;
+    print("{x} {d}\n", .{ @bitCast(u32, x), @bitCast(f32, @bitCast(i32, x)) });
+    //== 3fc00000 1.5
+    var y: f64 = -0.1;
+    print("{x} {any}\n", .{ @bitCast(u64, y), @bitCast(u64, y) == comptime @bitCast(u64, -0.1) });
+    //== bfb999999999999a true
+    var z: i8 = -2;
+    print("{d} {d}\n", .{ @bitCast(u8, z), @bitCast(i16, 0xffff) });
+    //== 254 -1
+};
+
+const main = fn() void {
+    basics();
+    places();
+    unknown_bits();
+    known();
+    casts();
+};

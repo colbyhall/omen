@@ -502,3 +502,25 @@ test "constants of a known struct" {
         &.{.{ ".a", "the value of 'a' depends on itself" }},
     );
 }
+
+test "packed structs" {
+    const cases = [_][3][]const u8{
+        .{ "const T = packed struct(u8) { a: u8, b: bool };", "b: bool", "'b' doesn't fit: this needs 9 bits, but u8 has 8" },
+        .{ "const T = packed struct(u64) { a: f32 };", "f32", "a packed struct can't hold f32, only 'bool', integers, enums and packed structs" },
+        .{ "const T = packed struct(i8) { a: bool };", "i8", "a packed struct is stored as an unsigned integer, not as i8" },
+        .{ "const T = packed struct(u8) { a: T };", "T", "the fields of 'T' depend on themselves" },
+        .{ "const x = @bitCast(u32, @cast(u8, 1));", "@bitCast(u32, @cast(u8, 1))", "u8 has 8 bits, but u32 has 32" },
+        .{ "const x = @bitCast(bool, 1);", "@bitCast(bool, 1)", "'@bitCast' makes numbers and packed structs, not bool" },
+        .{ "const x = @bitCast(u8, true);", "true", "'@bitCast' takes numbers and packed structs, not bool" },
+    };
+    for (cases) |case| {
+        const source = try std.fmt.allocPrint(std.testing.allocator, "{s} const main = fn() void {{ }};", .{case[0]});
+        defer std.testing.allocator.free(source);
+        try expectErrors(source, &.{.{ case[1], case[2] }});
+    }
+    const start = "const T = packed struct(u8) { a: bool = false, pub const c: T = .{}; }; const main = fn() void { var t: T = .c; ";
+    try expectErrors(start ++ "const p = &t.a; };", &.{.{ "t.a", "a field of a packed struct has no address" }});
+    try expectErrors(start ++ "t.a = 1; };", &.{.{ "1", "expected bool, found a whole number" }});
+    try expectErrors(start ++ "T.c.a = true; };", &.{.{ "T.c.a", "this can't be changed, because it is 'const'" }});
+    try expectOk(start ++ "t.a = true; };");
+}

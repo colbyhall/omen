@@ -17,6 +17,16 @@ const Style = struct { main: Color, edge: struct { size: i64, color: Color } };
 const style_swap = extern fn(Style) Style;
 const mixed = extern fn(i8, u16, f32, f64, bool, u64) i8;
 
+const Options = packed struct(u32) { wide: bool = false, high: bool = false, _: u8 = 0, level: u8 = 0 };
+const options_next = extern fn(Options) Options;
+const options_call = extern fn(change: fn(Options) Options, options: Options) Options;
+
+const higher = fn(options: Options) Options {
+    var result = options;
+    result.level += 10;
+    return result;
+};
+
 const values = fn() void {
     var p = point_flip(.{ .kind = 1, .x = 2.5, .y = 1.5 });
     point_move(&p, 10);
@@ -34,6 +44,12 @@ const values = fn() void {
     //== .blue
     print("{d}\n", .{mixed(-1, 65535, 0.5, 0.1, true, 0xffffffffffffffff)});
     //== -7
+    // C sees a packed struct as a number, and its other bits aren't lost.
+    const options = options_next(.{ .wide = true, .level = 4 });
+    print("{any} {x}\n", .{ options.high, @bitCast(u32, options) });
+    //== true 80001102
+    print("{d}\n", .{options_call(higher, .{ .level = 7 }).level});
+    //== 17
 };
 
 // ---- A handle, wrapped in a struct ----

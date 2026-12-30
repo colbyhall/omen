@@ -74,7 +74,7 @@ pub const Condition = union(enum) {
 
 pub const Container = struct {
     kind: enum { @"struct", @"enum", @"union", tagged_union },
-    /// `enum(u8)`
+    /// `enum(u8)`, or `packed struct(u8)`. Other structs have none.
     tag_type: ?*Expr,
     members: []const Member,
 };

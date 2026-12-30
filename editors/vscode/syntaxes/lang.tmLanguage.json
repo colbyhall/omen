@@ -97,7 +97,7 @@
           }
         },
         {
-          "match": "\\b(const|var)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(=)\\s*(?=(?:struct|enum|union)\\b)",
+          "match": "\\b(const|var)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(=)\\s*(?=(?:packed|struct|enum|union)\\b)",
           "captures": {
             "1": {
               "name": "storage.type.lang"
@@ -197,7 +197,7 @@
           "name": "keyword.control.lang"
         },
         {
-          "match": "\\b(?:const|var|fn|struct|enum|union)\\b",
+          "match": "\\b(?:const|var|fn|packed|struct|enum|union)\\b",
           "name": "storage.type.lang"
         },
         {

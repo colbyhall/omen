@@ -20,7 +20,8 @@ pub const TypeInfo = union(enum) {
     many_pointer: Pointer,
     array: struct { len: usize, child: type },
     optional: struct { child: type },
-    @"struct": struct { is_tuple: bool, fields: []const Field },
+    // `backing` is the `u32` in `packed struct(u32)`.
+    @"struct": struct { is_tuple: bool, backing: ?type, fields: []const Field },
     @"enum": struct { tag: type, fields: []const EnumField },
     @"union": struct { tag: type, fields: []const UnionField },
 

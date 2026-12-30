@@ -70,6 +70,21 @@ pub const Type = union(enum) {
         return if (t == .container and t.container.kind == .@"enum") t.container else null;
     }
 
+    /// The integer that a packed struct is stored as.
+    pub fn backing(t: Type) ?Type {
+        return if (t == .container and t.container.backing != null) .{ .int = t.container.backing.? } else null;
+    }
+
+    /// Null for types that can't be in a packed struct.
+    pub fn bitCount(t: Type) ?u16 {
+        return switch (t) {
+            .bool => 1,
+            .int => |int| int.bits,
+            .container => |c| if (c.kind == .@"enum") c.tag.bits else if (c.backing) |int| int.bits else null,
+            else => null,
+        };
+    }
+
     pub fn isNumber(t: Type) bool {
         return switch (t) {
             .int, .float, .comptime_int, .comptime_float => true,
@@ -166,6 +181,9 @@ pub const Container = struct {
     fields: []const Field = &.{},
     /// How the variant of an enum or union is stored.
     tag: Type.Int = Type.byte.int,
+    /// For a `packed struct`: the integer that it is stored as. Its known values
+    /// are `.int`.
+    backing: ?Type.Int = null,
     /// For `?T`: the `T`. It is a union of `some: T` and `none`, in that order.
     optional_child: ?Type = null,
     /// For `.{ 1, 2 }` without a type. The fields are called `0`, `1` and so on.
@@ -178,6 +196,8 @@ pub const Container = struct {
         default: ?Value = null,
         /// The number that stands for a variant.
         tag_value: i128 = 0,
+        /// The lowest bit of a packed struct's field.
+        bit: u16 = 0,
     };
 
     pub fn find(container: *const Container, name: []const u8) ?u32 {
@@ -285,6 +305,8 @@ pub const Node = struct {
         local: *Local,
         global: *Global,
         field: struct { base: *Node, index: u32 },
+        /// Of a packed struct. It can be assigned to, but has no address.
+        bits: struct { base: *Node, index: u32 },
         /// Of a slice.
         len: *Node,
         /// Of a slice, but not a place.
@@ -300,6 +322,8 @@ pub const Node = struct {
         /// Fields in the order they are written, which is the order they run.
         aggregate: []const Element,
         variant: struct { index: u32, payload: ?*Node },
+        /// A packed struct, with one field replaced.
+        with_bits: struct { base: *Node, index: u32, value: *Node },
         /// An array with this value everywhere.
         splat: *Node,
 
@@ -312,6 +336,8 @@ pub const Node = struct {
         /// `@cast`, which traps if the value doesn't fit.
         cast: *Node,
         truncate: *Node,
+        /// To a type of the same size, without changing the bits.
+        bit_cast: *Node,
         /// To a pointer to something else, or to a `*void`.
         ptr_cast: struct { operand: *Node, alignment: u64 },
         negate: *Node,

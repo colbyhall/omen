@@ -150,12 +150,22 @@ const Target = struct {
 /// Whether something has an address, and whether it can be changed there.
 const Place = enum { none, fixed, variable };
 
+/// Null for types that '@bitCast' doesn't work with.
+fn bitCastSize(t: Type) ?u16 {
+    return switch (t) {
+        .int => |int| int.bits,
+        .float => |bits| bits,
+        else => if (t.backing()) |int| int.int.bits else null,
+    };
+}
+
 fn placeOf(node: *const Node) Place {
     return switch (node.kind) {
         .local => |local| if (local.is_var) .variable else .fixed,
         .global => .variable,
         .constant => .fixed,
         .field => |f| placeOf(f.base),
+        .bits => |b| placeOf(b.base),
         .len => |base| placeOf(base),
         .index => |i| switch (i.base.type) {
             .slice, .many_pointer => |s| if (s.is_const) .fixed else .variable,
@@ -674,8 +684,15 @@ pub const Checker = struct {
         const saved = self.enter(info.scope, info.trace);
         defer self.leave(saved);
 
+        if (container.kind == .@"struct") if (info.source.tag_type) |source| {
+            const t = try self.typeValue(source);
+            if (t != .int or t.int.signed) return self.fail(source.span, "a packed struct is stored as an unsigned integer, not as {f}", .{t});
+            container.backing = t.int;
+        };
+
         var fields: std.ArrayList(typed.Container.Field) = .empty;
         var next_value: i128 = 0;
+        var next_bit: u16 = 0;
         for (info.source.members) |member| {
             if (member != .field) continue;
             const source = member.field;
@@ -690,6 +707,19 @@ pub const Checker = struct {
                 field.type = try self.typeValue(t);
                 // `Result(void, E)` has an `.ok` without a value.
                 if (field.type == .void and container.kind != .@"union") return self.fail(t.span, "a field can't be 'void'", .{});
+                if (container.backing) |backing| {
+                    if (field.type == .container) try self.resolveFields(field.type.container, t.span);
+                    const count = field.type.bitCount() orelse return self.fail(
+                        t.span,
+                        "a packed struct can't hold {f}, only 'bool', integers, enums and packed structs",
+                        .{field.type},
+                    );
+                    field.bit = next_bit;
+                    next_bit += count;
+                    if (next_bit > backing.bits) return self.fail(source.span, "'{s}' doesn't fit: this needs {d} bits, but {f} has {d}", .{
+                        source.name, next_bit, Type{ .int = backing }, backing.bits,
+                    });
+                }
             }
             switch (container.kind) {
                 .@"struct" => if (source.default) |default| {
@@ -716,7 +746,9 @@ pub const Checker = struct {
             try fields.append(self.arena, field);
         }
 
-        if (info.source.tag_type) |tag| {
+        if (container.kind == .@"struct") {
+            // Only a packed one has a type to store it as.
+        } else if (info.source.tag_type) |tag| {
             const t = try self.typeValue(tag);
             if (t != .int) return self.fail(tag.span, "an enum is stored as an integer, not as {f}", .{t});
             container.tag = t.int;
@@ -1506,6 +1538,59 @@ pub const Checker = struct {
         return self.fail(span, "'{s}' only works inside a loop", .{what});
     }
 
+    /// Assigning to a field of a packed struct gives all of the struct a new value.
+    fn assignBits(
+        self: *Checker,
+        span: Span,
+        op: Token.Tag,
+        target: *Node,
+        value_source: *const ast.Expr,
+        out: *std.ArrayList(typed.Statement),
+    ) Error!bool {
+        // The fields to go through, from the inside out.
+        var path: std.ArrayList(*Node) = .empty;
+        var root = target;
+        while (root.kind == .bits) : (root = root.kind.bits.base) try path.append(self.arena, root);
+        if (root.kind != .local and root.kind != .global) {
+            // Work out where it is only once.
+            const pointer = try self.addressOf(root.span, root);
+            const local = try self.newLocal("target", pointer.type, false);
+            try out.append(self.arena, .{ .declare = .{ .local = local, .value = pointer } });
+            const read = try self.node(root.span, pointer.type, .{ .local = local });
+            root = try self.node(root.span, root.type, .{ .deref = read });
+        }
+        const wholes = try self.arena.alloc(*Node, path.items.len);
+        var current = root;
+        var i = path.items.len;
+        while (i > 0) {
+            i -= 1;
+            wholes[i] = current;
+            const field = path.items[i];
+            current = try self.node(field.span, field.type, .{ .bits = .{ .base = current, .index = field.kind.bits.index } });
+        }
+
+        var value = if (fold.compoundOperator(op)) |plain| value: {
+            const is_shift = plain == .less_less or plain == .greater_greater;
+            const right = try self.checkExpr(value_source, if (is_shift) null else target.type);
+            break :value try self.coerce(try self.arithmetic(span, plain, current, right), target.type);
+        } else try self.checkAs(value_source, target.type);
+        if (value.type == .noreturn) {
+            try out.append(self.arena, .{ .expression = value });
+            return true;
+        }
+        if (value.constant() == null) {
+            // It could change the rest of the struct, so it has to come first.
+            const local = try self.newLocal("value", value.type, false);
+            try out.append(self.arena, .{ .declare = .{ .local = local, .value = value } });
+            value = try self.node(value.span, value.type, .{ .local = local });
+        }
+        for (path.items, wholes) |field, whole| value = try self.node(field.span, whole.type, .{
+            .with_bits = .{ .base = whole, .index = field.kind.bits.index, .value = value },
+        });
+        try out.append(self.arena, .{ .assign = .{ .target = root, .value = value } });
+        return false;
+    }
+
     fn checkAssign(
         self: *Checker,
         span: Span,
@@ -1527,7 +1612,7 @@ pub const Checker = struct {
             return true;
         }
         switch (placeOf(target)) {
-            .variable => {},
+            .variable => if (target.kind == .bits) return self.assignBits(span, op, target, value_source, out),
             .none => return self.fail(target.span, "this can't be assigned to", .{}),
             .fixed => {
                 if (target_source.kind != .identifier) return self.fail(target.span, "this can't be changed, because it is 'const'", .{});
@@ -2048,6 +2133,13 @@ pub const Checker = struct {
     }
 
     fn aggregate(self: *Checker, span: Span, t: Type, total: usize, elements: []const Node.Element) Error!*Node {
+        if (t.backing() != null) {
+            var whole: i128 = 0;
+            for (elements) |element| {
+                whole = fold.withBits(t.container.fields[element.index], whole, element.value.constant() orelse break);
+            } else return self.constant(span, t, .{ .int = whole });
+            return self.node(span, t, .{ .aggregate = elements });
+        }
         const values = try self.arena.alloc(Value, total);
         for (elements) |element| {
             values[element.index] = element.value.constant() orelse break;
@@ -2237,6 +2329,7 @@ pub const Checker = struct {
                 if (t.isNullable()) return .{ .size = 8, .alignment = 8 };
                 try self.resolveFields(container, span);
                 if (container.kind == .@"enum") return self.layoutOf(span, .{ .int = container.tag });
+                if (t.backing()) |int| return self.layoutOf(span, int);
                 if (self.layouts.get(container)) |known| {
                     return known orelse self.fail(span, "'{s}' contains itself; use a pointer", .{container.name});
                 }
@@ -2299,6 +2392,12 @@ pub const Checker = struct {
                 try self.resolveFields(container, span);
                 if (container.kind == .@"struct") if (container.find(name)) |index| {
                     const t = container.fields[index].type;
+                    if (container.backing != null) {
+                        if (base.constant()) |known| {
+                            return self.constant(span, t, try self.fromBits(span, t, fold.fieldBits(container.fields[index], known.int)));
+                        }
+                        return self.node(span, t, .{ .bits = .{ .base = base, .index = index } });
+                    }
                     if (base.constant()) |known| return self.constant(span, t, known.item(index));
                     return self.node(span, t, .{ .field = .{ .base = base, .index = index } });
                 };
@@ -2337,6 +2436,7 @@ pub const Checker = struct {
         if (value.type == .noreturn) return value;
         if (value.type.isLiteral() or value.type == .generic_function) return self.fail(value.span, "this needs a type before anything can point to it", .{});
         if (value.type == .void) return self.fail(value.span, "this has no value to point to", .{});
+        if (value.kind == .bits) return self.fail(value.span, "a field of a packed struct has no address", .{});
         const t = try self.derive(.{ .pointer = .{ .is_const = placeOf(value) != .variable, .child = value.type } });
         if (value.constant()) |known| {
             return self.constant(span, t, .{ .pointer = try self.create(known) });
@@ -2808,7 +2908,11 @@ pub const Checker = struct {
                     .len = items.len,
                 } };
                 break :payload .{ @tagName(c.kind), if (c.kind == .@"struct")
-                    try self.arena.dupe(Value, &.{ .{ .bool = c.is_tuple }, fields })
+                    try self.arena.dupe(Value, &.{
+                        .{ .bool = c.is_tuple },
+                        .{ .variant = if (t.backing()) |int| .{ .index = 0, .payload = try self.create(Value{ .type = int }) } else .{ .index = 1 } },
+                        fields,
+                    })
                 else
                     try self.arena.dupe(Value, &.{ .{ .type = .{ .int = c.tag } }, fields }) };
             },
@@ -2833,6 +2937,7 @@ pub const Checker = struct {
             import,
             cast,
             truncate,
+            bitCast,
             ptrCast,
             splat,
             Struct,
@@ -2853,7 +2958,7 @@ pub const Checker = struct {
         const builtin = std.meta.stringToEnum(Builtin, name) orelse
             return self.fail(span, "'@{s}' is unknown or not supported by the compiler yet", .{name});
         const count: usize = switch (builtin) {
-            .cast, .truncate, .ptrCast, .field, .variant, .Enum => 2,
+            .cast, .truncate, .bitCast, .ptrCast, .field, .variant, .Enum => 2,
             .import, .splat, .Struct, .Union, .print, .panic, .TypeOf, .typeName, .typeInfo, .sizeOf, .alignOf, .tagName, .compileError => 1,
         };
         if (args.len != count) return self.fail(span, "'@{s}' takes {d} argument(s), found {d}", .{ name, count, args.len });
@@ -2895,6 +3000,7 @@ pub const Checker = struct {
                 const layout = try self.usedLayout(span, try self.typeValue(args[0]));
                 return self.intConstant(span, Type.usize_, if (builtin == .sizeOf) layout.size else layout.alignment);
             },
+            .bitCast => return self.checkBitCast(span, try self.typeValue(args[0]), try self.checkExpr(args[1], null)),
             .ptrCast => return self.checkPtrCast(span, try self.typeValue(args[0]), try self.checkExpr(args[1], null)),
             .splat => {
                 const t = expected orelse
@@ -3064,6 +3170,46 @@ pub const Checker = struct {
         });
     }
 
+    /// The value of type `t` with these bits, which aren't negative.
+    pub fn fromBits(self: *Checker, span: Span, t: Type, bits: i128) Error!Value {
+        return switch (t) {
+            .bool => .{ .bool = bits != 0 },
+            .int => |int| .{ .int = fold.wrap(int, bits) },
+            .float => |size| .{ .float = if (size == 32)
+                @as(f32, @bitCast(@as(u32, @intCast(bits))))
+            else
+                @as(f64, @bitCast(@as(u64, @intCast(bits)))) },
+            .container => |c| if (c.backing != null) .{ .int = bits } else try self.castValue(
+                span,
+                .{ .int = c.tag },
+                t,
+                .{ .int = fold.wrap(c.tag, bits) },
+            ),
+            else => unreachable,
+        };
+    }
+
+    /// `@bitCast(T, value)`
+    fn checkBitCast(self: *Checker, span: Span, to: Type, value_: *Node) Error!*Node {
+        var value = value_;
+        if (value.type == .noreturn) return value;
+        if (to == .container) try self.resolveFields(to.container, span);
+        const size = bitCastSize(to) orelse return self.fail(span, "'@bitCast' makes numbers and packed structs, not {f}", .{to});
+        if (value.type == .comptime_int) {
+            // A literal gets the size that is needed.
+            const known = value.constant().?.int;
+            value = try self.coerce(value, .{ .int = .{ .bits = size, .signed = known < 0 } });
+        } else if (value.type == .comptime_float) {
+            if (size < 32) return self.fail(value.span, "a decimal number has 32 or 64 bits, but {f} has {d}", .{ to, size });
+            value = try self.coerce(value, .{ .float = size });
+        }
+        const from = bitCastSize(value.type) orelse
+            return self.fail(value.span, "'@bitCast' takes numbers and packed structs, not {f}", .{value.type});
+        if (from != size) return self.fail(span, "{f} has {d} bits, but {f} has {d}", .{ value.type, from, to, size });
+        if (value.constant()) |known| return self.constant(span, to, try self.fromBits(span, to, fold.toBits(value.type, known)));
+        return self.node(span, to, .{ .bit_cast = value });
+    }
+
     pub fn castValue(self: *Checker, span: Span, from: Type, to: Type, value: Value) Error!Value {
         switch (value) {
             .variant => |v| return self.intValue(span, to, from.container.fields[v.index].tag_value),
@@ -3189,9 +3335,10 @@ pub const Checker = struct {
         const left = try self.coerce(left_, t);
         const right = try self.coerce(right_, t);
         if (t == .noreturn) return self.sequence(span, left, right);
+        if (t == .container) try self.resolveFields(t.container, span);
         const has_equality = switch (t) {
             .bool, .type, .pointer, .function => true,
-            .container => |c| c.kind == .@"enum",
+            .container => |c| c.kind == .@"enum" or c.backing != null,
             else => false,
         };
         if (!t.isNumber() and !(is_equality and has_equality)) {

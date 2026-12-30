@@ -144,6 +144,32 @@ color = .gray(20);
 var arena: std.heap.Arena = .init(gpa);
 ```
 
+### Packed structs
+
+A `packed struct` is stored as one unsigned number, which is also what C sees. The
+first field is the lowest bit.
+
+```zig
+const WindowFlags = packed struct(u64) {
+    fullscreen: bool = false,
+    opengl: bool = false,
+    occluded: bool = false,
+    hidden: bool = false,
+};
+
+var flags: WindowFlags = .{ .opengl = true };
+flags.hidden = true;
+const number = @bitCast(u64, flags);          // 10
+```
+
+- Fields can be `bool` (one bit), integers, enums and other packed structs.
+- They don't have to fill the number. The other bits are 0 in a literal, and
+  `@bitCast` keeps whatever they were.
+- `==` compares the whole number.
+- A field has no address, so `&flags.hidden` is an error.
+- An enum in it is checked when it is read, since the number can come from
+  anywhere.
+
 ### Keywords as names
 
 A name that clashes with a keyword is written `@"struct"` everywhere, as in Zig,
@@ -202,7 +228,8 @@ When the number might be wrong, `std.enum_from(Key, number)` returns a `?Key`.
 Riskier conversions have their own names:
 
 - `@truncate(T, x)` drops the high bits.
-- `@bitCast(T, x)` reinterprets the bits.
+- `@bitCast(T, x)` reinterprets the bits, between numbers and packed structs of
+  the same size.
 - `@ptrCast(*T, p)` changes a pointer's type.
 
 ### Block values
@@ -559,7 +586,8 @@ Running code while compiling:
   that only runs while compiling, it has to be reached.
 - `@typeInfo(T)` returns the union in `src/builtin.lang`. Fields are in
   `.@"struct"(info)` as `info.fields`, each with a `name`, a `type` and a
-  `default`, which is an `?anytype`. `std.TypeInfo` is the type of that union.
+  `default`, which is an `?anytype`. `info.backing` is the `u32` of a
+  `packed struct(u32)`. `std.TypeInfo` is the type of that union.
 
 Cleanup and unwrapping:
 
@@ -738,7 +766,7 @@ The standard library so far:
 - `std.mem` also has `eql` and `copy`.
 
 Not in the compiler yet: names inside `a | b` patterns, `*name` in a labeled
-`switch`, unions without `(enum)`, `comptime var` and `@bitCast`.
+`switch`, unions without `(enum)` and `comptime var`.
 
 ## Open
 

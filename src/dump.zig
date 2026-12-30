@@ -278,7 +278,7 @@ const Dumper = struct {
             .container => |c| {
                 try w.writeByte('(');
                 try w.writeAll(switch (c.kind) {
-                    .@"struct" => "struct",
+                    .@"struct" => if (c.tag_type != null) "packed struct" else "struct",
                     .@"enum" => "enum",
                     .@"union" => "union",
                     .tagged_union => "union(enum)",

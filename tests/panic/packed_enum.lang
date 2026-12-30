@@ -1,0 +1,8 @@
+const Kind = enum(u8) { a, b };
+const Flags = packed struct(u16) { kind: Kind, other: bool };
+pub const main = fn() void {
+    var number: u16 = 7;
+    const flags = @bitCast(Flags, number);
+    @print(flags.kind);
+};
+//! packed_enum.lang:6:12: panic: no variant of Kind has this number

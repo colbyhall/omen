@@ -25,6 +25,32 @@ pub fn wrap(int: Type.Int, value: i128) i128 {
     return if (low > int.max()) low - (@as(i128, 1) << @intCast(int.bits)) else low;
 }
 
+/// The bits of a value, as a number that isn't negative.
+pub fn toBits(t: Type, value: Value) i128 {
+    const number: i128 = switch (value) {
+        .bool => |b| return @intFromBool(b),
+        .int => |int| int,
+        .float => |float| return if (t.float == 32) @as(u32, @bitCast(@as(f32, @floatCast(float)))) else @as(u64, @bitCast(float)),
+        .variant => |v| t.container.fields[v.index].tag_value,
+        else => unreachable,
+    };
+    return wrap(.{ .signed = false, .bits = t.bitCount().? }, number);
+}
+
+/// The bits of one field, moved to the start.
+pub fn fieldBits(field: typed.Container.Field, whole: i128) i128 {
+    return wrap(.{ .signed = false, .bits = field.type.bitCount().? }, whole >> @intCast(field.bit));
+}
+
+/// Where a field is in the whole.
+pub fn fieldMask(field: typed.Container.Field) i128 {
+    return ((@as(i128, 1) << @intCast(field.type.bitCount().?)) - 1) << @intCast(field.bit);
+}
+
+pub fn withBits(field: typed.Container.Field, whole: i128, value: Value) i128 {
+    return whole & ~fieldMask(field) | toBits(field.type, value) << @intCast(field.bit);
+}
+
 pub fn roundTo(t: Type, value: f64) f64 {
     return if (t == .float and t.float == 32) @as(f32, @floatCast(value)) else value;
 }

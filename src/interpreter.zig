@@ -242,6 +242,13 @@ const Interpreter = struct {
                 } };
             },
             .aggregate => |elements| {
+                if (t.backing() != null) {
+                    var whole: i128 = 0;
+                    for (elements) |element| {
+                        whole = fold.withBits(t.container.fields[element.index], whole, try self.eval(element.value));
+                    }
+                    return .{ .int = whole };
+                }
                 const items = try self.checker.arena.alloc(Value, elements.len);
                 for (elements) |element| items[element.index] = try self.eval(element.value);
                 return .{ .aggregate = items };
@@ -271,6 +278,15 @@ const Interpreter = struct {
                 return if (value == .int and t == .float) .{ .float = fold.roundTo(t, @floatFromInt(value.int)) } else value;
             },
             .cast => |operand| return self.checker.castValue(span, operand.type, t, try self.eval(operand)),
+            .bit_cast => |operand| return self.checker.fromBits(span, t, fold.toBits(operand.type, try self.eval(operand))),
+            .bits => |b| {
+                const whole = (try self.eval(b.base)).int;
+                return self.checker.fromBits(span, t, fold.fieldBits(b.base.type.container.fields[b.index], whole));
+            },
+            .with_bits => |b| {
+                const value = try self.eval(b.value);
+                return .{ .int = fold.withBits(t.container.fields[b.index], (try self.eval(b.base)).int, value) };
+            },
             .truncate => |operand| return .{ .int = fold.wrap(t.int, (try self.eval(operand)).int) },
             .negate => |operand| switch (try self.eval(operand)) {
                 .float => |value| return .{ .float = -value },

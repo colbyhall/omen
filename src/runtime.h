@@ -189,6 +189,11 @@ static void rt_print_f32(float value) { rt_print_float(value, true); }
 // ---- Used by the standard library ----
 
 // Every type is aligned to at most 8 bytes, which malloc always gives.
+static inline uint32_t rt_bits_f32(float x) { uint32_t y; memcpy(&y, &x, 4); return y; }
+static inline uint64_t rt_bits_f64(double x) { uint64_t y; memcpy(&y, &x, 8); return y; }
+static inline float rt_f32_from_bits(uint32_t x) { float y; memcpy(&y, &x, 4); return y; }
+static inline double rt_f64_from_bits(uint64_t x) { double y; memcpy(&y, &x, 8); return y; }
+
 static uint8_t *rt_allocated(uint8_t *memory) {
     if (!memory) {
         fflush(stdout);

@@ -6,6 +6,7 @@
 //! `operands` saves earlier ones to a variable when a later one has effects.
 
 const std = @import("std");
+const fold = @import("fold.zig");
 const typed = @import("typed.zig");
 const Token = @import("tokenizer.zig").Token;
 const Files = @import("files.zig").Files;
@@ -225,6 +226,7 @@ const Generator = struct {
             },
             .container => |c| {
                 if (c.kind == .@"enum") return self.cType(.{ .int = c.tag });
+                if (t.backing()) |int| return self.cType(int);
                 if (t.isNullable()) return self.cType(c.optional_child.?);
                 const text = try self.name(c.name, c.id);
                 try self.addType(text, t);
@@ -254,7 +256,7 @@ const Generator = struct {
     fn define(self: *Generator, t: Type) Error!void {
         switch (t) {
             .slice, .array => {},
-            .container => |c| if (c.kind == .@"enum" or t.isNullable()) return,
+            .container => |c| if (c.kind == .@"enum" or c.backing != null or t.isNullable()) return,
             else => return,
         }
         const text = try self.cType(t);
@@ -335,6 +337,7 @@ const Generator = struct {
     fn initializer(self: *Generator, t: Type, value: typed.Value) Error![]const u8 {
         var text: std.ArrayList(u8) = .empty;
         const a = self.arena;
+        if (t.backing()) |int| return self.scalar(int, value);
         switch (t) {
             .int, .float, .bool => return self.scalar(t, value),
             .function => return self.name(value.function.name, value.function.id),
@@ -403,6 +406,7 @@ const Generator = struct {
 
     /// The value as an expression.
     fn literal(self: *Generator, t: Type, value: typed.Value) Error![]const u8 {
+        if (t.backing()) |int| return self.scalar(int, value);
         const text = switch (t) {
             .array => return self.static(t, value),
             .function => return self.initializer(t, value),
@@ -415,6 +419,15 @@ const Generator = struct {
             else => return self.scalar(t, value),
         };
         return self.format("(({s}){s})", .{ try self.cType(t), text });
+    }
+
+    /// The value of a packed struct's field, moved to where it belongs.
+    fn moveBits(self: *Generator, t: Type, index: u32, value: []const u8) Error![]const u8 {
+        const field = t.container.fields[index];
+        const count = field.type.bitCount().?;
+        // Without a sign first, since that would fill the rest.
+        const bits = if (count == 1) value else try self.format("(uint{d}_t){s}", .{ count, value });
+        return self.format("(({s}){s} << {d})", .{ try self.cType(t), bits, field.bit });
     }
 
     /// The number that a variant is stored as.
@@ -640,6 +653,16 @@ const Generator = struct {
                 return self.format("{s}_from({s}, {s}, {s})", .{ t, sides[0], sides[1], at });
             },
             .aggregate => |elements| {
+                if (node.type.backing() != null) {
+                    const nodes = try self.arena.alloc(*Node, elements.len);
+                    for (elements, nodes) |element, *n| n.* = element.value;
+                    var text: std.ArrayList(u8) = .empty;
+                    for (elements, try self.operands(nodes)) |element, value| {
+                        const moved = try self.moveBits(node.type, element.index, value);
+                        try text.print(self.arena, "{s}{s}", .{ if (text.items.len > 0) " | " else "", moved });
+                    }
+                    return self.format("(({s})({s}))", .{ t, text.items });
+                }
                 if (elements.len == 0) return self.format("(({s}){{ 0 }})", .{t});
                 const nodes = try self.arena.alloc(*Node, elements.len);
                 for (elements, nodes) |element, *n| n.* = element.value;
@@ -676,6 +699,34 @@ const Generator = struct {
             .concat, .compile_error, .box, .make_type => unreachable, // Only while compiling.
             .switch_ => |switch_| return self.switchExpr(node, switch_),
             .widen => |operand| return self.format("(({s}){s})", .{ t, try self.expr(operand) }),
+            .bits => |b| {
+                const field = b.base.type.container.fields[b.index];
+                const moved = try self.format("({s} >> {d})", .{ try self.expr(b.base), field.bit });
+                switch (field.type) {
+                    .bool => return self.format("((bool)({s} & 1))", .{moved}),
+                    .container => |c| if (c.kind == .@"enum") {
+                        const number = try self.format("({s}){s}", .{ t, moved });
+                        return self.enumFrom(field.type, c.tag.signed, number, try self.position(node));
+                    },
+                    else => {},
+                }
+                return self.format("(({s}){s})", .{ t, moved });
+            },
+            // The value is always known or a variable, so the order makes no difference.
+            .with_bits => |b| {
+                const int = node.type.backing().?;
+                const rest = fold.wrap(int.int, ~fold.fieldMask(node.type.container.fields[b.index]));
+                return self.format("(({s})(({s} & {s}) | {s}))", .{
+                    t,                                                             try self.expr(b.base), try self.scalar(int, .{ .int = rest }),
+                    try self.moveBits(node.type, b.index, try self.expr(b.value)),
+                });
+            },
+            .bit_cast => |operand| {
+                var value = try self.expr(operand);
+                if (operand.type == .float) value = try self.format("rt_bits_{f}({s})", .{ operand.type, value });
+                if (node.type == .float) return self.format("rt_{f}_from_bits({s})", .{ node.type, value });
+                return self.format("(({s}){s})", .{ t, value });
+            },
             .truncate => |operand| return self.format("(({s}){s})", .{ t, try self.expr(operand) }),
             .cast => |operand| {
                 const value = try self.expr(operand);
@@ -1235,7 +1286,8 @@ fn hasEnum(t: Type) bool {
         .array => |a| hasEnum(a.child),
         .container => |c| switch (c.kind) {
             .@"enum" => true,
-            .@"struct" => for (c.fields) |field| {
+            // Those in a packed one are checked when they are read.
+            .@"struct" => if (c.backing != null) false else for (c.fields) |field| {
                 if (hasEnum(field.type)) break true;
             } else false,
             .@"union" => false,
@@ -1248,11 +1300,13 @@ fn hasEnum(t: Type) bool {
 fn hasEffects(node: *const Node) bool {
     return switch (node.kind) {
         .constant, .local, .global => false,
-        .widen, .cast, .truncate, .negate, .not, .bit_not, .splat => |operand| hasEffects(operand),
+        .widen, .cast, .truncate, .bit_cast, .negate, .not, .bit_not, .splat => |operand| hasEffects(operand),
         .arithmetic, .compare, .logical => |binary| hasEffects(binary.left) or hasEffects(binary.right),
         .if_ => |if_| hasEffects(if_.condition) or hasEffects(if_.then) or
             (if_.else_ != null and hasEffects(if_.else_.?)),
         .field => |f| hasEffects(f.base),
+        .bits => |b| hasEffects(b.base),
+        .with_bits => |b| hasEffects(b.base) or hasEffects(b.value),
         .len, .ptr, .deref, .address, .to_const, .array_to_slice => |operand| hasEffects(operand),
         .index => |i| hasEffects(i.base) or hasEffects(i.index),
         .slice => |s| hasEffects(s.base) or hasEffects(s.start) or (s.end != null and hasEffects(s.end.?)),

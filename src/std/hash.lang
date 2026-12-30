@@ -22,6 +22,7 @@ pub const eql = fn(comptime T: type, a: T, b: T) bool {
             return eql(info.child, x, y);
         },
         .@"struct"(info) => {
+            if const .some(_) = info.backing { return a == b; }
             comptime for field in info.fields {
                 if !eql(field.type, @field(a, field.name), @field(b, field.name)) { return false; }
             }
@@ -77,6 +78,7 @@ const add = fn(hash: u64, value: anytype) u64 {
             return add(mix(hash, 1), payload);
         },
         .@"struct"(info) => {
+            if const .some(Int) = info.backing { return mix(hash, @bitCast(Int, value)); }
             var result = hash;
             comptime for field in info.fields { result = add(result, @field(value, field.name)); }
             return result;
