@@ -1,0 +1,36 @@
+// The compiler, written in its own language. So far it only finds tokens. The one
+// that is used for everything is in src/.
+
+const std = @import("std");
+const Tokenizer = @import("tokenizer.lang").Tokenizer;
+const Allocator = std.mem.Allocator;
+
+const usage =
+    "usage: lang <command> <file>\n"
+    "\n"
+    "  tokens  print the tokens\n";
+
+const main = fn() void {
+    var arena: std.heap.Arena = .init(std.heap.default);
+    const gpa = arena.allocator();
+    const args = std.process.args(gpa);
+    if args.len != 3 || !std.mem.eql(u8, args[1], "tokens") {
+        std.io.write(.stderr, "{s}", .{usage});
+        std.process.exit(2);
+    }
+    const path = args[2];
+    const .ok(source) = std.fs.read(gpa, path) else .err(problem) {
+        std.io.write(.stderr, "can't read {s}: {any}\n", .{ path, problem });
+        std.process.exit(1);
+    };
+    print_tokens(source);
+};
+
+const print_tokens = fn(source: []const u8) void {
+    var tokenizer: Tokenizer = .{ .source = source };
+    while true {
+        const token = tokenizer.next();
+        std.io.print("{s} {s}\n", .{ @tagName(token.tag), token.text(source) });
+        if token.tag == .eof { return; }
+    }
+};

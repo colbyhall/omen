@@ -97,6 +97,36 @@ pub fn build(b: *std.Build) void {
     const directory = b.fmt("{s}/", .{b.pathFromRoot("tests/testing")});
     failing.expectStdOutEqual(std.mem.replaceOwned(u8, b.allocator, wanted, "tests/testing/", directory) catch @panic("OOM"));
     test_step.dependOn(&failing.step);
+
+    // The compiler that is written in its own language.
+    const own_tests = addCommand(b, exe, "test", "compiler/lang.lang");
+    own_tests.expectStdErrEqual("");
+    own_tests.expectExitCode(0);
+    test_step.dependOn(&own_tests.step);
+    const own = addCommand(b, exe, "build", "compiler/lang.lang");
+    const own_path = b.pathFromRoot("lang-out/lang");
+    // Both have to find the same tokens.
+    var token_files: std.ArrayList([]const u8) = .empty;
+    token_files.append(b.allocator, "tests/tokens/broken.txt") catch @panic("OOM");
+    for ([_][]const u8{ "compiler", "examples", "src", "src/std", "tests/run", "tests/testing" }) |place| {
+        token_files.appendSlice(b.allocator, sourceFiles(b, place)) catch @panic("OOM");
+    }
+    for (token_files.items) |path| {
+        const wanted_tokens = b.addRunArtifact(exe);
+        wanted_tokens.addArg("tokens");
+        wanted_tokens.addFileArg(b.path(path));
+        const own_tokens = b.addSystemCommand(&.{ own_path, "tokens" });
+        own_tokens.addFileArg(b.path(path));
+        own_tokens.addFileInput(.{ .cwd_relative = own_path });
+        own_tokens.step.dependOn(&own.step);
+        const difference = b.addSystemCommand(&.{ "diff", "-a" });
+        difference.setName(b.fmt("compare the tokens of {s}", .{path}));
+        difference.addFileArg(wanted_tokens.captureStdOut(.{}));
+        difference.addFileArg(own_tokens.captureStdOut(.{}));
+        difference.expectStdOutEqual("");
+        test_step.dependOn(&difference.step);
+    }
+
     for (sourceFiles(b, "tests/panic")) |path| {
         const program = addProgram(b, exe, path);
         const source = readFile(b, path);
@@ -117,7 +147,8 @@ fn addProgram(b: *std.Build, exe: *std.Build.Step.Compile, path: []const u8) *st
 }
 
 fn addCommand(b: *std.Build, exe: *std.Build.Step.Compile, command: []const u8, path: []const u8) *std.Build.Step.Run {
-    const name = std.fs.path.stem(path);
+    const stem = std.fs.path.stem(path);
+    const name = if (std.mem.eql(u8, command, "test")) b.fmt("{s}-test", .{stem}) else stem;
     if ((program_names.getOrPut(b.allocator, name) catch @panic("OOM")).found_existing) {
         std.debug.panic("two test programs are called '{s}'", .{name});
     }
@@ -126,7 +157,7 @@ fn addCommand(b: *std.Build, exe: *std.Build.Step.Compile, command: []const u8, 
     run.addFileArg(b.path(path));
     run.setCwd(b.path("."));
     // What the programs import.
-    for ([_][]const u8{ "tests/run/import", "tests/run/import/more", "tests/panic/import", "tests/testing" }) |directory| {
+    for ([_][]const u8{ "tests/run/import", "tests/run/import/more", "tests/panic/import", "tests/testing", "compiler" }) |directory| {
         for (sourceFiles(b, directory)) |file| run.addFileInput(b.path(file));
     }
     return run;
