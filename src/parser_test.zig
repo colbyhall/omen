@@ -198,3 +198,10 @@ test "test blocks" {
     try expectError("test { }", "test", "a test needs a name, as in 'test \"adds numbers\" { ... }'");
     try expectError("const S = struct { test \"a\" { } };", "test", "a 'test' can't be inside a type; put it next to the functions of the file");
 }
+
+test "strings next to each other" {
+    try expectExpr("\"a\" // first\n  \"b\"", "(string \"a\" \"b\")");
+    try expectExpr("f(\"a\" \"b\", \"c\")", "(call f (string \"a\" \"b\") \"c\")");
+    try expectExpr("\"a\" \"b\".len", "(field (string \"a\" \"b\") len)");
+    try expectError("const a = \"a\" \"b;", "\"b;", "string is not closed");
+}

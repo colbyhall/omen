@@ -281,4 +281,14 @@ const pointers = fn() void {
     items[2] = 9;
     @print(array[2] + @cast(i32, array.len)); //= 12
     @print(slot.untyped == &numbers); //= true
+
+    // Strings next to each other are one.
+    const text =
+        "one\n" // with a comment in between
+        "two \x41" "1";
+    @print(text);
+    //= one
+    //== two A1
+    const words: [_][]const u8 = .{ "a" "b", "c" };
+    @print(words.len); //= 2
 };

@@ -768,8 +768,16 @@ const Parser = struct {
                 return self.newExpr(from, .{ .number = text });
             },
             .string => {
-                _ = self.advance();
-                return self.newExpr(from, .{ .string = text });
+                // Like in C, strings that are next to each other are one.
+                var pieces: std.ArrayList(ast.StringPiece) = .empty;
+                while (self.peek() == .string) {
+                    const piece = self.advance();
+                    try pieces.append(self.arena, .{
+                        .span = .{ .start = self.base + piece.start, .end = self.base + piece.end },
+                        .text = piece.text(self.source),
+                    });
+                }
+                return self.newExpr(from, .{ .string = pieces.items });
             },
             .char => {
                 _ = self.advance();

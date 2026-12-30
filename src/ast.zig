@@ -15,7 +15,8 @@ pub const Expr = struct {
         builtin: []const u8,
         /// Literals keep their source text.
         number: []const u8,
-        string: []const u8,
+        /// `"a" "b"` is one string, written in pieces. There is at least one.
+        string: []const StringPiece,
         char: []const u8,
         bool: bool,
         /// `.name`. With a payload it is a `call` of one of these.
@@ -78,6 +79,9 @@ pub const Container = struct {
     tag_type: ?*Expr,
     members: []const Member,
 };
+
+/// With its quotes, as it is in the source.
+pub const StringPiece = struct { span: Span, text: []const u8 };
 
 pub const Member = union(enum) {
     field: struct { span: Span, name: []const u8, type: ?*Expr, default: ?*Expr },

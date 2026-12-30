@@ -567,3 +567,9 @@ test "mistakes with what is expected" {
     try expectErrors(main ++ "var x: i32 = 1; @expectEqual(x, true); };", &.{.{ "true", "expected i32, found bool" }});
     try expectErrors(main ++ "comptime { @expect(1 == 2); } };", &.{.{ "@expect(1 == 2)", "this isn't what was expected" }});
 }
+
+test "escapes in strings next to each other" {
+    try expectBodyError("const s = \"a\" \"\\q\" \"b\"; return a;", "\"\\q\"", "this string has an unknown escape");
+    // They can't go on in the next one.
+    try expectBodyError("const s = \"\\x4\" \"1\"; return a;", "\"\\x4\"", "this string has an unknown escape");
+}

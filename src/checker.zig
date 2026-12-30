@@ -1924,10 +1924,15 @@ pub const Checker = struct {
                 return self.constant(span, .comptime_int, .{ .int = value });
             },
             .bool => |value| return self.constant(span, .bool, .{ .bool = value }),
-            .string => |text| {
-                const bytes = try fold.decodeString(self.arena, text[1 .. text.len - 1]) orelse
-                    return self.fail(span, "this string has an unknown escape", .{});
-                return self.constant(span, try self.stringType(), try self.string(bytes));
+            .string => |pieces| {
+                var bytes: std.ArrayList(u8) = .empty;
+                // One at a time, so that no escape goes on in the next one.
+                for (pieces) |piece| {
+                    const decoded = try fold.decodeString(self.arena, piece.text[1 .. piece.text.len - 1]) orelse
+                        return self.fail(piece.span, "this string has an unknown escape", .{});
+                    try bytes.appendSlice(self.arena, decoded);
+                }
+                return self.constant(span, try self.stringType(), try self.string(bytes.items));
             },
             .variant => |name| {
                 const t = expected orelse return self.fail(span, "the type of '.{s}' isn't known here", .{name});

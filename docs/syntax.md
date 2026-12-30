@@ -599,6 +599,18 @@ Chosen while writing the type checker, not yet confirmed.
   length, so it needs another input next to it. `a..b` traps if `b` is below `a`.
 - A string is a `[]const u8`. The escapes are `\n`, `\r`, `\t`, `\0`, `\\`, `\'`,
   `\"` and `\x41`.
+- Strings that are next to each other are one, as in C. This is how to write text
+  over several lines:
+
+  ```zig
+  const usage =
+      "usage: lang <command> <file>\n"
+      "\n"
+      "  tokens  print the tokens\n";
+  ```
+
+  Comments can go in between, and an escape can't go on in the next one. A comma
+  that is missing in a list of strings isn't an error, but joins two of them.
 - A default for a field has to be known while compiling. A field and a
   declaration of the same type can't share a name.
 - An enum is stored in the smallest integer that fits, or in the one given, as in

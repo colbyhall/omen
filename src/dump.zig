@@ -185,7 +185,13 @@ const Dumper = struct {
     fn expr(self: *Dumper, e: *const ast.Expr) Error!void {
         const w = self.w;
         switch (e.kind) {
-            .identifier, .number, .string, .char => |text| try w.writeAll(text),
+            .identifier, .number, .char => |text| try w.writeAll(text),
+            .string => |pieces| {
+                if (pieces.len == 1) return w.writeAll(pieces[0].text);
+                try w.writeAll("(string");
+                for (pieces) |piece| try w.print(" {s}", .{piece.text});
+                try w.writeByte(')');
+            },
             .builtin => |name| try w.print("@{s}", .{name}),
             .bool => |value| try w.print("{}", .{value}),
             .variant => |name| try w.print(".{s}", .{name}),
