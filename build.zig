@@ -140,6 +140,25 @@ pub fn build(b: *std.Build) void {
     // what it writes gives the same compiler again.
     _ = both.compare(&.{"c"}, "compiler/lang.lang", 0);
     _ = both.compare(&.{ "c", "--tests" }, "compiler/lang.lang", 0);
+    // Its other commands, which have to do the same as above.
+    const own_with_c = both.ownCommand("run", "tests/c/main.lang");
+    own_with_c.addFileArg(b.path("tests/c/helper.c"));
+    own_with_c.expectStdErrEqual("");
+    own_with_c.expectStdOutEqual(expectedOutput(b, "tests/c/main.lang"));
+    const own_with_args = both.ownCommand("run", "tests/process/args.lang");
+    own_with_args.addArgs(&.{ "--", "one", "two words", "", "é", "--", "-x" });
+    own_with_args.expectStdErrEqual("");
+    own_with_args.expectStdOutEqual(expectedOutput(b, "tests/process/args.lang"));
+    const own_with_exit = both.ownCommand("run", "tests/process/exit.lang");
+    own_with_exit.expectExitCode(3);
+    own_with_exit.expectStdErrEqual("");
+    const own_passing = both.ownCommand("test", "tests/testing/passing.lang");
+    own_passing.expectStdErrEqual("");
+    own_passing.expectStdOutEqual("8 passed\n");
+    const own_failing = both.ownCommand("test", "tests/testing/failing.lang");
+    own_failing.expectExitCode(1);
+    own_failing.expectStdErrEqual("");
+    own_failing.expectStdOutEqual(std.mem.replaceOwned(u8, b.allocator, wanted, "tests/testing/", directory) catch @panic("OOM"));
 
     for (sourceFiles(b, "tests/panic")) |path| {
         const program = addProgram(b, exe, path);
@@ -161,6 +180,26 @@ const Both = struct {
     /// Builds the second one.
     own: *std.Build.Step,
     test_step: *std.Build.Step,
+
+    /// Runs a command of the second one. It writes to a folder of its own, since the
+    /// programs of the first one have the same names.
+    fn ownCommand(both: Both, name: []const u8, path: []const u8) *std.Build.Step.Run {
+        const b = both.b;
+        const run = b.addSystemCommand(&.{both.own_path});
+        run.addFileInput(.{ .cwd_relative = both.own_path });
+        run.step.dependOn(both.own);
+        run.addArg(name);
+        run.addArg(b.pathFromRoot(path));
+        run.addFileInput(b.path(path));
+        for (sourceFiles(b, "tests/testing")) |file| run.addFileInput(b.path(file));
+        const folder = b.addWriteFiles();
+        _ = folder.add("for.txt", b.fmt("{s} {s}", .{ name, path }));
+        // One of the programs reads its own files.
+        _ = folder.addCopyDirectory(b.path("tests/c"), "tests/c", .{});
+        run.setCwd(folder.getDirectory());
+        both.test_step.dependOn(&run.step);
+        return run;
+    }
 
     /// Checks that a command prints the same with both, and returns that.
     fn compare(both: Both, command: []const []const u8, path: []const u8, exit_code: u8) std.Build.LazyPath {

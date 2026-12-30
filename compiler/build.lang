@@ -1,0 +1,155 @@
+// What `lang build`, `lang run` and `lang test` do with the generated C.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const files = @import("files.lang");
+const typed = @import("typed.lang");
+const mem = std.mem;
+const process = std.process;
+const string = std.string;
+const Allocator = mem.Allocator;
+
+const folder = "lang-out";
+
+// Prints a message and ends the program with this exit code.
+pub const stop = fn(code: u8, comptime format: []const u8, args: anytype) noreturn {
+    std.io.write(.stderr, format, args);
+    process.exit(code);
+};
+
+// Compiles C to a program named after the file, and returns the path of that.
+// `for_cc` is passed to the C compiler.
+pub const program = fn(gpa: Allocator, path: []const u8, for_tests: bool, code: []const u8, for_cc: []const []const u8) []const u8 {
+    const program_path = std.fmt.alloc(gpa, "{s}/{s}{s}", .{ folder, stem(path), if for_tests { "-test" } else { "" } });
+    const c_path = std.fmt.alloc(gpa, "{s}.c", .{program_path});
+    if const .err(problem) = std.fs.make_path(folder) { stop(1, "can't create {s}: {any}\n", .{ folder, problem }); }
+    if const .err(problem) = std.fs.write(c_path, code) { stop(1, "can't write {s}: {any}\n", .{ c_path, problem }); }
+
+    // `-ffp-contract=off` stops C from changing how decimals are rounded, and
+    // `-fno-strict-aliasing` lets memory be used as another type.
+    const arguments: [_][]const u8 = .{
+        "cc", "-std=c11", "-O1", "-w", "-ffp-contract=off", "-fno-strict-aliasing", "-o", program_path, c_path,
+    };
+    var all: std.ArrayList([]const u8) = .empty;
+    all.append_slice(gpa, &arguments);
+    all.append_slice(gpa, for_cc);
+    all.append(gpa, "-lm");
+    const .ok(ended) = process.run(all.items, .{}) else .err(problem) {
+        stop(1, "can't run the C compiler 'cc': {any}\n", .{problem});
+    };
+    if const .exited(0) = ended { return program_path; }
+    // Only the linker knows whether a C function exists.
+    if for_cc.len > 0 || string.contains(code, "\nextern ") {
+        const text = "can't build this with C; check the names of the 'extern fn's, and that their libraries are given\n";
+        stop(1, "{s}", .{text});
+    }
+    stop(1, "the C compiler rejected {s}; this is a bug in lang\n", .{c_path});
+};
+
+// `src/list.lang` makes a program called `list`.
+const stem = fn(path: []const u8) []const u8 {
+    const name = files.base_name(path);
+    const .some(dot) = string.find_last(name, ".") else { return name; };
+    return if dot == 0 { name } else { name[0..dot] };
+};
+
+// Runs a program in this terminal and returns its exit code. A signal gets the code
+// that a shell gives it.
+pub const run = fn(gpa: Allocator, path: []const u8, arguments: []const []const u8) u8 {
+    var all: std.ArrayList([]const u8) = .empty;
+    all.append(gpa, path);
+    all.append_slice(gpa, arguments);
+    const .ok(ended) = process.run(all.items, .{}) else .err(problem) { stop(1, "can't run {s}: {any}\n", .{ path, problem }); };
+    return switch ended {
+        .exited(code) => code,
+        .signal(number) => 128 +| number,
+        .timed_out => @panic("there is no timeout"),
+    };
+};
+
+// ---- Tests ----
+
+// What a test ends with if it got to its end. std/testing.lang knows this too.
+const test_passed = 86;
+
+const test_seconds = 60;
+
+// Runs every test by itself, so that one can't stop or change the others. Returns
+// whether all of them passed.
+pub const run_tests = fn(gpa: Allocator, path: []const u8, tests: []const typed.Test) bool {
+    var failed: usize = 0;
+    for one, i in tests, 0.. {
+        const number = std.fmt.alloc(gpa, "{d}", .{i});
+        const .ok(output) = process.capture(gpa, &.{ path, number }, .{ .timeout_ms = .some(test_seconds * 1000) }) else .err(problem) {
+            stop(1, "can't run {s}: {any}\n", .{ path, problem });
+        };
+        if const .exited(code) = output.ended { if code == test_passed { continue; } }
+        failed += 1;
+        std.io.print("failed: {s}\n", .{one.name});
+        if output.ended == .timed_out {
+            std.io.print("    it was stopped after {d} seconds\n", .{test_seconds});
+            continue;
+        }
+        print_indented("    ", output.stderr);
+        switch output.ended {
+            // The message is above.
+            .exited(code) => if code != 1 || output.stderr.len == 0 {
+                std.io.print("    it ended the program with exit code {d}\n", .{code});
+            },
+            .signal(signal) => std.io.print("    it crashed with {s}\n", .{signal_name(gpa, signal)}),
+            .timed_out => {},
+        }
+        if output.stdout.len > 0 {
+            std.io.print("    it printed:\n", .{});
+            print_indented("        ", output.stdout);
+        }
+        std.io.flush();
+    }
+    if failed > 0 {
+        std.io.print("{d} passed, {d} failed\n", .{ tests.len - failed, failed });
+    } else {
+        std.io.print("{d} passed\n", .{tests.len});
+    }
+    return failed == 0;
+};
+
+const print_indented = fn(indent: []const u8, text: []const u8) void {
+    if text.len == 0 { return; }
+    var end = text.len;
+    while end > 0 && text[end - 1] == '\n' { end -= 1; }
+    var lines = string.split(text[0..end], "\n");
+    while const .some(line) = lines.next() { std.io.print("{s}{s}\n", .{ if line.len > 0 { indent } else { "" }, line }); }
+};
+
+const signals = switch builtin.os {
+    .macos => "HUP INT QUIT ILL TRAP ABRT EMT FPE KILL BUS SEGV SYS PIPE ALRM TERM URG "
+        "STOP TSTP CONT CHLD TTIN TTOU IO XCPU XFSZ VTALRM PROF WINCH INFO USR1 USR2",
+    .linux => "HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM STKFLT "
+        "CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH IO PWR SYS",
+};
+
+// `SIGSEGV` for 11.
+const signal_name = fn(gpa: Allocator, number: u8) []const u8 {
+    var names = string.split(signals, " ");
+    for i in 1..32 {
+        const .some(name) = names.next() else { break; };
+        if i == number { return std.fmt.alloc(gpa, "SIG{s}", .{name}); }
+    }
+    return std.fmt.alloc(gpa, "signal {d}", .{number});
+};
+
+test "the name of a program" {
+    @expectEqual(stem("a/list.lang"), "list");
+    @expectEqual(stem("list"), "list");
+    @expectEqual(stem("a.b/.lang"), ".lang");
+    @expectEqual(stem("a.b.lang"), "a.b");
+}
+
+test "signals" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    @expectEqual(signal_name(arena.allocator(), 1), "SIGHUP");
+    @expectEqual(signal_name(arena.allocator(), 11), "SIGSEGV");
+    @expectEqual(signal_name(arena.allocator(), 31), if builtin.os == .macos { "SIGUSR2" } else { "SIGSYS" });
+    @expectEqual(signal_name(arena.allocator(), 40), "signal 40");
+}

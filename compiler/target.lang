@@ -21,13 +21,16 @@ pub const Target = struct {
         });
     };
 
-    const variant_of = fn(comptime E: type, name: []const u8) ?E {
+    // The variant of an enum with this name.
+    pub const variant_of = fn(comptime E: type, name: []const u8) ?E {
         const .@"enum"(info) = @typeInfo(E) else { @compileError("expected an enum"); };
         comptime for field in info.fields {
             if std.mem.eql(u8, field.name, name) { return .some(@field(E, field.name)); }
         }
         return .none;
     };
+
+    pub const is_host = fn(self: Target) bool { return self.os == host.os && self.arch == host.arch; };
 
     pub const to_text = fn(self: Target, gpa: Allocator) []const u8 {
         return std.fmt.alloc(gpa, "{s}-{s}", .{ @tagName(self.arch), @tagName(self.os) });
