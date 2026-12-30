@@ -64,7 +64,6 @@ fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void
         .panic,
         => |operand| try check(checker, operand, functions),
         .ptr_cast => |c| try check(checker, c.operand, functions),
-        .runtime => |r| for (r.args) |arg| try check(checker, arg, functions),
         .index => |i| {
             try check(checker, i.base, functions);
             try check(checker, i.index, functions);

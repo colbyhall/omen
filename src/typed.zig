@@ -271,9 +271,6 @@ pub const Panics = struct { message: *Function, index: *Function, part: *Functio
 /// How a type is stored, in bytes.
 pub const Layout = struct { type: Type, size: u64, alignment: u64 };
 
-/// C functions that only the standard library can call.
-pub const Runtime = enum { float_text, parse_f64, parse_f32 };
-
 /// A `var` outside any function. Constants are replaced by their values.
 pub const Global = struct { id: u32, name: []const u8, type: Type, value: Value };
 
@@ -366,7 +363,6 @@ pub const Node = struct {
         print: *Node,
         /// `@panic`, with a string.
         panic: *Node,
-        runtime: struct { function: Runtime, args: []const *Node },
         /// `if const pattern = operand`. Only used as a condition.
         matches: struct { operand: *Node, pattern: *Pattern },
         if_: struct { condition: *Node, then: *Node, else_: ?*Node },

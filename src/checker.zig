@@ -2957,7 +2957,6 @@ pub const Checker = struct {
             };
             unreachable; // A file is a struct too.
         }
-        if (std.mem.eql(u8, name, "runtime") and self.scope.findFile().isStd()) return self.checkRuntime(span, args);
         const Builtin = enum {
             import,
             cast,
@@ -3084,22 +3083,6 @@ pub const Checker = struct {
         if (value.type.isLiteral()) return self.coerce(value, to);
         if (value.type.eql(to)) return value;
         return self.node(span, to, .{ .cast = value });
-    }
-
-    fn checkRuntime(self: *Checker, span: Span, args: []const *ast.Expr) Error!*Node {
-        const name = try self.knownString(args[0]);
-        const function = std.meta.stringToEnum(typed.Runtime, name).?;
-        const bytes = try self.derive(.{ .many_pointer = .{ .is_const = false, .child = Type.byte } });
-        const text = try self.stringType();
-        const f64_ = Type.named("f64").?;
-        const params: []const Type, const result: Type = switch (function) {
-            .float_text => .{ &.{ bytes, f64_, .bool }, Type.usize_ },
-            .parse_f64 => .{ &.{text}, f64_ },
-            .parse_f32 => .{ &.{text}, Type.named("f32").? },
-        };
-        const values = try self.arena.alloc(*Node, params.len);
-        for (args[1..], params, values) |arg, param, *value| value.* = try self.checkAs(arg, param);
-        return self.node(span, result, .{ .runtime = .{ .function = function, .args = values } });
     }
 
     fn checkPtrCast(self: *Checker, span: Span, to: Type, value: *Node) Error!*Node {

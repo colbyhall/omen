@@ -343,7 +343,6 @@ const Interpreter = struct {
                 return self.callFunction(span, callee.function, call.args);
             },
             .print => return self.fail(span, "'@print' only works when the program runs", .{}),
-            .runtime => return self.fail(span, "this only works when the program runs", .{}),
             .ptr_cast => |c| {
                 const value = try self.eval(c.operand);
                 // Only the type is different.

@@ -1,0 +1,539 @@
+// Decimal numbers to text and back. Both are exact, since they calculate with
+// whole numbers that are as large as it takes. Reading only does that when faster
+// ways can't tell which number is the closest.
+
+const table = @import("float_table.lang");
+
+// How the bits of a type are used. A number is a whole number times a power of 2.
+const Layout = struct {
+    // Without the highest bit of the whole number, which isn't stored.
+    fraction_bits: u8,
+    exponent_mask: u64,
+    // The exponent of the smallest number there is.
+    lowest: i64,
+    // Between these powers of 10, a number can be exactly in the middle of two.
+    lowest_middle: i64,
+    highest_middle: i64,
+};
+
+const layout_of = fn(comptime T: type) Layout {
+    if T == f32 {
+        return .{ .fraction_bits = 23, .exponent_mask = 0xff, .lowest = -149, .lowest_middle = -17, .highest_middle = 10 };
+    }
+    if T == f64 {
+        return .{ .fraction_bits = 52, .exponent_mask = 0x7ff, .lowest = -1074, .lowest_middle = -4, .highest_middle = 23 };
+    }
+    @compileError("expected f32 or f64, not " ++ @typeName(T));
+};
+
+const BitsOf = fn(comptime T: type) type {
+    return if T == f32 { u32 } else { u64 };
+};
+
+// ---- To text ----
+
+// Uses as few digits as it takes to read back the same number, and of those the
+// ones that are closest to it.
+pub const write = fn(buffer: *[32]u8, value: anytype) []u8 {
+    const T = @TypeOf(value);
+    const layout = comptime layout_of(T);
+    const bits: u64 = @bitCast(BitsOf(T), value);
+    const fraction = bits & ((1 << layout.fraction_bits) - 1);
+    const exponent = bits >> layout.fraction_bits & layout.exponent_mask;
+    const is_negative = bits >> layout.fraction_bits > layout.exponent_mask;
+
+    var text: Text = .{ .buffer = buffer };
+    if exponent == layout.exponent_mask {
+        text.add(if fraction != 0 { "nan" } else if is_negative { "-inf" } else { "inf" });
+        return buffer[0..text.len];
+    }
+    if is_negative { text.add("-"); }
+    if exponent == 0 && fraction == 0 {
+        text.add("0");
+        return buffer[0..text.len];
+    }
+    const digits = if exponent == 0 {
+        shortest(fraction, layout.lowest, false)
+    } else {
+        // Below a power of 2, numbers are twice as close together.
+        const is_uneven = fraction == 0 && exponent > 1;
+        shortest(fraction | 1 << layout.fraction_bits, layout.lowest + @cast(i64, exponent) - 1, is_uneven)
+    };
+    text.add_digits(&digits);
+    return buffer[0..text.len];
+};
+
+// `0.d1 d2 d3... * 10^point`, where every digit is from 0 to 9.
+const Digits = struct { items: [17]u8 = @splat(0), len: usize = 0, point: i64 = 0 };
+
+// The digits of `whole * 2^exponent`. See "How to Print Floating-Point Numbers
+// Accurately" by Steele and White.
+const shortest = fn(whole: u64, exponent: i64, is_uneven: bool) Digits {
+    // The number is `rest / unit`. Everything that is less than `gap / unit` away
+    // from it reads back as the same number, or twice that above if it is uneven.
+    // All three are multiplied by the same, to keep them whole.
+    const extra: u64 = if is_uneven { 2 } else { 1 };
+    var rest = Number.from(whole);
+    var unit = Number.from(1);
+    var gap = Number.from(1);
+    rest.shift_left(extra);
+    unit.shift_left(extra);
+    if exponent >= 0 {
+        rest.shift_left(@cast(u64, exponent));
+        gap.shift_left(@cast(u64, exponent));
+    } else {
+        unit.shift_left(@cast(u64, -exponent));
+    }
+
+    // This is the power of 10 below the number, or one too low.
+    const highest_bit = exponent + @cast(i64, bit_length(whole)) - 1;
+    var power = highest_bit * 1292913986 >> 32;
+    if power >= 0 {
+        unit.multiply_power_of_10(@cast(u64, power));
+    } else {
+        rest.multiply_power_of_10(@cast(u64, -power));
+        gap.multiply_power_of_10(@cast(u64, -power));
+    }
+
+    // When two numbers are equally close, the even one is used, so the ends of the
+    // gap belong to those.
+    const is_even = whole % 2 == 0;
+    while true {
+        var next = unit;
+        next.multiply(10);
+        if !reaches(&rest, &gap, is_uneven, &next, is_even) { break; }
+        unit = next;
+        power += 1;
+    }
+
+    var digits: Digits = .{ .point = power + 1 };
+    while true {
+        var digit: u8 = 0;
+        while rest.compare(&unit) != .less {
+            rest.subtract(&unit);
+            digit += 1;
+        }
+        const down = switch rest.compare(&gap) { .less => true, .equal => is_even, .greater => false };
+        const up = reaches(&rest, &gap, is_uneven, &unit, is_even);
+        if down || up {
+            if up && (!down || rounds_up(&rest, &unit, digit % 2 == 1)) { digit += 1; }
+            digits.items[digits.len] = digit;
+            digits.len += 1;
+            return digits;
+        }
+        digits.items[digits.len] = digit;
+        digits.len += 1;
+        rest.multiply(10);
+        gap.multiply(10);
+    }
+};
+
+// Whether the end of the gap above `rest` is past `limit`, or at it if that counts.
+const reaches = fn(rest: *const Number, gap: *const Number, is_uneven: bool, limit: *const Number, is_even: bool) bool {
+    var end = rest.*;
+    end.add(gap);
+    if is_uneven { end.add(gap); }
+    return switch end.compare(limit) { .less => false, .equal => is_even, .greater => true };
+};
+
+// Whether `rest / unit` is more than a half, or exactly that after an odd digit.
+const rounds_up = fn(rest: *const Number, unit: *const Number, is_odd: bool) bool {
+    var double = rest.*;
+    double.add(rest);
+    return switch double.compare(unit) { .less => false, .equal => is_odd, .greater => true };
+};
+
+const Text = struct {
+    buffer: *[32]u8,
+    len: usize = 0,
+
+    const add = fn(self: *Text, text: []const u8) void {
+        for char in text { self.add_char(char); }
+    };
+
+    const add_char = fn(self: *Text, char: u8) void {
+        self.buffer[self.len] = char;
+        self.len += 1;
+    };
+
+    // Very large and small numbers get an exponent, such as `1.5e30`.
+    const add_digits = fn(self: *Text, digits: *const Digits) void {
+        const exponent = digits.point - 1;
+        if exponent < -5 || exponent > 20 {
+            self.add_char('0' + digits.items[0]);
+            if digits.len > 1 { self.add("."); }
+            for digit in digits.items[1..digits.len] { self.add_char('0' + digit); }
+            self.add(if exponent < 0 { "e-" } else { "e" });
+            const size = @cast(u64, if exponent < 0 { -exponent } else { exponent });
+            if size >= 100 { self.add_char('0' + @cast(u8, size / 100)); }
+            if size >= 10 { self.add_char('0' + @cast(u8, size / 10 % 10)); }
+            self.add_char('0' + @cast(u8, size % 10));
+            return;
+        }
+        if exponent < 0 {
+            self.add("0.");
+            for _ in digits.point..0 { self.add("0"); }
+            for digit in digits.items[0..digits.len] { self.add_char('0' + digit); }
+            return;
+        }
+        const point = @cast(usize, digits.point);
+        for digit, i in digits.items[0..digits.len], 0.. {
+            if i == point { self.add("."); }
+            self.add_char('0' + digit);
+        }
+        var i = digits.len;
+        while i < point { self.add("0"); i += 1; }
+    };
+};
+
+// ---- From text ----
+
+// The number that is closest to the text, which has to be digits with an optional
+// sign, fraction and exponent.
+pub const read = fn(comptime T: type, text: []const u8) T {
+    var decimal = Decimal.from(text);
+    const layout = comptime layout_of(T);
+    const Bits = BitsOf(T);
+    const sign = if decimal.is_negative { @cast(u64, 1) << (@sizeOf(T) * 8 - 1) } else { 0 };
+    const bits = if const .some(value) = decimal.simple(T) {
+        @cast(u64, @bitCast(Bits, value))
+    } else if const .some(found) = decimal.quick(layout) {
+        found
+    } else {
+        closest(&decimal, layout)
+    };
+    return @bitCast(T, @cast(Bits, sign | bits));
+};
+
+// `digits * 10^exponent`, as it is written.
+const Decimal = struct {
+    is_negative: bool = false,
+    // From the first digit that isn't 0, with maybe a point in it.
+    digits: []const u8 = "",
+    // Without the point.
+    count: usize = 0,
+    exponent: i64 = 0,
+    // The first digits as a number, which are all of them if there are up to 19.
+    start: u64 = 0,
+
+    const from = fn(text: []const u8) Decimal {
+        var result: Decimal = .{};
+        var i: usize = 0;
+        if text[0] == '-' || text[0] == '+' {
+            result.is_negative = text[0] == '-';
+            i = 1;
+        }
+        var is_after_point = false;
+        var first = i;
+        while i < text.len && text[i] != 'e' && text[i] != 'E' {
+            const char = text[i];
+            i += 1;
+            if char == '.' {
+                is_after_point = true;
+                continue;
+            }
+            if is_after_point { result.exponent -= 1; }
+            if result.count == 0 {
+                if char == '0' { continue; }
+                first = i - 1;
+            }
+            result.count += 1;
+            if result.count <= 19 { result.start = result.start * 10 + (char - '0'); }
+        }
+        if result.count > 0 { result.digits = text[first..i]; }
+        if i == text.len { return result; }
+
+        i += 1;
+        const is_negative = text[i] == '-';
+        if is_negative || text[i] == '+' { i += 1; }
+        var exponent: i64 = 0;
+        for char in text[i..] {
+            // Larger ones make no difference, however many digits there are.
+            if exponent < 1000000000000000 { exponent = exponent * 10 + (char - '0'); }
+        }
+        result.exponent += if is_negative { -exponent } else { exponent };
+        return result;
+    };
+
+    // If both the digits and the power of 10 are exact in this type, then so is
+    // everything but the last step, which rounds correctly by itself.
+    const simple = fn(self: *const Decimal, comptime T: type) ?T {
+        if self.count == 0 { return .some(0); }
+        const max_power: i64 = comptime if T == f32 { 10 } else { 22 };
+        const max_start = @cast(u64, 1) << (layout_of(T).fraction_bits + 1);
+        if self.count > 19 || self.start > max_start { return .none; }
+        if self.exponent < -max_power || self.exponent > max_power { return .none; }
+        const start = @cast(T, self.start);
+        if self.exponent < 0 { return .some(start / @cast(T, powers_of_10[@cast(usize, -self.exponent)])); }
+        return .some(start * @cast(T, powers_of_10[@cast(usize, self.exponent)]));
+    };
+
+    // The bits of the closest number, if the first 19 digits are enough to tell.
+    const quick = fn(self: *const Decimal, layout: Layout) ?u64 {
+        if self.count <= 19 { return estimate(self.start, self.exponent, layout); }
+        const power = self.exponent + @cast(i64, self.count) - 19;
+        const .some(low) = estimate(self.start, power, layout) else { return .none; };
+        const .some(high) = estimate(self.start + 1, power, layout) else { return .none; };
+        return if low == high { .some(low) } else { .none };
+    };
+};
+
+// The bits of the number that is closest to `start * 10^power`, where `start` isn't
+// 0. It uses the first 128 bits of the power, which is nearly always enough. See
+// "Number Parsing at a Gigabyte per Second" by Daniel Lemire.
+const estimate = fn(start: u64, power: i64, layout: Layout) ?u64 {
+    const infinity = layout.exponent_mask << layout.fraction_bits;
+    if power < table.lowest { return .some(0); }
+    if power > table.highest { return .some(infinity); }
+
+    const unused = 64 - bit_length(start);
+    const factor = start << unused;
+    const parts = &table.powers[@cast(usize, power - table.lowest)];
+    var product = multiply_wide(factor, parts[0]);
+    // Only what is below the bits that are needed decides about rounding. If the
+    // rest of the power could change those, include it.
+    const needed = layout.fraction_bits + 3;
+    const mask = max_u64 >> needed;
+    if product.high & mask == mask {
+        const rest = multiply_wide(factor, parts[1]);
+        product.low +%= rest.high;
+        if product.low < rest.high { product.high += 1; }
+        if product.low == max_u64 { return .none; }
+    }
+
+    // One more bit than the number has.
+    const top = product.high >> 63;
+    const shift = top + 64 - needed;
+    var whole = product.high >> shift;
+    // `power * log2(10)`, rounded down.
+    const highest_bit = (power * 217706 >> 16) + 63 + @cast(i64, top) - @cast(i64, unused);
+    var exponent = highest_bit - layout.lowest - layout.fraction_bits + 1;
+
+    if exponent <= 0 {
+        // Too small for the highest bit to be left out, so it has fewer bits.
+        if exponent <= -63 { return .some(0); }
+        whole >>= @cast(u64, 1 - exponent);
+        // This can also turn it into the smallest one with all of its bits, and
+        // then the highest one becomes the exponent.
+        return .some((whole + whole % 2) >> 1);
+    }
+    // Exactly in the middle: go to the even one, instead of always up.
+    if product.low <= 1 && power >= layout.lowest_middle && power <= layout.highest_middle &&
+        whole % 4 == 1 && whole << shift == product.high
+    {
+        whole -= 1;
+    }
+    whole = (whole + whole % 2) >> 1;
+    // Rounding up can make it one bit longer, which carries into the exponent.
+    const hidden = @cast(u64, 1) << layout.fraction_bits;
+    if @cast(u64, exponent) >= layout.exponent_mask { return .some(infinity); }
+    return .some((@cast(u64, exponent) << layout.fraction_bits) + (whole - hidden));
+};
+
+const max_u64: u64 = 0xffffffffffffffff;
+
+const Wide = struct { high: u64, low: u64 };
+
+const multiply_wide = fn(a: u64, b: u64) Wide {
+    const a_low = a & 0xffffffff;
+    const a_high = a >> 32;
+    const b_low = b & 0xffffffff;
+    const b_high = b >> 32;
+    const low = a_low * b_low;
+    const middle = a_high * b_low + (low >> 32);
+    const other = a_low * b_high + (middle & 0xffffffff);
+    return .{ .high = a_high * b_high + (middle >> 32) + (other >> 32), .low = other << 32 | low & 0xffffffff };
+};
+
+const powers_of_10: [23]f64 = .{
+    1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+    1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+};
+
+// More digits than this can only say on which side of the middle a number is.
+const max_digits = 800;
+
+// The bits of the closest number, without a sign.
+const closest = fn(decimal: *const Decimal, layout: Layout) u64 {
+    const infinity = layout.exponent_mask << layout.fraction_bits;
+    // The number is below 10 to the power of this, and at least a tenth of that.
+    const size = @cast(i64, decimal.count) + decimal.exponent;
+    if size > 310 { return infinity; }
+    if size < -330 { return 0; }
+
+    // As a fraction.
+    var above = Number.from(0);
+    var below = Number.from(1);
+    var used: usize = 0;
+    for char in decimal.digits {
+        if char == '.' { continue; }
+        if used < max_digits {
+            above.multiply(10);
+            above.add_small(char - '0');
+            used += 1;
+        } else if char != '0' {
+            above.multiply(10);
+            above.add_small(1);
+            used += 1;
+            break;
+        }
+    }
+    const power = size - @cast(i64, used);
+    if power >= 0 {
+        above.multiply_power_of_10(@cast(u64, power));
+    } else {
+        below.multiply_power_of_10(@cast(u64, -power));
+    }
+
+    // Bring it between 1 and 2, times a power of 2.
+    var highest = @cast(i64, above.bits()) - @cast(i64, below.bits());
+    if highest > 0 { below.shift_left(@cast(u64, highest)); } else { above.shift_left(@cast(u64, -highest)); }
+    if above.compare(&below) == .less {
+        above.shift_left(1);
+        highest -= 1;
+    }
+
+    var lowest = highest - layout.fraction_bits;
+    if lowest < layout.lowest { lowest = layout.lowest; }
+    if highest < lowest - 1 { return 0; }
+    var whole: u64 = 0;
+    for _ in lowest..highest + 1 {
+        whole <<= 1;
+        if above.compare(&below) != .less {
+            above.subtract(&below);
+            whole |= 1;
+        }
+        above.shift_left(1);
+    }
+    // What is left is now twice as large as it should be, so this is the middle.
+    switch above.compare(&below) {
+        .less => {},
+        .equal => whole += whole % 2,
+        .greater => whole += 1,
+    }
+
+    const hidden = @cast(u64, 1) << layout.fraction_bits;
+    if whole < hidden { return whole; }
+    // If rounding made it one bit longer, this carries into the exponent.
+    const bits = (@cast(u64, lowest - layout.lowest + 1) << layout.fraction_bits) + (whole - hidden);
+    return if bits < infinity { bits } else { infinity };
+};
+
+// ---- Large whole numbers ----
+
+const Order = enum { less, equal, greater };
+
+const bit_length = fn(value: u64) u64 {
+    var rest = value;
+    var count: u64 = 0;
+    var step: u64 = 32;
+    while step > 0 {
+        if rest >> step > 0 { rest >>= step; count += step; }
+        step /= 2;
+    }
+    return count + rest;
+};
+
+const Number = struct {
+    // From the lowest part to the highest, which isn't 0. What comes after `len`
+    // doesn't mean anything. The largest numbers are for reading: 800 digits, or
+    // 10 to the power of 1131.
+    parts: [122]u32 = @splat(0),
+    len: usize = 0,
+
+    const from = fn(value: u64) Number {
+        var result: Number = .{};
+        result.push(@truncate(u32, value));
+        result.push(@truncate(u32, value >> 32));
+        result.trim();
+        return result;
+    };
+
+    const push = fn(self: *Number, part: u32) void {
+        self.parts[self.len] = part;
+        self.len += 1;
+    };
+
+    const trim = fn(self: *Number) void {
+        while self.len > 0 && self.parts[self.len - 1] == 0 { self.len -= 1; }
+    };
+
+    const bits = fn(self: *const Number) u64 {
+        if self.len == 0 { return 0; }
+        return (self.len - 1) * 32 + bit_length(self.parts[self.len - 1]);
+    };
+
+    const compare = fn(self: *const Number, other: *const Number) Order {
+        if self.len != other.len { return if self.len < other.len { .less } else { .greater }; }
+        var i = self.len;
+        while i > 0 {
+            i -= 1;
+            const a = self.parts[i];
+            const b = other.parts[i];
+            if a != b { return if a < b { .less } else { .greater }; }
+        }
+        return .equal;
+    };
+
+    const add = fn(self: *Number, other: *const Number) void {
+        while self.len < other.len { self.push(0); }
+        var carry: u64 = 0;
+        for i in 0..self.len {
+            if i >= other.len && carry == 0 { break; }
+            carry += self.parts[i];
+            if i < other.len { carry += other.parts[i]; }
+            self.parts[i] = @truncate(u32, carry);
+            carry >>= 32;
+        }
+        if carry > 0 { self.push(@truncate(u32, carry)); }
+    };
+
+    const add_small = fn(self: *Number, value: u8) void {
+        const other = Number.from(value);
+        self.add(&other);
+    };
+
+    // `other` can't be larger.
+    const subtract = fn(self: *Number, other: *const Number) void {
+        var borrow: u64 = 0;
+        for i in 0..self.len {
+            if i >= other.len && borrow == 0 { break; }
+            const taken = borrow + if i < other.len { @cast(u64, other.parts[i]) } else { 0 };
+            const part: u64 = self.parts[i];
+            borrow = if part < taken { 1 } else { 0 };
+            self.parts[i] = @truncate(u32, part -% taken);
+        }
+        self.trim();
+    };
+
+    const multiply = fn(self: *Number, factor: u32) void {
+        var carry: u64 = 0;
+        for *part in self.parts[0..self.len] {
+            carry += @cast(u64, part.*) * factor;
+            part.* = @truncate(u32, carry);
+            carry >>= 32;
+        }
+        if carry > 0 { self.push(@truncate(u32, carry)); }
+    };
+
+    const multiply_power_of_10 = fn(self: *Number, power: u64) void {
+        var rest = power;
+        while rest >= 9 { self.multiply(1000000000); rest -= 9; }
+        while rest > 0 { self.multiply(10); rest -= 1; }
+    };
+
+    const shift_left = fn(self: *Number, count: u64) void {
+        if self.len == 0 || count == 0 { return; }
+        const whole = @cast(usize, count / 32);
+        const small = count % 32;
+        for _ in 0..whole + 1 { self.push(0); }
+        var i = self.len;
+        while i > 0 {
+            i -= 1;
+            const high: u64 = if i >= whole { self.parts[i - whole] } else { 0 };
+            const low: u64 = if i > whole { self.parts[i - whole - 1] } else { 0 };
+            self.parts[i] = @truncate(u32, (high << 32 | low) << small >> 32);
+        }
+        self.trim();
+    };
+};

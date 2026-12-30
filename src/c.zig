@@ -637,16 +637,6 @@ const Generator = struct {
                 });
                 return "";
             },
-            .runtime => |r| {
-                const values = try self.arena.dupe([]const u8, try self.operands(r.args));
-                for (r.args, values) |arg, *value| if (arg.type == .slice) {
-                    value.* = try self.spread(arg.type, value.*);
-                };
-                const text = try self.format("rt_{t}({s})", .{ r.function, try std.mem.join(self.arena, ", ", values) });
-                if (node.type != .void) return text;
-                try self.line("{s};", .{text});
-                return "";
-            },
             .array_to_slice => |operand| return self.format("(({s}){{ {s}->items, {d} }})", .{
                 t, try self.expr(operand), operand.type.pointer.child.array.len,
             }),
@@ -1309,7 +1299,7 @@ fn hasEffects(node: *const Node) bool {
         .variant => |v| v.payload != null and hasEffects(v.payload.?),
         .matches => |m| hasEffects(m.operand),
         .ptr_cast => |c| hasEffects(c.operand),
-        .call, .call_value, .print, .panic, .runtime, .block, .loop, .switch_ => true,
+        .call, .call_value, .print, .panic, .block, .loop, .switch_ => true,
         .concat, .compile_error, .box, .make_type => unreachable,
     };
 }

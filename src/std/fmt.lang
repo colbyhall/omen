@@ -1,3 +1,4 @@
+const float = @import("float.lang");
 const mem = @import("mem.lang");
 
 // ---- Writing ----
@@ -167,8 +168,7 @@ const write_digits = fn(writer: anytype, value: u64, comptime base: u64) void {
 
 const write_float = fn(writer: anytype, value: anytype) void {
     var buffer: [32]u8 = @splat(0);
-    const len = @runtime("float_text", buffer[0..].ptr, value, @TypeOf(value) == f32);
-    writer.add(buffer[0..len]);
+    writer.add(float.write(&buffer, value));
 };
 
 const write_any = fn(writer: anytype, value: anytype) void {
@@ -302,7 +302,7 @@ pub const parse_float = fn(comptime T: type, text: []const u8) ?T {
         i = end;
     }
     if i < text.len { return .none; }
-    return .some(if T == f32 { @runtime("parse_f32", text) } else { @runtime("parse_f64", text) });
+    return .some(float.read(T, text));
 };
 
 const skip_digits = fn(text: []const u8, start: usize) usize {

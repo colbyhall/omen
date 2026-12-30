@@ -1,9 +1,6 @@
 // Copied to the top of every generated file.
 #include <stdbool.h>
-#include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 // Where something is in the source: a file, a line and a column.
@@ -121,66 +118,8 @@ RT_INT(uint32_t, u32, 32, 0, UINT32_MAX)
 RT_INT(uint64_t, u64, 64, 0, UINT64_MAX)
 RT_INT(uint64_t, usize, 64, 0, UINT64_MAX)
 
-// Writes as few digits as it takes to read back the same number. `to` needs room
-// for 32 bytes. Returns how many were used.
-static uint64_t rt_float_text(uint8_t *to, double value, bool is_f32) {
-    char text[32], *out = (char *)to;
-    if (!__builtin_isfinite(value)) {
-        const char *name = value != value ? "nan" : value > 0 ? "inf" : "-inf";
-        memcpy(to, name, strlen(name));
-        return strlen(name);
-    }
-    for (int digits = 0; digits <= 16; digits++) {
-        snprintf(text, sizeof text, "%.*e", digits, value);
-        if (is_f32 ? strtof(text, NULL) == (float)value : strtod(text, NULL) == value) break;
-    }
-    // `text` is now like `-1.25e+03`. Take it apart.
-    char digits[20];
-    int count = 0;
-    const char *next = text;
-    if (*next == '-') *out++ = *next++;
-    for (; *next != 'e'; next++) {
-        if (*next != '.') digits[count++] = *next;
-    }
-    int exponent = atoi(next + 1);
-    if (exponent < -5 || exponent > 20) {
-        *out++ = digits[0];
-        if (count > 1) *out++ = '.';
-        for (int i = 1; i < count; i++) *out++ = digits[i];
-        out += snprintf(out, 6, "e%d", exponent);
-    } else {
-        if (exponent < 0) *out++ = '0';
-        for (int i = exponent < 0 ? exponent + 1 : 0; i < count || i <= exponent; i++) {
-            if (i == exponent + 1) *out++ = '.';
-            *out++ = i >= 0 && i < count ? digits[i] : '0';
-        }
-    }
-    return (uint64_t)(out - (char *)to);
-}
-// ---- Used by the standard library ----
-
+// The same bits as another type, for '@bitCast'.
 static inline uint32_t rt_bits_f32(float x) { uint32_t y; memcpy(&y, &x, 4); return y; }
 static inline uint64_t rt_bits_f64(double x) { uint64_t y; memcpy(&y, &x, 8); return y; }
 static inline float rt_f32_from_bits(uint32_t x) { float y; memcpy(&y, &x, 4); return y; }
 static inline double rt_f64_from_bits(uint64_t x) { double y; memcpy(&y, &x, 8); return y; }
-
-// The text has to be a valid number already.
-static const char *rt_c_string(const uint8_t *text, uint64_t length) {
-    char *copy = (char *)malloc(length + 1);
-    if (!copy) rt_panic("out of memory", (rt_at)0);
-    if (length) memcpy(copy, text, length);
-    copy[length] = 0;
-    return copy;
-}
-static double rt_parse_f64(const uint8_t *text, uint64_t length) {
-    const char *copy = rt_c_string(text, length);
-    double value = strtod(copy, NULL);
-    free((void *)copy);
-    return value;
-}
-static float rt_parse_f32(const uint8_t *text, uint64_t length) {
-    const char *copy = rt_c_string(text, length);
-    float value = strtof(copy, NULL);
-    free((void *)copy);
-    return value;
-}

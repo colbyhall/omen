@@ -704,7 +704,10 @@ The standard library so far:
   used as a `?[]u8`, or `.none` if it doesn't fit. `std.fmt.alloc(gpa, format,
   args)` makes new memory of the right size. `std.fmt.write(&x, format, args)`
   writes to any type with a `pub` function `add(self: *T, bytes: []const u8) void`.
-- `std.fmt.parse_int(T, text)` and `parse_float(T, text)` return a `?T`.
+- `std.fmt.parse_int(T, text)` and `parse_float(T, text)` return a `?T`. A decimal
+  number becomes the closest one there is, and is written with as few digits as it
+  takes to read back the same number. Both also work while compiling, and so does
+  `std.fmt.into`.
 - `std.mem.Allocator` has `alloc`, `free`, `create`, `destroy` and `remap`.
   `remap(items, count)` makes room for `count` items, which may move them. It
   returns `.none` if copying them to new memory would be just as good. Running
