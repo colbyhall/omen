@@ -712,6 +712,26 @@ The standard library so far:
   It also has `append_slice`, `insert`, `pop`, `remove`, `swap_remove`, `clear`,
   `reserve` and `to_slice`. Adding items can move them, so pointers to them don't
   last.
+- `std.HashMap(K, V)` finds values by key, in no particular order. Strings go by
+  their text, structs and slices by what is in them, and pointers by their
+  address. Floats can't be keys. Keys aren't copied.
+
+  ```zig
+  var ages: std.HashMap([]const u8, u32) = .empty;
+  defer ages.deinit(gpa);
+
+  ages.put(gpa, "ada", 36);
+  ages.get_or_put(gpa, "bob", 0).* += 1;   // a pointer, to 0 if it is new
+  if const .some(age) = ages.get("ada") { ... }
+
+  var entries = ages.iterator();
+  while const .some(entry) = entries.next() { ... }   // entry.key, entry.value.*
+  ```
+
+  It also has `get_pointer`, `contains`, `remove`, `clear`, `reserve` and `count`.
+- `std.HashMapWith(K, V, Context)` is the same with your own `pub` functions
+  `hash(key: K) u64` and `eql(a: K, b: K) bool` in `Context`. `std.hash.of(x)` and
+  `std.hash.eql(T, a, b)` are what `HashMap` uses.
 - `std.c.string(gpa, text)` copies text with a zero at the end, for C.
   `std.c.text(pointer)` is the text up to the zero. A string that is written out
   can end with its own: `"rb\0".ptr`.

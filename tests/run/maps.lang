@@ -1,0 +1,217 @@
+// `std.hash`, `std.HashMap` and `std.HashMapWith`.
+const std = @import("std");
+const print = std.io.print;
+const hash = std.hash;
+const Allocator = std.mem.Allocator;
+
+// ---- Hashes ----
+
+const Kind = enum { a, b, c };
+const Shape = union(enum) { circle: i32, name: []const u8, none, other };
+const Key = struct { x: i8, shape: Shape, maybe: ?u16, kinds: [2]Kind };
+const Tree = struct { value: i32, children: []const Tree };
+
+// Whether two values are equal, after checking that their hashes agree.
+const same = fn(comptime T: type, a: T, b: T) bool {
+    const equal = hash.eql(T, a, b);
+    // Different values could have the same hash, but none of these do.
+    if equal != (hash.of(a) == hash.of(b)) { @panic("the hash is wrong"); }
+    return equal;
+};
+
+const hashes = fn() void {
+    const key: Key = .{ .x = -3, .shape = .name("hey"), .maybe = .some(4), .kinds = .{ .a, .c } };
+    var other = key;
+    print("{any}", .{same(Key, key, other)});
+    other.x = 3;
+    print(" {any}", .{same(Key, key, other)});
+    other = key;
+    other.shape = .name("hex");
+    print(" {any}", .{same(Key, key, other)});
+    other = key;
+    other.maybe = .none;
+    print(" {any}", .{same(Key, key, other)});
+    other = key;
+    other.kinds[1] = .b;
+    print(" {any}\n", .{same(Key, key, other)});
+    //== true false false false false
+
+    const shapes: [_]Shape = .{ .circle(0), .circle(1), .name(""), .name("none"), .none, .other };
+    var count: i32 = 0;
+    for a in shapes {
+        for b in shapes {
+            if same(Shape, a, b) { count += 1; }
+        }
+    }
+    print("{d}\n", .{count});
+    //== 6
+
+    // Text goes by what is in it, wherever that is.
+    var text: [20]u8 = @splat('x');
+    print("{any} {any} {any}\n", .{
+        same([]const u8, text[0..9], text[11..]),
+        same([]const u8, text[0..8], text[0..9]),
+        same([]const u8, "", text[0..0]),
+    });
+    //== true false true
+    text[8] = 'y';
+    print("{any} {any}\n", .{ same([]const u8, text[0..8], text[9..17]), same([]const u8, text[0..9], text[9..18]) });
+    //== true false
+
+    // Pointers go by their address.
+    var one: i32 = 1;
+    var two: i32 = 1;
+    print("{any} {any}\n", .{ same(*i32, &one, &one), same(*i32, &one, &two) });
+    //== true false
+
+    const tree: Tree = .{ .value = 1, .children = &.{ .{ .value = 2, .children = &.{} }, .{ .value = 3, .children = &.{} } } };
+    print("{any} {any}\n", .{ same(Tree, tree, tree), same(Tree, tree, tree.children[0]) });
+    //== true false
+    print("{any}\n", .{comptime hash.of("known") == hash.of("known")});
+    //== true
+};
+
+// ---- Maps ----
+
+const basics = fn(gpa: Allocator) void {
+    var ages: std.HashMap([]const u8, u32) = .empty;
+    defer ages.deinit(gpa);
+    print("{any} {any} {any} {d}\n", .{ ages.get("ada"), ages.remove("ada"), ages.contains("ada"), ages.count });
+    //== .none .none false 0
+
+    ages.put(gpa, "ada", 36);
+    ages.put(gpa, "bob", 20);
+    ages.put(gpa, "ada", 37);
+    print("{any} {any} {d}\n", .{ ages.get("ada"), ages.get("bob"), ages.count });
+    //== .some(37) .some(20) 2
+
+    if const .some(age) = ages.get_pointer("bob") { age.* += 1; }
+    ages.get_or_put(gpa, "bob", 0).* += 1;
+    ages.get_or_put(gpa, "eve", 50).* += 1;
+    print("{any} {any} {any}\n", .{ ages.get("bob"), ages.get("eve"), ages.contains("eva") });
+    //== .some(22) .some(51) false
+
+    var total: u32 = 0;
+    var entries = ages.iterator();
+    while const .some(entry) = entries.next() {
+        total += entry.value.*;
+        entry.value.* = 1;
+    }
+    print("{d} {any}\n", .{ total, ages.get("ada") });
+    //== 110 .some(1)
+
+    print("{any} {any} {d}\n", .{ ages.remove("ada"), ages.get("ada"), ages.count });
+    //== .some(1) .none 2
+    ages.clear();
+    print("{any} {d}\n", .{ ages.get("bob"), ages.count });
+    //== .none 0
+
+    var structs: std.HashMap(Key, Kind) = .empty;
+    defer structs.deinit(gpa);
+    const key: Key = .{ .x = 1, .shape = .circle(2), .maybe = .none, .kinds = .{ .a, .b } };
+    structs.put(gpa, key, .c);
+    print("{any} {any}\n", .{ structs.get(key), structs.get(.{ .x = 1, .shape = .circle(3), .maybe = .none, .kinds = .{ .a, .b } }) });
+    //== .some(.c) .none
+};
+
+const lower = fn(c: u8) u8 { return if c >= 'A' && c <= 'Z' { c + 32 } else { c }; };
+
+// Ignores upper and lower case.
+const AnyCase = struct {
+    pub const hash = fn(text: []const u8) u64 {
+        var result: u64 = 0;
+        for c in text { result = result *% 31 +% lower(c); }
+        return result;
+    };
+
+    pub const eql = fn(a: []const u8, b: []const u8) bool {
+        if a.len != b.len { return false; }
+        for x, y in a, b {
+            if lower(x) != lower(y) { return false; }
+        }
+        return true;
+    };
+};
+
+// Puts every key in the same place.
+const Colliding = struct {
+    pub const hash = fn(key: u32) u64 { return 0; };
+    pub const eql = fn(a: u32, b: u32) bool { return a == b; };
+};
+
+const contexts = fn(gpa: Allocator) void {
+    var map: std.HashMapWith([]const u8, i32, AnyCase) = .empty;
+    defer map.deinit(gpa);
+    map.put(gpa, "Content-Type", 1);
+    map.put(gpa, "CONTENT-TYPE", 2);
+    print("{any} {any} {d}\n", .{ map.get("content-type"), map.get("content_type"), map.count });
+    //== .some(2) .none 1
+};
+
+const next_random = fn(state: *u64) u32 {
+    state.* = state.* *% 6364136223846793005 +% 1442695040888963407;
+    return @cast(u32, state.* >> 33);
+};
+
+// Does the same things to a map and to an array with a place for every key.
+const compare = fn(comptime Map: type, gpa: Allocator, comptime keys: u32, rounds: u32) void {
+    var map: Map = .empty;
+    defer map.deinit(gpa);
+    var model: [keys]?u32 = @splat(.none);
+    var count: usize = 0;
+    var state: u64 = 1;
+    for round in 0..rounds {
+        const key = next_random(&state) % keys;
+        // Fill it up, then empty it again.
+        const more = round % 4000 < 2000;
+        if next_random(&state) % 10 < (if more { 7 } else { 3 }) {
+            const value = next_random(&state);
+            if const .none = model[key] { count += 1; }
+            map.put(gpa, key, value);
+            model[key] = .some(value);
+        } else {
+            if const .some(_) = model[key] { count -= 1; }
+            if !hash.eql(?u32, map.remove(key), model[key]) { @panic("removed the wrong value"); }
+            model[key] = .none;
+        }
+        if map.count != count { @panic("the count is wrong"); }
+        if round % 97 != 0 { continue; }
+        for expected, i in model, 0.. {
+            if !hash.eql(?u32, map.get(@cast(u32, i)), expected) { @panic("the maps differ"); }
+        }
+        var found: usize = 0;
+        var entries = map.iterator();
+        while const .some(entry) = entries.next() {
+            if !hash.eql(?u32, model[entry.key], .some(entry.value.*)) { @panic("the iterator is wrong"); }
+            found += 1;
+        }
+        if found != count { @panic("the iterator missed something"); }
+    }
+    print("{d}\n", .{map.count});
+};
+
+const large = fn(gpa: Allocator) void {
+    var map: std.HashMap(u64, u64) = .empty;
+    defer map.deinit(gpa);
+    // Keys like addresses, which differ in only a few bits.
+    for i in 0..100000 { map.put(gpa, i * 4096, i); }
+    var sum: u64 = 0;
+    for i in 0..100000 {
+        const .some(value) = map.remove(i * 4096) else { @panic("a key is missing"); };
+        sum += value;
+    }
+    print("{d} {d}\n", .{ sum, map.count });
+    //== 4999950000 0
+};
+
+pub const main = fn() void {
+    const gpa = std.heap.default;
+    hashes();
+    basics(gpa);
+    contexts(gpa);
+    large(gpa);
+    compare(std.HashMap(u32, u32), gpa, 300, 20000);
+    //== 95
+    compare(std.HashMapWith(u32, u32, Colliding), gpa, 40, 20000);
+    //== 11
+};

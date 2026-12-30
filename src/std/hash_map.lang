@@ -1,0 +1,183 @@
+const hash = @import("hash.lang");
+const mem = @import("mem.lang");
+const Allocator = mem.Allocator;
+
+// Finds values by key, in no particular order. It works for every key that
+// `std.hash` does: strings go by their text, and pointers by their address.
+//
+// It starts out as `.empty`, and every call that takes an allocator needs the same
+// one. Keys aren't copied, so what a string points to has to stay there.
+pub const HashMap = fn(comptime K: type, comptime V: type) type {
+    return HashMapWith(K, V, struct {
+        pub const hash = fn(key: K) u64 { return of(key); };
+        pub const eql = fn(a: K, b: K) bool { return same(K, a, b); };
+    });
+};
+
+const of = hash.of;
+const same = hash.eql;
+
+// A `HashMap` that uses these functions of `Context`:
+//
+//   pub const hash = fn(key: K) u64
+//   pub const eql = fn(a: K, b: K) bool
+//
+// Keys that are equal need to have the same hash.
+pub const HashMapWith = fn(comptime K: type, comptime V: type, comptime Context: type) type {
+    return struct {
+        const Self = @This();
+
+        // How many keys there are.
+        count: usize,
+        // A power of 2, or 0.
+        capacity: usize,
+        // A pointer, so that nothing prints or compares the unused ones.
+        first: [*]Slot,
+
+        // A key is at the place its hash says or, if that was taken, in one of the
+        // slots after it, with no unused slot in between.
+        const Slot = struct {
+            // 0 if the slot isn't used, and then the rest isn't set.
+            hash: u64,
+            key: K,
+            value: V,
+        };
+
+        // The value can be changed.
+        pub const Entry = struct { key: K, value: *V };
+
+        const no_slots: []Slot = &.{};
+
+        pub const empty = Self.{ .count = 0, .capacity = 0, .first = no_slots.ptr };
+
+        // The map can't be used after this.
+        pub const deinit = fn(self: Self, gpa: Allocator) void {
+            gpa.free(self.slots());
+        };
+
+        pub const get = fn(self: Self, key: K) ?V {
+            const .some(i) = self.find(key, hash_of(key)) else { return .none; };
+            return .some(self.first[i].value);
+        };
+
+        // The pointer lasts until something is added or removed.
+        pub const get_pointer = fn(self: Self, key: K) ?*V {
+            const .some(i) = self.find(key, hash_of(key)) else { return .none; };
+            return .some(&self.first[i].value);
+        };
+
+        pub const contains = fn(self: Self, key: K) bool {
+            return switch self.find(key, hash_of(key)) { .some(_) => true, .none => false };
+        };
+
+        // Replaces the value if the key is already there.
+        pub const put = fn(self: *Self, gpa: Allocator, key: K, value: V) void {
+            self.get_or_put(gpa, key, value).* = value;
+        };
+
+        // The value of `key`, which becomes `value` if it isn't there yet. The pointer
+        // lasts until something is added or removed.
+        pub const get_or_put = fn(self: *Self, gpa: Allocator, key: K, value: V) *V {
+            const key_hash = hash_of(key);
+            if const .some(i) = self.find(key, key_hash) { return &self.first[i].value; }
+            self.reserve(gpa, 1);
+            const i = self.find_unused(key_hash);
+            self.first[i] = .{ .hash = key_hash, .key = key, .value = value };
+            self.count += 1;
+            return &self.first[i].value;
+        };
+
+        // Takes out a key and returns its value.
+        pub const remove = fn(self: *Self, key: K) ?V {
+            const .some(found) = self.find(key, hash_of(key)) else { return .none; };
+            const value = self.first[found].value;
+            const mask = self.capacity - 1;
+            // Move back what comes after it, except for what would end up before its
+            // own place.
+            var unused = found;
+            var i = (found + 1) & mask;
+            while self.first[i].hash != 0 {
+                const distance = (i -% self.first[i].hash) & mask;
+                if distance >= (i -% unused) & mask {
+                    self.first[unused] = self.first[i];
+                    unused = i;
+                }
+                i = (i + 1) & mask;
+            }
+            self.first[unused].hash = 0;
+            self.count -= 1;
+            return .some(value);
+        };
+
+        // Takes out everything, but keeps the memory.
+        pub const clear = fn(self: *Self) void {
+            for *slot in self.slots() { slot.hash = 0; }
+            self.count = 0;
+        };
+
+        // Makes room for `count` more keys.
+        pub const reserve = fn(self: *Self, gpa: Allocator, count: usize) void {
+            const needed = self.count + count;
+            var capacity = if self.capacity == 0 { 8 } else { self.capacity };
+            // A quarter always stays unused, which keeps the ways short.
+            while needed > capacity / 4 * 3 { capacity *= 2; }
+            if capacity == self.capacity { return; }
+
+            const old = self.slots();
+            self.first = gpa.alloc(Slot, capacity).ptr;
+            self.capacity = capacity;
+            for *slot in self.slots() { slot.hash = 0; }
+            for *slot in old {
+                if slot.hash != 0 { self.first[self.find_unused(slot.hash)] = slot.*; }
+            }
+            gpa.free(old);
+        };
+
+        // Goes through all keys:
+        //
+        //   var entries = map.iterator();
+        //   while const .some(entry) = entries.next() { ... }
+        //
+        // Nothing can be added or removed until it is done.
+        pub const iterator = fn(self: Self) Iterator {
+            return .{ .slots = self.slots(), .index = 0 };
+        };
+
+        pub const Iterator = struct {
+            slots: []Slot,
+            index: usize,
+
+            pub const next = fn(self: *Iterator) ?Entry {
+                while self.index < self.slots.len {
+                    const slot = &self.slots[self.index];
+                    self.index += 1;
+                    if slot.hash != 0 { return .some(.{ .key = slot.key, .value = &slot.value }); }
+                }
+                return .none;
+            };
+        };
+
+        const slots = fn(self: Self) []Slot { return self.first[0..self.capacity]; };
+
+        // Mixed again, since the one of a context can be simple. Never 0.
+        const hash_of = fn(key: K) u64 { return hash.mix(0, Context.hash(key)) | 1 << 63; };
+
+        const find = fn(self: Self, key: K, key_hash: u64) ?usize {
+            if self.capacity == 0 { return .none; }
+            const mask = self.capacity - 1;
+            var i = key_hash & mask;
+            while self.first[i].hash != 0 {
+                if self.first[i].hash == key_hash && Context.eql(self.first[i].key, key) { return .some(i); }
+                i = (i + 1) & mask;
+            }
+            return .none;
+        };
+
+        const find_unused = fn(self: Self, key_hash: u64) usize {
+            const mask = self.capacity - 1;
+            var i = key_hash & mask;
+            while self.first[i].hash != 0 { i = (i + 1) & mask; }
+            return i;
+        };
+    };
+};

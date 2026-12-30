@@ -3,11 +3,14 @@
 pub const c = @import("c.lang");
 pub const debug = @import("debug.lang");
 pub const fmt = @import("fmt.lang");
+pub const hash = @import("hash.lang");
 pub const heap = @import("heap.lang");
 pub const io = @import("io.lang");
 pub const mem = @import("mem.lang");
 
 pub const ArrayList = @import("array_list.lang").ArrayList;
+pub const HashMap = @import("hash_map.lang").HashMap;
+pub const HashMapWith = @import("hash_map.lang").HashMapWith;
 
 // What `@typeInfo` returns, and the lists that `@Struct`, `@Union` and `@Enum` take.
 pub const TypeInfo = @TypeOf(@typeInfo(void));

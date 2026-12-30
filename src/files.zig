@@ -13,6 +13,8 @@ const std_files = std.StaticStringMap([]const u8).initComptime(.{
     .{ std_directory ++ "/c.lang", @embedFile("std/c.lang") },
     .{ std_directory ++ "/debug.lang", @embedFile("std/debug.lang") },
     .{ std_directory ++ "/fmt.lang", @embedFile("std/fmt.lang") },
+    .{ std_directory ++ "/hash.lang", @embedFile("std/hash.lang") },
+    .{ std_directory ++ "/hash_map.lang", @embedFile("std/hash_map.lang") },
     .{ std_directory ++ "/heap.lang", @embedFile("std/heap.lang") },
     .{ std_directory ++ "/io.lang", @embedFile("std/io.lang") },
     .{ std_directory ++ "/mem.lang", @embedFile("std/mem.lang") },
