@@ -190,8 +190,7 @@ const slice_of = fn(items: anytype) []const ItemOf(@TypeOf(items)) { return item
 
 const changeable = fn(items: anytype) []ItemOf(@TypeOf(items)) {
     const is_const = comptime switch @typeInfo(@TypeOf(items)) {
-        .slice(info) => info.is_const,
-        .pointer(info) => info.is_const,
+        .slice(info) | .pointer(info) => info.is_const,
         _ => false,
     };
     if is_const { @compileError("the items of " ++ @typeName(@TypeOf(items)) ++ " can't be changed"); }

@@ -409,7 +409,21 @@ pub const Pattern = union(enum) {
     /// Whole numbers, including both ends.
     range: struct { first: i128, last: i128 },
     type: Type,
+    /// If they have names, they all have the same one with the same local.
     any_of: []const Pattern,
+
+    pub const Bind = @FieldType(Pattern, "bind");
+
+    /// The name in the pattern. There is never more than one, since a variant holds
+    /// one value.
+    pub fn name(pattern: Pattern) ?Bind {
+        return switch (pattern) {
+            .bind => |bind| bind,
+            .variant => |v| if (v.payload) |payload| payload.name() else null,
+            .any_of => |patterns| patterns[0].name(),
+            .any, .bool, .range, .type => null,
+        };
+    }
 
     pub fn matches(pattern: Pattern, value: Value) bool {
         return switch (pattern) {

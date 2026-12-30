@@ -2820,8 +2820,6 @@ pub const Checker = struct {
         place: Place,
         /// Whether new names can be changed.
         is_var: bool = false,
-        /// Why there can't be new names here, if there can't.
-        no_names: ?[]const u8 = null,
         no_pointers: bool = false,
     };
 
@@ -2834,6 +2832,7 @@ pub const Checker = struct {
                 .value = if (bind.by_pointer) .{ .pointer = value } else value.*,
             } }),
             .variant => |v| if (v.payload) |payload| try self.bindKnown(payload.*, value.variant.payload.?),
+            .any_of => |patterns| for (patterns) |p| if (p.matches(value.*)) return self.bindKnown(p, value),
             else => {},
         }
     }
@@ -2844,7 +2843,6 @@ pub const Checker = struct {
         switch (source.kind) {
             .wildcard => return .any,
             .name => |name| {
-                if (context.no_names) |why| return self.fail(span, "{s}", .{why});
                 if (name.by_pointer and context.no_pointers) {
                     return self.unsupported(span, "pointers into the value of a labeled 'switch' are");
                 }
@@ -2879,13 +2877,52 @@ pub const Checker = struct {
                 return .{ .range = .{ .first = first.range.first, .last = last.range.last } };
             },
             .any_of => |sources| {
-                var inner = context;
-                inner.no_names = "names can't be used inside 'a | b' yet";
                 const patterns = try self.arena.alloc(typed.Pattern, sources.len);
-                for (sources, patterns) |s, *pattern| pattern.* = try self.checkPattern(s, t, inner);
+                patterns[0] = try self.checkPattern(sources[0], t, context);
+                for (sources[1..], patterns[1..]) |s, *pattern| {
+                    try self.pushScope();
+                    const checked = checked: {
+                        defer self.popScope();
+                        break :checked try self.checkPattern(s, t, context);
+                    };
+                    pattern.* = try self.sameName(s.span, patterns[0].name(), checked);
+                }
                 return .{ .any_of = patterns };
             },
         }
+    }
+
+    /// Makes a later part of `a | b` use the local of the first part.
+    fn sameName(self: *Checker, span: Span, first: ?typed.Pattern.Bind, pattern: typed.Pattern) Error!typed.Pattern {
+        const found = pattern.name();
+        const wanted = first orelse {
+            const extra = found orelse return pattern;
+            return self.fail(span, "every part of 'a | b' needs the same name, but the first part doesn't have '{s}'", .{extra.local.name});
+        };
+        const name = wanted.local.name;
+        if (found == null or !std.mem.eql(u8, found.?.local.name, name)) {
+            return self.fail(span, "every part of 'a | b' needs the same name, but this part doesn't have '{s}'", .{name});
+        }
+        if (!found.?.local.type.eql(wanted.local.type)) {
+            return self.fail(span, "'{s}' is {f} here, but {f} in the first part of 'a | b'", .{ name, found.?.local.type, wanted.local.type });
+        }
+        return self.withLocal(pattern, wanted.local);
+    }
+
+    fn withLocal(self: *Checker, pattern: typed.Pattern, local: *typed.Local) Error!typed.Pattern {
+        return switch (pattern) {
+            .bind => |bind| .{ .bind = .{ .local = local, .by_pointer = bind.by_pointer } },
+            .variant => |v| .{ .variant = .{
+                .index = v.index,
+                .payload = if (v.payload) |payload| try self.create(try self.withLocal(payload.*, local)) else null,
+            } },
+            .any_of => |patterns| any_of: {
+                const changed = try self.arena.alloc(typed.Pattern, patterns.len);
+                for (patterns, changed) |p, *to| to.* = try self.withLocal(p, local);
+                break :any_of .{ .any_of = changed };
+            },
+            .any, .bool, .range, .type => pattern,
+        };
     }
 
     fn valuePattern(self: *Checker, source: *const ast.Expr, t: Type) Error!typed.Pattern {

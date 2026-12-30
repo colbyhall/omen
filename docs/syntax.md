@@ -86,6 +86,8 @@ In patterns:
 - `_` matches anything.
 - `'0'..='9'` matches a range, including both ends.
 - The payload can be left out when it isn't needed: `.err` means `.err(_)`.
+- `a | b` matches either one. If one part introduces a name, all of them have to, with
+  the same type: `.circle(size) | .square(size) => draw(size)`.
 
 `==` and `!=` check for a single variant. Only its name is given, whatever it holds:
 
@@ -960,8 +962,8 @@ The standard library so far:
   can end with its own: `"rb\0".ptr`.
 - `std.mem` also has `eql` and `copy`.
 
-Not in the compiler yet: names inside `a | b` patterns, `*name` in a labeled
-`switch`, unions without `(enum)` and `comptime var`.
+Not in the compiler yet: `*name` in a labeled `switch`, unions without `(enum)` and
+`comptime var`.
 
 ## Open
 

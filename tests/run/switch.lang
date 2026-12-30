@@ -106,7 +106,66 @@ const retry = fn(limit: u32) u32 {
     };
 };
 
+// ---- Names in `a | b` ----
+
+const Inner = union(enum) { x: i32, y: u8, z: i32 };
+const Many = union(enum) { a: i32, b: i32, c: bool, inner: Inner, maybe: ?i32, first: ?*i32, second: ?*i32, end };
+
+const number_in = fn(many: Many) i32 {
+    return switch many {
+        .a(n) | .b(n) | .inner(.x(n) | .z(n)) | .maybe(.some(n)) => n,
+        .first(.some(p)) | .second(.some(p)) => p.*,
+        .c(_) | .inner(.y(_)) | .maybe(.none) | .first(.none) | .second(.none) | .end => -1,
+    };
+};
+
+const numbers: [_]Many = .{ .a(3), .b(4), .c(true), .inner(.x(5)), .inner(.y(6)), .inner(.z(7)), .maybe(.some(8)), .maybe(.none), .end };
+
+const sum = fn() i32 {
+    var total: i32 = 0;
+    for many in numbers { total += number_in(many); }
+    return total;
+};
+
+const count_down = fn(start: i32) Many {
+    var log: i32 = 0;
+    defer @print(log);
+    // Knows which of them it was.
+    defer(.a(n) | .b(n)) log = n;
+    if start > 5 { return .c(false); }
+    return if start % 2 == 0 { .a(start) } else { .b(start) };
+};
+
+const alternatives = fn() void {
+    @print(sum() == comptime sum()); //= true
+    var total: i32 = 0;
+    var many = numbers;
+    var target: i32 = 5;
+    many[8] = .second(.some(&target));
+    for *item in &many {
+        switch item.* {
+            .a(*n) | .b(*n) | .inner(.x(*n) | .z(*n)) | .maybe(.some(*n)) => n.* += 100,
+            .first(.some(p)) | .second(.some(p)) => p.* += 1,
+            _ => {},
+        }
+        total += number_in(item.*);
+        if var .a(n) | .b(n) = item.* { n += 1; @print(n); }
+        const .maybe(.some(n)) | .a(n) = item.* else { continue; };
+        @print(n);
+    }
+    //= 104 103 105 108
+    @print(total); //= 530
+    _ = count_down(4); //= 4
+    _ = count_down(3); //= 3
+    _ = count_down(6); //= 0
+    // Known, so only one arm has to make sense.
+    @print(switch comptime count(2) { .a(n) | .b(n) => n, _ => 0 }); //= 2
+};
+
+const count = fn(n: i32) Many { return if n > 1 { .b(n) } else { .a(n) }; };
+
 pub const main = fn() void {
+    alternatives();
     @print(Op.mul.level()); //= 2
     @print(Op.add); //= .add
     @print(Code.gone); //= .gone

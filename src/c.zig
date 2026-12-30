@@ -589,16 +589,37 @@ const Generator = struct {
 
     /// Declares the names in a pattern that has matched.
     fn bindNames(self: *Generator, pattern: typed.Pattern, t: Type, path: []const u8) Error!void {
+        const bind = pattern.name() orelse return;
+        try self.line("{s} {s} = {s}{s};", .{
+            try self.cType(bind.local.type),  try self.name(bind.local.name, bind.local.id),
+            if (bind.by_pointer) "&" else "", try self.namePath(pattern, t, path),
+        });
+    }
+
+    /// Where the value of the name in the pattern is, as something that has an address.
+    fn namePath(self: *Generator, pattern: typed.Pattern, t: Type, path: []const u8) Error![]const u8 {
         switch (pattern) {
-            .bind => |bind| try self.line("{s} {s} = {s}{s};", .{
-                try self.cType(bind.local.type),  try self.name(bind.local.name, bind.local.id),
-                if (bind.by_pointer) "&" else "", path,
-            }),
-            .variant => |variant| if (variant.payload) |payload| {
-                const inner = try self.payloadPath(t, variant.index, path);
-                try self.bindNames(payload.*, t.container.fields[variant.index].type, inner);
+            .bind => return path,
+            .variant => |variant| return self.namePath(
+                variant.payload.?.*,
+                t.container.fields[variant.index].type,
+                try self.payloadPath(t, variant.index, path),
+            ),
+            .any_of => |patterns| {
+                // The first part that matches counts.
+                var places: std.ArrayList(u8) = .empty;
+                for (patterns, 0..) |p, i| {
+                    const place_ = try self.namePath(p, t, path);
+                    const matches = if (i + 1 < patterns.len) try self.patternTest(p, t, path) else null;
+                    const text = matches orelse {
+                        try places.print(self.arena, "&{s}", .{place_});
+                        break;
+                    };
+                    try places.print(self.arena, "{s} ? &{s} : ", .{ text, place_ });
+                }
+                return self.format("(*({s}))", .{places.items});
             },
-            .any, .bool, .range, .type, .any_of => {},
+            .any, .bool, .range, .type => unreachable, // These have no name.
         }
     }
 

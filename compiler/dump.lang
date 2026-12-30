@@ -185,9 +185,7 @@ const Dumper = struct {
 
     const expr = fn(self: *Dumper, e: *const ast.Expr) void {
         switch e.kind {
-            .identifier(text) => self.add(text),
-            .number(text) => self.add(text),
-            .char(text) => self.add(text),
+            .identifier(text) | .number(text) | .char(text) => self.add(text),
             .string(pieces) => {
                 if pieces.len == 1 { self.add(pieces[0].text); return; }
                 self.add("(string");

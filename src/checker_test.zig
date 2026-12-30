@@ -225,13 +225,20 @@ test "arrays, slices and pointers" {
     try expectDataError("for n in 0.. { }", "for n in 0.. { }", "this loop has no end; give one of its ranges an end");
 }
 
+test "every part of a pattern needs the same name" {
+    try expectDataError("switch u { .n(x) | .n(3) => {}, _ => {} }", ".n(3)", "every part of 'a | b' needs the same name, but this part doesn't have 'x'");
+    try expectDataError("switch u { .n(x) | .n(y) => {}, _ => {} }", ".n(y)", "every part of 'a | b' needs the same name, but this part doesn't have 'x'");
+    try expectDataError("switch u { .none | .n(x) => {}, _ => {} }", ".n(x)", "every part of 'a | b' needs the same name, but the first part doesn't have 'x'");
+    try expectDataError("switch u { .n(x) | .e(x) => {}, _ => {} }", ".e(x)", "'x' is E here, but i32 in the first part of 'a | b'");
+    try expectDataError("switch u { .n(3 | x) => {}, _ => {} }", "x", "every part of 'a | b' needs the same name, but the first part doesn't have 'x'");
+}
+
 test "switch handles everything once" {
     try expectDataError("switch e { .a => {}, .b => {} }", "e", "this 'switch' doesn't handle '.c'");
     try expectDataError("switch e { .a | .b => {}, .c => {}, _ => {} }", "_", "this can never match, since the arms above handle it");
     try expectDataError("switch u { .n => {}, .e(.a) => {}, .p => {}, .none => {} }", "u", "this 'switch' doesn't handle '.e(.b)'");
     try expectDataError("switch @cast(u8, i) { 0..=9 => {}, 11..=255 => {} }", "@cast(u8, i)", "this 'switch' doesn't handle '10'");
     try expectDataError("switch @cast(u8, i) { 0..=9 => {}, 3..=8 => {}, _ => {} }", "3..=8", "this can never match, since the arms above handle it");
-    try expectDataError("switch u { .n(x) | .n(3) => {}, _ => {} }", "x", "names can't be used inside 'a | b' yet");
     try expectDataError("s: switch e { .a => { continue :s; }, _ => {} }", "continue :s;", "this 'continue' needs the next value to switch on");
     try expectOk("const main = fn() void { }; const f = fn(b: bool, n: u8) i32 { switch b { true => return 1, false => switch n { 0..=99 => return 2, 100..=255 => return 3 } } };");
 }

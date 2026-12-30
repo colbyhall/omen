@@ -418,6 +418,7 @@ const Interpreter = struct {
         switch (pattern) {
             .bind => |bind| try self.declare(bind.local, if (bind.by_pointer) .{ .pointer = value } else value.*),
             .variant => |v| if (v.payload) |payload| try self.bindNames(payload.*, value.variant.payload.?),
+            .any_of => |patterns| for (patterns) |p| if (p.matches(value.*)) return self.bindNames(p, value),
             else => {},
         }
     }
