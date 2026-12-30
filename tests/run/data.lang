@@ -189,12 +189,64 @@ pub const main = fn() void {
     };
     @print(known); //= 151
 
+    constants();
     pointers();
 };
 
 const count_up = fn(calls: *i32) i32 {
     calls.* += 1;
     return calls.*;
+};
+
+// ---- Constants and functions of a known struct ----
+
+const Color = struct {
+    r: u8,
+    g: u8,
+    b: u8,
+
+    pub const black = Color.{ .r = 0, .g = 0, .b = 0 };
+    pub const red: Color = .{ .r = 255, .g = 0, .b = 0 };
+    pub const warning: Color = .red;
+
+    pub const gray = fn(level: u8) Color { return .{ .r = level, .g = level, .b = level }; };
+    pub const from = fn(comptime T: type, items: []const T) Color {
+        return .{ .r = @cast(u8, items[0]), .g = @cast(u8, items[1]), .b = @cast(u8, items[2]) };
+    };
+    pub const mix = fn(a: Color, b: Color) Color {
+        return .{ .r = a.r / 2 + b.r / 2, .g = a.g / 2 + b.g / 2, .b = a.b / 2 + b.b / 2 };
+    };
+
+    const sum = fn(self: Color) i32 { return @cast(i32, self.r) + self.g + self.b; };
+    const or_red = fn(self: ?Color) Color {
+        const .some(color) = self else { return .red; };
+        return color;
+    };
+};
+
+const Style = struct { text: Color = .black, edges: [2]Color = .{ .red, .black }, back: ?Color = .none };
+
+const default_gray: Color = .gray(3);
+
+const constants = fn() void {
+    var color: Color = .warning;
+    @print(color.sum()); //= 255
+    color = .black;
+    @print(color.sum()); //= 0
+    const style = Style.{ .text = .red, .back = .some(.black) };
+    @print(style.text.sum() + style.edges[0].sum() + style.edges[1].sum()); //= 510
+    @print(Color.or_red(style.back).sum()); //= 0
+    @print(Color.or_red(.none).sum()); //= 255
+    const picked: Color = if color.r == 0 { .red } else { .black };
+    const pointer: *const Color = &.red;
+    @print(picked.sum() + pointer.sum()); //= 510
+
+    color = .gray(20);
+    @print(color.sum() + default_gray.sum()); //= 69
+    color = .from(i64, &.{ 1, 2, 3 });
+    @print(color.sum()); //= 6
+    color = .mix(.gray(10), .mix(.red, .black));
+    @print(color.sum()); //= 78
 };
 
 // ---- Pointers to globals ----

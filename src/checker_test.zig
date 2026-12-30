@@ -473,3 +473,32 @@ test "pointers to globals" {
         try expectErrors(source, &.{.{ case[1], case[2] }});
     }
 }
+
+test "constants of a known struct" {
+    const start =
+        \\const S = struct {
+        \\    x: i32,
+        \\    pub const n: i32 = 1;
+        \\    pub const a: S = .{ .x = 1 };
+        \\    pub var v = S.{ .x = 2 };
+        \\    pub const make = fn() S { return .a; };
+        \\    pub const get = fn(s: S) i32 { return s.x; };
+        \\};
+        \\const main = fn() void { const s: S =
+    ;
+    inline for (.{
+        .{ ".n", ".n", "'.n' has to be a S here, but it is i32" },
+        .{ ".v", ".v", "'v' is a 'var', so it needs its type in front, as in 'S.v'" },
+        .{ ".x", ".x", "S has nothing named 'x'" },
+        .{ ".get(.a)", ".get(.a)", "'.get(...)' has to return a S here, but it returns i32" },
+        .{ ".make", ".make", "'.make' has to be a S here, but it is fn() S" },
+        .{ ".make(1)", ".make(1)", "'make' takes 0 argument(s), found 1" },
+        .{ ".a()", ".a()", "expected a function to call, found S" },
+    }) |case| try expectErrors(start ++ " " ++ case[0] ++ "; };", &.{.{ case[1], case[2] }});
+    try expectOk(start ++ " .a; };");
+    try expectOk(start ++ " .make(); };");
+    try expectErrors(
+        "const S = struct { x: i32, pub const a: S = .b; pub const b: S = .a; }; const main = fn() void { };",
+        &.{.{ ".a", "the value of 'a' depends on itself" }},
+    );
+}

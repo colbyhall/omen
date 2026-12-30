@@ -6,40 +6,8 @@
 const std = @import("std");
 const print = std.debug.print;
 const Allocator = std.mem.Allocator;
+const ArrayList = std.ArrayList;
 const Result = std.Result;
-
-// ---- A growable array ----
-
-const List = fn(comptime T: type) type {
-    return struct {
-        const Self = @This();
-
-        items: []T,
-        capacity: usize,
-
-        pub const empty = Self.{ .items = &.{}, .capacity = 0 };
-
-        pub const append = fn(self: *Self, gpa: Allocator, item: T) void {
-            if self.items.len == self.capacity { self.grow(gpa); }
-            self.items.len += 1;
-            self.items[self.items.len - 1] = item;
-        };
-
-        pub const deinit = fn(self: Self, gpa: Allocator) void {
-            gpa.free(self.items.ptr[0..self.capacity]);
-        };
-
-        const grow = fn(self: *Self, gpa: Allocator) void {
-            const capacity: usize = if self.capacity == 0 { 8 } else { self.capacity * 2 };
-            const memory = gpa.alloc(T, capacity);
-            for item, i in self.items, 0.. { memory[i] = item; }
-
-            gpa.free(self.items.ptr[0..self.capacity]);
-            self.items = memory[0..self.items.len];
-            self.capacity = capacity;
-        };
-    };
-};
 
 // ---- Tokens ----
 
@@ -85,8 +53,8 @@ const is_number_part = fn(c: u8) bool {
     };
 };
 
-const tokenize = fn(gpa: Allocator, src: []const u8) Result(List(Token), LexError) {
-    var tokens = List(Token).empty;
+const tokenize = fn(gpa: Allocator, src: []const u8) Result(ArrayList(Token), LexError) {
+    var tokens = ArrayList(Token).empty;
     defer(.err) tokens.deinit(gpa);
 
     var i: usize = 0;

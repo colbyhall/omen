@@ -1961,9 +1961,26 @@ pub const Checker = struct {
         return self.fail(span, "{f} has nothing named '{s}'", .{ t, name });
     }
 
+    /// `.name` or `.name(args)` for something declared inside the struct `t` that
+    /// gives a value of that struct.
+    fn checkOwn(self: *Checker, span: Span, t: Type, name: []const u8, args: ?[]const *ast.Expr) Error!*Node {
+        const member = try self.namespaceMember(span, t, name);
+        if (member.constant() == null) return self.fail(span, "'{s}' is a 'var', so it needs its type in front, as in '{f}.{s}'", .{ name, t, name });
+        const list = args orelse {
+            if (!member.type.eql(t)) return self.fail(span, "'.{s}' has to be a {f} here, but it is {f}", .{ name, t, member.type });
+            return member;
+        };
+        const result = try self.callFunction(span, member, null, list);
+        if (result.type != .noreturn and !result.type.eql(t)) {
+            return self.fail(span, "'.{s}(...)' has to return a {f} here, but it returns {f}", .{ name, t, result.type });
+        }
+        return result;
+    }
+
     /// `.name` or `.name(payload)`
     fn checkVariant(self: *Checker, span: Span, t: Type, name: []const u8, args: ?[]const *ast.Expr) Error!*Node {
         const container = t.variants() orelse {
+            if (t == .container) return self.checkOwn(span, t, name, args);
             return self.fail(span, "expected {f}, found the variant '.{s}'", .{ t, name });
         };
         try self.resolveFields(container, span);

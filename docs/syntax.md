@@ -125,6 +125,25 @@ state: switch State.integer {
 
 `Point.{ .x = 1 }`, or `.{ .x = 1 }` when the type is inferred.
 
+### `.name` for a known struct
+
+Where a struct type is already known, `.name` is short for `Color.name`. It works
+for constants and functions declared inside the struct that give a value of that
+struct, and looks like a variant of an enum.
+
+```zig
+const Color = struct {
+    r: u8, g: u8, b: u8,
+
+    pub const red = Color.{ .r = 255, .g = 0, .b = 0 };
+    pub const gray = fn(level: u8) Color { return .{ .r = level, .g = level, .b = level }; };
+};
+
+var color: Color = .red;
+color = .gray(20);
+var arena: std.heap.Arena = .init(gpa);
+```
+
 ### Keywords as names
 
 A name that clashes with a keyword is written `@"struct"` everywhere, as in Zig,
@@ -679,6 +698,20 @@ The standard library so far:
       };
   };
   ```
+- `std.ArrayList(T)` is a list that grows. The allocator is passed to each call
+  that needs it, and `list.items` is an ordinary slice:
+
+  ```zig
+  var list: std.ArrayList(u32) = .empty;
+  defer list.deinit(gpa);
+
+  list.append(gpa, 4);
+  for item in list.items { ... }
+  ```
+
+  It also has `append_slice`, `insert`, `pop`, `remove`, `swap_remove`, `clear`,
+  `reserve` and `to_slice`. Adding items can move them, so pointers to them don't
+  last.
 - `std.c.string(gpa, text)` copies text with a zero at the end, for C.
   `std.c.text(pointer)` is the text up to the zero. A string that is written out
   can end with its own: `"rb\0".ptr`.

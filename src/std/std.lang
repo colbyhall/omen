@@ -7,6 +7,8 @@ pub const heap = @import("heap.lang");
 pub const io = @import("io.lang");
 pub const mem = @import("mem.lang");
 
+pub const ArrayList = @import("array_list.lang").ArrayList;
+
 // What `@typeInfo` returns, and the lists that `@Struct`, `@Union` and `@Enum` take.
 pub const TypeInfo = @TypeOf(@typeInfo(void));
 
