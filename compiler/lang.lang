@@ -1,5 +1,5 @@
-// The compiler, written in its own language. The one that is used for everything is
-// still in src/. This one parses everything, but can't compile everything yet.
+// The compiler, written in its own language. It writes the same C as the one in src/,
+// also for itself, but only that one can run the C compiler and what it makes.
 
 const std = @import("std");
 const c = @import("c.lang");

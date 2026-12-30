@@ -132,6 +132,10 @@ pub fn build(b: *std.Build) void {
     // What `lang test` runs. One of std's files has the tests of all of them.
     for (sourceFiles(b, "tests/testing")) |path| _ = both.compare(&.{ "c", "--tests" }, path, 0);
     _ = both.compare(&.{ "c", "--tests" }, "src/std/std.lang", 0);
+    // The new one compiles itself. It was built from this same C, so building it from
+    // what it writes gives the same compiler again.
+    _ = both.compare(&.{"c"}, "compiler/lang.lang", 0);
+    _ = both.compare(&.{ "c", "--tests" }, "compiler/lang.lang", 0);
 
     for (sourceFiles(b, "tests/panic")) |path| {
         const program = addProgram(b, exe, path);
@@ -168,6 +172,9 @@ const Both = struct {
             for ([_][]const u8{ "tests/bare", "tests/bare/more", "tests/bare/wrong/names", "tests/run/import" }) |directory| {
                 for (sourceFiles(b, directory)) |file| run.addFileInput(b.path(file));
             }
+            if (std.mem.startsWith(u8, path, "compiler/")) for ([_][]const u8{ "compiler", "compiler/checker" }) |directory| {
+                for (sourceFiles(b, directory)) |file| run.addFileInput(b.path(file));
+            };
             run.expectExitCode(exit_code);
             output.* = .{ run.captureStdOut(.{}), run.captureStdErr(.{}) };
         }
