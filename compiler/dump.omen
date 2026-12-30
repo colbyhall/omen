@@ -59,6 +59,7 @@ const Dumper = struct {
                 self.add("(comptime ");
                 self.block(b);
             },
+            .broken(b) => self.print("(broken {s}", .{b.name}),
         }
         self.add(")");
     };

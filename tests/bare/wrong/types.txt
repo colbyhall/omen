@@ -1,3 +1,243 @@
+tests/bare/wrong/types.omen:3:16: error: expected i32, found bool
+    const a: i32 = true;
+                   ^^^^
+tests/bare/wrong/types.omen:4:17: error: expected bool, found a whole number
+    const b: bool = 5;
+                    ^
+tests/bare/wrong/types.omen:5:15: error: 256 doesn't fit in u8
+    const c: u8 = 256;
+                  ^^^
+tests/bare/wrong/types.omen:6:15: error: -129 doesn't fit in i8
+    const d: i8 = -129;
+                  ^^^^
+tests/bare/wrong/types.omen:7:10: error: expected a type, found a whole number
+    const e: 5 = 5;
+             ^
+tests/bare/wrong/types.omen:8:16: error: expected i32, found a decimal number; use '@cast(i32, ...)' to convert it
+    const f: i32 = 1.5;
+                   ^^^
+tests/bare/wrong/types.omen:9:10: error: 'noreturn' only works as what a function returns
+    const g: noreturn = 5;
+             ^^^^^^^^
+tests/bare/wrong/types.omen:10:17: error: this value isn't used; assign it to '_' to ignore it
+    const h: void = 5;
+                    ^
+tests/bare/wrong/types.omen:11:11: error: this has no value to give 'i'
+    const i = nothing();
+              ^^^^^^^^^
+tests/bare/wrong/types.omen:12:17: error: expected a type, found a whole number
+    const j: type = 5;
+                    ^
+tests/bare/wrong/types.omen:13:16: error: expected i32, found a type
+    const k: i32 = i32;
+                   ^^^
+tests/bare/wrong/types.omen:14:15: error: division by zero
+    const l = 1 / 0;
+                  ^
+tests/bare/wrong/types.omen:15:17: error: division by zero
+    const m = 1.0 / 0;
+                    ^
+tests/bare/wrong/types.omen:16:15: error: division by zero
+    const n = 5 % 0;
+                  ^
+tests/bare/wrong/types.omen:17:16: error: can't shift a whole number by 128 bits
+    const o = 1 << 128;
+                   ^^^
+tests/bare/wrong/types.omen:18:16: error: -1 doesn't fit in u64
+    const p = 1 << -1;
+                   ^^
+tests/bare/wrong/types.omen:19:27: error: can't shift u8 by 8 bits
+    const q = @cast(u8, 1) << 8;
+                              ^
+tests/bare/wrong/types.omen:20:16: error: expected a whole number of bits, found a decimal number
+    const r = 1 << 1.5;
+                   ^^^
+tests/bare/wrong/types.omen:21:11: error: this operator only works on whole numbers, not a decimal number
+    const s = 1.5 & 2;
+              ^^^^^^^
+tests/bare/wrong/types.omen:22:11: error: this operator only works on whole numbers, not a decimal number
+    const t = 1.5 +% 2;
+              ^^^^^^^^
+tests/bare/wrong/types.omen:23:11: error: expected a number, found bool
+    const u = true + 1;
+              ^^^^
+tests/bare/wrong/types.omen:24:15: error: expected a number, found a type
+    const v = 1 + i32;
+                  ^^^
+tests/bare/wrong/types.omen:25:11: error: bool can't be compared like this
+    const w = true < false;
+              ^^^^^^^^^^^^
+tests/bare/wrong/types.omen:26:11: error: a whole number and bool don't mix
+    const x = 1 == true;
+              ^^^^^^^^^
+tests/bare/wrong/types.omen:27:11: error: a type can't be compared like this
+    const y = i32 < u8;
+              ^^^^^^^^
+tests/bare/wrong/types.omen:28:12: error: expected bool, found a whole number
+    const z = !5;
+               ^
+tests/bare/wrong/types.omen:29:13: error: '~' needs an integer with a type, found a whole number
+    const aa = ~5;
+                ^
+tests/bare/wrong/types.omen:30:13: error: '-' needs a number, found bool
+    const ab = -true;
+                ^^^^
+tests/bare/wrong/types.omen:31:12: error: u8 can't be negative; use a signed type
+    const ac = -@cast(u8, 5);
+               ^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:32:13: error: '~' needs an integer with a type, found a decimal number
+    const ad = ~1.5;
+                ^^^
+tests/bare/wrong/types.omen:33:12: error: this number is too big
+    const ae = 340282366920938463463374607431768211456;
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:34:12: error: this number is too big
+    const af = 340282366920938463463374607431768211455 + 1;
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:35:12: error: this number is too big
+    const ag = 1 << 127 << 1;
+               ^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:36:12: error: 256 doesn't fit in u8
+    const ah = @cast(u8, 255) + 1;
+               ^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:37:12: error: -2147483649 doesn't fit in i32
+    const ai = @cast(i32, -2147483648) - 1;
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:38:12: error: 128 doesn't fit in i8
+    const aj = -@cast(i8, -128);
+               ^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:39:12: error: 128 doesn't fit in i8
+    const ak = @cast(i8, -128) / -1;
+               ^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:40:12: error: this has to be a single character
+    const al = 'ab';
+               ^^^^
+tests/bare/wrong/types.omen:41:12: error: this has to be a single character
+    const am = '\q';
+               ^^^^
 tests/bare/wrong/types.omen:42:12: error: character is empty or not closed
     const an = '';
                ^^
+tests/bare/wrong/types.omen:43:12: error: expected bool, found a whole number
+    const ao = 5 && true;
+               ^
+tests/bare/wrong/types.omen:45:21: error: expected bool, found a whole number
+    const aq = false || 5;
+                        ^
+tests/bare/wrong/types.omen:46:12: error: u64 and i32 don't mix; convert one with '@cast'
+    const ar = @cast(u64, 5) + @cast(i32, 5);
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:47:12: error: f32 and i64 don't mix; convert one with '@cast'
+    const as = @cast(f32, 5) + @cast(i64, 5);
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:48:17: error: expected f32, found f64; use '@cast(f32, ...)' to convert it
+    const at: f32 = @cast(f64, 5);
+                    ^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:49:17: error: expected u32, found a decimal number; use '@cast(u32, ...)' to convert it
+    const au: u32 = 5 + 1.5;
+                    ^^^^^^^
+tests/bare/wrong/types.omen:50:12: error: this number is too big
+    const av = 100000000000000000000000 * 100000000000000000000000;
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:51:12: error: this operator only works on whole numbers, not a decimal number
+    const aw = 1.5 << 2;
+               ^^^^^^^^
+tests/bare/wrong/types.omen:52:10: error: 'ax' needs a type, as in 'var ax: i32 = ...'
+    var ax = 5;
+             ^
+tests/bare/wrong/types.omen:53:10: error: 'ay' needs a type, as in 'var ay: i32 = ...'
+    var ay = 1.5;
+             ^^^
+tests/bare/wrong/types.omen:54:10: error: a variable can't hold a type, which only exists while compiling
+    var az = i32;
+             ^^^
+tests/bare/wrong/types.omen:55:16: error: a variable can't hold a type, which only exists while compiling
+    var ba: type = i32;
+                   ^^^
+tests/bare/wrong/types.omen:59:27: error: this value isn't used; assign it to '_' to ignore it
+    const small = fn() void { wants(1, true); };
+                              ^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:60:29: error: 'wants' takes 2 argument(s), found 1
+    const few = fn() void { _ = wants(1); };
+                                ^^^^^^^^
+tests/bare/wrong/types.omen:61:26: error: 'nothing' takes 0 argument(s), found 1
+    const many = fn() void { nothing(1); };
+                             ^^^^^^^^^^
+tests/bare/wrong/types.omen:62:39: error: expected i32, found bool
+    const swapped = fn() void { _ = wants(true, 1); };
+                                          ^^^^
+tests/bare/wrong/types.omen:63:34: error: expected a function to call, found a whole number
+    const not_function = fn() void { a_number(); };
+                                     ^^^^^^^^
+tests/bare/wrong/types.omen:65:53: error: this function takes 1 argument(s), found 0
+    const through_value = fn(f: fn(i32) i32) void { _ = f(); };
+                                                        ^^^
+tests/bare/wrong/types.omen:66:41: error: this has no value to ignore
+    const ignored_nothing = fn() void { _ = nothing(); };
+                                            ^^^^^^^^^
+tests/bare/wrong/types.omen:67:44: error: this has no value to give 'x'
+    const kept_nothing = fn() void { const x = nothing(); };
+                                               ^^^^^^^^^
+tests/bare/wrong/types.omen:68:44: error: 'returns_nothing' returns nothing, so 'return' can't have a value
+    const returns_nothing = fn() void { return nothing(); };
+                                               ^^^^^^^^^
+tests/bare/wrong/types.omen:69:41: error: expected i32, found bool
+    const returns_wrong = fn() i32 { return true; };
+                                            ^^^^
+tests/bare/wrong/types.omen:70:33: error: 'returns_none' has to return i32
+    const returns_none = fn() i32 { return; };
+                                    ^^^^^^^
+tests/bare/wrong/types.omen:71:40: error: expected i32, found i64; use '@cast(i32, ...)' to convert it
+    const narrow = fn(x: i64) i32 { return x; };
+                                           ^
+tests/bare/wrong/types.omen:72:48: error: i64 and u64 don't mix; convert one with '@cast'
+    const mixed = fn(x: i64, y: u64) bool { return x == y; };
+                                                   ^^^^^^
+tests/bare/wrong/types.omen:73:50: error: i32 and f32 don't mix; convert one with '@cast'
+    const mixed_more = fn(x: i32, y: f32) void { _ = x + y; };
+                                                     ^^^^^
+tests/bare/wrong/types.omen:74:52: error: i32 and bool don't mix
+    const mixed_kinds = fn(x: i32, y: bool) void { _ = x == y; };
+                                                       ^^^^^^
+tests/bare/wrong/types.omen:75:42: error: u32 can't be negative; use a signed type
+    const unsigned = fn(x: u32) u32 { return -x; };
+                                             ^^
+tests/bare/wrong/types.omen:76:53: error: expected a whole number of bits, found f32
+    const shifts = fn(x: u32, y: f32) u32 { return x << y; };
+                                                        ^
+tests/bare/wrong/types.omen:77:49: error: can't shift u32 by 32 bits
+    const shifts_far = fn(x: u32) u32 { return x << 32; };
+                                                    ^^
+tests/bare/wrong/types.omen:78:48: error: this number needs a type, as in '@cast(u32, 1)'
+    const shifts_literal = fn(x: u32) u32 { return 1 << x; };
+                                                   ^
+tests/bare/wrong/types.omen:79:45: error: division by zero
+    const divides = fn(x: u32) u32 { return x / 0; };
+                                                ^
+tests/bare/wrong/types.omen:81:49: error: 'y' needs a type, as in 'const y: i32 = ...'
+    const needs_type = fn(x: bool) void { const y = if x { 1 } else { 2 }; };
+                                                    ^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:83:53: error: 'y' needs a type, as in 'var y: i32 = ...'
+    const needs_type_again = fn(x: bool) void { var y = 5; };
+                                                        ^
+tests/bare/wrong/types.omen:84:54: error: this number needs a type, since it's only known when the program runs
+    const needs_type_compare = fn(x: bool) bool { return if x { 1 } else { 2 } == 5; };
+                                                         ^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:85:56: error: this number needs a type, since it's only known when the program runs
+    const needs_type_negative = fn(x: bool) bool { return -if x { 1 } else { 2 } == 5; };
+                                                           ^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:86:61: error: expected i32, found bool
+    const branches = fn(x: bool) i32 { return if x { 1 } else { true }; };
+                                                                ^^^^
+tests/bare/wrong/types.omen:87:52: error: i32 and bool don't mix
+    const branches_more = fn(x: bool) void { const y = if x { @cast(i32, 1) } else { true }; };
+                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:88:54: error: expected fn(i32) i32, found fn() void
+    const functions = fn() void { const x: fn(i32) i32 = nothing; };
+                                                         ^^^^^^^
+tests/bare/wrong/types.omen:89:44: error: fn() void can't be compared like this
+    const functions_order = fn() bool { return nothing < nothing; };
+                                               ^^^^^^^^^^^^^^^^^
+tests/bare/wrong/types.omen:90:47: error: bool and a type don't mix
+    const equal_types = fn(x: bool) bool { return x == i32; };
+                                                  ^^^^^^^^

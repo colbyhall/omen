@@ -78,6 +78,9 @@ pub const Container = struct {
     /// `enum(u8)`, or `packed struct(u8)`. Other structs have none.
     tag_type: ?*Expr,
     members: []const Member,
+    /// Whether something in it couldn't be read, so that a name or field may be
+    /// missing.
+    is_broken: bool = false,
 };
 
 /// With its quotes, as it is in the source.
@@ -89,6 +92,8 @@ pub const Member = union(enum) {
     comptime_: *Block,
     /// `test "name" { ... }`. The name keeps its quotes.
     test_: struct { name: *Expr, body: *Block },
+    /// A declaration that couldn't be read.
+    broken: struct { span: Span, name: []const u8 },
 };
 
 pub const Declaration = struct {
@@ -108,6 +113,8 @@ pub const Block = struct {
     statements: []const Statement,
     /// The last expression, when it has no semicolon.
     value: ?*Expr,
+    /// Whether something in the body of a function couldn't be read.
+    is_broken: bool = false,
 };
 
 pub const Statement = struct {

@@ -5,13 +5,11 @@ const dump = @import("dump.zig");
 fn expectTree(source: []const u8, expected: []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    var diagnostic: parser.Diagnostic = undefined;
-    const tree = parser.parse(arena.allocator(), source, 0, &diagnostic) catch |e| {
-        if (e == error.ParseFailed) std.debug.print("{s}\n", .{diagnostic.message});
-        return e;
-    };
+    const tree = try parser.parse(arena.allocator(), source, 0);
+    for (tree.mistakes) |mistake| std.debug.print("{s}\n", .{mistake.message});
+    try std.testing.expectEqual(0, tree.mistakes.len);
     var out: std.Io.Writer.Allocating = .init(arena.allocator());
-    try dump.file(&out.writer, tree);
+    try dump.file(&out.writer, tree.file);
     try std.testing.expectEqualStrings(expected, std.mem.trimEnd(u8, out.written(), "\n"));
 }
 
@@ -25,22 +23,22 @@ fn expectBody(comptime source: []const u8, comptime expected: []const u8) !void 
     try expectExpr("fn() void {" ++ source ++ "}", "(fn () void (block\n" ++ expected ++ "))");
 }
 
-/// `at` is the text that the error should point to.
+/// `at` is the text that the only error should point to.
 fn expectError(source: []const u8, at: []const u8, message: []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    var diagnostic: parser.Diagnostic = undefined;
-    try std.testing.expectError(error.ParseFailed, parser.parse(arena.allocator(), source, 0, &diagnostic));
-    try std.testing.expectEqualStrings(message, diagnostic.message);
-    try std.testing.expectEqualStrings(at, source[diagnostic.span.start..diagnostic.span.end]);
+    const mistakes = (try parser.parse(arena.allocator(), source, 0)).mistakes;
+    try std.testing.expectEqual(1, mistakes.len);
+    try std.testing.expectEqualStrings(message, mistakes[0].message);
+    try std.testing.expectEqualStrings(at, source[mistakes[0].span.start..mistakes[0].span.end]);
 }
 
 test "the sample program parses" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    var diagnostic: parser.Diagnostic = undefined;
-    const tree = try parser.parse(arena.allocator(), @embedFile("calc.omen"), 0, &diagnostic);
-    try std.testing.expect(tree.members.len > 0);
+    const tree = try parser.parse(arena.allocator(), @embedFile("calc.omen"), 0);
+    try std.testing.expectEqual(0, tree.mistakes.len);
+    try std.testing.expect(tree.file.members.len > 0);
 }
 
 test "every prefix of the sample either parses or gives an error" {
@@ -49,12 +47,10 @@ test "every prefix of the sample either parses or gives an error" {
     defer arena.deinit();
     for (0..source.len) |end| {
         _ = arena.reset(.retain_capacity);
-        var diagnostic: parser.Diagnostic = undefined;
-        _ = parser.parse(arena.allocator(), source[0..end], 0, &diagnostic) catch |e| {
-            try std.testing.expectEqual(error.ParseFailed, e);
-            try std.testing.expect(diagnostic.span.start <= diagnostic.span.end);
-            try std.testing.expect(diagnostic.span.end <= end);
-        };
+        for ((try parser.parse(arena.allocator(), source[0..end], 0)).mistakes) |mistake| {
+            try std.testing.expect(mistake.span.start <= mistake.span.end);
+            try std.testing.expect(mistake.span.end <= end);
+        }
     }
 }
 

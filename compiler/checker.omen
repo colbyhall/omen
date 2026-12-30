@@ -106,6 +106,8 @@ pub const Scope = struct {
     container: ?*typed.Container = .none,
     // Set for the scope around a file.
     file: ?*const File = .none,
+    // Whether names may be missing, because of a mistake that was already reported.
+    is_broken: bool = false,
     names: HashMap([]const u8, Entry) = .empty,
 
     pub const find_file = fn(self: *const Scope) *const File {
@@ -122,6 +124,8 @@ pub const Entry = union(enum) {
     constant: struct { type: Type, value: Value },
     local: *typed.Local,
     global: *Declaration,
+    // It has a mistake that was already reported.
+    broken,
 };
 
 // How the code being checked came to be needed, innermost first. Mistakes in generic
@@ -465,11 +469,14 @@ pub const Checker = struct {
     pub const check_name = fn(self: *Checker, span: Span, name: []const u8) Checked(*Node) {
         if const .some(t) = self.built_in.get(name) { return .ok(self.constant(span, .type, .type(t))); }
         var next: ?*Scope = .some(self.context.scope);
+        var is_broken = false;
         while const .some(scope) = next {
             if const .some(entry) = scope.names.get(name) { return self.use_entry(span, name, entry); }
+            if scope.is_broken { is_broken = true; }
             next = scope.parent;
         }
         if mem.eql(u8, name, "_") { return .err(self.fail(span, "'_' can only be assigned to", .{})); }
+        if is_broken { return .err(.failed); }
         return .err(self.fail(span, "unknown name '{s}'", .{name}));
     };
 
@@ -487,6 +494,7 @@ pub const Checker = struct {
                 if const .some(global) = declaration.global { return .ok(self.node(span, global.type, .global(global))); }
                 return .ok(self.constant(span, declaration.type, declaration.value));
             },
+            .broken => return .err(.failed),
         }
     };
 
@@ -495,13 +503,14 @@ pub const Checker = struct {
         if const .container(container) = t {
             if const .some(source) = self.sources.get(container) {
                 if const .some(entry) = source.scope.names.get(name) {
-                    const .global(declaration) = entry else { @panic("only declarations are in a type"); };
+                    const .global(declaration) = entry else { return .err(.failed); };
                     const file = source.scope.find_file();
                     if !declaration.is_pub && self.context.scope.find_file() != file {
                         return .err(self.fail(span, "'{s}' is private to {s}, because it isn't 'pub'", .{ name, file.path }));
                     }
                     return self.use_entry(span, name, entry);
                 }
+                if source.scope.is_broken { return .err(.failed); }
             }
         }
         return .err(self.fail(span, "{s} has nothing named '{s}'", .{ self.text_of(t), name }));
@@ -637,14 +646,12 @@ pub const Checker = struct {
     const new_file = fn(self: *Checker, file: *const File) Checked(Type) {
         const path = self.files.resolve(file, files_.base_name(file.path));
         self.imported.put(self.gpa, path, .none);
-        const .ok(tree) = parser.parse(self.gpa, file.source, file.base) else .err(mistake) {
-            self.diagnostics.append(self.gpa, mistake);
-            return .err(.failed);
-        };
+        const tree = parser.parse(self.gpa, file.source, file.base);
+        self.diagnostics.append_slice(self.gpa, tree.mistakes);
         const scope = self.create(Scope.{ .parent = .some(self.root), .file = .some(file), .is_lazy = file.is_std() });
         const saved = self.enter(scope, .none);
         defer self.context = saved;
-        const t = try(.ok) self.new_container(tree, file.name(), .{ .start = file.base, .end = file.base });
+        const t = try(.ok) self.new_container(tree.file, file.name(), .{ .start = file.base, .end = file.base });
         self.imported.put(self.gpa, path, .some(t));
         return .ok(t);
     };

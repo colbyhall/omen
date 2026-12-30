@@ -1,0 +1,75 @@
+tests/bare/wrong/syntax.omen:4:1: error: field 'let' needs a type
+    let limit = 5;
+    ^^^
+tests/bare/wrong/syntax.omen:6:1: error: expected a field or a declaration, found 'fn'
+    fn double(x: i32) i32 {
+    ^^
+tests/bare/wrong/syntax.omen:7:17: error: expected ';'
+        return x * 2
+                    ^
+tests/bare/wrong/syntax.omen:11:11: error: expected ','
+        x: i32
+              ^
+tests/bare/wrong/syntax.omen:14:65: error: expected ';'
+        pub const sum = fn(self: Point) i32 { return self.x + self.y };
+                                                                    ^
+tests/bare/wrong/syntax.omen:18:5: error: field 'x' needs a type
+        x i32,
+        ^
+tests/bare/wrong/syntax.omen:21:9: error: expected 'const' or 'var' after 'pub', found 'fn'
+        pub fn add(self: Broken) i32 { return self.x + limit; }
+            ^^
+tests/bare/wrong/syntax.omen:25:18: error: expected an expression, found ';'
+        const b = a +;
+                     ^
+tests/bare/wrong/syntax.omen:26:15: error: expected ')', found '{'
+        if (a > 3 {
+                  ^
+tests/bare/wrong/syntax.omen:27:17: error: expected ';'
+            return 1 2;
+                    ^
+tests/bare/wrong/syntax.omen:30:19: error: expected ','
+            1 => foo(1 2),
+                      ^
+tests/bare/wrong/syntax.omen:32:11: error: expected '=>', found '->'
+            3 -> baz(),
+              ^^
+tests/bare/wrong/syntax.omen:35:9: error: expected a name, found '('
+        for (int i = 0; i < 5; i++) {
+            ^
+tests/bare/wrong/syntax.omen:36:13: error: expected an expression, found '='
+            b = = 3;
+                ^
+tests/bare/wrong/syntax.omen:38:17: error: expected an expression, found ';'
+        return a && ; b;
+                    ^
+tests/bare/wrong/syntax.omen:41:25: error: expected ','
+    const params = fn(a: i32 b: i32) void {
+                            ^
+tests/bare/wrong/syntax.omen:42:6: error: expected ';'
+        a b;
+         ^
+tests/bare/wrong/syntax.omen:45:14: error: string is not closed
+    const text = "not closed;
+                 ^^^^^^^^^^^^
+tests/bare/wrong/syntax.omen:46:16: error: character is empty or not closed
+    const letter = 'ab;
+                   ^^^^
+tests/bare/wrong/syntax.omen:48:19: error: unexpected character
+    const unknown = 5 $ 3;
+                      ^
+tests/bare/wrong/syntax.omen:51:14: error: expected ','
+        @expect(1 = 1);
+                 ^
+tests/bare/wrong/syntax.omen:55:6: error: expected ';'
+        1 1;
+         ^
+tests/bare/wrong/syntax.omen:63:52: error: expected bool, found i32
+    const result = fn(p: Point) void { const a: bool = p.sum(); };
+                                                       ^^^^^^^
+tests/bare/wrong/syntax.omen:64:47: error: expected bool, found i32
+    const signature = fn() void { const a: bool = several(3); };
+                                                  ^^^^^^^^^^
+tests/bare/wrong/syntax.omen:65:42: error: Point has no field 'z'
+    const member = fn(p: Point) i32 { return p.z; };
+                                             ^^^

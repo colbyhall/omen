@@ -1,0 +1,24 @@
+tests/bare/wrong/unopened.omen:3:29: error: expected '{'
+    const first = fn(a: i32) i32
+                                ^
+tests/bare/wrong/unopened.omen:8:14: error: expected '{'
+        if a == 1
+                 ^
+tests/bare/wrong/unopened.omen:14:13: error: expected '{'
+            1 =>
+                ^
+tests/bare/wrong/unopened.omen:25:5: error: there is no '{' for this '}'
+        }
+        ^
+tests/bare/wrong/unopened.omen:26:15: error: expected i32, found bool
+        _ = first(true);
+                  ^^^^
+tests/bare/wrong/unopened.omen:30:15: error: expected '{', found 'return'
+        if a == 1 return; }
+                  ^^^^^^
+tests/bare/wrong/unopened.omen:32:1: error: there is no '{' for this '}'
+    };
+    ^
+tests/bare/wrong/unopened.omen:34:21: error: expected bool, found a whole number
+    const fifth: bool = 5;
+                        ^

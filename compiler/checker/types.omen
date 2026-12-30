@@ -131,7 +131,11 @@ pub const new_container = fn(self: *Checker, source: ast.Container, name: []cons
         .@"union" => return .err(self.unsupported(span, "unions without '(enum)' are")),
     };
     const container = self.create(Container.{ .id = self.new_id(), .name = name, .kind = kind });
-    const scope = self.create(Scope.{ .parent = .some(self.context.scope), .container = .some(container) });
+    const scope = self.create(Scope.{
+        .parent = .some(self.context.scope),
+        .container = .some(container),
+        .is_broken = source.is_broken,
+    });
     const trace = self.context.trace;
     const saved = self.enter(scope, trace);
     defer self.context = saved;
@@ -163,6 +167,7 @@ pub const new_container = fn(self: *Checker, source: ast.Container, name: []cons
                 const is_wanted = self.files.for_tests && (self.tests_std() || !scope.find_file().is_std());
                 if is_wanted { try(.ok) add_test(self, t.name, t.body, scope); }
             },
+            .broken(broken) => _ = self.declare(broken.span, broken.name, .broken),
             .comptime_(block) => self.comptime_blocks.append(self.gpa, .{ .source = block, .scope = scope, .trace = trace }),
         }
     }
@@ -198,6 +203,8 @@ pub const resolve_fields = fn(self: *Checker, container: *Container, used_at: Sp
     }
     info.state = .working;
     defer(.err(_)) info.state = .failed;
+    // Already reported.
+    if info.source.is_broken { return .err(.failed); }
     const saved = self.enter(info.scope, info.trace);
     defer self.context = saved;
 

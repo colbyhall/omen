@@ -1,12 +1,15 @@
-// Turns source text into the syntax tree of ast.omen. It stops at the first
-// mistake.
+// Turns source text into the syntax tree of ast.omen.
+//
+// After a mistake, it goes on with the next statement, `switch` arm or member. The tree
+// says what couldn't be read, so that nothing complains about that again.
 //
 // This has to give the same trees and messages as src/parser.zig. `zig build test`
-// compares the trees of our own files, and the tests below are the same as in
+// compares the trees of our own files, and most of the tests below are the same as in
 // src/parser_test.zig.
 
 const std = @import("std");
 const ast = @import("ast.omen");
+const braces = @import("braces.omen");
 const dump = @import("dump.omen");
 const tokenizer = @import("tokenizer.omen");
 const Allocator = std.mem.Allocator;
@@ -25,28 +28,65 @@ pub const Diagnostic = struct {
     trace: []const Span = &.{},
 };
 
-pub const Parsed = fn(comptime T: type) type { return std.Result(T, Diagnostic); };
+pub const Tree = struct {
+    file: ast.Container,
+    // In the order of the file. Without any, nothing in the tree is broken.
+    mistakes: []const Diagnostic,
+};
 
 // Parses a whole file, which is the body of a struct. `base` is the position of its
 // first byte. The tree is never freed, so `gpa` should be an arena.
-pub const parse = fn(gpa: Allocator, source: []const u8, base: u32) Parsed(ast.Container) {
-    var tokens: ArrayList(Token) = .empty;
-    var rest: tokenizer.Tokenizer = .{ .source = source };
-    while true {
-        const token = rest.next();
-        tokens.append(gpa, token);
-        if token.tag == .eof { break; }
+pub const parse = fn(gpa: Allocator, source: []const u8, base: u32) Tree {
+    const repaired = braces.repair(gpa, source, tokenizer.all(gpa, source));
+    var parser: Parser = .{ .gpa = gpa, .source = source, .base = base, .tokens = repaired.tokens };
+    for token in repaired.wrong {
+        parser.mistakes.append(gpa, .{
+            .span = .{ .start = base + token.start, .end = base + token.end },
+            .message = if token.tag == .r_brace { "there is no '{' for this '}'" } else if braces.is_added(token) {
+                "expected '{'"
+            } else {
+                "this '{' is never closed"
+            },
+        });
     }
-    var parser: Parser = .{ .gpa = gpa, .source = source, .base = base, .tokens = tokens.items };
-    const members = try(.ok) parser.parse_members(.@"struct", .eof);
-    return .ok(.{ .kind = .@"struct", .tag_type = .none, .members = members });
+    const file = parser.parse_members(.@"struct", .none, .eof);
+    if repaired.wrong.len == 0 { return .{ .file = file, .mistakes = parser.mistakes.items }; }
+
+    const found = parser.mistakes.items;
+    std.algo.sort_stable_by(gpa, found, comes_first);
+    var mistakes: ArrayList(Diagnostic) = .empty;
+    var first: usize = 0;
+    var brace: usize = 0;
+    while first < found.len {
+        // All that are on one line.
+        var end = first + 1;
+        while end < found.len {
+            const between = source[found[end - 1].span.start - base..found[end].span.start - base];
+            if std.string.contains(between, "\n") { break; }
+            end += 1;
+        }
+        // If one of them is about a brace, only the first is certain.
+        const last = found[end - 1].span.start - base;
+        const has_brace = brace < repaired.wrong.len && repaired.wrong[brace].start <= last;
+        while brace < repaired.wrong.len && repaired.wrong[brace].start <= last { brace += 1; }
+        mistakes.append_slice(gpa, if has_brace { found[first..first + 1] } else { found[first..end] });
+        first = end;
+    }
+    return .{ .file = file, .mistakes = mistakes.items };
 };
+
+const comes_first = fn(a: Diagnostic, b: Diagnostic) bool { return a.span.start < b.span.start; };
+
+const Parsed = fn(comptime T: type) type { return std.Result(T, Diagnostic); };
 
 const BlockKind = enum {
     plain,
     // Has no value; it must use `return`.
     function,
 };
+
+// A statement, or the value at the end of a block.
+const Line = union(enum) { statement: ast.Statement, value: *Expr };
 
 const PatternPlace = enum {
     // A bare name compares against an existing value.
@@ -65,6 +105,14 @@ const Parser = struct {
     // Whether a `{` after `fn() T` starts its body. If not, it belongs to what is
     // around it, as in `if t == fn() void { ... }`.
     takes_body: bool = true,
+    mistakes: ArrayList(Diagnostic) = .empty,
+    // The token where the last mistake was.
+    last_mistake: ?usize = .none,
+    // Whether there was a mistake in the function or member that is being read. One in
+    // the body of a function isn't one in what is around it.
+    is_broken: bool = false,
+    // Only known after a mistake.
+    lines: []const braces.Line = &.{},
 
     // ---- Tokens ----
 
@@ -79,6 +127,7 @@ const Parser = struct {
     const advance = fn(self: *Parser) Token {
         const token = self.tokens[self.index];
         if token.tag != .eof { self.index += 1; }
+        if braces.is_added(token) { self.is_broken = true; }
         return token;
     };
 
@@ -94,19 +143,44 @@ const Parser = struct {
         // A missing `;` or `,` belongs at the end of the previous token.
         if (tag == .semicolon || tag == .comma) && self.index > 0 && !is_invalid(self.peek()) {
             const end = self.base + self.tokens[self.index - 1].end;
-            return .err(.{
+            const mistake: Diagnostic = .{
                 .span = .{ .start = end, .end = end },
                 .message = std.fmt.alloc(self.gpa, "expected {s}", .{wanted}),
-            });
+            };
+            // It's clear what was meant, so go on as if it was there.
+            if tag == .semicolon && self.is_line_done() {
+                self.report(mistake);
+                return .ok;
+            }
+            return .err(mistake);
         }
         return .err(self.expected(wanted));
     };
 
+    // The `,` after something in braces. The last one can go without.
+    const expect_comma = fn(self: *Parser) Parsed(void) {
+        if self.peek() == .r_brace || self.peek() == .eof || self.eat(.comma) { return .ok; }
+        const .err(mistake) = self.expect(.comma) else { return .ok; };
+        if is_invalid(self.peek()) || !self.is_line_done() { return .err(mistake); }
+        self.report(mistake);
+        return .ok;
+    };
+
+    // Whether the last token was the end of a line or of what is in braces.
+    const is_line_done = fn(self: *const Parser) bool {
+        if self.peek() == .r_brace || self.peek() == .eof { return true; }
+        const token = self.tokens[self.index - 1];
+        return braces.is_added(token) || std.string.contains(self.source[token.end..self.tokens[self.index].start], "\n");
+    };
+
     const expect_name = fn(self: *Parser) Parsed([]const u8) {
         if !is_name(self.peek()) { return .err(self.expected("a name")); }
-        const token = self.advance();
+        return .ok(self.name_of(self.advance()));
+    };
+
+    const name_of = fn(self: *const Parser, token: Token) []const u8 {
         const text = token.text(self.source);
-        return .ok(if token.tag == .quoted_identifier { text[2..text.len - 1] } else { text });
+        return if token.tag == .quoted_identifier { text[2..text.len - 1] } else { text };
     };
 
     // Whether the next token is this name, and not in quotes.
@@ -133,6 +207,77 @@ const Parser = struct {
         };
     };
 
+    const report = fn(self: *Parser, mistake: Diagnostic) void {
+        // Not twice about the same token, and not next to a brace that was missing.
+        const is_known = if const .some(last) = self.last_mistake { last == self.index } else { false };
+        const is_after_brace = self.index > 0 && braces.is_added(self.tokens[self.index - 1]);
+        if !is_known && !is_after_brace && !braces.is_added(self.tokens[self.index]) {
+            self.mistakes.append(self.gpa, mistake);
+        }
+        self.last_mistake = .some(self.index);
+    };
+
+    // Reports a mistake in what starts at the token `first`, and goes to what comes after
+    // it. `separator` is what ends it, if that isn't a `}` or the end of the line.
+    //
+    // It reads the blocks on the way there, so that their mistakes are shown too.
+    const recover = fn(self: *Parser, first: usize, separator: Tag, mistake: Diagnostic) void {
+        self.report(mistake);
+        self.is_broken = true;
+        if self.lines.len == 0 { self.lines = braces.lines_of(self.gpa, self.source, self.tokens); }
+
+        const wrong = self.index;
+        // What the next `{` is for.
+        var head: ?Tag = .none;
+        var depth: usize = 0;
+        var brackets: usize = 0;
+        self.index = first;
+        while self.peek() != .eof {
+            const at = self.index;
+            const tag = self.peek();
+            // Only what comes after the mistake can end it.
+            const is_after = at >= wrong && at > first && depth == 0;
+            if is_after {
+                if tag == .r_brace { return; }
+                const line = self.lines[at];
+                if line.is_first && line.indent <= self.lines[first].indent && can_start(tag, separator) { return; }
+            }
+            self.index += 1;
+            switch tag {
+                .l_brace => {
+                    const is_literal = at > 0 && self.tokens[at - 1].tag == .dot;
+                    if head == .none || is_literal || at < wrong || depth > 0 {
+                        depth += 1;
+                        continue;
+                    }
+                    if const .some(.kw_switch) = head { _ = self.parse_arms(); } else {
+                        self.index = at;
+                        _ = self.parse_block(.none, if const .some(.kw_fn) = head { .function } else { .plain });
+                    }
+                    head = .none;
+                },
+                .r_brace => if depth > 0 { depth -= 1; },
+                _ => {},
+            }
+            if depth > 0 { continue; }
+            switch tag {
+                .kw_fn | .kw_if | .kw_else | .kw_while | .kw_for | .kw_switch => head = .some(tag),
+                .kw_struct | .kw_enum | .kw_union => head = .none,
+                .l_paren | .l_bracket => brackets += 1,
+                .r_paren | .r_bracket => if brackets > 0 { brackets -= 1; },
+                .semicolon => {
+                    // The ones in `for (i = 0; i < n; i++)` don't end anything, and neither
+                    // does one that is the mistake itself.
+                    const is_at_end = self.lines[self.index].is_first || self.peek() == .r_brace;
+                    const is_end = is_at_end || brackets == 0 && at != wrong;
+                    if at >= wrong && is_end && self.peek() != .kw_else { return; }
+                },
+                .comma => if at >= wrong && brackets == 0 && separator == .comma { return; },
+                _ => {},
+            }
+        }
+    };
+
     // ---- Nodes ----
 
     const start = fn(self: *const Parser) u32 { return self.base + self.tokens[self.index].start; };
@@ -156,40 +301,82 @@ const Parser = struct {
 
     // ---- Containers ----
 
-    const parse_members = fn(self: *Parser, kind: ast.Container.Kind, end: Tag) Parsed([]const ast.Member) {
+    // Starts after the `{`, and takes the `}` too.
+    const parse_members = fn(self: *Parser, kind: ast.Container.Kind, tag_type: ?*Expr, end: Tag) ast.Container {
+        const outside = self.is_broken;
+        defer self.is_broken = outside;
         var members: ArrayList(ast.Member) = .empty;
+        var is_broken = false;
         while self.peek() != end {
-            const from = self.start();
-            switch self.peek() {
-                .kw_pub | .kw_const | .kw_var => {
-                    const is_pub = self.eat(.kw_pub);
-                    if self.peek() != .kw_const && self.peek() != .kw_var {
-                        return .err(self.expected("'const' or 'var' after 'pub'"));
-                    }
-                    if self.peek_at(1) == .dot {
-                        _ = self.advance();
-                        return .err(self.expected("a name, since patterns only work inside functions"));
-                    }
-                    const declaration = try(.ok) self.parse_declaration(false);
-                    members.append(self.gpa, .declaration(.{ .is_pub = is_pub, .declaration = declaration }));
+            const first = self.index;
+            self.is_broken = false;
+            switch self.parse_member(kind, end) {
+                .ok(member) => if !self.is_broken {
+                    members.append(self.gpa, member);
+                    continue;
                 },
-                .kw_comptime => {
-                    _ = self.advance();
-                    members.append(self.gpa, .comptime_(try(.ok) self.parse_block(.none, .plain)));
+                .err(mistake) => {
+                    const is_field = is_name(self.tokens[first].tag);
+                    self.recover(first, if is_field { .comma } else { .semicolon }, mistake);
                 },
-                .identifier | .quoted_identifier => {
-                    // Everywhere else, `test` is a name like any other.
-                    if self.is_at("test") && (self.peek_at(1) == .string || self.peek_at(1) == .l_brace) {
-                        members.append(self.gpa, try(.ok) self.parse_test(end));
-                        continue;
-                    }
-                    members.append(self.gpa, try(.ok) self.parse_field(kind));
-                    if self.peek() != end { try(.ok) self.expect(.comma); }
-                },
-                _ => return .err(self.expected("a field or a declaration")),
+            }
+            if const .some(name) = self.declared_name(first) {
+                members.append(self.gpa, .broken(.{ .span = self.span_from(self.base + self.tokens[first].start), .name = name }));
+            } else if self.tokens[first].tag != .kw_comptime && !self.is_test(first) {
+                is_broken = true;
             }
         }
-        return .ok(members.items);
+        self.is_broken = false;
+        _ = self.advance();
+        return .{
+            .kind = kind,
+            .tag_type = tag_type,
+            .members = members.items,
+            .is_broken = is_broken || self.is_broken,
+        };
+    };
+
+    const parse_member = fn(self: *Parser, kind: ast.Container.Kind, end: Tag) Parsed(ast.Member) {
+        switch self.peek() {
+            .kw_pub | .kw_const | .kw_var => {
+                const is_pub = self.eat(.kw_pub);
+                if self.peek() != .kw_const && self.peek() != .kw_var {
+                    return .err(self.expected("'const' or 'var' after 'pub'"));
+                }
+                if self.peek_at(1) == .dot {
+                    _ = self.advance();
+                    return .err(self.expected("a name, since patterns only work inside functions"));
+                }
+                return .ok(.declaration(.{ .is_pub = is_pub, .declaration = try(.ok) self.parse_declaration(false) }));
+            },
+            .kw_comptime => {
+                _ = self.advance();
+                return .ok(.comptime_(try(.ok) self.parse_block(.none, .plain)));
+            },
+            .identifier | .quoted_identifier => {
+                if self.is_test(self.index) { return self.parse_test(end); }
+                const field = try(.ok) self.parse_field(kind);
+                try(.ok) self.expect_comma();
+                return .ok(field);
+            },
+            _ => return .err(self.expected("a field or a declaration")),
+        }
+    };
+
+    // The name in `const x` or `pub const x`.
+    const declared_name = fn(self: *const Parser, first: usize) ?[]const u8 {
+        const keyword = if self.tokens[first].tag == .kw_pub { first + 1 } else { first };
+        if self.tokens[keyword].tag != .kw_const && self.tokens[keyword].tag != .kw_var { return .none; }
+        const token = self.tokens[keyword + 1];
+        return if is_name(token.tag) { .some(self.name_of(token)) } else { .none };
+    };
+
+    // Whether a test starts here. Everywhere else, `test` is a name like any other.
+    const is_test = fn(self: *const Parser, index: usize) bool {
+        const token = self.tokens[index];
+        if token.tag != .identifier || !std.mem.eql(u8, token.text(self.source), "test") { return false; }
+        const next = self.tokens[index + 1].tag;
+        return next == .string || next == .l_brace;
     };
 
     const parse_test = fn(self: *Parser, end: Tag) Parsed(ast.Member) {
@@ -253,9 +440,8 @@ const Parser = struct {
             try(.ok) self.expect(.r_paren);
         }
         try(.ok) self.expect(.l_brace);
-        const members = try(.ok) self.parse_members(kind, .r_brace);
-        try(.ok) self.expect(.r_brace);
-        return .ok(self.new_expr(from, .container(.{ .kind = kind, .tag_type = tag_type, .members = members })));
+        const container = self.parse_members(kind, tag_type, .r_brace);
+        return .ok(self.new_expr(from, .container(container)));
     };
 
     // ---- Statements ----
@@ -308,34 +494,40 @@ const Parser = struct {
         var statements: ArrayList(ast.Statement) = .empty;
         var value: ?*Expr = .none;
         while self.peek() != .r_brace {
-            const statement_start = self.start();
-            const statement = try(.ok) self.parse_statement();
-            if const .expression(expr) = statement {
-                if self.tokens[self.index - 1].tag != .semicolon {
-                    const is_last = self.peek() == .r_brace;
-                    if is_last && kind == .plain && has_value(expr) {
-                        value = .some(expr);
-                        break;
-                    }
-                    // Something like `if` or `switch` can be a statement by itself.
-                    if !ends_with_block(expr) {
-                        if is_last && kind == .function {
-                            return .err(.{ .span = expr.span, .message = "a function body needs 'return' to produce a value" });
-                        }
-                        try(.ok) self.expect(.semicolon);
-                    }
-                }
+            const first = self.index;
+            switch self.parse_line(kind) {
+                .ok(.value(expr)) => value = .some(expr),
+                .ok(.statement(statement)) => statements.append(self.gpa, statement),
+                .err(mistake) => self.recover(first, .semicolon, mistake),
             }
-            statements.append(self.gpa, .{ .span = self.span_from(statement_start), .kind = statement });
         }
-        try(.ok) self.expect(.r_brace);
+        _ = self.advance();
         const block = self.gpa.create(Block);
         block.* = .{ .span = self.span_from(from), .label = label, .statements = statements.items, .value = value };
         return .ok(block);
     };
 
+    const parse_line = fn(self: *Parser, kind: BlockKind) Parsed(Line) {
+        const from = self.start();
+        const statement = try(.ok) self.parse_statement();
+        if const .expression(expr) = statement {
+            if self.tokens[self.index - 1].tag != .semicolon {
+                const is_last = self.peek() == .r_brace;
+                if is_last && kind == .plain && has_value(expr) { return .ok(.value(expr)); }
+                // Something like `if` or `switch` can be a statement by itself.
+                if !ends_with_block(expr) {
+                    if is_last && kind == .function {
+                        return .err(.{ .span = expr.span, .message = "a function body needs 'return' to produce a value" });
+                    }
+                    try(.ok) self.expect(.semicolon);
+                }
+            }
+        }
+        return .ok(.statement(.{ .span = self.span_from(from), .kind = statement }));
+    };
+
     // Takes the semicolon too. It is only missing after an expression, where
-    // `parse_block` decides what that means.
+    // `parse_line` decides what that means.
     const parse_statement = fn(self: *Parser) Parsed(ast.Statement.Kind) {
         switch self.peek() {
             .kw_const | .kw_var => return .ok(.declaration(try(.ok) self.parse_declaration(false))),
@@ -521,15 +713,30 @@ const Parser = struct {
         try(.ok) self.expect(.kw_switch);
         const operand = try(.ok) self.parse_head();
         try(.ok) self.expect(.l_brace);
+        const arms = self.parse_arms();
+        return .ok(self.new_expr(from, .switch_(.{ .label = label, .operand = operand, .arms = arms })));
+    };
+
+    // Starts after the `{`, and takes the `}` too.
+    const parse_arms = fn(self: *Parser) []const ast.Arm {
         var arms: ArrayList(ast.Arm) = .empty;
         while self.peek() != .r_brace {
-            const pattern = try(.ok) self.parse_pattern(.top);
-            try(.ok) self.expect(.fat_arrow);
-            arms.append(self.gpa, .{ .pattern = pattern, .body = try(.ok) self.parse_arm_body() });
-            if self.peek() != .r_brace { try(.ok) self.expect(.comma); }
+            const first = self.index;
+            switch self.parse_arm() {
+                .ok(arm) => arms.append(self.gpa, arm),
+                .err(mistake) => self.recover(first, .comma, mistake),
+            }
         }
-        try(.ok) self.expect(.r_brace);
-        return .ok(self.new_expr(from, .switch_(.{ .label = label, .operand = operand, .arms = arms.items })));
+        _ = self.advance();
+        return arms.items;
+    };
+
+    const parse_arm = fn(self: *Parser) Parsed(ast.Arm) {
+        const pattern = try(.ok) self.parse_pattern(.top);
+        try(.ok) self.expect(.fat_arrow);
+        const body = try(.ok) self.parse_arm_body();
+        try(.ok) self.expect_comma();
+        return .ok(.{ .pattern = pattern, .body = body });
     };
 
     // `=> return x` is short for `=> { return x; }`, and the tree is the same. So is
@@ -828,7 +1035,7 @@ const Parser = struct {
                 });
             }
             elements.append(self.gpa, .{ .name = name, .value = value });
-            if self.peek() != .r_brace { try(.ok) self.expect(.comma); }
+            try(.ok) self.expect_comma();
         }
         try(.ok) self.expect(.r_brace);
         return .ok(self.new_expr(from, .literal(.{ .type = type_, .elements = elements.items })));
@@ -886,7 +1093,12 @@ const Parser = struct {
             if const .some(span) = unnamed {
                 return .err(.{ .span = span, .message = "this parameter needs a name, as in 'x: T'" });
             }
-            body = .some(try(.ok) self.parse_block(.none, .function));
+            const outside = self.is_broken;
+            defer self.is_broken = outside;
+            self.is_broken = false;
+            const block = try(.ok) self.parse_block(.none, .function);
+            block.is_broken = self.is_broken;
+            body = .some(block);
         }
         return .ok(self.new_expr(from, .function(.{
             .params = params.items,
@@ -934,6 +1146,16 @@ const is_invalid = fn(tag: Tag) bool {
     };
 };
 
+// Whether a line could start with this, instead of going on with the one before it.
+const can_start = fn(tag: Tag, separator: Tag) bool {
+    return switch tag {
+        .r_paren | .r_bracket | .l_brace | .semicolon | .comma | .kw_else | .equal | .fat_arrow => false,
+        // Starts an arm of a `switch`, but not a statement.
+        .dot => separator == .comma,
+        _ => precedence(tag) == 0,
+    };
+};
+
 const is_name = fn(tag: Tag) bool { return tag == .identifier || tag == .quoted_identifier; };
 
 // Whether a statement made of this expression can go without a semicolon.
@@ -961,8 +1183,9 @@ const has_value = fn(expr: *const Expr) bool {
 const expect_tree = fn(source: []const u8, wanted: []const u8) void {
     var arena: std.heap.Arena = .init(std.testing.gpa);
     defer arena.deinit();
-    const .ok(tree) = parse(arena.allocator(), source, 0) else .err(diagnostic) { @panic(diagnostic.message); };
-    @expectEqual(dump.file(arena.allocator(), tree), wanted);
+    const tree = parse(arena.allocator(), source, 0);
+    if tree.mistakes.len > 0 { @panic(tree.mistakes[0].message); }
+    @expectEqual(dump.file(arena.allocator(), tree.file), wanted);
 };
 
 // Parses `source` as the value of a declaration.
@@ -975,13 +1198,14 @@ const expect_body = fn(comptime source: []const u8, comptime wanted: []const u8)
     expect_expr("fn() void {" ++ source ++ "}", "(fn () void (block\n" ++ wanted ++ "))");
 };
 
-// `at` is the text that the error should point to.
+// `at` is the text that the only error should point to.
 const expect_error = fn(source: []const u8, at: []const u8, message: []const u8) void {
     var arena: std.heap.Arena = .init(std.testing.gpa);
     defer arena.deinit();
-    const .err(diagnostic) = parse(arena.allocator(), source, 0) else { @panic("expected an error"); };
-    @expectEqual(diagnostic.message, message);
-    @expectEqual(source[diagnostic.span.start..diagnostic.span.end], at);
+    const mistakes = parse(arena.allocator(), source, 0).mistakes;
+    @expectEqual(mistakes.len, 1);
+    @expectEqual(mistakes[0].message, message);
+    @expectEqual(source[mistakes[0].span.start..mistakes[0].span.end], at);
 };
 
 test "precedence" {
@@ -1139,15 +1363,68 @@ test "every beginning of a program either parses or gives an error" {
     for end in 0..source.len {
         var arena: std.heap.Arena = .init(std.testing.gpa);
         defer arena.deinit();
-        const .err(diagnostic) = parse(arena.allocator(), source[0..end], 0) else { continue; };
-        @expect(diagnostic.span.start <= diagnostic.span.end);
-        @expect(diagnostic.span.end <= end);
+        for mistake in parse(arena.allocator(), source[0..end], 0).mistakes {
+            @expect(mistake.span.start <= mistake.span.end);
+            @expect(mistake.span.end <= end);
+        }
     }
+}
+
+// `wanted` has a line and a message for each mistake.
+const expect_errors = fn(source: []const u8, wanted: []const u8) void {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var text: ArrayList(u8) = .empty;
+    for mistake in parse(gpa, source, 0).mistakes {
+        var line: usize = 1;
+        for byte in source[0..mistake.span.start] { if byte == '\n' { line += 1; } }
+        text.append_slice(gpa, std.fmt.alloc(gpa, "{d} {s}\n", .{ line, mistake.message }));
+    }
+    @expectEqual(text.items, wanted);
+};
+
+test "it goes on after a mistake" {
+    expect_errors("const a = ;\nconst b = 5\nconst = 3;\nconst d = 1;\n", "1 expected an expression, found ';'\n"
+        "2 expected ';'\n"
+        "3 expected a name, found '='\n");
+    // In blocks, also when what is around them is wrong.
+    expect_errors("const f = fn(a b) void {\n    1 1;\n    if a b {\n        2 2;\n    } else {\n        3 3;\n    }\n};", "1 expected ','\n"
+        "2 expected ';'\n"
+        "3 expected '{', found 'b'\n"
+        "4 expected ';'\n"
+        "6 expected ';'\n");
+    // In the arms of a `switch`, also when what is in front of them is wrong.
+    expect_errors("const x = switch a b {\n    1 => 2 3,\n    4 -> 5,\n    6 => 7\n    8 => 9,\n};", "1 expected '{', found 'b'\n"
+        "2 expected ','\n"
+        "3 expected '=>', found '->'\n"
+        "4 expected ','\n");
+    expect_errors("const f = fn() void {\n    for (int i = 0; i < 5; i++) {\n        1 1;\n    }\n    2 2;\n};", "2 expected a name, found '('\n"
+        "3 expected ';'\n"
+        "5 expected ';'\n");
+}
+
+test "one mistake gives one error" {
+    // The rest of a list, of a string that isn't closed, and of a missing bracket.
+    expect_errors("const x = a(1 2, 3, .{ 4, 5 }, 6);\nconst y = 1;", "1 expected ','\n");
+    expect_errors("const f = fn() void {\n    a(\"b);\n};", "2 string is not closed\n");
+    expect_errors("const f = fn() void { a(\"b); };\nconst y = 1;", "1 string is not closed\n");
+    expect_errors("const f = fn() void {\n    a(1, 2;\n    b(3);\n};", "2 expected ','\n");
+    expect_errors("const x = a && ; b;\nconst y = 1;", "1 expected an expression, found ';'\n");
+}
+
+test "a brace that is missing" {
+    expect_errors("const f = fn() void {\n    if a {\n        b();\n\n    c();\n};\nconst x = ;", "2 this '{' is never closed\n"
+        "7 expected an expression, found ';'\n");
+    expect_errors("const f = fn() void {\n    a();\n\nconst g = fn() void {\n    b();\n};", "1 this '{' is never closed\n");
+    expect_errors("const f = fn() void\n    a();\n};\nconst x = ;", "1 expected '{'\n4 expected an expression, found ';'\n");
+    expect_errors("const f = fn() void {\n    a();\n}\n};", "4 there is no '{' for this '}'\n");
 }
 
 test "a file that isn't the first one" {
     var arena: std.heap.Arena = .init(std.testing.gpa);
     defer arena.deinit();
-    const .err(diagnostic) = parse(arena.allocator(), "const a = $;", 1000) else { @panic("expected an error"); };
-    @expectEqual(diagnostic.span, .{ .start = 1010, .end = 1011 });
+    const mistakes = parse(arena.allocator(), "const a = $;", 1000).mistakes;
+    @expectEqual(mistakes.len, 1);
+    @expectEqual(mistakes[0].span, .{ .start = 1010, .end = 1011 });
 }

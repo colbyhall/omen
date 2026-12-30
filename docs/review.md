@@ -5,10 +5,10 @@ give the same messages, so every fix would have to be written twice.
 
 ## From text to syntax tree
 
-- [ ] Go on after a syntax mistake, from the next declaration. Now only the first
-      one is shown, and it hides the type errors too.
-- [ ] When a `}` is missing, also point to the `{` that is never closed. Now the
-      message is only about the end of the file.
+- [x] Go on after a syntax mistake, and show the type errors too. Only the first
+      mistake was shown.
+- [x] When a `}` is missing, point to the `{` that is never closed. The message was
+      only about the end of the file.
 - [ ] Limit how deep code can be nested, with a message. `omen parse` crashes
       somewhere between 3,000 and 10,000 parentheses, and `omen c` between 700,000
       and a million.

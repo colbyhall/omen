@@ -58,6 +58,7 @@ const Dumper = struct {
                 try self.block(b);
                 try w.writeByte(')');
             },
+            .broken => |b| try w.print("(broken {s})", .{b.name}),
         }
     }
 

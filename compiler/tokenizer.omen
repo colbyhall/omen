@@ -206,6 +206,17 @@ pub const text_of = fn(tag: Tag) []const u8 {
     @panic("only symbols and keywords always look the same");
 };
 
+// Every token of a file, with `.eof` at the end.
+pub const all = fn(gpa: std.mem.Allocator, source: []const u8) []const Token {
+    var tokens: std.ArrayList(Token) = .empty;
+    var tokenizer: Tokenizer = .{ .source = source };
+    while true {
+        const token = tokenizer.next();
+        tokens.append(gpa, token);
+        if token.tag == .eof { return tokens.items; }
+    }
+};
+
 pub const Tokenizer = struct {
     source: []const u8,
     index: usize = 0,

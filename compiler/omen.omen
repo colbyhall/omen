@@ -113,11 +113,10 @@ const main = fn() void {
     }
     const .some(file) = files.add(path, source) else { stop(1, "{s} is too big\n", .{path}); };
     if command == .parse {
-        const .ok(tree) = parser.parse(gpa, file.source, file.base) else .err(mistake) {
-            print_diagnostic(gpa, &files, mistake);
-            std.process.exit(1);
-        };
-        std.io.print("{s}", .{dump.file(gpa, tree)});
+        const tree = parser.parse(gpa, file.source, file.base);
+        for mistake in tree.mistakes { print_diagnostic(gpa, &files, mistake); }
+        if tree.mistakes.len > 0 { std.process.exit(1); }
+        std.io.print("{s}", .{dump.file(gpa, tree.file)});
         return;
     }
 

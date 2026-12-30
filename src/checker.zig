@@ -57,6 +57,9 @@ const Scope = struct {
     /// Declarations inside are only checked when used. Set for the known
     /// arguments of a generic function, and for the standard library.
     is_lazy: bool = false,
+    /// Whether names may be missing, because of a mistake that was already
+    /// reported.
+    is_broken: bool = false,
     names: std.StringHashMapUnmanaged(Entry) = .empty,
 
     fn findFile(scope: *const Scope) *const File {
@@ -69,6 +72,8 @@ const Entry = union(enum) {
     constant: struct { type: Type, value: Value },
     local: *typed.Local,
     global: *Declaration,
+    /// It has a mistake that was already reported.
+    broken,
 };
 
 /// How the code being checked came to be needed, innermost first. Mistakes in
@@ -496,11 +501,14 @@ pub const Checker = struct {
     fn checkName(self: *Checker, span: Span, name: []const u8) Error!*Node {
         if (Type.named(name)) |t| return self.constant(span, .type, .{ .type = t });
         var scope: ?*Scope = self.scope;
+        var is_broken = false;
         while (scope) |s| : (scope = s.parent) {
+            if (s.is_broken) is_broken = true;
             const entry = s.names.get(name) orelse continue;
             return self.useEntry(span, name, entry);
         }
         if (std.mem.eql(u8, name, "_")) return self.fail(span, "'_' can only be assigned to", .{});
+        if (is_broken) return error.CheckFailed;
         return self.fail(span, "unknown name '{s}'", .{name});
     }
 
@@ -518,6 +526,7 @@ pub const Checker = struct {
                 if (declaration.global) |global| return self.node(span, global.type, .{ .global = global });
                 return self.constant(span, declaration.type, declaration.value);
             },
+            .broken => return error.CheckFailed,
         }
     }
 
@@ -527,18 +536,12 @@ pub const Checker = struct {
     fn newFile(self: *Checker, file: *const File) Error!Type {
         const path = try self.files.resolve(file, std.fs.path.basenamePosix(file.path));
         try self.imported.put(self.arena, path, null);
-        var mistake: Diagnostic = undefined;
-        const tree = parser.parse(self.arena, file.source, file.base, &mistake) catch |e| switch (e) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.ParseFailed => {
-                try self.diagnostics.append(self.arena, mistake);
-                return error.CheckFailed;
-            },
-        };
+        const tree = try parser.parse(self.arena, file.source, file.base);
+        try self.diagnostics.appendSlice(self.arena, tree.mistakes);
         const scope = try self.create(Scope{ .parent = &self.root, .file = file, .is_lazy = file.isStd() });
         const saved = self.enter(scope, null);
         defer self.leave(saved);
-        const t = try self.newContainer(tree, file.name(), .{ .start = file.base, .end = file.base });
+        const t = try self.newContainer(tree.file, file.name(), .{ .start = file.base, .end = file.base });
         try self.imported.put(self.arena, path, t);
         return t;
     }
@@ -695,7 +698,7 @@ pub const Checker = struct {
                 .@"union" => return self.unsupported(span, "unions without '(enum)' are"),
             },
         });
-        const scope = try self.create(Scope{ .parent = self.scope, .container = container });
+        const scope = try self.create(Scope{ .parent = self.scope, .container = container, .is_broken = source.is_broken });
         const trace = self.trace;
         const saved = self.enter(scope, trace);
         defer self.leave(saved);
@@ -723,6 +726,9 @@ pub const Checker = struct {
                 if (!is_lazy) try self.declarations.append(self.arena, declaration);
             },
             .field => {},
+            .broken => |b| self.declare(b.span, b.name, .broken) catch |e| {
+                if (e == error.OutOfMemory) return e;
+            },
             .test_ => |t| if (self.files.for_tests and (!scope.findFile().isStd() or self.testsStd())) try self.addTest(t.name, t.body, scope),
             .comptime_ => |b| try self.comptime_blocks.append(self.arena, .{ .source = b, .scope = scope, .trace = trace }),
         };
@@ -772,6 +778,8 @@ pub const Checker = struct {
         }
         info.state = .working;
         errdefer info.state = .failed;
+        // Already reported.
+        if (info.source.is_broken) return error.CheckFailed;
         const saved = self.enter(info.scope, info.trace);
         defer self.leave(saved);
 
@@ -1128,6 +1136,8 @@ pub const Checker = struct {
         pending.state = .working;
         errdefer pending.state = .failed;
 
+        // Already reported.
+        if (pending.body.is_broken) return error.CheckFailed;
         const saved = self.enter(pending.scope, pending.trace);
         defer self.leave(saved);
         self.function = function;
@@ -2330,12 +2340,14 @@ pub const Checker = struct {
     fn namespaceMember(self: *Checker, span: Span, t: Type, name: []const u8) Error!*Node {
         if (t == .container) if (self.sources.get(t.container)) |source| {
             if (source.scope.names.get(name)) |entry| {
+                if (entry == .broken) return error.CheckFailed;
                 const file = source.scope.findFile();
                 if (!entry.global.is_pub and self.scope.findFile() != file) {
                     return self.fail(span, "'{s}' is private to {s}, because it isn't 'pub'", .{ name, file.path });
                 }
                 return self.useEntry(span, name, entry);
             }
+            if (source.scope.is_broken) return error.CheckFailed;
         };
         return self.fail(span, "{f} has nothing named '{s}'", .{ t, name });
     }

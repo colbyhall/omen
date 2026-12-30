@@ -184,6 +184,8 @@ pub const need_body = fn(self: *Checker, function: *typed.Function, used_at: Spa
     }
     pending.state = .working;
     defer(.err(_)) pending.state = .failed;
+    // Already reported.
+    if pending.body.is_broken { return .err(.failed); }
 
     const saved = self.enter(pending.scope, pending.trace);
     defer self.context = saved;

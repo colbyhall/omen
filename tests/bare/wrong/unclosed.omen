@@ -1,0 +1,33 @@
+// The indentation tells which '{' has no '}'.
+
+const Point = struct { x: i32, y: i32 };
+
+const first = fn(a: i32) i32 {
+    if a > 3 {
+        return 1;
+
+    while a > 2 {
+        return 2;
+    }
+    return 3;
+};
+
+const second = fn(p: Point) void {
+    second(.{ .x = 1, .y = 2);
+    const q: Point = .{ .x = 1, .y = 2;
+    if p.x == 1 { return;
+};
+
+const third = fn() void {
+    first(1);
+
+const fourth = fn() void {
+    const x: bool = 5;
+};
+
+const Fifth = struct {
+    x: i32,
+
+    const y: bool = 6;
+
+const sixth: bool = 7;

@@ -1,0 +1,65 @@
+// After a mistake in the syntax, the rest of the file is still read. Each mistake is
+// reported once, and nothing complains about what couldn't be read.
+
+let limit = 5;
+
+fn double(x: i32) i32 {
+    return x * 2
+}
+
+const Point = struct {
+    x: i32
+    y: i32,
+
+    pub const sum = fn(self: Point) i32 { return self.x + self.y };
+};
+
+const Broken = struct {
+    x i32,
+    y: i32,
+
+    pub fn add(self: Broken) i32 { return self.x + limit; }
+};
+
+const several = fn(a: i32) i32 {
+    const b = a +;
+    if (a > 3 {
+        return 1 2;
+    }
+    switch b {
+        1 => foo(1 2),
+        2 => bar(3),
+        3 -> baz(),
+        _ => {},
+    }
+    for (int i = 0; i < 5; i++) {
+        b = = 3;
+    }
+    return a && ; b;
+};
+
+const params = fn(a: i32 b: i32) void {
+    a b;
+};
+
+const text = "not closed;
+const letter = 'ab;
+
+const unknown = 5 $ 3;
+
+test "a mistake in a test" {
+    @expect(1 = 1);
+}
+
+comptime {
+    1 1;
+}
+
+// These are fine, so mistakes in them are reported too.
+
+const right = fn(b: Broken) i32 { return b.z + Broken.zero + limit + double(2); };
+const names = fn() void { params(text ++ letter); };
+
+const result = fn(p: Point) void { const a: bool = p.sum(); };
+const signature = fn() void { const a: bool = several(3); };
+const member = fn(p: Point) i32 { return p.z; };

@@ -1,0 +1,297 @@
+// Repairs a file whose braces don't match, so that the parser can go on with the rest
+// of it.
+//
+// The code only says that a `}` is missing somewhere, but the indentation usually tells
+// where: a `{` is closed by a `}` below the start of its line. In the same way it tells
+// where a `{` is missing.
+//
+// This has to do the same as src/braces.zig, which `zig build test` checks.
+
+const std = @import("std");
+const tokenizer = @import("tokenizer.omen");
+const Allocator = std.mem.Allocator;
+const ArrayList = std.ArrayList;
+const Token = tokenizer.Token;
+
+// The line that a token is on.
+pub const Line = struct {
+    number: usize,
+    // How many characters are before the first token on it.
+    indent: usize,
+    // Whether this is that token.
+    is_first: bool,
+};
+
+pub const Repaired = struct {
+    // A brace that was added is empty.
+    tokens: []const Token,
+    // Every `{` that is never closed or was added, and every `}` that closes nothing.
+    wrong: []const Token,
+};
+
+pub const is_added = fn(token: Token) bool { return token.start == token.end && token.tag != .eof; };
+
+pub const repair = fn(gpa: Allocator, source: []const u8, tokens: []const Token) Repaired {
+    if is_balanced(tokens) { return .{ .tokens = tokens, .wrong = &.{} }; }
+    const lines = lines_of(gpa, source, tokens);
+    var match: Match = .init(gpa, tokens, lines);
+    match.run(true);
+    // If it takes more than what is missing or left over, then the indentation is no
+    // help.
+    if match.unclosed > 0 && match.extra > 0 {
+        match = .init(gpa, tokens, lines);
+        match.run(false);
+    }
+    return match.repaired(source);
+};
+
+pub const lines_of = fn(gpa: Allocator, source: []const u8, tokens: []const Token) []const Line {
+    const lines = gpa.alloc(Line, tokens.len);
+    var number: usize = 1;
+    var indent: usize = 0;
+    var end: usize = 0;
+    for *line, token, i in lines, tokens, 0.. {
+        const newline = std.string.find_last(source[end..token.start], "\n");
+        const is_first = i == 0 || newline != .none;
+        if is_first {
+            number += 1;
+            indent = if const .some(at) = newline { token.start - (end + at + 1) } else { token.start };
+        }
+        line.* = .{ .number = number, .indent = indent, .is_first = is_first };
+        end = token.end;
+    }
+    return lines;
+};
+
+const is_balanced = fn(tokens: []const Token) bool {
+    var depth: usize = 0;
+    for token in tokens {
+        if token.tag == .l_brace { depth += 1; }
+        if token.tag == .r_brace {
+            if depth == 0 { return false; }
+            depth -= 1;
+        }
+    }
+    return depth == 0;
+};
+
+const Match = struct {
+    gpa: Allocator,
+    tokens: []const Token,
+    lines: []const Line,
+    // For a `{` that is closed, its `}`, and the other way around.
+    partners: []?usize,
+    // Whether a `{` is missing in front of this token.
+    is_opened: []bool,
+    unclosed: usize = 0,
+    extra: usize = 0,
+
+    const init = fn(gpa: Allocator, tokens: []const Token, lines: []const Line) Match {
+        const partners = gpa.alloc(?usize, tokens.len);
+        const is_opened = gpa.alloc(bool, tokens.len);
+        for *partner, *opened in partners, is_opened {
+            partner.* = .none;
+            opened.* = false;
+        }
+        return .{ .gpa = gpa, .tokens = tokens, .lines = lines, .partners = partners, .is_opened = is_opened };
+    };
+
+    const run = fn(self: *Match, by_indent: bool) void {
+        var open: ArrayList(usize) = .empty;
+        for token, i in self.tokens, 0.. {
+            if token.tag == .l_brace { open.append(self.gpa, i); }
+            if token.tag != .r_brace { continue; }
+            const line = self.lines[i];
+            const is_alone = open.items.len == 0 || self.lines[open.items[open.items.len - 1]].number != line.number;
+            if by_indent && !line.is_first && is_alone {
+                self.extra += 1;
+                continue;
+            }
+            if by_indent && line.is_first {
+                const indent = line.indent;
+                var count = open.items.len;
+                while count > 0 && self.lines[open.items[count - 1]].indent > indent { count -= 1; }
+                if count > 0 && self.lines[open.items[count - 1]].indent == indent {
+                    // The ones after it can't be closed anymore.
+                    self.unclosed += open.items.len - count;
+                    while open.items.len > count { _ = open.pop(); }
+                } else if count == open.items.len {
+                    // Everything that is open starts further to the left.
+                    self.extra += 1;
+                    if const .some(at) = self.missing_open(i) {
+                        self.is_opened[at] = true;
+                        self.partners[i] = .some(at);
+                    }
+                    continue;
+                }
+            }
+            const .some(partner) = open.pop() else {
+                self.extra += 1;
+                continue;
+            };
+            self.partners[i] = .some(partner);
+            self.partners[partner] = .some(i);
+        }
+        self.unclosed += open.items.len;
+    };
+
+    // Where the `{` for this `}` should be: at the end of the last line that starts at the
+    // same place, if something further to the right comes after it.
+    const missing_open = fn(self: *const Match, close: usize) ?usize {
+        var first = close;
+        var next = close;
+        while first > 0 {
+            first -= 1;
+            const line = self.lines[first];
+            if !line.is_first { continue; }
+            if line.indent > self.lines[close].indent { next = first; continue; }
+            if line.indent < self.lines[close].indent || next == close { return .none; }
+            return switch self.tokens[next - 1].tag {
+                .semicolon | .comma | .l_brace | .r_brace => .none,
+                _ => .some(next),
+            };
+        }
+        return .none;
+    };
+
+    const repaired = fn(self: *Match, source: []const u8) Repaired {
+        const count = self.tokens.len;
+        // Before which token each `{` ends that has no `}`, and how many end there.
+        const ends = self.gpa.alloc(usize, count);
+        const added = self.gpa.alloc(usize, count);
+        // How many strings before a token aren't closed and hide a brace.
+        const hidden_open = self.gpa.alloc(usize, count);
+        const hidden_close = self.gpa.alloc(usize, count);
+        var opened: usize = 0;
+        var closed: usize = 0;
+        for token, i in self.tokens, 0.. {
+            added[i] = 0;
+            hidden_open[i] = opened;
+            hidden_close[i] = closed;
+            if token.tag == .invalid_string || token.tag == .invalid_char_literal {
+                const text = token.text(source);
+                if std.string.contains(text, "{") { opened += 1; }
+                if std.string.contains(text, "}") { closed += 1; }
+            }
+        }
+
+        // The inner ones first, since the outer ones skip them.
+        var next = count;
+        while next > 0 {
+            next -= 1;
+            if self.tokens[next].tag == .l_brace && self.partners[next] == .none {
+                ends[next] = self.end_of(next, ends);
+                added[ends[next]] += 1;
+            }
+        }
+
+        var tokens: ArrayList(Token) = .empty;
+        var wrong: ArrayList(Token) = .empty;
+        for token, i in self.tokens, 0.. {
+            for _ in 0..added[i] {
+                const end = self.tokens[i - 1].end;
+                tokens.append(self.gpa, .{ .tag = .r_brace, .start = end, .end = end });
+            }
+            if self.is_opened[i] {
+                const end = self.tokens[i - 1].end;
+                const brace: Token = .{ .tag = .l_brace, .start = end, .end = end };
+                tokens.append(self.gpa, brace);
+                if hidden_open[i] == 0 { wrong.append(self.gpa, brace); }
+            }
+            // Something that is only hidden in a string is no mistake of its own.
+            if token.tag == .l_brace && self.partners[i] == .none {
+                if hidden_close[ends[i]] == hidden_close[i] { wrong.append(self.gpa, token); }
+            }
+            if token.tag == .r_brace && self.partners[i] == .none {
+                if hidden_open[i] == 0 { wrong.append(self.gpa, token); }
+                continue;
+            }
+            tokens.append(self.gpa, token);
+        }
+        return .{ .tokens = tokens.items, .wrong = wrong.items };
+    };
+
+    // The token that a missing `}` should be before: the first line that isn't further to
+    // the right than the one with the `{`, or what can't be inside these braces.
+    const end_of = fn(self: *const Match, open: usize, ends: []const usize) usize {
+        const is_literal = open > 0 && self.tokens[open - 1].tag == .dot;
+        var brackets: usize = 0;
+        var i = open + 1;
+        while true {
+            if self.lines[i].is_first && self.lines[i].indent <= self.lines[open].indent { return i; }
+            switch self.tokens[i].tag {
+                .eof => return i,
+                .l_brace => {
+                    i = if const .some(partner) = self.partners[i] { partner + 1 } else { ends[i] };
+                    continue;
+                },
+                .r_brace => if self.partners[i] != .none { return i; },
+                .l_paren | .l_bracket => brackets += 1,
+                .r_paren | .r_bracket => {
+                    if brackets == 0 { return i; }
+                    brackets -= 1;
+                },
+                .semicolon => if is_literal { return i; },
+                _ => {},
+            }
+            i += 1;
+        }
+    };
+};
+
+// ---- Tests ----
+
+// `wanted` is the code with what was added and without what was left out.
+const expect_repair = fn(source: []const u8, wanted: []const u8, wrong: usize) void {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const result = repair(gpa, source, tokenizer.all(gpa, source));
+    var text: ArrayList(u8) = .empty;
+    for token in result.tokens {
+        if text.items.len > 0 && token.tag != .eof { text.append(gpa, ' '); }
+        text.append_slice(gpa, if is_added(token) { if token.tag == .l_brace { "{+" } else { "}+" } } else { token.text(source) });
+    }
+    @expectEqual(text.items, wanted);
+    @expectEqual(result.wrong.len, wrong);
+};
+
+test "braces that match stay as they are" {
+    expect_repair("a { b { c } }", "a { b { c } }", 0);
+    expect_repair("a {\n    }\n  b {\n}", "a { } b { }", 0);
+}
+
+test "a missing brace goes where the indentation ends" {
+    expect_repair("f {\n    if a {\n        b;\n\n    c;\n}\nd", "f { if a { b ; }+ c ; } d", 1);
+    expect_repair("f {\n    a;\n\ng {\n    b;\n}", "f { a ; }+ g { b ; }", 1);
+    expect_repair("f {\n    if a { b;\n}\n", "f { if a { b ; }+ }", 1);
+    expect_repair("f {\n    a;\n", "f { a ; }+", 1);
+    expect_repair("f {\n  a {\n    b {\n}", "f { a { b { }+ }+ }", 2);
+}
+
+test "a literal ends before what can't be in it" {
+    expect_repair("f {\n    a(.{ 1, 2);\n    b;\n}", "f { a ( . { 1 , 2 }+ ) ; b ; }", 1);
+    expect_repair("f {\n    a = .{ 1, 2;\n    b;\n}", "f { a = . { 1 , 2 }+ ; b ; }", 1);
+    expect_repair("f {\n    a = .{\n        1,\n    ;\n}", "f { a = . { 1 , }+ ; }", 1);
+}
+
+test "a brace that closes nothing is left out" {
+    expect_repair("f {\n    a {\n    }\n    }\n    b;\n}", "f { a { } b ; }", 1);
+    expect_repair("f {\n}\n}\ng", "f { } g", 1);
+    expect_repair("} f {", "f { }+", 2);
+}
+
+test "a missing brace at the start goes at the end of its line" {
+    expect_repair("f {\n    if a\n        b;\n        c;\n    }\n    d;\n}", "f { if a {+ b ; c ; } d ; }", 1);
+    expect_repair("f fn(\n    a,\n) void\n    b;\n}\nc", "f fn ( a , ) void {+ b ; } c", 1);
+    expect_repair("f {\n    if a b; }\n    c;\n}", "f { if a b ; c ; }", 1);
+}
+
+test "without indentation, the last brace that is left over is wrong" {
+    expect_repair("f { if a { b; g { c; }", "f { if a { b ; g { c ; } }+ }+", 2);
+}
+
+test "braces in a string that isn't closed are no mistakes of their own" {
+    expect_repair("f { a(\"b); }\nc", "f { a ( \"b); } }+ c", 0);
+    expect_repair("a \"b {\n}\nc", "a \"b { c", 0);
+}

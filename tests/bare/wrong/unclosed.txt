@@ -1,0 +1,27 @@
+tests/bare/wrong/unclosed.omen:6:14: error: this '{' is never closed
+        if a > 3 {
+                 ^
+tests/bare/wrong/unclosed.omen:16:13: error: this '{' is never closed
+        second(.{ .x = 1, .y = 2);
+                ^
+tests/bare/wrong/unclosed.omen:17:23: error: this '{' is never closed
+        const q: Point = .{ .x = 1, .y = 2;
+                          ^
+tests/bare/wrong/unclosed.omen:18:17: error: this '{' is never closed
+        if p.x == 1 { return;
+                    ^
+tests/bare/wrong/unclosed.omen:21:25: error: this '{' is never closed
+    const third = fn() void {
+                            ^
+tests/bare/wrong/unclosed.omen:25:21: error: expected bool, found a whole number
+        const x: bool = 5;
+                        ^
+tests/bare/wrong/unclosed.omen:28:22: error: this '{' is never closed
+    const Fifth = struct {
+                         ^
+tests/bare/wrong/unclosed.omen:31:21: error: expected bool, found a whole number
+        const y: bool = 6;
+                        ^
+tests/bare/wrong/unclosed.omen:33:21: error: expected bool, found a whole number
+    const sixth: bool = 7;
+                        ^

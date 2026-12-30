@@ -142,15 +142,10 @@ pub fn main(init: std.process.Init) !u8 {
     }
     var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
     if (command == .parse) {
-        var diagnostic: parser.Diagnostic = undefined;
-        const tree = parser.parse(arena, source, 0, &diagnostic) catch |e| switch (e) {
-            error.OutOfMemory => return e,
-            error.ParseFailed => {
-                try printDiagnostic(err, &files, diagnostic);
-                return 1;
-            },
-        };
-        try dump.file(out, tree);
+        const tree = try parser.parse(arena, source, 0);
+        for (tree.mistakes) |mistake| try printDiagnostic(err, &files, mistake);
+        if (tree.mistakes.len > 0) return 1;
+        try dump.file(out, tree.file);
         try out.flush();
         return 0;
     }
