@@ -1,6 +1,7 @@
 // Files and folders. A path is relative to where the program was started, unless
 // it starts with '/'.
 
+const algo = @import("algo.lang");
 const array_list = @import("array_list.lang");
 const fmt = @import("fmt.lang");
 const io = @import("io.lang");
@@ -82,7 +83,7 @@ pub const list = fn(gpa: Allocator, path: []const u8) Result([]Entry) {
         mem.copy(u8, name, entry.name);
         entries.append(gpa, .{ .name = name, .kind = entry.kind });
     }
-    sort(entries.items);
+    algo.sort_by_field(entries.items, "name");
     return .ok(entries.to_slice(gpa));
 };
 
@@ -227,45 +228,4 @@ pub const Writer = struct {
         if const .some(_) = self.failed { return; }
         if const .err(problem) = self.file.write(bytes) { self.failed = .some(problem); }
     };
-};
-
-// ---- Sorting ----
-
-const is_before = fn(a: Entry, b: Entry) bool {
-    const len = if a.name.len < b.name.len { a.name.len } else { b.name.len };
-    for i in 0..len {
-        if a.name[i] != b.name[i] { return a.name[i] < b.name[i]; }
-    }
-    return a.name.len < b.name.len;
-};
-
-// A heap sort, which stays fast in the worst case and needs no memory.
-const sort = fn(entries: []Entry) void {
-    var start = entries.len / 2;
-    while start > 0 {
-        start -= 1;
-        sift_down(entries, start);
-    }
-    var end = entries.len;
-    while end > 1 {
-        end -= 1;
-        const largest = entries[0];
-        entries[0] = entries[end];
-        entries[end] = largest;
-        sift_down(entries[0..end], 0);
-    }
-};
-
-// Moves an entry down until the ones below it come before it.
-const sift_down = fn(entries: []Entry, start: usize) void {
-    var parent = start;
-    while parent * 2 + 1 < entries.len {
-        var child = parent * 2 + 1;
-        if child + 1 < entries.len && is_before(entries[child], entries[child + 1]) { child += 1; }
-        if !is_before(entries[parent], entries[child]) { return; }
-        const entry = entries[parent];
-        entries[parent] = entries[child];
-        entries[child] = entry;
-        parent = child;
-    }
 };

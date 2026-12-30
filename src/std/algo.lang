@@ -1,0 +1,415 @@
+// Sorting, searching and other small things to do with a list of items or a few
+// plain values.
+//
+// A list is a slice, or a pointer to an array: `algo.sort(list.items)` or
+// `algo.sort(&array)`. Only the stable sorts need memory.
+
+const hash = @import("hash.lang");
+const mem = @import("mem.lang");
+const Allocator = mem.Allocator;
+
+// ---- Sorting ----
+//
+// `sort` can change the order of equal items, and needs no memory. `sort_stable`
+// keeps their order, and needs room for half of the items while it runs.
+//
+// Each of them comes in four versions:
+// - by itself it uses the order of `is_less`
+// - `_by_field` uses that order for one field of a struct
+// - `_by` takes a function `fn(a: T, b: T) bool`, for whether `a` comes first
+// - `_with` takes a value with a `pub` function `less(self, a: T, b: T) bool`, for
+//   an order that depends on something else
+
+pub const sort = fn(items: anytype) void {
+    sort_with(items, Natural(ItemOf(@TypeOf(items))).{});
+};
+
+pub const sort_by_field = fn(items: anytype, comptime name: []const u8) void {
+    sort_with(items, ByField(ItemOf(@TypeOf(items)), name).{});
+};
+
+pub const sort_by = fn(items: anytype, comptime comes_first: anytype) void {
+    sort_with(items, By(ItemOf(@TypeOf(items)), comes_first).{});
+};
+
+pub const sort_with = fn(items: anytype, order: anytype) void {
+    const slice = changeable(items);
+    if was_easy(slice, order) { return; }
+    // Enough for any input that is split somewhat evenly.
+    var splits: usize = 0;
+    var rest = slice.len;
+    while rest > 1 { rest /= 2; splits += 2; }
+    quick_sort(slice, order, 0, slice.len, splits);
+};
+
+pub const sort_stable = fn(gpa: Allocator, items: anytype) void {
+    sort_stable_with(gpa, items, Natural(ItemOf(@TypeOf(items))).{});
+};
+
+pub const sort_stable_by_field = fn(gpa: Allocator, items: anytype, comptime name: []const u8) void {
+    sort_stable_with(gpa, items, ByField(ItemOf(@TypeOf(items)), name).{});
+};
+
+pub const sort_stable_by = fn(gpa: Allocator, items: anytype, comptime comes_first: anytype) void {
+    sort_stable_with(gpa, items, By(ItemOf(@TypeOf(items)), comes_first).{});
+};
+
+pub const sort_stable_with = fn(gpa: Allocator, items: anytype, order: anytype) void {
+    const slice = changeable(items);
+    if was_easy(slice, order) { return; }
+    if slice.len <= few {
+        insertion_sort(slice, order);
+        return;
+    }
+    const room = gpa.alloc(ItemOf(@TypeOf(items)), slice.len / 2);
+    defer gpa.free(room);
+    merge_sort(slice, room, order);
+};
+
+// Whether no item comes before the one in front of it.
+pub const is_sorted = fn(items: anytype) bool {
+    const slice = slice_of(items);
+    for i in 1..at_least_one(slice.len) {
+        if is_less(slice[i], slice[i - 1]) { return false; }
+    }
+    return true;
+};
+
+// ---- Searching ----
+
+// Where the first item is that is equal to `value`. Text and structs are equal if
+// what is in them is.
+pub const index_of = fn(items: anytype, value: ItemOf(@TypeOf(items))) ?usize {
+    for item, i in slice_of(items), 0.. {
+        if is_equal(item, value) { return .some(i); }
+    }
+    return .none;
+};
+
+pub const contains = fn(items: anytype, value: ItemOf(@TypeOf(items))) bool {
+    return switch index_of(items, value) { .some(_) => true, .none => false };
+};
+
+// Like `index_of`, but only for items that are sorted, and much faster for many.
+pub const search = fn(items: anytype, value: ItemOf(@TypeOf(items))) ?usize {
+    const slice = slice_of(items);
+    // Everything before `start` is less, and nothing from `end` on is.
+    var start: usize = 0;
+    var end = slice.len;
+    while start < end {
+        const middle = start + (end - start) / 2;
+        if is_less(slice[middle], value) { start = middle + 1; } else { end = middle; }
+    }
+    if start == slice.len || is_less(value, slice[start]) { return .none; }
+    return .some(start);
+};
+
+// ---- Lists ----
+
+pub const reverse = fn(items: anytype) void {
+    const slice = changeable(items);
+    for i in 0..slice.len / 2 { swap(&slice[i], &slice[slice.len - 1 - i]); }
+};
+
+// The first of the smallest ones, or `.none` if there are no items.
+pub const min_of = fn(items: anytype) ?ItemOf(@TypeOf(items)) {
+    const slice = slice_of(items);
+    if slice.len == 0 { return .none; }
+    var best = slice[0];
+    for item in slice[1..] { if is_less(item, best) { best = item; } }
+    return .some(best);
+};
+
+// The first of the largest ones, or `.none` if there are no items.
+pub const max_of = fn(items: anytype) ?ItemOf(@TypeOf(items)) {
+    const slice = slice_of(items);
+    if slice.len == 0 { return .none; }
+    var best = slice[0];
+    for item in slice[1..] { if is_less(best, item) { best = item; } }
+    return .some(best);
+};
+
+// ---- Plain values ----
+
+// The first argument decides about the type, so a number that is written out goes
+// second: `algo.min(x, 100)`.
+pub const min = fn(a: anytype, b: @TypeOf(a)) @TypeOf(a) { return if is_less(b, a) { b } else { a }; };
+
+pub const max = fn(a: anytype, b: @TypeOf(a)) @TypeOf(a) { return if is_less(a, b) { b } else { a }; };
+
+pub const clamp = fn(value: anytype, low: @TypeOf(value), high: @TypeOf(value)) @TypeOf(value) {
+    if is_less(high, low) { @panic("the ends of 'clamp' are the wrong way around"); }
+    return min(max(value, low), high);
+};
+
+pub const swap = fn(a: anytype, b: @TypeOf(a)) void {
+    const saved = a.*;
+    a.* = b.*;
+    b.* = saved;
+};
+
+// The usual order: smaller numbers first, text by its bytes, `false` before `true`,
+// and enums by their numbers.
+pub const is_less = fn(a: anytype, b: @TypeOf(a)) bool {
+    const T = @TypeOf(a);
+    switch @typeInfo(T) {
+        .int(_) | .float(_) | .comptime_int | .comptime_float => return a < b,
+        .bool => return !a && b,
+        .@"enum"(info) => return @cast(info.tag, a) < @cast(info.tag, b),
+        .slice(info) => {
+            if info.child != u8 { @compileError(comptime no_order(T)); }
+            const len = if a.len < b.len { a.len } else { b.len };
+            for i in 0..len {
+                if a[i] != b[i] { return a[i] < b[i]; }
+            }
+            return a.len < b.len;
+        },
+        _ => @compileError(comptime no_order(T)),
+    }
+};
+
+const no_order = fn(comptime T: type) []const u8 {
+    return @typeName(T) ++ " has no usual order, so say what comes first, like with 'sort_by'";
+};
+
+const is_equal = fn(a: anytype, b: @TypeOf(a)) bool {
+    return switch @typeInfo(@TypeOf(a)) {
+        .float(_) => a == b,
+        _ => hash.eql(@TypeOf(a), a, b),
+    };
+};
+
+// ---- What a list is ----
+
+const ItemOf = fn(comptime List: type) type {
+    switch @typeInfo(List) {
+        .slice(info) => return info.child,
+        .pointer(info) => {
+            if const .array(array) = @typeInfo(info.child) { return array.child; }
+        },
+        _ => {},
+    }
+    @compileError("expected a slice or a pointer to an array, not " ++ @typeName(List));
+};
+
+const slice_of = fn(items: anytype) []const ItemOf(@TypeOf(items)) { return items; };
+
+const changeable = fn(items: anytype) []ItemOf(@TypeOf(items)) {
+    const is_const = comptime switch @typeInfo(@TypeOf(items)) {
+        .slice(info) => info.is_const,
+        .pointer(info) => info.is_const,
+        _ => false,
+    };
+    if is_const { @compileError("the items of " ++ @typeName(@TypeOf(items)) ++ " can't be changed"); }
+    return items;
+};
+
+const at_least_one = fn(len: usize) usize { return if len == 0 { 1 } else { len }; };
+
+// ---- Orders ----
+
+const Natural = fn(comptime T: type) type {
+    return struct {
+        pub const less = fn(self: @This(), a: T, b: T) bool { return is_less(a, b); };
+    };
+};
+
+const ByField = fn(comptime T: type, comptime name: []const u8) type {
+    return struct {
+        pub const less = fn(self: @This(), a: T, b: T) bool { return is_less(@field(a, name), @field(b, name)); };
+    };
+};
+
+const By = fn(comptime T: type, comptime comes_first: anytype) type {
+    return struct {
+        pub const less = fn(self: @This(), a: T, b: T) bool { return comes_first(a, b); };
+    };
+};
+
+// ---- How to sort ----
+//
+// An order that contradicts itself gives a strange result, but never loses an item
+// or goes outside of the list.
+
+// Sorts a list that is sorted already, or exactly the wrong way around, and returns
+// whether it was. For most others, this stops after a few items.
+const was_easy = fn(items: anytype, order: anytype) bool {
+    if items.len < 2 { return true; }
+    const is_backwards = order.less(items[1], items[0]);
+    for i in 2..items.len {
+        if order.less(items[i], items[i - 1]) != is_backwards { return false; }
+    }
+    // None of them are equal here, so this can't change the order of those.
+    if is_backwards { reverse(items); }
+    return true;
+};
+
+// Up to here, the simplest way is the fastest.
+const few = 16;
+
+const insertion_sort = fn(items: anytype, order: anytype) void {
+    for i in 1..at_least_one(items.len) {
+        const item = items[i];
+        var to = i;
+        while to > 0 && order.less(item, items[to - 1]) {
+            items[to] = items[to - 1];
+            to -= 1;
+        }
+        items[to] = item;
+    }
+};
+
+// Sorts the items from `start` up to `end`. The one before them, if there is one,
+// isn't larger than any of them.
+//
+// This splits them into small and large ones, and then sorts both parts. If that
+// goes badly too often, `heap_sort` does the rest, which is never slow.
+const quick_sort = fn(items: anytype, order: anytype, start: usize, end: usize, splits: usize) void {
+    var low = start;
+    var high = end;
+    var splits_left = splits;
+    while high - low > few {
+        const rest = items[low..high];
+        if splits_left == 0 {
+            heap_sort(rest, order);
+            return;
+        }
+        splits_left -= 1;
+        choose(rest, order);
+        if low > 0 && !order.less(items[low - 1], rest[0]) {
+            // Nothing here is smaller than the chosen one, so everything that is
+            // equal to it is done.
+            low += gather_equal(rest, order);
+            continue;
+        }
+        const middle = low + split(rest, order);
+        // Going on with the larger part here keeps the stack small.
+        if middle - low < high - middle {
+            quick_sort(items, order, low, middle, splits_left);
+            low = middle + 1;
+        } else {
+            quick_sort(items, order, middle + 1, high, splits_left);
+            high = middle;
+        }
+    }
+    insertion_sort(items[low..high], order);
+};
+
+// Puts an item first that is probably somewhere in the middle of the order.
+const choose = fn(items: anytype, order: anytype) void {
+    // Not the first or last item: in a list that was split before, both are often
+    // among the largest, or both among the smallest.
+    const quarter = items.len / 4;
+    var low_guess = quarter;
+    var middle = quarter * 2;
+    var high_guess = quarter * 3;
+    // The better the choice, the more even the parts are.
+    if items.len > 128 {
+        low_guess = middle_of(items, order, low_guess - 1, low_guess, low_guess + 1);
+        middle = middle_of(items, order, middle - 1, middle, middle + 1);
+        high_guess = middle_of(items, order, high_guess - 1, high_guess, high_guess + 1);
+    }
+    middle = middle_of(items, order, low_guess, middle, high_guess);
+    swap(&items[0], &items[middle]);
+};
+
+// Moves the first item to where it belongs, which is returned. Nothing before it is
+// larger, and nothing after it is smaller.
+const split = fn(items: anytype, order: anytype) usize {
+    const chosen = items[0];
+
+    var low: usize = 1;
+    var high = items.len - 1;
+    while true {
+        // Stopping at equal ones too keeps the parts even if there are many.
+        while low <= high && order.less(items[low], chosen) { low += 1; }
+        while low <= high && order.less(chosen, items[high]) { high -= 1; }
+        if low >= high { break; }
+        swap(&items[low], &items[high]);
+        low += 1;
+        high -= 1;
+    }
+    swap(&items[0], &items[high]);
+    return high;
+};
+
+// Moves everything that isn't larger than the first item to the front, and returns
+// how many that are.
+const gather_equal = fn(items: anytype, order: anytype) usize {
+    const chosen = items[0];
+    var low: usize = 1;
+    var high = items.len - 1;
+    while true {
+        while low <= high && !order.less(chosen, items[low]) { low += 1; }
+        while low <= high && order.less(chosen, items[high]) { high -= 1; }
+        if low >= high { return low; }
+        swap(&items[low], &items[high]);
+        low += 1;
+        high -= 1;
+    }
+};
+
+// Which of three items is between the other two.
+const middle_of = fn(items: anytype, order: anytype, a: usize, b: usize, c: usize) usize {
+    if order.less(items[b], items[a]) {
+        if order.less(items[c], items[b]) { return b; }
+        return if order.less(items[c], items[a]) { c } else { a };
+    }
+    if order.less(items[c], items[a]) { return a; }
+    return if order.less(items[c], items[b]) { c } else { b };
+};
+
+const heap_sort = fn(items: anytype, order: anytype) void {
+    var start = items.len / 2;
+    while start > 0 {
+        start -= 1;
+        sift_down(items, order, start);
+    }
+    var end = items.len;
+    while end > 1 {
+        end -= 1;
+        swap(&items[0], &items[end]);
+        sift_down(items[0..end], order, 0);
+    }
+};
+
+// Moves an item down until the ones below it come before it.
+const sift_down = fn(items: anytype, order: anytype, start: usize) void {
+    var parent = start;
+    while parent * 2 + 1 < items.len {
+        var child = parent * 2 + 1;
+        if child + 1 < items.len && order.less(items[child], items[child + 1]) { child += 1; }
+        if !order.less(items[parent], items[child]) { return; }
+        swap(&items[parent], &items[child]);
+        parent = child;
+    }
+};
+
+// Sorts both halves, and then joins them. `room` has to fit the first half.
+const merge_sort = fn(items: anytype, room: @TypeOf(items), order: anytype) void {
+    if items.len <= few {
+        insertion_sort(items, order);
+        return;
+    }
+    const middle = items.len / 2;
+    merge_sort(items[0..middle], room, order);
+    merge_sort(items[middle..], room, order);
+    if !order.less(items[middle], items[middle - 1]) { return; }
+
+    const first = room[0..middle];
+    for *slot, item in first, items[0..middle] { slot.* = item; }
+    var a: usize = 0;
+    var b = middle;
+    var to: usize = 0;
+    while a < first.len {
+        // The first half wins if they are equal, which keeps their order.
+        if b < items.len && order.less(items[b], first[a]) {
+            items[to] = items[b];
+            b += 1;
+        } else {
+            items[to] = first[a];
+            a += 1;
+        }
+        to += 1;
+    }
+};

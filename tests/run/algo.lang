@@ -1,0 +1,152 @@
+const std = @import("std");
+const algo = std.algo;
+
+const Player = struct { name: []const u8, score: i32 };
+const Color = enum { red, green, blue };
+
+const higher_score = fn(a: Player, b: Player) bool { return a.score > b.score; };
+
+const ByScore = struct {
+    scores: []const i32,
+    pub const less = fn(self: ByScore, a: usize, b: usize) bool { return self.scores[a] < self.scores[b]; };
+};
+
+// Decides what a value is as late as it can, so that every comparison helps as
+// little as possible.
+const Opponent = struct {
+    values: []u64,
+    solid: *u64,
+    candidate: *usize,
+    count: *u64,
+
+    pub const less = fn(self: Opponent, a: usize, b: usize) bool {
+        const open = self.values.len;
+        self.count.* += 1;
+        if self.values[a] == open && self.values[b] == open {
+            self.values[if a == self.candidate.* { a } else { b }] = self.solid.*;
+            self.solid.* += 1;
+        }
+        if self.values[a] == open {
+            self.candidate.* = a;
+        } else if self.values[b] == open {
+            self.candidate.* = b;
+        }
+        return self.values[a] < self.values[b];
+    };
+};
+
+const print_players = fn(players: []const Player) void {
+    for player in players { std.io.print("{s}={d}, ", .{ player.name, player.score }); }
+    std.io.print("done\n", .{});
+};
+
+const while_compiling = comptime {
+    var numbers: [20]u8 = .{ 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10 };
+    algo.sort(&numbers);
+    numbers
+};
+
+const main = fn() void {
+    const gpa = std.heap.default;
+
+    var numbers: [6]i32 = .{ 3, -1, 5, 2, 4, 2 };
+    algo.sort(&numbers);
+    @print(numbers); //== .{ -1, 2, 2, 3, 4, 5 }
+    algo.reverse(numbers[1..]);
+    @print(numbers); //== .{ -1, 5, 4, 3, 2, 2 }
+    @print(algo.is_sorted(&numbers)); //== false
+    algo.sort_stable(gpa, &numbers);
+    @print(numbers); //== .{ -1, 2, 2, 3, 4, 5 }
+    @print(algo.is_sorted(&numbers)); //== true
+    @print(while_compiling); //== .{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19 }
+
+    var words: [4][]const u8 = .{ "pear", "apple", "", "app" };
+    @print(algo.index_of(&words, "app")); //== .some(3)
+    @print(algo.contains(&words, "plum")); //== false
+    algo.sort(&words);
+    @print(words); //== .{ "", "app", "apple", "pear" }
+    var colors: [3]Color = .{ .blue, .red, .green };
+    algo.sort(&colors);
+    @print(colors); //== .{ .red, .green, .blue }
+    var flags: [3]bool = .{ true, false, true };
+    algo.sort(&flags);
+    @print(flags); //== .{ false, true, true }
+
+    var players: [4]Player = .{
+        .{ .name = "bob", .score = 5 },
+        .{ .name = "cy", .score = 9 },
+        .{ .name = "ada", .score = 5 },
+        .{ .name = "dee", .score = 1 },
+    };
+    // Equal scores stay in the order of their names.
+    algo.sort_by_field(&players, "name");
+    algo.sort_stable_by(gpa, &players, higher_score);
+    print_players(&players); //== cy=9, ada=5, bob=5, dee=1, done
+    algo.sort_stable_by_field(gpa, &players, "score");
+    print_players(&players); //== dee=1, ada=5, bob=5, cy=9, done
+    algo.sort_by(&players, fn(a: Player, b: Player) bool { return a.name.len < b.name.len; });
+    @print(players[0].name); //== cy
+    @print(algo.contains(&players, .{ .name = "dee", .score = 1 })); //== true
+    var order: [3]usize = .{ 0, 1, 2 };
+    algo.sort_with(&order, ByScore.{ .scores = &.{ 30, 10, 20 } });
+    @print(order); //== .{ 1, 2, 0 }
+
+    // The first one that is equal.
+    @print(algo.search(&numbers, 2)); //== .some(1)
+    @print(algo.search(&numbers, 5)); //== .some(5)
+    @print(algo.search(&numbers, 6)); //== .none
+    @print(algo.search(&numbers, 0)); //== .none
+
+    @print(algo.min_of(&numbers)); //== .some(-1)
+    @print(algo.max_of(&words)); //== .some("pear")
+    var x: i32 = 300;
+    @print(algo.min(x, 100)); //== 100
+    @print(algo.max(x, 100)); //== 300
+    @print(algo.clamp(x, 0, 255)); //== 255
+    var y: i32 = 7;
+    algo.swap(&x, &y);
+    @print(x); //== 7
+    @print(algo.is_less("app", "apple")); //== true
+
+    var empty: [0]i32 = .{};
+    algo.sort(&empty);
+    algo.sort_stable(gpa, &empty);
+    algo.reverse(&empty);
+    @print(algo.min_of(&empty)); //== .none
+    @print(algo.search(&empty, 1)); //== .none
+    @print(algo.is_sorted(&empty)); //== true
+
+    // Many items, of which many are equal. `place` is where each one was.
+    const Item = struct { key: u32, place: usize };
+    var items: std.ArrayList(Item) = .empty;
+    defer items.deinit(gpa);
+    var state: u32 = 1;
+    for i in 0..5000 {
+        state = state *% 1664525 +% 1013904223;
+        items.append(gpa, .{ .key = (state >> 16) % 500, .place = i });
+    }
+    algo.sort_stable_by_field(gpa, items.items, "key");
+    var wrong: usize = 0;
+    for i in 1..items.items.len {
+        const a = items.items[i - 1];
+        const b = items.items[i];
+        if a.key > b.key || a.key == b.key && a.place > b.place { wrong += 1; }
+    }
+    @print(wrong); //== 0
+    algo.sort_by_field(items.items, "place");
+    for item, i in items.items, 0.. { if item.place != i { wrong += 1; } }
+    @print(wrong); //== 0
+
+    // No order makes it slow. This one would need millions of comparisons otherwise.
+    var values: [5000]u64 = @splat(5000);
+    values[0] = 1;
+    values[1] = 2;
+    values[2] = 0;
+    var places: [5000]usize = @splat(0);
+    for *place, i in places[0..], 0.. { place.* = i; }
+    var solid: u64 = 3;
+    var candidate: usize = 0;
+    var count: u64 = 0;
+    algo.sort_with(&places, Opponent.{ .values = &values, .solid = &solid, .candidate = &candidate, .count = &count });
+    @print(count > 20000 && count < 400000); //== true
+};

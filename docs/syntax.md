@@ -32,12 +32,12 @@ method.
 const ByDistance = struct {
     origin: Point,
 
-    const less = fn(self: ByDistance, a: Point, b: Point) bool {
+    pub const less = fn(self: ByDistance, a: Point, b: Point) bool {
         return dist(self.origin, a) < dist(self.origin, b);
     };
 };
 
-sort(Point, points, ByDistance.{ .origin = origin });
+std.algo.sort_with(points, ByDistance.{ .origin = origin });
 ```
 
 ### No parens around conditions
@@ -783,6 +783,30 @@ The standard library so far:
 - `std.HashMapWith(K, V, Context)` is the same with your own `pub` functions
   `hash(key: K) u64` and `eql(a: K, b: K) bool` in `Context`. `std.hash.of(x)` and
   `std.hash.eql(T, a, b)` are what `HashMap` uses.
+- `std.algo` sorts, searches and compares. It takes slices, or pointers to arrays.
+
+  ```zig
+  algo.sort(numbers);                             // numbers, text, enums
+  algo.sort_by_field(players, "name");
+  algo.sort_by(players, higher_score);            // fn(a: Player, b: Player) bool
+  algo.sort_with(order, ByScore.{ .scores = scores });
+
+  algo.sort_stable(gpa, numbers);                 // also `_by_field`, `_by`, `_with`
+  ```
+
+  - `sort` may change the order of equal items, and needs no memory. `sort_stable`
+    keeps their order, and needs room for half of the items while it runs. Neither
+    gets slow for any input.
+  - The function for `sort_by` says whether `a` comes first. If the order depends on
+    something else, `sort_with` takes a value with a `pub` function
+    `less(self, a: T, b: T) bool`.
+  - `index_of(items, value)` is a `?usize`, and `contains` a `bool`.
+    `search(items, value)` is like `index_of`, but fast, for items that are sorted.
+    `is_sorted(items)` checks that.
+  - `reverse(items)`, and `min_of(items)` and `max_of(items)`, which are `.none` if
+    there are no items.
+  - `min(a, b)`, `max(a, b)`, `clamp(x, low, high)`, `swap(&a, &b)` and
+    `is_less(a, b)`, the order that `sort` uses.
 - `std.fs` has files and folders. Everything that can fail returns a
   `Result(T, fs.Error)`. Paths are relative to where the program was started.
 
