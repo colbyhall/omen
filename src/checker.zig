@@ -828,6 +828,7 @@ pub const Checker = struct {
                 },
             }
             if (container.kind != .@"struct") {
+                if (next_value > typed.max_whole) return self.fail(source.span, "this number is too big", .{});
                 field.tag_value = next_value;
                 for (fields.items) |other| if (other.tag_value == next_value) {
                     return self.fail(source.span, "'{s}' and '{s}' are both {d}", .{ other.name, field.name, next_value });
@@ -1247,6 +1248,7 @@ pub const Checker = struct {
 
     /// Calls that only make sense while compiling run right away, if they can.
     fn callNode(self: *Checker, span: Span, function: *typed.Function, args: []const *Node) Error!*Node {
+        if (try self.unfinished(span, args)) |node_| return node_;
         const call = try self.node(span, function.return_type, .{ .call = .{ .function = function, .args = args } });
         if (!try self.isComptimeFunction(function)) return call;
         if (self.in_comptime) {
@@ -2246,6 +2248,7 @@ pub const Checker = struct {
         if (receiver) |first| values[0] = first;
         for (args, signature.params[implied..], values[implied..]) |arg, param, *value| value.* = try self.checkAs(arg, param);
         if (known) |value| return self.callNode(span, value.function, values);
+        if (try self.unfinished(span, values)) |node_| return node_;
         return self.node(span, signature.return_type, .{ .call_value = .{ .callee = callee, .args = values } });
     }
 
@@ -2403,6 +2406,9 @@ pub const Checker = struct {
     }
 
     fn aggregate(self: *Checker, span: Span, t: Type, total: usize, elements: []const Node.Element) Error!*Node {
+        const nodes = try self.arena.alloc(*Node, elements.len);
+        for (elements, nodes) |element, *node_| node_.* = element.value;
+        if (try self.unfinished(span, nodes)) |node_| return node_;
         if (t.backing() != null) {
             var whole: Whole = 0;
             for (elements) |element| {
@@ -2427,18 +2433,13 @@ pub const Checker = struct {
         for (source, fields, elements, 0..) |element, *field, *result, i| {
             const value = try self.withDefaultType(try self.checkExpr(element.value, null));
             if (value.type == .void) return self.fail(value.span, "this has no value", .{});
-            if (value.type == .noreturn) {
-                var left = value;
-                var before = i;
-                while (before > 0) : (before -= 1) left = try self.sequence(span, elements[before - 1].value, left);
-                return left;
-            }
+            result.* = .{ .index = @intCast(i), .value = value };
+            if (value.type == .noreturn) return self.aggregate(span, .noreturn, i + 1, elements[0 .. i + 1]);
             const name = element.name orelse try std.fmt.allocPrint(self.arena, "{d}", .{i});
             for (fields[0..i]) |other| if (std.mem.eql(u8, other.name, name)) {
                 return self.fail(element.value.span, "'{s}' is given twice", .{name});
             };
             field.* = .{ .name = name, .type = value.type };
-            result.* = .{ .index = @intCast(i), .value = value };
         }
         return self.aggregate(span, .{ .container = try self.anonymousType(is_tuple, fields) }, source.len, elements);
     }
@@ -3617,6 +3618,17 @@ pub const Checker = struct {
         const statements = try self.arena.dupe(typed.Statement, &.{ .{ .expression = left }, .{ .expression = right } });
         const block = try self.create(typed.Block{ .id = self.newId(), .statements = statements, .value = null });
         return self.node(span, .noreturn, .{ .block = block });
+    }
+
+    /// If one of these never finishes, this runs the ones up to it, in order.
+    fn unfinished(self: *Checker, span: Span, nodes: []const *Node) Error!?*Node {
+        for (nodes, 1..) |last, count| if (last.type == .noreturn) {
+            const statements = try self.arena.alloc(typed.Statement, count);
+            for (nodes[0..count], statements) |one, *statement| statement.* = .{ .expression = one };
+            const block = try self.create(typed.Block{ .id = self.newId(), .statements = statements, .value = null });
+            return try self.node(span, .noreturn, .{ .block = block });
+        };
+        return null;
     }
 
     pub fn foldInt(self: *Checker, span: Span, op: Token.Tag, t: Type, a: Whole, b: Whole) Error!Value {

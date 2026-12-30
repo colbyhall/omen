@@ -358,15 +358,13 @@ const Generator = struct {
     /// The name of a constant with this value.
     fn static(self: *Generator, t: Type, value: typed.Value) Error![]const u8 {
         const text = try self.format("{s} = {s}", .{ try self.cType(t), try self.initializer(t, value) });
-        const entry = try self.constants.getOrPut(self.arena, text);
-        if (!entry.found_existing) {
-            const constant_name = try self.format("c{d}", .{self.constants.count()});
-            entry.value_ptr.* = constant_name;
-            try self.statics.print(self.arena, "static const {s} {s} = {s};\n", .{
-                try self.cType(t), constant_name, try self.initializer(t, value),
-            });
-        }
-        return entry.value_ptr.*;
+        if (self.constants.get(text)) |known| return known;
+        const constant_name = try self.format("c{d}", .{self.constants.count() + 1});
+        try self.constants.put(self.arena, text, constant_name);
+        try self.statics.print(self.arena, "static const {s} {s} = {s};\n", .{
+            try self.cType(t), constant_name, try self.initializer(t, value),
+        });
+        return constant_name;
     }
 
     /// The value as C wants it after `=`.

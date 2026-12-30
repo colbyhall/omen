@@ -197,6 +197,7 @@ test "declaring types" {
     try expectErrors(main ++ "const A = struct { x: i32, x: u8 };", &.{.{ "x: u8", "there is already a field named 'x'" }});
     try expectErrors(main ++ "const A = struct { x: i32, const x = 1; };", &.{.{ "x: i32", "'x' is both a field and a declaration" }});
     try expectErrors(main ++ "const A = enum { a = 1, b = 0, c };", &.{.{ "c", "'a' and 'c' are both 1" }});
+    try expectErrors(main ++ "const A = enum { a = 340282366920938463463374607431768211455, b };", &.{.{ "b", "this number is too big" }});
     try expectErrors(main ++ "const A = enum(u8) { a = 256 };", &.{.{ "enum(u8) { a = 256 }", "256 doesn't fit in u8" }});
 }
 
