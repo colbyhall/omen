@@ -1,0 +1,2 @@
+# Written by the compiler, and too long to look at.
+bootstrap/*.c linguist-generated -diff

@@ -673,7 +673,8 @@ pub const Checker = struct {
         if const .some(known) = self.imported.get(path) {
             return if const .some(t) = known { .ok(t) } else { .err(.failed) };
         }
-        const .some(file) = self.files.load(path) else { @panic("this file is part of the compiler"); };
+        // Only possible with `--std`.
+        const .some(file) = self.files.load(path) else { return .err(self.fail(nowhere, "can't read '{s}'", .{path})); };
         return self.new_file(file);
     };
 

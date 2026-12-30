@@ -8,7 +8,8 @@ const string = std.string;
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
 
-// The standard library is part of the compiler.
+// The standard library is part of the compiler. With `--std` it is read from a folder
+// instead, but its files keep these paths.
 const std_folder = "<std>";
 pub const StdFile = struct { path: []const u8, source: []const u8 };
 pub const std_files: [_]StdFile = .{
@@ -37,16 +38,12 @@ pub const std_files: [_]StdFile = .{
 
 // What `@import("std")` is.
 pub const std_path = std_folder ++ "/std.omen";
+// What this compiler hands out, so it never comes from a folder.
+const type_info_path = std_folder ++ "/builtin.omen";
 
 const std_source = fn(path: []const u8) ?[]const u8 {
     for file in std_files { if std.mem.eql(u8, file.path, path) { return .some(file.source); } }
     return .none;
-};
-
-// A file of the program or the standard library.
-pub const read_file = fn(gpa: Allocator, path: []const u8) std.Result([]const u8, std.fs.Error) {
-    if const .some(source) = std_source(path) { return .ok(source); }
-    return .ok(try(.ok) std.fs.read(gpa, path));
 };
 
 // Written for each build.
@@ -80,6 +77,8 @@ pub const Files = struct {
     // Leaves out what std adds to every program: a failed check only stops the
     // program, without a message, and there is no `@typeInfo`.
     is_bare: bool = false,
+    // Where the standard library is, if it isn't the one in the compiler.
+    std_from: ?[]const u8 = .none,
     // What was read, by path. None if that failed.
     contents: std.HashMap([]const u8, ?[]const u8) = .empty,
 
@@ -103,11 +102,23 @@ pub const Files = struct {
         return self.add(path, try(.some) self.read(path));
     };
 
+    // A file of the program or the standard library.
+    pub const read_file = fn(self: *const Files, path: []const u8) std.Result([]const u8, std.fs.Error) {
+        if self.std_from == .none || std.mem.eql(u8, path, type_info_path) {
+            if const .some(source) = std_source(path) { return .ok(source); }
+        }
+        var from = path;
+        if const .some(folder) = self.std_from {
+            // The folder can have files that this compiler doesn't know.
+            if string.starts_with(path, std_folder ++ "/") { from = join_path(self.gpa, folder, path[std_folder.len + 1..]); }
+        }
+        return .ok(try(.ok) std.fs.read(self.gpa, from));
+    };
+
     // The same file is only read once.
     pub const read = fn(self: *Files, path: []const u8) ?[]const u8 {
-        if const .some(source) = std_source(path) { return .some(source); }
         if const .some(known) = self.contents.get(path) { return known; }
-        const contents: ?[]const u8 = if const .ok(text) = std.fs.read(self.gpa, path) { .some(text) } else { .none };
+        const contents: ?[]const u8 = if const .ok(text) = self.read_file(path) { .some(text) } else { .none };
         self.contents.put(self.gpa, path, contents);
         return contents;
     };
@@ -186,6 +197,17 @@ test "paths" {
         .{ .folder = "src/", .name = "..", .wanted = "." },
     };
     for case in cases { @expect(std.mem.eql(u8, join_path(arena.allocator(), case.folder, case.name), case.wanted)); }
+}
+
+test "std from a folder" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    var files: Files = .{ .gpa = arena.allocator() };
+    @expect(files.read_file(std_path) == .ok);
+    @expect(files.read_file("<std>/new.omen") == .err);
+    files.std_from = .some("no/such/folder");
+    @expect(files.read_file(std_path) == .err);
+    @expect(files.read_file(type_info_path) == .ok);
 }
 
 test "positions" {
