@@ -1,0 +1,123 @@
+# Omen
+
+A small systems language in the spirit of C and Zig, with Rust's pattern matching.
+Anything that can be known before the program runs can be worked out by the compiler.
+
+```zig
+const std = @import("std");
+const print = std.debug.print;
+
+// Errors are ordinary unions, so they can hold whatever helps.
+const PortError = union(enum) {
+    empty,
+    too_large,
+    bad_digit: u8,
+};
+
+const parse_port = fn(text: []const u8) std.Result(u16, PortError) {
+    if text.len == 0 { return .err(.empty); }
+
+    var port: u32 = 0;
+    for c in text {
+        port = switch c {
+            '0'..='9' => port * 10 + (c - '0'),
+            _ => return .err(.bad_digit(c)),
+        };
+        if port > 65535 { return .err(.too_large); }
+    }
+    return .ok(@cast(u16, port));
+};
+
+// Works for any struct. The loop is unrolled by the compiler.
+const print_fields = fn(value: anytype) void {
+    const .@"struct"(info) = @typeInfo(@TypeOf(value)) else { @compileError("expected a struct"); };
+    comptime for field in info.fields {
+        print("{s} = {any}\n", .{ field.name, @field(value, field.name) });
+    }
+};
+
+const Server = struct { port: u16, secure: bool = true };
+
+const main = fn() void {
+    // The same function, run while compiling.
+    const .ok(port) = comptime parse_port("8080") else { @compileError("bad port"); };
+    print_fields(Server.{ .port = port });
+
+    switch parse_port("80a") {
+        .ok(other) => print("port {d}\n", .{other}),
+        .err(.bad_digit(c)) => print("'{c}' isn't a digit\n", .{c}),
+        .err(e) => print("{any}\n", .{e}),
+    }
+};
+
+test "ports" {
+    @expectEqual(parse_port("443"), .ok(443));
+    @expectEqual(parse_port("70000"), .err(.too_large));
+}
+```
+
+- **No hidden work.** You allocate and free memory yourself, and `defer` cleans up.
+  `defer(.err)` cleans up only when a function fails.
+- **No null and no exceptions.** Something that may be missing is a `?T`, and
+  `try(.ok)` passes a failure up to the caller.
+- **Types are values.** Generics are functions that return a type, and a program can
+  build new types from data while it compiles.
+- **Checked by default.** Overflow, bad casts and indexes out of range stop the program.
+- **C is one line away.** Declare a function with `extern fn` and call it.
+
+## Status
+
+Omen is young, and anything can change. The compiler is written in Omen and compiles
+itself. A first compiler, written in Zig, is still needed to build it from scratch.
+Both generate C.
+
+Omen is developed on macOS. Programs for Linux compile, but they haven't been tested
+there yet.
+
+## Getting started
+
+You need [Zig](https://ziglang.org) 0.16.0 and a C compiler that runs as `cc`.
+
+Build the Omen compiler, which ends up in `omen-out/`:
+
+```sh
+zig build run -- build compiler/omen.omen
+```
+
+Then use it:
+
+```sh
+./omen-out/omen run examples/calc.omen
+./omen-out/omen test std
+```
+
+| Command | What it does |
+|---|---|
+| `omen run file.omen` | compiles the file and runs it |
+| `omen test file.omen` | runs the `test` blocks in the file and its imports |
+| `omen build file.omen` | compiles the file to `omen-out/` |
+| `omen c file.omen` | prints the generated C |
+
+There is also a Breakout game, which needs SDL 3. With Homebrew on an Apple silicon Mac:
+
+```sh
+./omen-out/omen run examples/breakout/main.omen -L/opt/homebrew/lib -lSDL3
+```
+
+## Finding your way around
+
+| Path | What's there |
+|---|---|
+| `docs/syntax.md` | the whole language, and why it is the way it is |
+| `examples/` | programs to read and run |
+| `compiler/` | the compiler, in Omen |
+| `src/` | the first compiler, in Zig |
+| `src/std/` | the standard library, in Omen |
+| `editors/vscode/` | syntax highlighting for VS Code |
+| `tests/` | programs that should work, fail or stop, with what they should print |
+
+`zig build test` runs every test and checks that both compilers agree.
+
+## License
+
+Omen is under the [MIT license](LICENSE).
