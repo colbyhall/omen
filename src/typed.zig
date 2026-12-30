@@ -63,12 +63,9 @@ pub const Type = union(enum) {
         };
     }
 
-    /// Only exists while compiling, unlike the types a variable can have.
-    pub fn isComptimeOnly(t: Type) bool {
-        return switch (t) {
-            .comptime_int, .comptime_float, .type, .function => true,
-            else => false,
-        };
+    /// Of a number that has no other type yet.
+    pub fn isLiteral(t: Type) bool {
+        return t == .comptime_int or t == .comptime_float;
     }
 
     /// The enum or union, if this is one.
@@ -154,13 +151,25 @@ pub const Value = union(enum) {
     type: Type,
     function: *Function,
     /// The fields of a struct or the items of an array.
-    aggregate: []const Value,
+    aggregate: []Value,
     /// An array of `u8`, from a string.
     bytes: []const u8,
-    variant: struct { index: u32, payload: ?*const Value = null },
-    pointer: *const Constant,
+    variant: struct { index: u32, payload: ?*Value = null },
+    pointer: *Value,
     /// The first `len` items after `start` of a constant array.
     slice: struct { array: *const Constant, start: u64, len: u64 },
+
+    pub fn len(value: Value) usize {
+        return switch (value) {
+            .aggregate => |values| values.len,
+            .bytes => |bytes| bytes.len,
+            else => unreachable,
+        };
+    }
+
+    pub fn isArray(value: Value) bool {
+        return value == .aggregate or value == .bytes;
+    }
 
     pub fn item(value: Value, index: usize) Value {
         return switch (value) {
@@ -171,7 +180,7 @@ pub const Value = union(enum) {
     }
 };
 
-/// A known value that something points to.
+/// A known array that a slice is part of.
 pub const Constant = struct { type: Type, value: Value };
 
 pub const Program = struct {
@@ -188,7 +197,8 @@ pub const Local = struct {
     name: []const u8,
     type: Type,
     is_var: bool,
-    function: *Function,
+    /// Null for code outside functions, which only runs while compiling.
+    function: ?*Function,
 };
 
 pub const Function = struct {
@@ -242,6 +252,10 @@ pub const Node = struct {
         compare: Binary,
         /// `&&` or `||`
         logical: Binary,
+        /// `++`. Only exists while compiling.
+        concat: struct { left: *Node, right: *Node },
+        /// `@compileError`, for code that only runs while compiling.
+        compile_error: *Node,
         call: struct { function: *Function, args: []const *Node },
         print: *Node,
         /// `if const pattern = operand`. Only used as a condition.
@@ -269,7 +283,22 @@ pub const Pattern = union(enum) {
     bool: bool,
     /// Whole numbers, including both ends.
     range: struct { first: i128, last: i128 },
+    type: Type,
     any_of: []const Pattern,
+
+    pub fn matches(pattern: Pattern, value: Value) bool {
+        return switch (pattern) {
+            .any, .bind => true,
+            .variant => |v| v.index == value.variant.index and
+                (v.payload == null or v.payload.?.matches(value.variant.payload.?.*)),
+            .bool => |b| b == value.bool,
+            .range => |range| range.first <= value.int and value.int <= range.last,
+            .type => |t| t.eql(value.type),
+            .any_of => |patterns| for (patterns) |p| {
+                if (p.matches(value)) break true;
+            } else false,
+        };
+    }
 };
 
 pub const Block = struct {

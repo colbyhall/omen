@@ -279,7 +279,7 @@ const Generator = struct {
         const a = self.arena;
         switch (t) {
             .int, .float, .bool => return self.scalar(t, value),
-            .pointer => |p| return self.format("({s})&{s}", .{ try self.cType(t), try self.static(p.child, value.pointer.value) }),
+            .pointer => |p| return self.format("({s})&{s}", .{ try self.cType(t), try self.static(p.child, value.pointer.*) }),
             .slice => |p| {
                 const slice = value.slice;
                 if (slice.len == 0) return "{ 0, 0 }";
@@ -434,6 +434,7 @@ const Generator = struct {
                     path, first, try self.scalar(t, .{ .int = range.last }),
                 });
             },
+            .type => unreachable, // Always known while compiling.
             .variant => |variant| {
                 const container = t.container;
                 const matches = if (isNullable(t))
@@ -474,7 +475,7 @@ const Generator = struct {
                 const inner = try self.payloadPath(t, variant.index, path);
                 try self.bindNames(payload.*, t.container.fields[variant.index].type, inner);
             },
-            .any, .bool, .range, .any_of => {},
+            .any, .bool, .range, .type, .any_of => {},
         }
     }
 
@@ -557,6 +558,7 @@ const Generator = struct {
                 });
             },
             .matches => unreachable, // Only used as a condition.
+            .concat, .compile_error => unreachable, // Only while compiling.
             .switch_ => |switch_| return self.switchExpr(node, switch_),
             .widen => |operand| return self.format("(({s}){s})", .{ t, try self.expr(operand) }),
             .truncate => |operand| return self.format("(({s}){s})", .{ t, try self.expr(operand) }),
@@ -977,6 +979,7 @@ fn hasEffects(node: *const Node) bool {
         .variant => |v| v.payload != null and hasEffects(v.payload.?),
         .matches => |m| hasEffects(m.operand),
         .call, .print, .block, .loop, .switch_ => true,
+        .concat, .compile_error => unreachable,
     };
 }
 

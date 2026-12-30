@@ -1,0 +1,25 @@
+// Types that the compiler itself hands out.
+
+pub const TypeInfo = union(enum) {
+    int: struct { signed: bool, bits: u16 },
+    float: struct { bits: u16 },
+    bool,
+    void,
+    type,
+    function,
+    // Number literals that have no other type yet.
+    comptime_int,
+    comptime_float,
+    pointer: Pointer,
+    slice: Pointer,
+    array: struct { len: usize, child: type },
+    optional: struct { child: type },
+    @"struct": struct { fields: []const Field },
+    @"enum": struct { tag: type, fields: []const EnumField },
+    @"union": struct { tag: type, fields: []const Field },
+
+    pub const Pointer = struct { is_const: bool, child: type };
+    // The type is 'void' for a variant without a payload.
+    pub const Field = struct { name: []const u8, type: type };
+    pub const EnumField = struct { name: []const u8, value: i64 };
+};

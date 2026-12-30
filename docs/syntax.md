@@ -417,11 +417,40 @@ Chosen while writing the type checker, not yet confirmed.
 - An enum is stored in the smallest integer that fits, or in the one given, as in
   `enum(u16)`. Values can be given, as in `missing = 404`.
 
+Running code while compiling:
+
+- Any function can run while compiling. It happens wherever a value has to be
+  known: constants outside functions, array lengths, defaults of fields, values
+  of an enum, `comptime` arguments, and after `comptime`. A function that takes
+  or returns a type always runs then.
+- Such code can use variables, loops and pointers freely, but can't print or
+  read a `var` from outside any function. It stops with an error after two
+  million calls and rounds of loops.
+- Memory made while compiling can't be changed by the program, so a pointer to
+  it has to be a `*const T` or `[]const T`.
+- If the condition of an `if` is already known, only the branch that runs is
+  checked. The same goes for `switch`, and for the right side of `&&` and `||`.
+- A generic function is checked for each set of types and known values it is
+  used with. The functions inside a generic type are only checked when used.
+- Using the same arguments again gives the same type: `List(u8)` is always one
+  type.
+- An `anytype` argument that is a type, a function or a number literal is known
+  inside the function, so `max(2, 3)` is worked out while compiling.
+- A parameter that takes a type has to be marked `comptime`.
+- `comptime for` makes each item a constant, so the items can be types or have
+  different types. `break` and `continue` work.
+- `++` joins arrays, slices and strings, but only ones that are known.
+- `@compileError` is reported as soon as the code around it is checked. In code
+  that only runs while compiling, it has to be reached.
+- `@typeInfo(T)` returns the union in `src/builtin.lang`. Fields are in
+  `.@"struct"(info)` as `info.fields`, each with a `name` and a `type`.
+
 `@print(x)` prints one number, `bool`, string or enum. It is a stand-in until
 there is a standard library.
 
 Not in the compiler yet: names inside `a | b` patterns, `*name` in a labeled
-`switch`, and unions without `(enum)`.
+`switch`, unions without `(enum)`, `comptime var`, function types, and information
+about functions in `@typeInfo`.
 
 ## Open
 

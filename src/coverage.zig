@@ -55,6 +55,7 @@ pub fn missing(arena: Allocator, t: Type, patterns: []const Pattern) Error!?[]co
             const value = try gap(arena, patterns, int.min(), int.max()) orelse return null;
             return try std.fmt.allocPrint(arena, "'{d}'", .{value});
         },
+        .type => return "every type; add a '_' arm",
         else => return "'_'",
     }
 }
@@ -91,6 +92,10 @@ pub fn covered(arena: Allocator, t: Type, earlier: []const Pattern, pattern: Pat
             return false;
         },
         .range => |range| return try gap(arena, earlier, range.first, range.last) == null,
+        .type => |value| {
+            for (earlier) |p| if (p.type.eql(value)) return true;
+            return false;
+        },
         .any_of => |patterns| {
             for (patterns) |p| if (!try covered(arena, t, earlier, p)) return false;
             return true;

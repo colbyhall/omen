@@ -85,6 +85,13 @@ test "literals need a type once they depend on something" {
     try expectOk("const main = fn() void { }; const f = fn(c: bool) i32 { const x: u8 = if c { 1 } else { 2 }; return x + if c { 1 } else { 2 }; };");
 }
 
+test "numbers of different types" {
+    const main = "const main = fn() void { }; ";
+    try expectOk(main ++ "const f = fn(c: bool, a: i8, b: u8) i8 { return a << (if c { b } else { 1 }); };");
+    try expectOk(main ++ "const f = fn(c: bool, a: i8, b: u8) i8 { var x = a; x <<= if c { b } else { 1 }; return x; };");
+    try expectOk(main ++ "const f = fn(c: bool, a: i32, b: i64) bool { return a == if c { b } else { 1 }; };");
+}
+
 test "every path returns" {
     try expectBodyError("if c { return 1; }", "}", "'f' can reach its end without returning i32");
     try expectBodyError("while true { if c { break; } }", "}", "'f' can reach its end without returning i32");
@@ -113,10 +120,6 @@ test "outside functions" {
     try expectErrors("const a = 1;", &.{.{ "", "the program needs a 'main' function" }});
     try expectErrors("const main = fn(a: i32) void { };", &.{.{ "const main = fn(a: i32) void { };", "'main' must be 'fn() void'" }});
     try expectErrors("const main = fn() void { }; const a = b; const b = a;", &.{.{ "a", "the value of 'a' depends on itself" }});
-    try expectErrors(
-        "const main = fn() void { }; const f = fn() i32 { return 1; }; const a = f();",
-        &.{.{ "f()", "the value of 'a' has to be known while compiling, and calls can't run then yet" }},
-    );
 }
 
 test "mistakes in separate functions are all reported" {
@@ -129,7 +132,7 @@ test "mistakes in separate functions are all reported" {
 test "later slices say so" {
     try expectBodyError("defer f(); return a;", "defer f();", "'defer' is not supported by the compiler yet");
     try expectErrors("const main = fn() void { }; const U = union { a: i32 };", &.{.{ "union { a: i32 }", "unions without '(enum)' are not supported by the compiler yet" }});
-    try expectErrors("const main = fn() void { }; const f = fn(x: anytype) void { };", &.{.{ "anytype", "'anytype' is not supported by the compiler yet" }});
+    try expectBodyError("comptime var x: i32 = 1; return x;", "var x: i32 = 1;", "'comptime var' is not supported by the compiler yet");
 }
 
 test "structs" {
@@ -191,4 +194,69 @@ test "switch handles everything once" {
     try expectDataError("switch u { .n(x) | .n(3) => {}, _ => {} }", "x", "names can't be used inside 'a | b' yet");
     try expectDataError("s: switch e { .a => { continue :s; }, _ => {} }", "continue :s;", "this 'continue' needs the next value to switch on");
     try expectOk("const main = fn() void { }; const f = fn(b: bool, n: u8) i32 { switch b { true => return 1, false => switch n { 0..=99 => return 2, 100..=255 => return 3 } } };");
+}
+
+test "values that aren't known while compiling" {
+    try expectBodyError("const x: [a]u8 = .{};", "a", "expected usize, found i32; use '@cast(usize, ...)' to convert it");
+    try expectBodyError("const x = comptime a + 1; return x;", "a", "'a' isn't known while compiling");
+    try expectBodyError("comptime { return 1; } return a;", "{ return 1; }", "this runs while compiling, so it can't leave the code around it");
+    try expectBodyError("comptime @print(1); return a;", "@print(1)", "'@print' only works when the program runs");
+    try expectErrors("var g: i32 = 4; const x = g; const main = fn() void { };", &.{.{ "g", "'g' is a 'var', so its value isn't known while compiling" }});
+    try expectErrors(
+        "const x: *i32 = { var n: i32 = 1; &n }; const main = fn() void { };",
+        &.{.{ "{ var n: i32 = 1; &n }", "what this points to can't change after compiling, so it has to be '*const' instead of *i32" }},
+    );
+}
+
+test "mistakes while running at compile time" {
+    const main = "const main = fn() void { }; ";
+    try expectErrors(main ++ "const x: u8 = { var a: u8 = 250; for _ in 0..9 { a += 1; } a };", &.{.{ "a += 1;", "256 doesn't fit in u8" }});
+    try expectErrors(main ++ "const x = { var a: i32 = 0; 5 / a };", &.{.{ "a", "division by zero" }});
+    try expectErrors(main ++ "const x = { while true { } };", &.{.{ "while true { }", "this takes too long to run while compiling" }});
+    try expectErrors(main ++ "const f = fn(n: u32) u32 { return f(n); }; const x = f(1);", &.{.{ "f(n)", "this keeps calling itself while compiling" }});
+    try expectErrors(main ++ "comptime { if 1 + 1 == 2 { @compileError(\"a\" ++ \"b\"); } }", &.{.{ "@compileError(\"a\" ++ \"b\")", "ab" }});
+    try expectOk(main ++ "const f = fn(n: u32) u32 { if n == 0 { return 0; } return 1 + f(n - 1); }; const x = f(900);");
+}
+
+test "generic functions" {
+    const main = "const main = fn() void { _ = f(1); }; ";
+    try expectErrors("const main = fn() void { }; const f = fn(T: type) void { };", &.{.{ "type", "a parameter that takes a type has to be 'comptime'" }});
+    try expectErrors(main ++ "const f = fn(comptime n: u32, x: u8) u32 { return n; };", &.{.{ "f(1)", "'f' takes 2 argument(s), found 1" }});
+    try expectErrors(main ++ "const f = fn(comptime n: u32) u32 { return f(n + 1); };", &.{.{ "f(n + 1)", "this keeps calling itself while compiling" }});
+    // Only checked for the arguments it is used with.
+    try expectOk("const main = fn() void { }; const f = fn(x: anytype) void { x.missing(); };");
+    // The same mistake is only reported once.
+    try expectErrors(
+        "const main = fn() void { f(1); f(true); }; const f = fn(x: anytype) void { nope(x); };",
+        &.{.{ "nope", "unknown name 'nope'" }},
+    );
+    try expectErrors(
+        "const main = fn() void { const L = fn(comptime T: type) type { return struct { x: T }; }; var a = L(u8).{ .x = 1 }; a = L(i8).{ .x = 1 }; };",
+        &.{.{ "L(i8).{ .x = 1 }", "expected L(u8), found L(i8)" }},
+    );
+}
+
+test "mistakes in generic code say where it was used" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const source = "const f = fn(x: anytype) void { g(x); }; const g = fn(x: anytype) void { x.y(); }; const main = fn() void { f(true); };";
+    var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
+    try std.testing.expectEqual(null, try compileToC(arena.allocator(), "test.lang", source, &diagnostics));
+    try std.testing.expectEqual(1, diagnostics.items.len);
+    const trace = diagnostics.items[0].trace;
+    try std.testing.expectEqual(2, trace.len);
+    try std.testing.expectEqualStrings("g(x)", source[trace[0].start..trace[0].end]);
+    try std.testing.expectEqualStrings("f(true)", source[trace[1].start..trace[1].end]);
+}
+
+test "types only exist while compiling" {
+    try expectBodyError("const T = if c { i32 } else { u8 }; return a;", "if c { i32 } else { u8 }", "a variable can't hold a type, which only exists while compiling");
+    try expectBodyError("switch i32 { i32 => {}, u8 => {} } return a;", "i32", "this 'switch' doesn't handle every type; add a '_' arm");
+    try expectErrors(
+        \\const P = struct { x: i32 };
+        \\const main = fn() void {
+        \\    if const .@"struct"(info) = @typeInfo(P) { for field in info.fields { @print(field.name); } }
+        \\};
+    , &.{.{ "info.fields", "these items only exist while compiling, so use 'comptime for'" }});
+    try expectBodyError("comptime for x in \"ab\", \"abc\" { } return a;", "\"ab\", \"abc\"", "this loop has 1 name(s) but 2 input(s)");
 }

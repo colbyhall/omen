@@ -2,13 +2,20 @@
 //! checked on its own, so one mistake doesn't hide mistakes elsewhere.
 //!
 //! An expression whose value is known has a `constant` node. Types are values
-//! like any other, so `const Id = u32;` needs nothing special.
+//! like any other, so `const Id = u32;` needs nothing special. Where a value has
+//! to be known, `valueOf` runs whatever is needed to work it out.
+//!
+//! A function with `comptime` or `anytype` parameters is checked once for each
+//! set of types and known values it is called with, as if those were constants.
 
 const std = @import("std");
 const ast = @import("ast.zig");
 const typed = @import("typed.zig");
 const fold = @import("fold.zig");
 const coverage = @import("coverage.zig");
+const interpreter = @import("interpreter.zig");
+const verify = @import("verify.zig");
+const parser = @import("parser.zig");
 const Diagnostic = @import("parser.zig").Diagnostic;
 const Token = @import("tokenizer.zig").Token;
 
@@ -40,6 +47,8 @@ const Scope = struct {
     parent: ?*Scope,
     /// Set for the scope of a struct, enum or union itself.
     container: ?*typed.Container = null,
+    /// Holds the known arguments of a generic function.
+    is_instance: bool = false,
     names: std.StringHashMapUnmanaged(Entry) = .empty,
 };
 
@@ -49,6 +58,15 @@ const Entry = union(enum) {
     global: *Declaration,
 };
 
+/// How the code being checked came to be needed, innermost first. Mistakes in
+/// generic code only make sense together with who called it.
+pub const Trace = struct { parent: ?*const Trace, span: Span, depth: u32 };
+
+/// Deep enough for real programs, but stops ones that never end.
+const max_depth = 1000;
+/// How often `comptime for` can repeat its body.
+const max_unrolled = 10_000;
+
 const State = enum { waiting, working, done, failed };
 
 /// Something declared in a file or a type. Worked out when first used, so the
@@ -57,6 +75,7 @@ const Declaration = struct {
     source: ast.Declaration,
     name: []const u8,
     scope: *Scope,
+    trace: ?*const Trace,
     state: State = .waiting,
     type: Type = .void,
     value: Value = .void,
@@ -70,10 +89,38 @@ const ContainerSource = struct {
     source: ast.Container,
     span: Span,
     scope: *Scope,
+    trace: ?*const Trace,
     state: State = .waiting,
 };
 
-const Pending = struct { function: *typed.Function, body: *ast.Block, scope: *Scope };
+/// The body of a function that has to be checked at some point.
+const Pending = struct {
+    function: *typed.Function,
+    body: *ast.Block,
+    scope: *Scope,
+    trace: ?*const Trace,
+    state: State = .waiting,
+};
+
+/// A function with parameters that are only known at each call.
+const Generic = struct {
+    name: []const u8,
+    span: Span,
+    params: []const ast.Param,
+    return_type: *ast.Expr,
+    body: *ast.Block,
+    scope: *Scope,
+    instances: std.ArrayList(Instance) = .empty,
+
+    const Instance = struct { key: []const Value, function: *typed.Function };
+};
+
+/// `comptime { }` in a type or a file.
+const ComptimeBlock = struct { source: *const ast.Block, scope: *Scope, trace: ?*const Trace };
+
+fn isAnytype(source: *const ast.Expr) bool {
+    return source.kind == .identifier and std.mem.eql(u8, source.kind.identifier, "anytype");
+}
 
 /// Something a `break` or `continue` can refer to.
 const Target = struct {
@@ -82,6 +129,9 @@ const Target = struct {
     kind: typed.Target,
     /// For a labeled block or `switch`: what its value should be, once known.
     type: ?Type = null,
+    /// Set for `comptime for`, which `kind` is the block around. This is the
+    /// block for one round.
+    round: ?*typed.Block = null,
 };
 
 /// Whether something has an address, and whether it can be changed there.
@@ -123,21 +173,28 @@ fn conversion(from: Type, to: Type) ?Conversion {
     }
 }
 
-const Checker = struct {
+pub const Checker = struct {
     arena: Allocator,
     diagnostics: *std.ArrayList(Diagnostic),
-    pending: std.ArrayList(Pending) = .empty,
-    functions: std.ArrayList(*typed.Function) = .empty,
+    pending: std.ArrayList(*Pending) = .empty,
+    bodies: std.AutoHashMapUnmanaged(*const typed.Function, *Pending) = .empty,
+    generics: std.AutoHashMapUnmanaged(*const typed.Function, *Generic) = .empty,
+    comptime_blocks: std.ArrayList(ComptimeBlock) = .empty,
     globals: std.ArrayList(*typed.Global) = .empty,
     declarations: std.ArrayList(*Declaration) = .empty,
     containers: std.ArrayList(*ContainerSource) = .empty,
     sources: std.AutoHashMapUnmanaged(*const typed.Container, *ContainerSource) = .empty,
     derived: std.AutoHashMapUnmanaged(Derived, Type) = .empty,
+    /// The type of what `@typeInfo` returns.
+    type_info: *typed.Container = undefined,
     next_id: u32 = 1,
 
     scope: *Scope = undefined,
     function: ?*typed.Function = null,
     target: ?*Target = null,
+    trace: ?*const Trace = null,
+    /// Whether the code being checked only runs while compiling.
+    in_comptime: bool = true,
 
     const Derived = union(enum) {
         pointer: typed.Type.Pointer,
@@ -148,12 +205,29 @@ const Checker = struct {
 
     // ---- Helpers ----
 
-    fn fail(self: *Checker, span: Span, comptime format: []const u8, args: anytype) Error {
-        try self.diagnostics.append(self.arena, .{
-            .span = span,
-            .message = try std.fmt.allocPrint(self.arena, format, args),
-        });
+    pub fn fail(self: *Checker, span: Span, comptime format: []const u8, args: anytype) Error {
+        const message = try std.fmt.allocPrint(self.arena, format, args);
+        // Generic code can have the same mistake every time it is used.
+        for (self.diagnostics.items) |other| {
+            if (std.meta.eql(other.span, span) and std.mem.eql(u8, other.message, message)) return error.CheckFailed;
+        }
+        var trace: std.ArrayList(Span) = .empty;
+        var next = self.trace;
+        while (next) |t| : (next = t.parent) {
+            if (trace.items.len == 5) break;
+            // Recursion would only repeat the same place.
+            if (trace.items.len > 0 and std.meta.eql(trace.items[trace.items.len - 1], t.span)) continue;
+            try trace.append(self.arena, t.span);
+        }
+        try self.diagnostics.append(self.arena, .{ .span = span, .message = message, .trace = trace.items });
         return error.CheckFailed;
+    }
+
+    /// For code that is needed because of what is at `span`.
+    pub fn pushTrace(self: *Checker, span: Span) Error!*const Trace {
+        const depth = if (self.trace) |trace| trace.depth + 1 else 1;
+        if (depth > max_depth) return self.fail(span, "this keeps calling itself while compiling", .{});
+        return self.create(Trace{ .parent = self.trace, .span = span, .depth = depth });
     }
 
     fn unsupported(self: *Checker, span: Span, what: []const u8) Error {
@@ -165,7 +239,7 @@ const Checker = struct {
         return self.next_id;
     }
 
-    fn create(self: *Checker, value: anytype) Error!*@TypeOf(value) {
+    pub fn create(self: *Checker, value: anytype) Error!*@TypeOf(value) {
         const pointer = try self.arena.create(@TypeOf(value));
         pointer.* = value;
         return pointer;
@@ -200,15 +274,62 @@ const Checker = struct {
         return result.value_ptr.*;
     }
 
-    const Context = struct { scope: *Scope, function: ?*typed.Function, target: ?*Target };
+    /// Whether values of this type only exist while compiling.
+    pub fn isComptimeOnly(self: *Checker, t: Type) Error!bool {
+        var seen: std.AutoHashMapUnmanaged(*const typed.Container, void) = .empty;
+        return self.findComptimeOnly(&seen, t);
+    }
+
+    fn findComptimeOnly(self: *Checker, seen: *std.AutoHashMapUnmanaged(*const typed.Container, void), t: Type) Error!bool {
+        switch (t) {
+            .comptime_int, .comptime_float, .type, .function => return true,
+            .pointer, .slice => |p| return self.findComptimeOnly(seen, p.child),
+            .array => |a| return self.findComptimeOnly(seen, a.child),
+            .container => |container| {
+                if ((try seen.getOrPut(self.arena, container)).found_existing) return false;
+                if (self.sources.get(container)) |source| {
+                    // While its own fields are being worked out, assume not.
+                    // `verify` looks at everything again later.
+                    if (source.state == .working) return false;
+                    try self.resolveFields(container, source.span);
+                }
+                for (container.fields) |field| if (try self.findComptimeOnly(seen, field.type)) return true;
+                return false;
+            },
+            .int, .float, .bool, .void, .noreturn => return false,
+        }
+    }
+
+    /// Whether every call has to run while compiling, because a parameter or
+    /// the result only exists then.
+    pub fn isComptimeFunction(self: *Checker, function: *const typed.Function) Error!bool {
+        for (function.params) |param| if (try self.isComptimeOnly(param.type)) return true;
+        return self.isComptimeOnly(function.return_type);
+    }
+
+    const Context = struct {
+        scope: *Scope,
+        function: ?*typed.Function,
+        target: ?*Target,
+        trace: ?*const Trace,
+        in_comptime: bool,
+    };
 
     /// Switches to checking something outside any function. Pass the result
     /// to `leave`.
-    fn enter(self: *Checker, scope: *Scope) Context {
-        const saved: Context = .{ .scope = self.scope, .function = self.function, .target = self.target };
+    fn enter(self: *Checker, scope: *Scope, trace: ?*const Trace) Context {
+        const saved: Context = .{
+            .scope = self.scope,
+            .function = self.function,
+            .target = self.target,
+            .trace = self.trace,
+            .in_comptime = self.in_comptime,
+        };
         self.scope = scope;
         self.function = null;
         self.target = null;
+        self.trace = trace;
+        self.in_comptime = true;
         return saved;
     }
 
@@ -216,6 +337,52 @@ const Checker = struct {
         self.scope = saved.scope;
         self.function = saved.function;
         self.target = saved.target;
+        self.trace = saved.trace;
+        self.in_comptime = saved.in_comptime;
+    }
+
+    // ---- Known values ----
+
+    /// The value of an expression, which may have to run now to find out.
+    fn valueOf(self: *Checker, value: *const Node) Error!Value {
+        return value.constant() orelse interpreter.run(self, value);
+    }
+
+    /// Replaces an expression by its value.
+    fn evaluate(self: *Checker, value: *Node) Error!*Node {
+        if (value.kind == .constant) return value;
+        const result = try self.valueOf(value);
+        return if (value.type == .void) self.nothing(value.span) else self.constant(value.span, value.type, result);
+    }
+
+    /// An expression that does nothing and has no value.
+    fn nothing(self: *Checker, span: Span) Error!*Node {
+        const block = try self.create(typed.Block{ .id = self.newId(), .statements = &.{}, .value = null });
+        return self.node(span, .void, .{ .block = block });
+    }
+
+    fn string(self: *Checker, bytes: []const u8) Error!Value {
+        const array = try self.create(typed.Constant{
+            .type = try self.derive(.{ .array = .{ .len = bytes.len, .child = Type.byte } }),
+            .value = .{ .bytes = bytes },
+        });
+        return .{ .slice = .{ .array = array, .start = 0, .len = bytes.len } };
+    }
+
+    fn stringType(self: *Checker) Error!Type {
+        return self.derive(.{ .slice = .{ .is_const = true, .child = Type.byte } });
+    }
+
+    /// The bytes of a string, once its value is known.
+    pub fn stringBytes(self: *Checker, value: Value) Error![]const u8 {
+        const slice = value.slice;
+        const bytes = try self.arena.alloc(u8, @intCast(slice.len));
+        for (bytes, @as(usize, @intCast(slice.start))..) |*byte, i| byte.* = @intCast(slice.array.value.item(i).int);
+        return bytes;
+    }
+
+    fn knownString(self: *Checker, source: *const ast.Expr) Error![]const u8 {
+        return self.stringBytes(try self.valueOf(try self.checkAs(source, try self.stringType())));
     }
 
     // ---- Names ----
@@ -269,13 +436,23 @@ const Checker = struct {
     fn program(self: *Checker, file: ast.Container) Error!typed.Program {
         var root: Scope = .{ .parent = null };
         self.scope = &root;
+        var mistake: Diagnostic = undefined;
+        const builtin_source = parser.parse(self.arena, @embedFile("builtin.lang"), &mistake) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.ParseFailed => unreachable, // Checked by the tests.
+        };
+        const no_span: Span = .{ .start = 0, .end = 0 };
+        const builtins = try self.newContainer(builtin_source, "builtin", no_span);
+        self.type_info = (try self.namespaceMember(no_span, builtins, "TypeInfo")).constant().?.type.container;
+
         // A file is a struct.
-        const file_type = try self.newContainer(file, "file", .{ .start = 0, .end = 0 });
+        const file_type = try self.newContainer(file, "file", no_span);
         const file_scope = self.sources.get(file_type.container).?.scope;
 
         // Checking one thing can add more to any of these lists.
         var declarations: usize = 0;
         var containers: usize = 0;
+        var blocks: usize = 0;
         var bodies: usize = 0;
         while (true) {
             const result = if (declarations < self.declarations.items.len) result: {
@@ -286,9 +463,13 @@ const Checker = struct {
                 const source = self.containers.items[containers];
                 containers += 1;
                 break :result self.resolveFields(source.container, source.span);
+            } else if (blocks < self.comptime_blocks.items.len) result: {
+                blocks += 1;
+                break :result self.runComptimeBlock(self.comptime_blocks.items[blocks - 1]);
             } else if (bodies < self.pending.items.len) result: {
                 bodies += 1;
-                break :result self.checkBody(self.pending.items[bodies - 1]);
+                const function = self.pending.items[bodies - 1].function;
+                break :result self.needBody(function, self.pending.items[bodies - 1].body.span);
             } else break;
             // Mistakes are already in the list, so look for more.
             result catch |e| if (e == error.OutOfMemory) return e;
@@ -306,7 +487,24 @@ const Checker = struct {
         if (function.params.len != 0 or function.return_type != .void) {
             return self.fail(declaration.source.span, "'main' must be 'fn() void'", .{});
         }
-        return .{ .globals = self.globals.items, .functions = self.functions.items, .main = function };
+        // Only what `main` ends up calling is part of the program. The rest may
+        // be for use while compiling.
+        var functions: std.AutoArrayHashMapUnmanaged(*typed.Function, void) = .empty;
+        try functions.put(self.arena, function, {});
+        var next: usize = 0;
+        while (next < functions.count()) : (next += 1) {
+            const f = functions.keys()[next];
+            self.trace = self.bodies.get(f).?.trace;
+            verify.function(self, f, &functions) catch |e| if (e == error.OutOfMemory) return e;
+        }
+        if (self.diagnostics.items.len > 0) return error.CheckFailed;
+        return .{ .globals = self.globals.items, .functions = functions.keys(), .main = function };
+    }
+
+    fn runComptimeBlock(self: *Checker, block: ComptimeBlock) Error!void {
+        const saved = self.enter(block.scope, block.trace);
+        defer self.leave(saved);
+        _ = try self.valueOf(try self.coerce(try self.checkBlock(block.source, .void), .void));
     }
 
     /// Creates the type and its scope. The fields are worked out later.
@@ -322,8 +520,16 @@ const Checker = struct {
             },
         });
         const scope = try self.create(Scope{ .parent = self.scope, .container = container });
-        const saved = self.enter(scope);
+        const trace = self.trace;
+        const saved = self.enter(scope, trace);
         defer self.leave(saved);
+
+        // What a generic type declares may only make sense for some of the
+        // types it is used with, so it is only checked when used.
+        var outer: ?*const Scope = scope;
+        const is_lazy = while (outer) |s| : (outer = s.parent) {
+            if (s.is_instance) break true;
+        } else false;
 
         for (source.members) |member| switch (member) {
             .declaration => |d| {
@@ -331,24 +537,23 @@ const Checker = struct {
                     .source = d.declaration,
                     .name = d.declaration.target.name,
                     .scope = scope,
+                    .trace = trace,
                 });
                 self.declare(d.declaration.span, declaration.name, .{ .global = declaration }) catch |e| {
                     if (e == error.OutOfMemory) return e;
                     continue;
                 };
-                try self.declarations.append(self.arena, declaration);
+                if (!is_lazy) try self.declarations.append(self.arena, declaration);
             },
             .field => {},
-            .comptime_ => |b| {
-                const e = self.unsupported(b.span, "comptime blocks are");
-                if (e == error.OutOfMemory) return e;
-            },
+            .comptime_ => |b| try self.comptime_blocks.append(self.arena, .{ .source = b, .scope = scope, .trace = trace }),
         };
         const info = try self.create(ContainerSource{
             .container = container,
             .source = source,
             .span = span,
             .scope = scope,
+            .trace = trace,
         });
         try self.containers.append(self.arena, info);
         try self.sources.put(self.arena, container, info);
@@ -365,7 +570,7 @@ const Checker = struct {
         }
         info.state = .working;
         errdefer info.state = .failed;
-        const saved = self.enter(info.scope);
+        const saved = self.enter(info.scope, info.trace);
         defer self.leave(saved);
 
         var fields: std.ArrayList(typed.Container.Field) = .empty;
@@ -381,24 +586,22 @@ const Checker = struct {
             }
             var field: typed.Container.Field = .{ .name = source.name, .type = .void };
             if (source.type) |t| {
-                field.type = try self.runtimeType(t);
+                field.type = try self.typeValue(t);
                 if (field.type == .void) return self.fail(t.span, "a field can't be 'void'", .{});
             }
             switch (container.kind) {
                 .@"struct" => if (source.default) |default| {
-                    const value = try self.checkAs(default, field.type);
-                    field.default = value.constant() orelse
-                        return self.fail(value.span, "a default has to be known while compiling", .{});
+                    field.default = try self.valueOf(try self.checkAs(default, field.type));
                 },
                 .@"union" => if (source.default) |default| {
                     return self.fail(default.span, "a union's field can't have a value", .{});
                 },
                 .@"enum" => if (source.default) |default| {
                     const value = try self.checkExpr(default, null);
-                    if (value.constant() == null or value.constant().? != .int) {
-                        return self.fail(value.span, "expected a known whole number", .{});
+                    if (value.type != .int and value.type != .comptime_int) {
+                        return self.fail(value.span, "expected a whole number, found {f}", .{value.type});
                     }
-                    next_value = value.constant().?.int;
+                    next_value = (try self.valueOf(value)).int;
                 },
             }
             if (container.kind != .@"struct") {
@@ -469,22 +672,20 @@ const Checker = struct {
         declaration.state = .working;
         errdefer declaration.state = .failed;
 
-        const saved = self.enter(declaration.scope);
+        const saved = self.enter(declaration.scope, declaration.trace);
         defer self.leave(saved);
 
         const source = declaration.source;
-        const value = try self.declaredValue(source, declaration.name);
-        const known = value.constant() orelse {
-            return self.fail(value.span, "the value of '{s}' has to be known while compiling, and calls can't run then yet", .{declaration.name});
-        };
+        const value = try self.evaluate(try self.declaredValue(source, declaration.name, .outside));
+        const result = value.constant() orelse return self.fail(source.value.span, "this has no value to give '{s}'", .{declaration.name});
         declaration.type = value.type;
-        declaration.value = known;
+        declaration.value = result;
         if (source.is_var) {
             const global = try self.create(typed.Global{
                 .id = self.newId(),
                 .name = declaration.name,
                 .type = value.type,
-                .value = known,
+                .value = result,
             });
             try self.globals.append(self.arena, global);
             declaration.global = global;
@@ -493,8 +694,15 @@ const Checker = struct {
     }
 
     /// The value of `const name: T = value` as a `T`.
-    fn declaredValue(self: *Checker, source: ast.Declaration, name: []const u8) Error!*Node {
-        if (source.is_comptime) return self.unsupported(source.span, "comptime variables are");
+    fn declaredValue(self: *Checker, source: ast.Declaration, name: []const u8, where: enum { outside, inside }) Error!*Node {
+        if (source.is_comptime and !self.in_comptime) {
+            if (source.is_var) return self.unsupported(source.span, "'comptime var' is");
+            // As if it was `const name = comptime value`.
+            const in_comptime = self.in_comptime;
+            defer self.in_comptime = in_comptime;
+            self.in_comptime = true;
+            return self.evaluate(try self.declaredValue(source, name, where));
+        }
         const value = if (source.type) |t|
             try self.checkAs(source.value, try self.declaredType(t, source.value))
         else switch (source.value.kind) {
@@ -506,19 +714,24 @@ const Checker = struct {
             else => try self.checkExpr(source.value, null),
         };
 
-        const needs_type = value.type.isComptimeOnly() and (source.is_var or value.constant() == null);
-        if (needs_type and value.type.isNumber()) {
+        // Outside functions, a constant always gets a known value in the end.
+        const may_vary = source.is_var or (value.constant() == null and where == .inside);
+        if (may_vary and try self.isComptimeOnly(value.type)) {
             const keyword = if (source.is_var) "var" else "const";
-            return self.fail(source.value.span, "'{s}' needs a type, as in '{s} {s}: i32 = ...'", .{ name, keyword, name });
+            if (value.type.isNumber()) {
+                return self.fail(source.value.span, "'{s}' needs a type, as in '{s} {s}: i32 = ...'", .{ name, keyword, name });
+            }
+            if (where == .outside or !self.in_comptime) {
+                return self.fail(source.value.span, "a variable can't hold {f}, which only exists while compiling", .{value.type});
+            }
         }
-        if (needs_type) return self.fail(source.value.span, "a variable can't hold {f}; use 'const'", .{value.type});
         if (value.type == .void) return self.fail(source.value.span, "this has no value to give '{s}'", .{name});
         return value;
     }
 
     /// Like `runtimeType`, but fills in the length of `[_]T`.
     fn declaredType(self: *Checker, source: *const ast.Expr, value: *const ast.Expr) Error!Type {
-        if (source.kind != .array_type or source.kind.array_type.len != null) return self.runtimeType(source);
+        if (source.kind != .array_type or source.kind.array_type.len != null) return self.typeValue(source);
         if (value.kind != .literal or value.kind.literal.type != null) {
             return self.fail(source.span, "'[_]' needs a literal to count, as in '.{{ 1, 2 }}'", .{});
         }
@@ -528,7 +741,7 @@ const Checker = struct {
 
     /// The `T` in `*T`, `[]T`, `[n]T` and `?T`.
     fn itemType(self: *Checker, source: *const ast.Expr) Error!Type {
-        const t = try self.runtimeType(source);
+        const t = try self.typeValue(source);
         if (t == .void) return self.fail(source.span, "'void' has no values, so it can't be used here", .{});
         return t;
     }
@@ -544,42 +757,78 @@ const Checker = struct {
             .params = &.{},
             .return_type = .void,
         });
+        const value = try self.constant(expr.span, .function, .{ .function = function });
+        for (source.params) |param| if (param.is_comptime or isAnytype(param.type)) {
+            try self.generics.put(self.arena, function, try self.create(Generic{
+                .name = name,
+                .span = expr.span,
+                .params = source.params,
+                .return_type = source.return_type,
+                .body = body,
+                .scope = self.scope,
+            }));
+            return value;
+        };
+
         const scope = try self.create(Scope{ .parent = self.scope });
+        const saved = self.enter(scope, self.trace);
+        defer self.leave(saved);
+        self.function = function;
 
         const params = try self.arena.alloc(*typed.Local, source.params.len);
         for (source.params, params) |param, *slot| {
-            if (param.is_comptime) return self.unsupported(param.type.span, "comptime parameters are");
-            if (param.type.kind == .identifier and std.mem.eql(u8, param.type.kind.identifier, "anytype")) {
-                return self.unsupported(param.type.span, "'anytype' is");
-            }
-            const t = try self.runtimeType(param.type);
-            if (t == .void) return self.fail(param.type.span, "a parameter can't be 'void'", .{});
-            slot.* = try self.create(typed.Local{
-                .id = self.newId(),
-                .name = param.name.?,
-                .type = t,
-                .is_var = false,
-                .function = function,
-            });
+            const t = try self.paramType(param);
+            slot.* = try self.declareParam(function, param, t);
         }
         function.params = params;
-        function.return_type = try self.runtimeType(source.return_type);
-
-        const saved = self.scope;
-        defer self.scope = saved;
-        self.scope = scope;
-        for (source.params, params) |param, local| try self.declare(param.type.span, local.name, .{ .local = local });
-
-        try self.functions.append(self.arena, function);
-        try self.pending.append(self.arena, .{ .function = function, .body = body, .scope = scope });
-        return self.constant(expr.span, .function, .{ .function = function });
+        function.return_type = try self.typeValue(source.return_type);
+        try self.addBody(function, body, scope);
+        return value;
     }
 
-    fn checkBody(self: *Checker, pending: Pending) Error!void {
-        const function = pending.function;
+    fn paramType(self: *Checker, param: ast.Param) Error!Type {
+        const t = try self.typeValue(param.type);
+        if (t == .void) return self.fail(param.type.span, "a parameter can't be 'void'", .{});
+        if (t == .type and !param.is_comptime and param.type.kind == .identifier) {
+            return self.fail(param.type.span, "a parameter that takes a type has to be 'comptime'", .{});
+        }
+        return t;
+    }
+
+    fn declareParam(self: *Checker, function: *typed.Function, param: ast.Param, t: Type) Error!*typed.Local {
+        const local = try self.create(typed.Local{
+            .id = self.newId(),
+            .name = param.name.?,
+            .type = t,
+            .is_var = false,
+            .function = function,
+        });
+        try self.declare(param.type.span, local.name, .{ .local = local });
+        return local;
+    }
+
+    fn addBody(self: *Checker, function: *typed.Function, body: *ast.Block, scope: *Scope) Error!void {
+        const pending = try self.create(Pending{ .function = function, .body = body, .scope = scope, .trace = self.trace });
+        try self.pending.append(self.arena, pending);
+        try self.bodies.put(self.arena, function, pending);
+    }
+
+    /// Checks the body of a function unless that already happened.
+    pub fn needBody(self: *Checker, function: *typed.Function, used_at: Span) Error!void {
+        const pending = self.bodies.get(function).?;
+        switch (pending.state) {
+            .done => return,
+            .failed => return error.CheckFailed,
+            .working => return self.fail(used_at, "'{s}' has to run while it is still being compiled", .{function.name}),
+            .waiting => {},
+        }
+        pending.state = .working;
+        errdefer pending.state = .failed;
+
+        const saved = self.enter(pending.scope, pending.trace);
+        defer self.leave(saved);
         self.function = function;
-        self.scope = pending.scope;
-        self.target = null;
+        self.in_comptime = try self.isComptimeFunction(function);
         const body = try self.checkBlock(pending.body, .void);
         if (body.type != .noreturn and function.return_type != .void) {
             const end = pending.body.span.end;
@@ -588,6 +837,117 @@ const Checker = struct {
             });
         }
         function.body = body;
+        pending.state = .done;
+    }
+
+    /// Calls a generic function, after finding or creating the version of it
+    /// for these arguments.
+    fn callGeneric(self: *Checker, span: Span, generic: *Generic, receiver: ?*Node, args: []const *ast.Expr) Error!*Node {
+        const implied = @intFromBool(receiver != null);
+        if (args.len + implied != generic.params.len) {
+            return self.fail(span, "'{s}' takes {d} argument(s), found {d}", .{ generic.name, generic.params.len - implied, args.len });
+        }
+        const trace = try self.pushTrace(span);
+        const scope = try self.create(Scope{ .parent = generic.scope, .is_instance = true });
+        const function = try self.create(typed.Function{
+            .id = self.newId(),
+            .name = generic.name,
+            .params = &.{},
+            .return_type = .void,
+        });
+
+        // What tells versions apart: the type of every argument, and the value
+        // of those that are known.
+        var key: std.ArrayList(Value) = .empty;
+        var params: std.ArrayList(*typed.Local) = .empty;
+        var values: std.ArrayList(*Node) = .empty;
+        var known_args: std.ArrayList([]const u8) = .empty;
+        for (generic.params, 0..) |param, i| {
+            const value = if (isAnytype(param.type))
+                if (i < implied) receiver.? else try self.checkExpr(args[i - implied], null)
+            else value: {
+                const saved = self.enter(scope, trace);
+                self.function = function;
+                const t = self.paramType(param);
+                self.leave(saved);
+                break :value if (i < implied) try self.coerce(receiver.?, try t) else try self.checkAs(args[i - implied], try t);
+            };
+            if (value.type == .void) return self.fail(value.span, "this has no value to pass", .{});
+            if (value.type == .noreturn) {
+                var result = value;
+                while (values.pop()) |earlier| result = try self.sequence(span, earlier, result);
+                return result;
+            }
+
+            try key.append(self.arena, .{ .type = value.type });
+            const saved = self.enter(scope, trace);
+            defer self.leave(saved);
+            if (param.is_comptime or try self.isComptimeOnly(value.type)) {
+                self.leave(saved);
+                const result = try self.valueOf(value);
+                self.scope = scope;
+                try key.append(self.arena, result);
+                try self.declare(param.type.span, param.name.?, .{ .constant = .{ .type = value.type, .value = result } });
+                if (param.is_comptime) try known_args.append(self.arena, try self.describe(value.type, result));
+            } else {
+                try params.append(self.arena, try self.declareParam(function, param, value.type));
+                try values.append(self.arena, value);
+            }
+        }
+
+        next: for (generic.instances.items) |instance| {
+            if (instance.key.len != key.items.len) continue;
+            for (instance.key, key.items) |a, b| {
+                if (std.meta.activeTag(a) != std.meta.activeTag(b) and !(a.isArray() and b.isArray())) continue :next;
+                if (!fold.same(a, b)) continue :next;
+            }
+            return self.callNode(span, instance.function, values.items);
+        }
+
+        if (known_args.items.len > 0) {
+            function.name = try std.fmt.allocPrint(self.arena, "{s}({s})", .{
+                generic.name, try std.mem.join(self.arena, ", ", known_args.items),
+            });
+        }
+        function.params = params.items;
+        {
+            const saved = self.enter(scope, trace);
+            defer self.leave(saved);
+            self.function = function;
+            function.return_type = try self.typeValue(generic.return_type);
+            try self.addBody(function, generic.body, scope);
+        }
+        try generic.instances.append(self.arena, .{ .key = key.items, .function = function });
+        return self.callNode(span, function, values.items);
+    }
+
+    /// A short form of a known value, for the names of generic types.
+    fn describe(self: *Checker, t: Type, value: Value) Error![]const u8 {
+        return switch (value) {
+            .type => |inner| std.fmt.allocPrint(self.arena, "{f}", .{inner}),
+            .int => |int| std.fmt.allocPrint(self.arena, "{d}", .{int}),
+            .float => |float| std.fmt.allocPrint(self.arena, "{d}", .{float}),
+            .bool => |b| if (b) "true" else "false",
+            .function => |f| f.name,
+            .variant => |v| std.fmt.allocPrint(self.arena, ".{s}", .{t.container.fields[v.index].name}),
+            .slice => if (t.eql(try self.stringType()))
+                std.fmt.allocPrint(self.arena, "\"{s}\"", .{try self.stringBytes(value)})
+            else
+                "...",
+            else => "...",
+        };
+    }
+
+    /// Calls that only make sense while compiling run right away, if they can.
+    fn callNode(self: *Checker, span: Span, function: *typed.Function, args: []const *Node) Error!*Node {
+        const call = try self.node(span, function.return_type, .{ .call = .{ .function = function, .args = args } });
+        if (!try self.isComptimeFunction(function)) return call;
+        if (self.in_comptime) {
+            // This is part of something that runs as a whole later.
+            for (args) |arg| if (arg.constant() == null) return call;
+            if (self.bodies.get(function).?.state == .working) return call;
+        }
+        return self.evaluate(call);
     }
 
     // ---- Statements ----
@@ -630,7 +990,7 @@ const Checker = struct {
     fn breakValue(self: *Checker, target: *Target, value: *Node) Error!*Node {
         if (value.type == .noreturn) return value;
         if (target.type) |t| return self.coerce(value, t);
-        if (value.type.isComptimeOnly()) {
+        if (value.type.isLiteral()) {
             return self.fail(value.span, "give the result of this block a type, as in 'const x: i32 = ...'", .{});
         }
         target.type = value.type;
@@ -645,9 +1005,9 @@ const Checker = struct {
                     .name => |name| name,
                     .pattern => |p| return self.unsupported(p.span, "'const' with a pattern and 'else' is"),
                 };
-                const value = try self.declaredValue(source, name);
-                if (!source.is_var) if (value.constant()) |known| {
-                    try self.declare(source.span, name, .{ .constant = .{ .type = value.type, .value = known } });
+                const value = try self.declaredValue(source, name, .inside);
+                if (!source.is_var) if (value.constant()) |result| {
+                    try self.declare(source.span, name, .{ .constant = .{ .type = value.type, .value = result } });
                     return false;
                 };
                 if (value.type == .noreturn) {
@@ -668,7 +1028,13 @@ const Checker = struct {
                     if (function.return_type == .void) {
                         return self.fail(expr.span, "'{s}' returns nothing, so 'return' can't have a value", .{function.name});
                     }
-                    value = try self.checkAs(expr, function.return_type);
+                    value = if (expr.kind == .container and function.return_type == .type)
+                        // `List(i32)` is a better name than none.
+                        try self.constant(expr.span, .type, .{
+                            .type = try self.newContainer(expr.kind.container, function.name, expr.span),
+                        })
+                    else
+                        try self.checkAs(expr, function.return_type);
                 } else if (function.return_type != .void) {
                     return self.fail(statement.span, "'{s}' has to return {f}", .{ function.name, function.return_type });
                 }
@@ -684,6 +1050,9 @@ const Checker = struct {
                         try out.append(self.arena, .{ .break_ = .{ .target = target.kind, .value = null } });
                     },
                     .block, .switch_ => {
+                        if (target.round != null) if (jump.value) |value| {
+                            return self.fail(value.span, "a loop has no value, so 'break' can't give it one", .{});
+                        };
                         var value: ?*Node = null;
                         if (jump.value) |source| {
                             value = try self.breakValue(target, try self.checkExpr(source, target.type));
@@ -709,7 +1078,15 @@ const Checker = struct {
                     .loop => if (jump.value) |source| {
                         return self.fail(source.span, "'continue' only takes a value for a labeled 'switch'", .{});
                     },
-                    .block => return self.fail(statement.span, "'continue' needs a loop or a 'switch', and '{s}' is a block", .{jump.label.?}),
+                    .block => if (target.round) |round| {
+                        if (jump.value) |source| {
+                            return self.fail(source.span, "'continue' only takes a value for a labeled 'switch'", .{});
+                        }
+                        // The rounds follow each other, so leaving one is enough.
+                        round.has_break = true;
+                        try out.append(self.arena, .{ .break_ = .{ .target = .{ .block = round }, .value = null } });
+                        return true;
+                    } else return self.fail(statement.span, "'continue' needs a loop or a 'switch', and '{s}' is a block", .{jump.label.?}),
                     .switch_ => |switch_| {
                         const source = jump.value orelse
                             return self.fail(statement.span, "this 'continue' needs the next value to switch on", .{});
@@ -734,8 +1111,7 @@ const Checker = struct {
             .name = name,
             .type = t,
             .is_var = is_var,
-            // Outside functions the result is never used, only reported.
-            .function = self.function orelse undefined,
+            .function = self.function,
         });
     }
 
@@ -744,7 +1120,7 @@ const Checker = struct {
         while (next) |target| : (next = target.parent) {
             if (label) |wanted| {
                 if (target.label != null and std.mem.eql(u8, target.label.?, wanted)) return target;
-            } else if (target.kind == .loop) return target;
+            } else if (target.kind == .loop or target.round != null) return target;
         }
         if (label) |wanted| return self.fail(span, "nothing around this is labeled '{s}'", .{wanted});
         return self.fail(span, "'{s}' only works inside a loop", .{what});
@@ -779,14 +1155,18 @@ const Checker = struct {
             },
         }
         const value = if (fold.compoundOperator(op)) |plain| value: {
-            const right = try self.checkExpr(value_source, target.type);
+            const is_shift = plain == .less_less or plain == .greater_greater;
+            const right = try self.checkExpr(value_source, if (is_shift) null else target.type);
             if (target.kind != .local and target.kind != .global) {
-                // Work out where the target is only once.
-                const pointer = try self.addressOf(target.span, target);
+                // Work out where the target is only once. The length of a slice
+                // is part of the slice, so that is what to point to.
+                const is_len = target.kind == .len;
+                const pointer = try self.addressOf(target.span, if (is_len) target.kind.len else target);
                 const local = try self.newLocal("target", pointer.type, false);
                 try out.append(self.arena, .{ .declare = .{ .local = local, .value = pointer } });
                 const read = try self.node(target.span, pointer.type, .{ .local = local });
-                target = try self.node(target.span, target.type, .{ .deref = read });
+                const place = try self.node(target.span, pointer.type.pointer.child, .{ .deref = read });
+                target = if (is_len) try self.node(target.span, target.type, .{ .len = place }) else place;
             }
             const current = try self.node(target.span, target.type, target.kind);
             break :value try self.coerce(try self.arithmetic(span, plain, current, right), target.type);
@@ -808,15 +1188,7 @@ const Checker = struct {
     fn typeValue(self: *Checker, expr: *const ast.Expr) Error!Type {
         const value = try self.checkExpr(expr, .type);
         if (value.type != .type) return self.fail(expr.span, "expected a type, found {f}", .{value.type});
-        const known = value.constant() orelse return self.fail(expr.span, "this type has to be known while compiling", .{});
-        return known.type;
-    }
-
-    /// A type that a value can have while the program runs.
-    fn runtimeType(self: *Checker, expr: *const ast.Expr) Error!Type {
-        const t = try self.typeValue(expr);
-        if (t == .type) return self.unsupported(expr.span, "values of type 'type' are");
-        return t;
+        return (try self.valueOf(value)).type;
     }
 
     /// `expected` is only a hint; the result can have another type.
@@ -842,19 +1214,14 @@ const Checker = struct {
             .string => |text| {
                 const bytes = try fold.decodeString(self.arena, text[1 .. text.len - 1]) orelse
                     return self.fail(span, "this string has an unknown escape", .{});
-                const array = try self.create(typed.Constant{
-                    .type = try self.derive(.{ .array = .{ .len = bytes.len, .child = Type.byte } }),
-                    .value = .{ .bytes = bytes },
-                });
-                const t = try self.derive(.{ .slice = .{ .is_const = true, .child = Type.byte } });
-                return self.constant(span, t, .{ .slice = .{ .array = array, .start = 0, .len = bytes.len } });
+                return self.constant(span, try self.stringType(), try self.string(bytes));
             },
             .variant => |name| {
                 const t = expected orelse return self.fail(span, "the type of '.{s}' isn't known here", .{name});
                 return self.checkVariant(span, t, name, null);
             },
             .literal => |literal| {
-                const t = if (literal.type) |t| try self.runtimeType(t) else expected orelse
+                const t = if (literal.type) |t| try self.typeValue(t) else expected orelse
                     return self.fail(span, "the type of this literal isn't known here", .{});
                 return self.checkLiteral(span, t, literal.elements);
             },
@@ -876,10 +1243,10 @@ const Checker = struct {
             .array_type => |a| {
                 const source = a.len orelse return self.fail(span, "'[_]' only works as the type of a declaration", .{});
                 const len = try self.checkAs(source, Type.usize_);
-                const known = len.constant() orelse return self.fail(len.span, "the length has to be known while compiling", .{});
+                const count = (try self.valueOf(len)).int;
                 const child = try self.itemType(a.child);
                 return self.constant(span, .type, .{
-                    .type = try self.derive(.{ .array = .{ .len = @intCast(known.int), .child = child } }),
+                    .type = try self.derive(.{ .array = .{ .len = @intCast(count), .child = child } }),
                 });
             },
             .optional_type => |child| return self.constant(span, .type, .{
@@ -890,12 +1257,13 @@ const Checker = struct {
             .binary => |binary| switch (binary.op) {
                 .ampersand_ampersand, .pipe_pipe => {
                     const left = try self.checkAs(binary.left, .bool);
-                    const right = try self.checkAs(binary.right, .bool);
-                    const is_and = binary.op == .ampersand_ampersand;
-                    if (left.constant()) |known| {
-                        if (known.bool == is_and) return right;
-                        return self.constant(span, .bool, known);
+                    // A right side that never runs may not even make sense.
+                    if (left.constant()) |known_left| {
+                        const is_and = binary.op == .ampersand_ampersand;
+                        if (known_left.bool != is_and) return self.constant(span, .bool, known_left);
+                        return self.checkAs(binary.right, .bool);
                     }
+                    const right = try self.checkAs(binary.right, .bool);
                     return self.node(span, .bool, .{ .logical = .{ .op = binary.op, .left = left, .right = right } });
                 },
                 .equal_equal, .bang_equal, .less, .less_equal, .greater, .greater_equal => {
@@ -906,14 +1274,17 @@ const Checker = struct {
                         return self.compare(span, binary.op, left, right);
                     }
                     const left = try self.checkExpr(binary.left, null);
-                    const right = try self.checkExpr(binary.right, left.type);
+                    // Numbers of different types can still be compared.
+                    const right = try self.checkExpr(binary.right, if (left.type.isNumber()) null else left.type);
                     return self.compare(span, binary.op, left, right);
                 },
-                .plus_plus => return self.unsupported(span, "'++' is"),
+                .plus_plus => return self.checkConcat(span, binary.left, binary.right),
                 else => {
                     const hint = if (expected != null and expected.?.isNumber()) expected else null;
                     const left = try self.checkExpr(binary.left, hint);
-                    const right = try self.checkExpr(binary.right, hint);
+                    // How far to shift has nothing to do with the result.
+                    const is_shift = binary.op == .less_less or binary.op == .greater_greater;
+                    const right = try self.checkExpr(binary.right, if (is_shift) null else hint);
                     return self.arithmetic(span, binary.op, left, right);
                 },
             },
@@ -923,7 +1294,19 @@ const Checker = struct {
             .if_ => |source| {
                 try self.pushScope();
                 const condition = try self.checkCondition(source.condition);
-                var then = try self.checkBlock(source.then, if (source.else_ == null) .void else expected);
+                const then_expected: ?Type = if (source.else_ == null) .void else expected;
+                if (condition.constant()) |known_condition| {
+                    // The other branch never runs, so it doesn't have to make
+                    // sense. Generic code relies on this.
+                    if (known_condition.bool) {
+                        defer self.popScope();
+                        const taken = try self.checkBlock(source.then, then_expected);
+                        return if (source.else_ == null) self.coerce(taken, .void) else taken;
+                    }
+                    self.popScope();
+                    return if (source.else_) |taken| self.checkExpr(taken, expected) else self.nothing(span);
+                }
+                var then = try self.checkBlock(source.then, then_expected);
                 self.popScope();
                 const else_source = source.else_ orelse {
                     then = try self.coerce(then, .void);
@@ -935,10 +1318,6 @@ const Checker = struct {
                 // except that the branch is a better place to point.
                 then = try self.coerce(then, t);
                 else_ = try self.coerce(else_, t);
-                if (condition.constant()) |known| {
-                    const taken = if (known.bool) then else else_;
-                    if (taken.kind == .constant) return taken;
-                }
                 const both_leave = then.type == .noreturn and else_.type == .noreturn;
                 return self.node(span, if (both_leave) .noreturn else t, .{
                     .if_ = .{ .condition = condition, .then = then, .else_ = else_ },
@@ -948,6 +1327,7 @@ const Checker = struct {
                 try self.pushScope();
                 defer self.popScope();
                 const condition = try self.checkCondition(source.condition);
+                if (condition.constant()) |known_condition| if (!known_condition.bool) return self.nothing(span);
                 const loop = try self.create(typed.Loop{
                     .id = self.newId(),
                     .kind = .{ .while_ = condition },
@@ -964,8 +1344,70 @@ const Checker = struct {
             .for_ => |source| return self.checkFor(span, source.label, source.names, source.inputs, source.body),
             .switch_ => |source| return self.checkSwitch(span, source.label, source.operand, source.arms, expected),
             .try_ => return self.unsupported(span, "'try' is"),
-            .comptime_ => return self.unsupported(span, "'comptime' is"),
+            .comptime_ => |operand| {
+                if (operand.kind == .for_) {
+                    const source = operand.kind.for_;
+                    return self.checkComptimeFor(span, source.label, source.names, source.inputs, source.body);
+                }
+                if (self.in_comptime) return self.checkExpr(operand, expected);
+                const target = self.target;
+                defer {
+                    self.target = target;
+                    self.in_comptime = false;
+                }
+                self.target = null;
+                self.in_comptime = true;
+                return self.evaluate(try self.checkExpr(operand, expected));
+            },
         }
+    }
+
+    /// `a ++ b`, for arrays and slices that are known while compiling.
+    fn checkConcat(self: *Checker, span: Span, left_source: *const ast.Expr, right_source: *const ast.Expr) Error!*Node {
+        var left = try self.checkExpr(left_source, null);
+        var right = try self.checkExpr(right_source, left.type);
+        if (left.type == .noreturn or right.type == .noreturn) return self.sequence(span, left, right);
+        var children: [2]Type = undefined;
+        for ([_]*Node{ left, right }, &children) |side, *child| {
+            const t = if (side.type == .pointer) side.type.pointer.child else side.type;
+            child.* = if (t == .array) t.array.child else if (t == .slice and side.type == .slice)
+                t.slice.child
+            else
+                return self.fail(side.span, "'++' joins arrays and slices, found {f}", .{side.type});
+        }
+        if (!children[0].eql(children[1])) return self.fail(span, "{f} and {f} don't mix", .{ left.type, right.type });
+
+        const t = if (left.type == .array and right.type == .array)
+            try self.derive(.{ .array = .{ .len = left.type.array.len + right.type.array.len, .child = children[0] } })
+        else t: {
+            const slice = try self.derive(.{ .slice = .{ .is_const = true, .child = children[0] } });
+            left = try self.coerce(try self.asSlice(left), slice);
+            right = try self.coerce(try self.asSlice(right), slice);
+            break :t slice;
+        };
+        if (left.constant()) |a| if (right.constant()) |b| return self.constant(span, t, try self.concatValue(t, a, b));
+        return self.node(span, t, .{ .concat = .{ .left = left, .right = right } });
+    }
+
+    pub fn concatValue(self: *Checker, t: Type, a: Value, b: Value) Error!Value {
+        if (t.eql(try self.stringType())) {
+            return self.string(try std.mem.concat(self.arena, u8, &.{ try self.stringBytes(a), try self.stringBytes(b) }));
+        }
+        var items: std.ArrayList(Value) = .empty;
+        for ([_]Value{ a, b }) |side| switch (side) {
+            .slice => |slice| for (0..@intCast(slice.len)) |i| {
+                try items.append(self.arena, slice.array.value.item(@as(usize, @intCast(slice.start)) + i));
+            },
+            else => for (0..side.len()) |i| try items.append(self.arena, side.item(i)),
+        };
+        const joined: Value = .{ .aggregate = items.items };
+        if (t == .array) return joined;
+        const array = try self.derive(.{ .array = .{ .len = items.items.len, .child = t.slice.child } });
+        return .{ .slice = .{
+            .array = try self.create(typed.Constant{ .type = array, .value = joined }),
+            .start = 0,
+            .len = items.items.len,
+        } };
     }
 
     fn checkUnary(self: *Checker, span: Span, op: Token.Tag, source: *const ast.Expr, expected: ?Type) Error!*Node {
@@ -1005,8 +1447,7 @@ const Checker = struct {
         }
         if (t != .int) return self.fail(operand.span, "'~' needs an integer with a type, found {f}", .{t});
         if (operand.constant()) |known| {
-            const result = if (t.int.signed) -known.int - 1 else t.int.max() - known.int;
-            return self.constant(span, t, .{ .int = result });
+            return self.constant(span, t, .{ .int = fold.bitNot(t.int, known.int) });
         }
         return self.node(span, t, .{ .bit_not = operand });
     }
@@ -1047,6 +1488,7 @@ const Checker = struct {
             return self.fail(callee.span, "expected a function to call, found {f}", .{callee.type});
         }
         const function = known.?.function;
+        if (self.generics.get(function)) |generic| return self.callGeneric(span, generic, receiver, args);
         const implied = @intFromBool(receiver != null);
         if (args.len + implied != function.params.len) {
             return self.fail(span, "'{s}' takes {d} argument(s), found {d}", .{ function.name, function.params.len - implied, args.len });
@@ -1056,7 +1498,7 @@ const Checker = struct {
         for (args, function.params[implied..], values[implied..]) |arg, param, *value| {
             value.* = try self.checkAs(arg, param.type);
         }
-        return self.node(span, function.return_type, .{ .call = .{ .function = function, .args = values } });
+        return self.callNode(span, function, values);
     }
 
     /// `base.name(args)`, where `base` is a value or a pointer to one.
@@ -1070,8 +1512,14 @@ const Checker = struct {
         }
         const callee = try self.namespaceMember(name_span, t, name);
         if (callee.type != .function) return self.fail(name_span, "'{s}' is {f}, not a function", .{ name, callee.type });
-        const params = callee.constant().?.function.params;
-        const first: Type = if (params.len == 0) .void else params[0].type;
+        const function = callee.constant().?.function;
+        var first: Type = if (function.params.len == 0) .void else function.params[0].type;
+        if (self.generics.get(function)) |generic| {
+            if (isAnytype(generic.params[0].type)) return self.callFunction(span, callee, base, args);
+            const saved = self.enter(generic.scope, try self.pushTrace(span));
+            defer self.leave(saved);
+            first = try self.paramType(generic.params[0]);
+        }
 
         // The first parameter can be the value or a pointer to it.
         var receiver = base;
@@ -1094,8 +1542,7 @@ const Checker = struct {
     // ---- Data ----
 
     fn knownType(self: *Checker, value: *const Node) Error!Type {
-        const known = value.constant() orelse return self.fail(value.span, "this type has to be known while compiling", .{});
-        return known.type;
+        return (try self.valueOf(value)).type;
     }
 
     /// Something declared inside a type, such as `Point.origin`.
@@ -1180,7 +1627,11 @@ const Checker = struct {
     }
 
     fn checkField(self: *Checker, span: Span, base_source: *const ast.Expr, name: []const u8) Error!*Node {
-        var base = try self.checkExpr(base_source, null);
+        return self.fieldOf(span, try self.checkExpr(base_source, null), name);
+    }
+
+    fn fieldOf(self: *Checker, span: Span, base_: *Node, name: []const u8) Error!*Node {
+        var base = base_;
         if (base.type == .noreturn) return base;
         if (base.type == .type) {
             const t = try self.knownType(base);
@@ -1219,18 +1670,17 @@ const Checker = struct {
 
     fn deref(self: *Checker, span: Span, pointer: *Node) Error!*Node {
         const t = pointer.type.pointer.child;
-        if (pointer.constant()) |known| return self.constant(span, t, known.pointer.value);
+        if (pointer.constant()) |known| return self.constant(span, t, known.pointer.*);
         return self.node(span, t, .{ .deref = pointer });
     }
 
     fn addressOf(self: *Checker, span: Span, value: *Node) Error!*Node {
         if (value.type == .noreturn) return value;
-        if (value.type.isComptimeOnly()) return self.fail(value.span, "this needs a type before anything can point to it", .{});
+        if (value.type.isLiteral() or value.type == .function) return self.fail(value.span, "this needs a type before anything can point to it", .{});
         if (value.type == .void) return self.fail(value.span, "this has no value to point to", .{});
         const t = try self.derive(.{ .pointer = .{ .is_const = placeOf(value) != .variable, .child = value.type } });
         if (value.constant()) |known| {
-            const target = try self.create(typed.Constant{ .type = value.type, .value = known });
-            return self.constant(span, t, .{ .pointer = target });
+            return self.constant(span, t, .{ .pointer = try self.create(known) });
         }
         return self.node(span, t, .{ .address = value });
     }
@@ -1311,6 +1761,11 @@ const Checker = struct {
             .place = placeOf(operand),
             .is_var = binding.is_var,
         });
+        if (operand.constant()) |value| if (!binding.is_var) {
+            const matches = pattern.matches(value);
+            if (matches) try self.bindKnown(pattern, try self.create(value));
+            return self.constant(binding.value.span, .bool, .{ .bool = matches });
+        };
         return self.node(binding.value.span, .bool, .{ .matches = .{ .operand = operand, .pattern = try self.create(pattern) } });
     }
 
@@ -1323,6 +1778,19 @@ const Checker = struct {
         no_names: ?[]const u8 = null,
         no_pointers: bool = false,
     };
+
+    /// Makes the names in a pattern stand for what they matched, when that is
+    /// already known.
+    fn bindKnown(self: *Checker, pattern: typed.Pattern, value: *Value) Error!void {
+        switch (pattern) {
+            .bind => |bind| try self.scope.names.put(self.arena, bind.local.name, .{ .constant = .{
+                .type = bind.local.type,
+                .value = if (bind.by_pointer) .{ .pointer = value } else value.*,
+            } }),
+            .variant => |v| if (v.payload) |payload| try self.bindKnown(payload.*, value.variant.payload.?),
+            else => {},
+        }
+    }
 
     /// Declares the names in the pattern in the current scope.
     fn checkPattern(self: *Checker, source: *const ast.Pattern, t: Type, context: PatternContext) Error!typed.Pattern {
@@ -1376,14 +1844,12 @@ const Checker = struct {
 
     fn valuePattern(self: *Checker, source: *const ast.Expr, t: Type) Error!typed.Pattern {
         const is_enum = t == .container and t.container.kind == .@"enum";
-        if (t != .int and t != .bool and !is_enum) return self.fail(source.span, "{f} can't be matched against a value", .{t});
-        const value = try self.checkAs(source, t);
-        const known = value.constant() orelse
-            return self.fail(value.span, "a pattern has to be known while compiling; use '_' to match anything", .{});
-        return switch (known) {
+        if (t != .int and t != .bool and t != .type and !is_enum) return self.fail(source.span, "{f} can't be matched against a value", .{t});
+        return switch (try self.valueOf(try self.checkAs(source, t))) {
             .int => |int| .{ .range = .{ .first = int, .last = int } },
             .bool => |b| .{ .bool = b },
             .variant => |v| .{ .variant = .{ .index = v.index, .payload = null } },
+            .type => |inner| .{ .type = inner },
             else => unreachable,
         };
     }
@@ -1396,11 +1862,13 @@ const Checker = struct {
         sources: []const ast.Arm,
         expected: ?Type,
     ) Error!*Node {
-        const operand = try self.withDefaultType(try self.checkExpr(operand_source, null));
+        var operand = try self.withDefaultType(try self.checkExpr(operand_source, null));
         const t = operand.type;
         if (t == .noreturn) return operand;
-        if (t != .int and t != .bool and t.variants() == null) {
-            if (t == .type) return self.unsupported(operand.span, "'switch' on a type is");
+        if (t == .type) {
+            if (label != null) return self.unsupported(operand.span, "a labeled 'switch' on a type is");
+            operand = try self.evaluate(operand);
+        } else if (t != .int and t != .bool and t.variants() == null) {
             const hint = if (t == .pointer) "; use '.*' to look at what it points to" else "";
             return self.fail(operand.span, "'switch' doesn't work on {f}{s}", .{ t, hint });
         }
@@ -1417,6 +1885,11 @@ const Checker = struct {
         if (label != null) self.target = &target;
         defer self.target = target.parent;
 
+        // If the value is known, only one arm ever runs. The others don't have
+        // to make sense then, which generic code relies on.
+        const known_operand = if (label == null) operand.constant() else null;
+        var taken: ?*Node = null;
+
         var earlier: std.ArrayList(typed.Pattern) = .empty;
         for (sources, arms) |source, *arm| {
             try self.pushScope();
@@ -1429,11 +1902,19 @@ const Checker = struct {
                 return self.fail(source.pattern.span, "this can never match, since the arms above handle it", .{});
             }
             try coverage.flatten(self.arena, &earlier, pattern);
+            if (known_operand) |value| {
+                if (taken != null or !pattern.matches(value)) continue;
+                try self.bindKnown(pattern, try self.create(value));
+                taken = try self.checkExpr(source.body, expected);
+                continue;
+            }
             arm.* = .{ .pattern = pattern, .body = try self.checkExpr(source.body, target.type) };
         }
         if (try coverage.missing(self.arena, t, earlier.items)) |what| {
             return self.fail(operand.span, "this 'switch' doesn't handle {s}", .{what});
         }
+
+        if (known_operand != null) return taken.?;
 
         // `expected` or a `break` decides the type. Otherwise the arms agree.
         var result = target.type;
@@ -1506,6 +1987,131 @@ const Checker = struct {
         return self.node(span, .void, .{ .loop = loop });
     }
 
+    /// Repeats the body once for each item, with the item as a constant. So the
+    /// items can be types, or have different types.
+    fn checkComptimeFor(
+        self: *Checker,
+        span: Span,
+        label: ?[]const u8,
+        names: []const ast.Name,
+        sources: []const ast.Input,
+        body: *const ast.Block,
+    ) Error!*Node {
+        const Input = struct { type: Type, first: i128 = 0, items: ?Value = null };
+        const inputs = try self.arena.alloc(Input, sources.len);
+        var length: ?i128 = null;
+        for (sources, names, inputs) |source, name, *input| {
+            var this_length: i128 = undefined;
+            switch (source) {
+                .range => |range| {
+                    if (name.by_pointer) return self.fail(range.start.span, "the numbers in a range have no address, so remove the '*'", .{});
+                    var start = try self.checkExpr(range.start, null);
+                    var end = if (range.end) |e| try self.checkExpr(e, null) else null;
+                    var t = if (end) |e| try self.commonType(e.span, start, e) else start.type;
+                    if (t == .comptime_int) t = Type.usize_;
+                    if (t != .int) return self.fail(range.start.span, "a range needs whole numbers, found {f}", .{t});
+                    start = try self.coerce(start, t);
+                    input.* = .{ .type = t, .first = (try self.valueOf(start)).int };
+                    if (end == null) continue;
+                    end = try self.coerce(end.?, t);
+                    this_length = (try self.valueOf(end.?)).int - input.first;
+                    if (this_length < 0) return self.fail(range.start.span, "this range ends before it starts", .{});
+                },
+                .value => |value| {
+                    if (name.by_pointer) return self.fail(value.span, "these items are constants, so remove the '*'", .{});
+                    const items = try self.evaluate(try self.checkItems(value));
+                    const result = items.constant() orelse return self.fail(value.span, "this has no items", .{});
+                    input.* = .{ .type = if (items.type == .array) items.type.array.child else items.type.slice.child, .items = result };
+                    this_length = if (result == .slice) result.slice.len else @intCast(result.len());
+                },
+            }
+            if (length != null and length.? != this_length) {
+                return self.fail(span, "the inputs of this loop have different lengths", .{});
+            }
+            length = this_length;
+        }
+        if (length == null) return self.fail(span, "this loop has no end; give one of its ranges an end", .{});
+        if (length.? > max_unrolled) return self.fail(span, "{d} rounds are too many to unroll", .{length.?});
+
+        const outer = try self.create(typed.Block{ .id = self.newId(), .statements = &.{}, .value = null });
+        var rounds: std.ArrayList(typed.Statement) = .empty;
+        var leaves = false;
+        for (0..@intCast(length.?)) |i| {
+            try self.pushScope();
+            defer self.popScope();
+            for (names, inputs) |name, input| {
+                if (std.mem.eql(u8, name.name, "_")) continue;
+                const value: Value = if (input.items) |items| switch (items) {
+                    .slice => |slice| slice.array.value.item(@as(usize, @intCast(slice.start)) + i),
+                    else => items.item(i),
+                } else (try self.intConstant(span, input.type, input.first + i)).constant().?;
+                try self.declare(span, name.name, .{ .constant = .{ .type = input.type, .value = value } });
+            }
+
+            const round = try self.create(typed.Block{ .id = self.newId(), .statements = &.{}, .value = null });
+            var target: Target = .{ .parent = self.target, .label = label, .kind = .{ .block = outer }, .round = round };
+            self.target = &target;
+            defer self.target = target.parent;
+            const checked = try self.coerce(try self.checkBlock(body, .void), .void);
+            round.statements = try self.arena.dupe(typed.Statement, &.{.{ .expression = checked }});
+            const ends = checked.type == .noreturn and !round.has_break;
+            try rounds.append(self.arena, .{
+                .expression = try self.node(body.span, if (ends) .noreturn else .void, .{ .block = round }),
+            });
+            // Nothing after this runs.
+            if (ends) {
+                leaves = !outer.has_break;
+                break;
+            }
+        }
+        outer.statements = rounds.items;
+        return self.node(span, if (leaves) .noreturn else .void, .{ .block = outer });
+    }
+
+    /// What `@typeInfo` gives for a type. This follows builtin.lang.
+    fn typeInfo(self: *Checker, span: Span, t: Type) Error!Value {
+        const info = self.type_info;
+        try self.resolveFields(info, span);
+        const name, const payload: ?[]const Value = switch (t) {
+            .int => |int| .{ "int", &.{ .{ .bool = int.signed }, .{ .int = int.bits } } },
+            .float => |bits| .{ "float", &.{.{ .int = bits }} },
+            .bool, .void, .type, .function, .comptime_int, .comptime_float => .{ @tagName(t), null },
+            .noreturn => return self.fail(span, "this never finishes, so it has no type", .{}),
+            .pointer, .slice => |p| .{ @tagName(t), &.{ .{ .bool = p.is_const }, .{ .type = p.child } } },
+            .array => |a| .{ "array", &.{ .{ .int = a.len }, .{ .type = a.child } } },
+            .container => |c| payload: {
+                if (c.optional_child) |child| break :payload .{ "optional", &.{.{ .type = child }} };
+                try self.resolveFields(c, span);
+                const index = info.find(@tagName(c.kind)).?;
+                const parts = info.fields[index].type.container;
+                try self.resolveFields(parts, span);
+                const items = try self.arena.alloc(Value, c.fields.len);
+                for (c.fields, items) |field, *item| {
+                    const second: Value = if (c.kind != .@"enum") .{ .type = field.type } else .{ .int = field.tag_value };
+                    if (second == .int and std.math.cast(i64, second.int) == null) {
+                        return self.unsupported(span, "information about enums with values this large is");
+                    }
+                    item.* = .{ .aggregate = try self.arena.dupe(Value, &.{ try self.string(field.name), second }) };
+                }
+                const list = parts.fields[parts.fields.len - 1].type;
+                const array = try self.derive(.{ .array = .{ .len = items.len, .child = list.slice.child } });
+                const fields: Value = .{ .slice = .{
+                    .array = try self.create(typed.Constant{ .type = array, .value = .{ .aggregate = items } }),
+                    .start = 0,
+                    .len = items.len,
+                } };
+                break :payload .{ @tagName(c.kind), if (c.kind == .@"struct")
+                    try self.arena.dupe(Value, &.{fields})
+                else
+                    try self.arena.dupe(Value, &.{ .{ .type = .{ .int = c.tag } }, fields }) };
+            },
+        };
+        return .{ .variant = .{
+            .index = info.find(name).?,
+            .payload = if (payload) |values| try self.create(Value{ .aggregate = try self.arena.dupe(Value, values) }) else null,
+        } };
+    }
+
     fn checkBuiltin(self: *Checker, span: Span, name: []const u8, args: []const *ast.Expr) Error!*Node {
         if (std.mem.eql(u8, name, "This")) {
             if (args.len != 0) return self.fail(span, "'@This' takes no arguments", .{});
@@ -1515,11 +2121,41 @@ const Checker = struct {
             };
             unreachable; // A file is a struct too.
         }
-        const Builtin = enum { cast, truncate, print };
+        const Builtin = enum { cast, truncate, print, TypeOf, typeName, typeInfo, field, compileError };
         const builtin = std.meta.stringToEnum(Builtin, name) orelse
             return self.fail(span, "'@{s}' is unknown or not supported by the compiler yet", .{name});
-        const count: usize = if (builtin == .print) 1 else 2;
+        const count: usize = switch (builtin) {
+            .cast, .truncate, .field => 2,
+            .print, .TypeOf, .typeName, .typeInfo, .compileError => 1,
+        };
         if (args.len != count) return self.fail(span, "'@{s}' takes {d} argument(s), found {d}", .{ name, count, args.len });
+
+        switch (builtin) {
+            .TypeOf => {
+                const value = try self.checkExpr(args[0], null);
+                if (value.type == .noreturn) return self.fail(value.span, "this never finishes, so it has no type", .{});
+                return self.constant(span, .type, .{ .type = value.type });
+            },
+            .typeName => {
+                const text = try std.fmt.allocPrint(self.arena, "{f}", .{try self.typeValue(args[0])});
+                return self.constant(span, try self.stringType(), try self.string(text));
+            },
+            .typeInfo => {
+                const t = try self.typeValue(args[0]);
+                return self.constant(span, .{ .container = self.type_info }, try self.typeInfo(span, t));
+            },
+            .field => {
+                const base = try self.checkExpr(args[0], null);
+                return self.fieldOf(span, base, try self.knownString(args[1]));
+            },
+            .compileError => {
+                if (!self.in_comptime) return self.fail(span, "{s}", .{try self.knownString(args[0])});
+                // Whether it is reached turns out when this runs.
+                const message = try self.checkAs(args[0], try self.stringType());
+                return self.node(span, .noreturn, .{ .compile_error = message });
+            },
+            .print, .cast, .truncate => {},
+        }
 
         if (builtin == .print) {
             const value = try self.withDefaultType(try self.checkExpr(args[0], null));
@@ -1549,22 +2185,26 @@ const Checker = struct {
         if (!to.isNumber() or !value.type.isNumber()) {
             return self.fail(span, "'@cast' converts between numbers, not from {f} to {f}", .{ value.type, to });
         }
-        if (value.constant()) |known| switch (known) {
-            .int => |int| {
-                if (to == .int) return self.intConstant(span, to, int);
-                return self.constant(span, to, .{ .float = fold.roundTo(to, @floatFromInt(int)) });
-            },
-            .float => |float| {
-                if (to == .float) return self.constant(span, to, .{ .float = fold.roundTo(to, float) });
-                const whole = @trunc(float);
-                if (!(@abs(whole) < 0x1p100)) return self.fail(span, "this doesn't fit in {f}", .{to});
-                return self.intConstant(span, to, @intFromFloat(whole));
-            },
-            else => unreachable,
-        };
-        if (value.type.isComptimeOnly()) return self.coerce(value, to);
+        if (value.constant()) |known_value| return self.constant(span, to, try self.castValue(span, to, known_value));
+        if (value.type.isLiteral()) return self.coerce(value, to);
         if (value.type.eql(to)) return value;
         return self.node(span, to, .{ .cast = value });
+    }
+
+    pub fn castValue(self: *Checker, span: Span, to: Type, value: Value) Error!Value {
+        switch (value) {
+            .int => |int| {
+                if (to == .int) return self.intValue(span, to, int);
+                return .{ .float = fold.roundTo(to, @floatFromInt(int)) };
+            },
+            .float => |float| {
+                if (to == .float) return .{ .float = fold.roundTo(to, float) };
+                const whole = @trunc(float);
+                if (!(@abs(whole) < 0x1p100)) return self.fail(span, "this doesn't fit in {f}", .{to});
+                return self.intValue(span, to, @intFromFloat(whole));
+            },
+            else => unreachable,
+        }
     }
 
     // ---- Operators ----
@@ -1586,7 +2226,7 @@ const Checker = struct {
             if (right.type != .int and right.type != .noreturn) {
                 return self.fail(right.span, "expected a whole number of bits, found {f}", .{right.type});
             }
-            if (t == .comptime_int and right.constant() == null) {
+            if (t == .comptime_int and right.constant() == null and !self.in_comptime) {
                 return self.fail(left.span, "this number needs a type, as in '@cast(u32, 1)'", .{});
             }
         } else {
@@ -1612,7 +2252,7 @@ const Checker = struct {
             }
             if (left.constant()) |a| {
                 if (a == .float) return self.constant(span, t, .{ .float = fold.roundTo(t, fold.foldFloat(op, a.float, b.float)) });
-                return self.foldInt(span, op, t, a.int, b.int);
+                return self.constant(span, t, try self.foldInt(span, op, t, a.int, b.int));
             }
         }
         if (t == .noreturn) return self.sequence(span, left, right);
@@ -1628,7 +2268,7 @@ const Checker = struct {
         return self.node(span, .noreturn, .{ .block = block });
     }
 
-    fn foldInt(self: *Checker, span: Span, op: Token.Tag, t: Type, a: i128, b: i128) Error!*Node {
+    pub fn foldInt(self: *Checker, span: Span, op: Token.Tag, t: Type, a: i128, b: i128) Error!Value {
         const wrapped: ?i128 = switch (op) {
             .plus_percent => a +% b,
             .minus_percent => a -% b,
@@ -1637,14 +2277,14 @@ const Checker = struct {
             else => null,
         };
         if (t == .int) {
-            if (wrapped) |value| return self.constant(span, t, .{ .int = fold.wrap(t.int, value) });
+            if (wrapped) |value| return .{ .int = fold.wrap(t.int, value) };
             const saturated: ?i128 = switch (op) {
                 .plus_pipe => a +| b,
                 .minus_pipe => a -| b,
                 .star_pipe => a *| b,
                 else => null,
             };
-            if (saturated) |value| return self.constant(span, t, .{ .int = std.math.clamp(value, t.int.min(), t.int.max()) });
+            if (saturated) |value| return .{ .int = std.math.clamp(value, t.int.min(), t.int.max()) };
         }
         const result: error{ Overflow, DivisionByZero }!i128 = switch (op) {
             .plus, .plus_percent, .plus_pipe => std.math.add(i128, a, b),
@@ -1659,7 +2299,7 @@ const Checker = struct {
             .greater_greater => a >> @intCast(b),
             else => unreachable,
         };
-        return self.intConstant(span, t, result catch return self.fail(span, "this number is too big", .{}));
+        return self.intValue(span, t, result catch return self.fail(span, "this number is too big", .{}));
     }
 
     fn compare(self: *Checker, span: Span, op: Token.Tag, left_: *Node, right_: *Node) Error!*Node {
@@ -1678,17 +2318,8 @@ const Checker = struct {
             return self.fail(span, "{f} can't be compared like this{s}", .{ t, hint });
         }
         if (left.constant()) |a| if (right.constant()) |b| {
-            const result = switch (a) {
-                .int => |value| fold.holds(op, std.math.order(value, b.int)),
-                .float => |value| fold.foldFloatCompare(op, value, b.float),
-                .bool => |value| (value == b.bool) == (op == .equal_equal),
-                .type => |value| value.eql(b.type) == (op == .equal_equal),
-                .variant => |value| (value.index == b.variant.index) == (op == .equal_equal),
-                // Whether equal constants share an address is up to C.
-                .pointer => return self.node(span, .bool, .{ .compare = .{ .op = op, .left = left, .right = right } }),
-                else => unreachable,
-            };
-            return self.constant(span, .bool, .{ .bool = result });
+            // Whether equal constants share an address is up to C.
+            if (fold.compareValues(op, a, b)) |result| return self.constant(span, .bool, .{ .bool = result });
         };
         try self.needsRuntimeType(left);
         try self.needsRuntimeType(right);
@@ -1731,7 +2362,7 @@ const Checker = struct {
                 .widen => {},
                 .to_const => return self.constant(value.span, to, known),
                 .array_to_slice => return self.constant(value.span, to, .{ .slice = .{
-                    .array = known.pointer,
+                    .array = try self.create(typed.Constant{ .type = from.pointer.child, .value = known.pointer.* }),
                     .start = 0,
                     .len = from.pointer.child.array.len,
                 } }),
@@ -1757,6 +2388,12 @@ const Checker = struct {
                 },
                 else => {},
             }
+            // Only allowed in code that runs while compiling, which can check
+            // that the number fits.
+            const fits_float = to == .float or (from == .comptime_int and to == .comptime_float);
+            if (fits_float or (from == .comptime_int and to == .int)) {
+                return self.node(value.span, to, .{ .cast = value });
+            }
         } else if (conversion(from, to)) |kind| {
             return self.node(value.span, to, switch (kind) {
                 .widen => .{ .widen = value },
@@ -1774,7 +2411,7 @@ const Checker = struct {
     /// Literals inside a block or an `if` only get a type from their
     /// surroundings, and an operator between two of them doesn't give one.
     fn needsRuntimeType(self: *Checker, value: *const Node) Error!void {
-        if (value.type != .comptime_int and value.type != .comptime_float) return;
+        if (!value.type.isLiteral() or self.in_comptime) return;
         return self.fail(value.span, "this number needs a type, since it's only known when the program runs", .{});
     }
 
@@ -1792,7 +2429,11 @@ const Checker = struct {
     }
 
     fn intConstant(self: *Checker, span: Span, t: Type, value: i128) Error!*Node {
+        return self.constant(span, t, try self.intValue(span, t, value));
+    }
+
+    pub fn intValue(self: *Checker, span: Span, t: Type, value: i128) Error!Value {
         if (t == .int and !t.int.fits(value)) return self.fail(span, "{d} doesn't fit in {f}", .{ value, t });
-        return self.constant(span, t, .{ .int = value });
+        return .{ .int = value };
     }
 };

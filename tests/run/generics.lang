@@ -1,0 +1,195 @@
+const List = fn(comptime T: type) type {
+    return struct {
+        const Self = @This();
+
+        items: []T,
+        capacity: usize,
+
+        const empty = Self.{ .items = &.{}, .capacity = 0 };
+
+        const init = fn(memory: []T) Self {
+            return .{ .items = memory[0..0], .capacity = memory.len };
+        };
+        const append = fn(self: *Self, item: T) void {
+            self.items.len += 1;
+            self.items[self.items.len - 1] = item;
+        };
+        const last = fn(self: Self) ?T {
+            if self.items.len == 0 { return .none; }
+            return .some(self.items[self.items.len - 1]);
+        };
+        // Only makes sense for numbers, and is only checked when used.
+        const sum = fn(self: *const Self) T {
+            var total: T = 0;
+            for item in self.items { total += item; }
+            return total;
+        };
+    };
+};
+
+const Result = fn(comptime T: type, comptime E: type) type {
+    return union(enum) { ok: T, err: E };
+};
+
+const Matrix = fn(comptime rows: usize, comptime columns: usize) type {
+    return struct {
+        cells: [rows * columns]f64,
+
+        const at = fn(self: *@This(), row: usize, column: usize) *f64 {
+            return &self.cells[row * columns + column];
+        };
+    };
+};
+
+const max = fn(a: anytype, b: @TypeOf(a)) @TypeOf(a) {
+    comptime require_ordered(@TypeOf(a));
+    return if a > b { a } else { b };
+};
+
+const require_ordered = fn(comptime T: type) void {
+    switch @typeInfo(T) {
+        .int(_) | .float(_) | .comptime_int | .comptime_float => {},
+        _ => @compileError(@typeName(T) ++ " is not ordered"),
+    }
+};
+
+const swap = fn(comptime T: type, a: *T, b: *T) void {
+    const old = a.*;
+    a.* = b.*;
+    b.* = old;
+};
+
+const sort = fn(comptime T: type, items: []T, less: anytype) void {
+    for i in 1..items.len {
+        var j = i;
+        while j > 0 && less(items[j], items[j - 1]) {
+            swap(T, &items[j], &items[j - 1]);
+            j -= 1;
+        }
+    }
+};
+const down = fn(a: i32, b: i32) bool { return a > b; };
+
+const power = fn(comptime n: u32, x: i64) i64 {
+    if n == 0 { return 1; } else { return x * power(n - 1, x); }
+};
+
+const kind = fn(comptime T: type) []const u8 {
+    return switch T {
+        u32 | i32 => "32 bits",
+        bool => "a bool",
+        Point => "a point",
+        _ => switch @typeInfo(T) {
+            .int(info) => if info.signed { "signed" } else { "unsigned" },
+            .slice(info) => "slice of " ++ @typeName(info.child),
+            .optional => "optional",
+            _ => "other",
+        },
+    };
+};
+
+const Point = struct {
+    x: i32,
+    big: bool = true,
+    name: []const u8 = "p",
+
+    const scaled = fn(self: Point, by: anytype) i32 { return self.x * by; };
+};
+
+// Works for any struct.
+const dump = fn(value: anytype) void {
+    const T = @TypeOf(value);
+    if const .@"struct"(info) = @typeInfo(T) {
+        comptime for field, i in info.fields, 0.. {
+            if field.type == bool { continue; }
+            @print(i);
+            @print(field.name);
+            @print(@field(value, field.name));
+        }
+    } else {
+        @print(value);
+    }
+};
+
+const has_field = fn(comptime T: type, comptime name: []const u8) bool {
+    if const .@"struct"(info) = @typeInfo(T) {
+        for field in info.fields { if same(field.name, name) { return true; } }
+    }
+    return false;
+};
+const same = fn(a: []const u8, b: []const u8) bool {
+    if a.len != b.len { return false; }
+    for x, y in a, b { if x != y { return false; } }
+    return true;
+};
+
+const Smallest = fn(comptime limit: u64) type {
+    comptime for T in Unsigned {
+        if limit < 1 << bits(T) { return T; }
+    }
+    return u64;
+};
+const Unsigned: []const type = &.{ u8, u16, u32 };
+const bits = fn(comptime T: type) u16 {
+    return switch @typeInfo(T) { .int(info) => info.bits, _ => @compileError("not an integer") };
+};
+
+pub const main = fn() void {
+    var memory: [4]i32 = .{ 0, 0, 0, 0 };
+    var list = List(i32).init(&memory);
+    list.append(5);
+    list.append(3);
+    list.append(9);
+    @print(list.sum()); //= 17
+    if const .some(n) = list.last() { @print(n); } //= 9
+    sort(i32, list.items, down);
+    for n in list.items { @print(n); } //= 9 5 3
+
+    var words: [2][]const u8 = .{ "", "" };
+    var names = List([]const u8).init(&words);
+    names.append("ada");
+    if const .some(name) = names.last() { @print(name); } //= ada
+    var none = List(bool).empty;
+    if const .none = none.last() { @print(none.items.len); } //= 0
+
+    // The same arguments give the same type.
+    const again: List(i32) = list;
+    @print(again.capacity); //= 4
+    @print(@typeName(List(i32))); //= List(i32)
+    @print(@typeName(Matrix(2, 3))); //== Matrix(2, 3)
+    @print(@typeName(?*const List(u8))); //== ?*const List(u8)
+
+    const r: Result(i32, []const u8) = .err("bad");
+    switch r { .ok(n) => @print(n), .err(e) => @print(e) } //= bad
+
+    var m = Matrix(2, 2).{ .cells = .{ 1, 2, 3, 4 } };
+    m.at(1, 0).* += 0.5;
+    @print(m.cells[2]); //= 3.5
+
+    var i: i32 = 4;
+    @print(max(i, 9)); //= 9
+    @print(max(2.5, 1.5)); //= 2.5
+    const biggest = max(7, 12);
+    @print(biggest); //= 12
+    @print(power(5, 3)); //= 243
+
+    @print(kind(i32)); //== 32 bits
+    @print(kind(Point)); //== a point
+    @print(kind(u8)); //= unsigned
+    @print(kind([]const u8)); //== slice of u8
+    @print(kind(?u8)); //= optional
+    @print(kind(f32)); //= other
+
+    const p = Point.{ .x = 3 };
+    @print(p.scaled(i)); //= 12
+    @print(p.scaled(5)); //= 15
+    var q = p;
+    q.x = 8;
+    dump(q); //= 0 x 8 2 name p
+    dump(i); //= 4
+    @print(comptime has_field(Point, "big")); //= true
+    @print(comptime has_field(Point, "small")); //= false
+    @print(@typeName(Smallest(300))); //= u16
+    const small: Smallest(300) = 299;
+    @print(small); //= 299
+};

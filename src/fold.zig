@@ -1,7 +1,9 @@
 //! Arithmetic on values that are known while compiling.
 
 const std = @import("std");
-const Type = @import("typed.zig").Type;
+const typed = @import("typed.zig");
+const Type = typed.Type;
+const Value = typed.Value;
 const Token = @import("tokenizer.zig").Token;
 
 /// Whether `to` can hold every value of `from`.
@@ -61,6 +63,51 @@ pub fn holds(op: Token.Tag, order: std.math.Order) bool {
         .greater_equal => order != .lt,
         else => unreachable,
     };
+}
+
+pub fn bitNot(int: Type.Int, value: i128) i128 {
+    return if (int.signed) -value - 1 else int.max() - value;
+}
+
+/// Null for pointers, which are up to the caller.
+pub fn compareValues(op: Token.Tag, a: Value, b: Value) ?bool {
+    return switch (a) {
+        .int => |value| holds(op, std.math.order(value, b.int)),
+        .float => |value| foldFloatCompare(op, value, b.float),
+        .bool => |value| (value == b.bool) == (op == .equal_equal),
+        .type => |value| value.eql(b.type) == (op == .equal_equal),
+        .variant => |value| (value.index == b.variant.index) == (op == .equal_equal),
+        .pointer => null,
+        else => unreachable,
+    };
+}
+
+/// Whether two values of the same type are the same all the way down.
+pub fn same(a: Value, b: Value) bool {
+    switch (a) {
+        // NaN has to equal itself here, and 0 and -0 differ.
+        .float => |value| return @as(u64, @bitCast(value)) == @as(u64, @bitCast(b.float)),
+        .aggregate, .bytes => {
+            const len = a.len();
+            if (len != b.len()) return false;
+            for (0..len) |i| if (!same(a.item(i), b.item(i))) return false;
+            return true;
+        },
+        .variant => |v| {
+            if (v.index != b.variant.index) return false;
+            return v.payload == null or same(v.payload.?.*, b.variant.payload.?.*);
+        },
+        .pointer => |target| return target == b.pointer or same(target.*, b.pointer.*),
+        .slice => |x| {
+            const y = b.slice;
+            if (x.len != y.len) return false;
+            for (0..@intCast(x.len)) |i| {
+                if (!same(x.array.value.item(@intCast(x.start + i)), y.array.value.item(@intCast(y.start + i)))) return false;
+            }
+            return true;
+        },
+        .int, .bool, .void, .type, .function => return std.meta.eql(a, b),
+    }
 }
 
 /// `+=` to `+`. Null for a plain `=`.

@@ -13,7 +13,13 @@ const Span = ast.Span;
 
 pub const Error = error{ ParseFailed, OutOfMemory };
 
-pub const Diagnostic = struct { span: Span, message: []const u8 };
+pub const Diagnostic = struct {
+    span: Span,
+    message: []const u8,
+    /// The calls that led here, innermost first, for code that runs while
+    /// compiling or is generic.
+    trace: []const Span = &.{},
+};
 
 /// Parses a whole file, which is the body of a struct.
 pub fn parse(arena: Allocator, source: []const u8, diagnostic: *Diagnostic) Error!ast.Container {

@@ -73,14 +73,17 @@ fn readFile(b: *std.Build, path: []const u8) []const u8 {
     return b.build_root.handle.readFileAlloc(b.graph.io, path, b.allocator, .unlimited) catch @panic("can't read test");
 }
 
-/// `//= 1 2` means that the program prints 1 and then 2, on separate lines.
+/// `//= 1 2` means that the program prints 1 and then 2, on separate lines, and
+/// `//== 1 2` that it prints all of it on one line.
 fn expectedOutput(b: *std.Build, path: []const u8) []const u8 {
     var output: std.ArrayList(u8) = .empty;
-    var parts = std.mem.splitSequence(u8, readFile(b, path), "//= ");
-    _ = parts.next();
-    while (parts.next()) |part| {
-        const end = std.mem.indexOfScalar(u8, part, '\n') orelse part.len;
-        var values = std.mem.splitScalar(u8, part[0..end], ' ');
+    var lines = std.mem.splitScalar(u8, readFile(b, path), '\n');
+    while (lines.next()) |line| {
+        if (std.mem.indexOf(u8, line, "//== ")) |i| {
+            output.print(b.allocator, "{s}\n", .{line[i + 5 ..]}) catch @panic("OOM");
+        }
+        const start = std.mem.indexOf(u8, line, "//= ") orelse continue;
+        var values = std.mem.splitScalar(u8, line[start + 4 ..], ' ');
         while (values.next()) |value| output.print(b.allocator, "{s}\n", .{value}) catch @panic("OOM");
     }
     return output.items;

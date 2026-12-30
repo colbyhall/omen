@@ -2,6 +2,7 @@ const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const Tokenizer = @import("tokenizer.zig").Tokenizer;
+const ast = @import("ast.zig");
 const parser = @import("parser.zig");
 const dump = @import("dump.zig");
 const checker = @import("checker.zig");
@@ -127,21 +128,47 @@ pub fn compileToC(
             return null;
         },
     };
-    const program = try checker.check(arena, tree, diagnostics) orelse return null;
-    return try c.generate(arena, program, path, source);
+    // Code that runs while compiling can be deeply recursive, which the
+    // normal stack has no room for.
+    var result: error{OutOfMemory}!?[]const u8 = null;
+    const thread = std.Thread.spawn(.{ .stack_size = 1 << 30 }, checkAndGenerate, .{
+        &result, arena, tree, path, source, diagnostics,
+    }) catch return error.OutOfMemory;
+    thread.join();
+    return result;
+}
+
+fn checkAndGenerate(
+    result: *error{OutOfMemory}!?[]const u8,
+    arena: Allocator,
+    tree: ast.Container,
+    path: []const u8,
+    source: []const u8,
+    diagnostics: *std.ArrayList(parser.Diagnostic),
+) void {
+    const program = checker.check(arena, tree, diagnostics) catch |e| {
+        result.* = e;
+        return;
+    };
+    result.* = if (program) |p| (c.generate(arena, p, path, source) catch |e| e) else null;
 }
 
 fn printDiagnostic(w: *Io.Writer, path: []const u8, source: []const u8, diagnostic: parser.Diagnostic) !void {
-    const start = @min(diagnostic.span.start, source.len);
+    try printMessage(w, path, source, diagnostic.span, "error", diagnostic.message);
+    for (diagnostic.trace) |span| try printMessage(w, path, source, span, "note", "needed here");
+}
+
+fn printMessage(w: *Io.Writer, path: []const u8, source: []const u8, span: ast.Span, kind: []const u8, message: []const u8) !void {
+    const start = @min(span.start, source.len);
     const line_start = if (std.mem.lastIndexOfScalar(u8, source[0..start], '\n')) |i| i + 1 else 0;
     const line_end = std.mem.indexOfScalarPos(u8, source, start, '\n') orelse source.len;
     const line_number = std.mem.count(u8, source[0..line_start], "\n") + 1;
 
-    try w.print("{s}:{d}:{d}: error: {s}\n", .{ path, line_number, start - line_start + 1, diagnostic.message });
+    try w.print("{s}:{d}:{d}: {s}: {s}\n", .{ path, line_number, start - line_start + 1, kind, message });
     try w.print("    {s}\n    ", .{source[line_start..line_end]});
     // Keep tabs so the marker lines up.
     for (source[line_start..start]) |char| try w.writeByte(if (char == '\t') '\t' else ' ');
-    const end = @min(diagnostic.span.end, line_end);
+    const end = @min(span.end, line_end);
     try w.splatByteAll('^', @max(1, end -| start));
     try w.writeByte('\n');
 }
