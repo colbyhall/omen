@@ -71,3 +71,9 @@ test "freed twice" {
 test "exit" {
     std.process.exit(0);
 }
+
+test "which variant" {
+    var x: ?i32 = .none;
+    x = .some(3);
+    @expect(x == .none);
+}

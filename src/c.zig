@@ -746,6 +746,11 @@ const Generator = struct {
                 return self.format("(({s}){s})", .{ t, value });
             },
             .truncate => |operand| return self.format("(({s}){s})", .{ t, try self.expr(operand) }),
+            // `.some` is 0 and `.none` is 1.
+            .tag => |operand| return if (operand.type.isNullable())
+                self.format("(({s})({s} == 0))", .{ t, try self.expr(operand) })
+            else
+                self.format("{s}.tag", .{try self.expr(operand)}),
             .cast => |operand| {
                 const value = try self.expr(operand);
                 if (node.type == .float) return self.format("(({s}){s})", .{ t, value });
@@ -1298,7 +1303,7 @@ fn hasEnum(t: Type) bool {
 fn hasEffects(node: *const Node) bool {
     return switch (node.kind) {
         .constant, .local, .global => false,
-        .widen, .cast, .truncate, .bit_cast, .negate, .not, .bit_not, .splat => |operand| hasEffects(operand),
+        .widen, .cast, .truncate, .bit_cast, .tag, .negate, .not, .bit_not, .splat => |operand| hasEffects(operand),
         .arithmetic, .compare, .logical => |binary| hasEffects(binary.left) or hasEffects(binary.right),
         .if_ => |if_| hasEffects(if_.condition) or hasEffects(if_.then) or
             (if_.else_ != null and hasEffects(if_.else_.?)),

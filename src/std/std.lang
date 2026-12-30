@@ -47,6 +47,24 @@ pub const enum_from = fn(comptime E: type, number: anytype) ?E {
     return .none;
 };
 
+// An enum with the variants of a union or an option, without what they hold.
+pub const Tag = fn(comptime T: type) type {
+    switch @typeInfo(T) {
+        .optional => return @Enum(u8, &.{ .{ .name = "some", .value = 0 }, .{ .name = "none", .value = 1 } }),
+        .@"union"(info) => {
+            var fields: []const TypeInfo.EnumField = &.{};
+            comptime for field, i in info.fields, 0.. {
+                fields = fields ++ &.{TypeInfo.EnumField.{ .name = field.name, .value = @cast(i64, i) }};
+            }
+            return @Enum(info.tag, fields);
+        },
+        _ => @compileError("'Tag' needs a union, not " ++ @typeName(T)),
+    }
+};
+
+// Which variant a union has. To only check for one, `x == .name` is shorter.
+pub const tag = fn(x: anytype) Tag(@TypeOf(x)) { return @tag(x); };
+
 pub const Result = fn(comptime T: type, comptime E: type) type {
     return union(enum) { ok: T, err: E };
 };
@@ -73,6 +91,22 @@ test "enum_from with a type that not every variant fits in" {
     @expectEqual(enum_from(Key, same_bits), .none);
     const large: u64 = 0xfffffffffffffffe;
     @expectEqual(enum_from(Key, large), .none);
+}
+
+test "tag" {
+    const Shape = union(enum) { circle: f32, square: f32, empty };
+    var shape: Shape = .circle(1);
+    @expectEqual(tag(shape), .circle);
+    @expect(tag(shape) == tag(Shape.circle(2)));
+    @expect(tag(shape) != tag(Shape.square(1)));
+    shape = .empty;
+    @expect(tag(shape) == .empty);
+    var number: ?i32 = .none;
+    @expect(tag(number) == .none);
+    number = .some(3);
+    @expect(tag(number) == .some);
+    @expect(Tag(Shape) == @TypeOf(tag(shape)));
+    @expectEqual(@typeName(Tag(Shape)), "Tag(Shape)");
 }
 
 test "Option and Result" {

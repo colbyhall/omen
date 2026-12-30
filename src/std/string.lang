@@ -63,7 +63,7 @@ const count_same = fn(text: []const u8, part: []const u8) usize {
 };
 
 pub const contains = fn(text: []const u8, part: []const u8) bool {
-    return switch find(text, part) { .some(_) => true, .none => false };
+    return find(text, part) != .none;
 };
 
 pub const starts_with = fn(text: []const u8, start: []const u8) bool {
@@ -278,7 +278,7 @@ pub const replace = fn(gpa: Allocator, text: []const u8, old: []const u8, new: [
     if old.len == 0 { @panic("'replace' needs something to look for"); }
     var count: usize = 0;
     var parts = split(text, old);
-    while const .some(_) = parts.next() { count += 1; }
+    while parts.next() != .none { count += 1; }
     count -= 1;
 
     var out: Filler = .{ .rest = gpa.alloc(u8, text.len - old.len * count + new.len * count) };

@@ -140,6 +140,61 @@ const variants = fn() void {
     //== name bo
 };
 
+// ---- Which variant a union has ----
+
+const Shape = union(enum) { circle: f32, square: struct { side: f32 }, empty };
+
+const shape = fn(index: usize) Shape {
+    print("{d} ", .{index});
+    return switch index { 0 => .circle(1), 1 => .square(.{ .side = 2 }), _ => .empty };
+};
+
+const which = fn() void {
+    // What it holds makes no difference.
+    print("{any} {any} {any}\n", .{ shape(0) == .circle, .square != shape(1), shape(2) == .circle });
+    //== 0 1 2 true false false
+    var list: [2]Shape = .{ shape(0), shape(1) };
+    for *s in &list { if s.* == .circle { s.* = .empty; } }
+    print("{any} {any}\n", .{ list[0], !(list[1] == .empty) && list[1] == .square });
+    //== 0 1 .empty true
+
+    var number: ?i32 = .none;
+    var pointer: ?*i32 = .none;
+    var nested: ??i32 = .some(.none);
+    print("{any} {any} {any}\n", .{ number == .none, pointer == .none, nested == .none });
+    //== true true false
+    var x: i32 = 3;
+    number = .some(x);
+    pointer = .some(&x);
+    nested = .none;
+    print("{any} {any} {any}\n", .{ number == .none, pointer != .some, nested == .none });
+    //== false false true
+
+    print("{any} {any} {any}\n", .{ @tag(&list[1]), std.tag(pointer), std.tag(list[0]) == std.tag(shape(2)) });
+    //== 2 .square .some true
+    print("{s} {d}\n", .{ @typeName(std.Tag(Shape)), @cast(u8, @tag(list[1])) });
+    //== Tag(Shape) 1
+    print("{any} {any} {any}\n", .{ fields_with_defaults(Player), comptime rounds(), @tag(@typeInfo(u8)) });
+    //== 3 2 .int
+};
+
+const fields_with_defaults = fn(comptime T: type) usize {
+    const .@"struct"(info) = @typeInfo(T) else { return 0; };
+    var count: usize = 0;
+    comptime for field in info.fields { if field.default != .none { count += 1; } }
+    return count;
+};
+
+const rounds = fn() usize {
+    var count: usize = 0;
+    var next: Shape = .circle(1);
+    while next != .empty {
+        next = if @tag(next) == .circle { .square(.{ .side = 1 }) } else { .empty };
+        count += 1;
+    }
+    return count;
+};
+
 // ---- Values of any type ----
 
 const sum = fn(comptime list: []const anytype) i32 {
@@ -185,6 +240,7 @@ const enums = fn() void {
 const main = fn() void {
     structs();
     variants();
+    which();
     anything();
     enums();
 };

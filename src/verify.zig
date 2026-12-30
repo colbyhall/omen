@@ -57,6 +57,7 @@ fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void
         .cast,
         .truncate,
         .bit_cast,
+        .tag,
         .negate,
         .not,
         .bit_not,

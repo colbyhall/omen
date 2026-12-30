@@ -187,6 +187,8 @@ pub const Container = struct {
     backing: ?Type.Int = null,
     /// For `?T`: the `T`. It is a union of `some: T` and `none`, in that order.
     optional_child: ?Type = null,
+    /// For a union: `std.Tag` of it, once it has been needed.
+    tag_enum: ?Type = null,
     /// For `.{ 1, 2 }` without a type. The fields are called `0`, `1` and so on.
     is_tuple: bool = false,
 
@@ -355,6 +357,8 @@ pub const Node = struct {
         bit_cast: *Node,
         /// To a pointer to something else, or to a `*void`.
         ptr_cast: struct { operand: *Node, alignment: u64 },
+        /// Which variant a union has, as an enum.
+        tag: *Node,
         negate: *Node,
         not: *Node,
         bit_not: *Node,

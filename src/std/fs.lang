@@ -228,7 +228,7 @@ pub const Writer = struct {
     };
 
     const write_now = fn(self: *Writer, bytes: []const u8) void {
-        if const .some(_) = self.failed { return; }
+        if self.failed != .none { return; }
         if const .err(problem) = self.file.write(bytes) { self.failed = .some(problem); }
     };
 };

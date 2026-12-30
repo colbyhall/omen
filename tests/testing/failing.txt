@@ -29,4 +29,6 @@ failed: freed twice
     <std>/testing.lang:52:52: panic: this memory was freed already, or has another size
 failed: exit
     it ended the program with exit code 0
-1 passed, 12 failed
+failed: which variant
+    tests/testing/failing.lang:78:5: expected x == .none, but x is .some
+1 passed, 13 failed

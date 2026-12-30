@@ -308,6 +308,7 @@ const Interpreter = struct {
                 }
                 return self.checker.foldInt(span, binary.op, t, a.int, b.int);
             },
+            .tag => |operand| return .{ .variant = .{ .index = (try self.eval(operand)).variant.index } },
             .compare => |binary| {
                 const a = try self.eval(binary.left);
                 const b = try self.eval(binary.right);

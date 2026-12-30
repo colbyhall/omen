@@ -18,20 +18,19 @@ pub const eql = fn(comptime T: type, a: T, b: T) bool {
         },
         .array(_) => { return eql_items(T, a, b); },
         .optional(info) => {
-            const .some(x) = a else {
-                return switch b { .some(_) => false, .none => true };
-            };
+            const .some(x) = a else { return b == .none; };
             const .some(y) = b else { return false; };
             return eql(info.child, x, y);
         },
         .@"struct"(info) => {
-            if const .some(_) = info.backing { return a == b; }
+            if info.backing != .none { return a == b; }
             comptime for field in info.fields {
                 if !eql(field.type, @field(a, field.name), @field(b, field.name)) { return false; }
             }
             return true;
         },
         .@"union"(info) => {
+            if @tag(a) != @tag(b) { return false; }
             comptime for field in info.fields {
                 if field.type != void {
                     if const .some(x) = @variant(a, field.name) {
@@ -40,8 +39,8 @@ pub const eql = fn(comptime T: type, a: T, b: T) bool {
                     }
                 }
             }
-            // `a` has no payload.
-            return eql([]const u8, @tagName(a), @tagName(b));
+            // They have no payload.
+            return true;
         },
         _ => @compileError("'std.hash' can't compare " ++ @typeName(T)),
     }
@@ -87,12 +86,13 @@ const add = fn(hash: u64, value: anytype) u64 {
             return result;
         },
         .@"union"(info) => {
-            comptime for field, i in info.fields, 0.. {
+            const start = add(hash, @tag(value));
+            comptime for field in info.fields {
                 if field.type != void {
-                    if const .some(payload) = @variant(value, field.name) { return add(mix(hash, i), payload); }
+                    if const .some(payload) = @variant(value, field.name) { return add(start, payload); }
                 }
             }
-            return add(hash, @tagName(value));
+            return start;
         },
         .comptime_int => @compileError("a number needs a type to be hashed, as in '@cast(u32, 1)'"),
         _ => @compileError("'std.hash' can't hash " ++ @typeName(T)),

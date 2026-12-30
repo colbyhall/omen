@@ -87,6 +87,16 @@ In patterns:
 - `'0'..='9'` matches a range, including both ends.
 - The payload can be left out when it isn't needed: `.err` means `.err(_)`.
 
+`==` and `!=` check for a single variant. Only its name is given, whatever it holds:
+
+```zig
+if shape == .circle { round += 1; }
+const is_done = next == .none;
+```
+
+Two unions can't be compared, and neither can what one holds, as in `x == .some(3)`.
+Patterns do that.
+
 An arm is an expression, `return`, `break`, `continue`, an assignment or a block.
 All but the block end at the comma:
 
@@ -591,7 +601,7 @@ Chosen while writing the type checker, not yet confirmed.
 - `&.{ 1, 2 }` and `&f()` point to a temporary that lasts until the function
   returns.
 - `==` works on numbers, `bool`, enums, pointers and types. It doesn't work on
-  structs, unions, slices or arrays.
+  structs, slices or arrays, and on unions only to check which variant one has.
 - A `switch` has to handle every value, and an arm that can never match is an
   error. The error names a value that is missing, such as `'.lex(.bad)'`.
 - `for x in list` takes an array or a slice directly. With several inputs, the
@@ -743,6 +753,7 @@ More built-in functions:
 
 - `@panic("...")` stops the program with a message and the place.
 - `@tagName(x)` is the name of the variant that `x` has.
+- `@tag(x)` is the variant that a union has, as an enum. `std.tag(x)` is the same.
 - `@variant(x, "name")` is a `?T` with what that variant holds. It is for code
   that goes through `@typeInfo`; otherwise use a pattern.
 - `@print(x)` prints any value and a line end, without having to import `std`. A
@@ -752,6 +763,9 @@ The standard library so far:
 
 - `std.Option(T)`, which is `?T`, and `std.Result(T, E)` with `.ok` and `.err`.
 - `std.enum_from(E, number)` is the variant with that number, as an `?E`.
+- `std.tag(x)` is the variant that a union or an option has, without what it holds:
+  `std.tag(a) == std.tag(b)`. Its type is the enum `std.Tag(@TypeOf(x))`, which can be
+  a key in a `HashMap`.
 - `std.debug.print` writes to stderr and `std.io.print` to stdout. Formats are
   checked while compiling: `{s}` text, `{d}` numbers, `{x}` base 16, `{c}` a
   character, and `{any}` anything, looking like the code that would make it.

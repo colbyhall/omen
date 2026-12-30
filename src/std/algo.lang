@@ -88,7 +88,7 @@ pub const index_of = fn(items: anytype, value: ItemOf(@TypeOf(items))) ?usize {
 };
 
 pub const contains = fn(items: anytype, value: ItemOf(@TypeOf(items))) bool {
-    return switch index_of(items, value) { .some(_) => true, .none => false };
+    return index_of(items, value) != .none;
 };
 
 // Like `index_of`, but only for items that are sorted, and much faster for many.

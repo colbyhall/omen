@@ -1709,7 +1709,11 @@ pub const Checker = struct {
 
     /// Calls a function in std/testing.lang with constants and locals.
     fn callTesting(self: *Checker, span: Span, name: []const u8, values: []const *Node) Error!*Node {
-        const function = try self.stdMember("testing.lang", name);
+        return self.callWith(span, try self.stdMember("testing.lang", name), values);
+    }
+
+    /// Calls a function with constants and locals.
+    fn callWith(self: *Checker, span: Span, function: *Node, values: []const *Node) Error!*Node {
         try self.pushScope();
         defer self.popScope();
         const args = try self.arena.alloc(*ast.Expr, values.len);
@@ -1989,13 +1993,23 @@ pub const Checker = struct {
                     return self.node(span, .bool, .{ .logical = .{ .op = binary.op, .left = left, .right = right } });
                 },
                 .equal_equal, .bang_equal, .less, .less_equal, .greater, .greater_equal => {
+                    const is_equality = binary.op == .equal_equal or binary.op == .bang_equal;
                     // In `.add == op`, the right side says what `.add` is.
                     if (binary.left.kind == .variant and binary.right.kind != .variant) {
                         const right = try self.checkExpr(binary.right, null);
+                        if (is_equality and isUnion(right.type)) {
+                            const tag = try self.tagOf(right);
+                            return self.compare(span, binary.op, try self.tagNamed(binary.left, right.type, tag.type), tag);
+                        }
                         const left = try self.checkExpr(binary.left, right.type);
                         return self.compare(span, binary.op, left, right);
                     }
                     const left = try self.checkExpr(binary.left, null);
+                    // `x == .some` asks which variant `x` has, whatever that holds.
+                    if (binary.right.kind == .variant and is_equality and isUnion(left.type)) {
+                        const tag = try self.tagOf(left);
+                        return self.compare(span, binary.op, tag, try self.tagNamed(binary.right, left.type, tag.type));
+                    }
                     // Numbers of different types can still be compared.
                     const right = try self.checkExpr(binary.right, if (left.type.isNumber()) null else left.type);
                     return self.compare(span, binary.op, left, right);
@@ -3200,6 +3214,7 @@ pub const Checker = struct {
             sizeOf,
             alignOf,
             field,
+            tag,
             tagName,
             variant,
             compileError,
@@ -3210,7 +3225,7 @@ pub const Checker = struct {
             return self.fail(span, "'@{s}' is unknown or not supported by the compiler yet", .{name});
         const count: usize = switch (builtin) {
             .cast, .truncate, .bitCast, .ptrCast, .field, .variant, .Enum, .expectEqual => 2,
-            .import, .splat, .Struct, .Union, .print, .panic, .TypeOf, .typeName, .typeInfo, .sizeOf, .alignOf, .tagName, .compileError, .expect => 1,
+            .import, .splat, .Struct, .Union, .print, .panic, .TypeOf, .typeName, .typeInfo, .sizeOf, .alignOf, .tag, .tagName, .compileError, .expect => 1,
         };
         if (args.len != count) return self.fail(span, "'@{s}' takes {d} argument(s), found {d}", .{ name, count, args.len });
 
@@ -3270,6 +3285,13 @@ pub const Checker = struct {
                 const tag = try self.typeValue(args[0]);
                 if (tag != .int) return self.fail(args[0].span, "an enum is stored as an integer, not as {f}", .{tag});
                 return self.checkMakeType(span, .@"enum", tag.int, args[1]);
+            },
+            .tag => {
+                const value = try self.checkExpr(args[0], null);
+                if (value.type == .noreturn) return value;
+                const operand = if (value.type == .pointer) try self.deref(value.span, value) else value;
+                if (!isUnion(operand.type)) return self.fail(value.span, "'@tag' needs a union, found {f}", .{value.type});
+                return self.tagOf(operand);
             },
             .tagName => return self.checkTagName(span, try self.checkExpr(args[0], null)),
             .variant => return self.checkVariantOf(span, try self.checkExpr(args[0], null), try self.knownString(args[1])),
@@ -3360,6 +3382,34 @@ pub const Checker = struct {
             .body = try self.constant(span, t, try self.string(field.name)),
         };
         return self.switchOn(span, t, operand, arms);
+    }
+
+    fn isUnion(t: Type) bool {
+        const container = t.variants() orelse return false;
+        return container.kind == .@"union";
+    }
+
+    /// `@tag(union)`: which variant it has, as a `std.Tag`.
+    fn tagOf(self: *Checker, operand: *Node) Error!*Node {
+        const container = operand.type.container;
+        const t = container.tag_enum orelse t: {
+            const function = try self.stdMember("std.lang", "Tag");
+            const argument = try self.constant(operand.span, .type, .{ .type = operand.type });
+            const made = try self.callWith(operand.span, function, &.{argument});
+            container.tag_enum = made.constant().?.type;
+            break :t container.tag_enum.?;
+        };
+        try self.resolveFields(t.container, operand.span);
+        // The variants of both are in the same order.
+        if (operand.constant()) |known| return self.constant(operand.span, t, .{ .variant = .{ .index = known.variant.index } });
+        return self.node(operand.span, t, .{ .tag = operand });
+    }
+
+    /// The `.name` that the tag of a `from` is compared with.
+    fn tagNamed(self: *Checker, source: *const ast.Expr, from: Type, tag: Type) Error!*Node {
+        const index = tag.container.find(source.kind.variant) orelse
+            return self.fail(source.span, "{f} has no variant '.{s}'", .{ from, source.kind.variant });
+        return self.constant(source.span, tag, .{ .variant = .{ .index = index } });
     }
 
     /// `@variant(value, "name")`: the payload if that is the variant it has.
@@ -3565,8 +3615,12 @@ pub const Checker = struct {
             else => false,
         };
         if (!t.isNumber() and !(is_equality and has_equality)) {
-            const hint = if (t.variants() != null and is_equality) "; use 'switch' or 'if const'" else "";
-            return self.fail(span, "{f} can't be compared like this{s}", .{ t, hint });
+            if (is_equality) if (t.variants()) |c| if (c.fields.len > 0) return self.fail(
+                span,
+                "{f} can't be compared like this; use only the name of a variant, as in 'x == .{s}', or a pattern",
+                .{ t, c.fields[0].name },
+            );
+            return self.fail(span, "{f} can't be compared like this", .{t});
         }
         if (left.constant()) |a| if (right.constant()) |b| {
             // Whether equal constants share an address is up to C.

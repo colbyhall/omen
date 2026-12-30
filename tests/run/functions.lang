@@ -295,7 +295,7 @@ const remapping = fn() void {
 
     // Unless it has a large alignment.
     const bytes = plain.alloc_bytes(64, 64)[0..64];
-    const moved = switch plain.remap_bytes(bytes, 64, 65) { .some(_) => true, .none => false };
+    const moved = plain.remap_bytes(bytes, 64, 65) != .none;
     print("{any} {d}\n", .{ moved, counting.used - before });
     //== false 64
     plain.free_bytes(bytes, 64);

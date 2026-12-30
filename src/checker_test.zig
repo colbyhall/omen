@@ -202,7 +202,13 @@ test "unions and enums" {
     try expectDataError("_ = U.n;", "U.n", "'.n' needs a value of type i32");
     try expectDataError("_ = U.none(1);", "U.none(1)", "'.none' doesn't take a value");
     try expectDataError("_ = u.n;", "u.n", "use 'switch' or 'if const' to get at '.n'");
-    try expectDataError("_ = u == .none;", "u == .none", "U can't be compared like this; use 'switch' or 'if const'");
+    const unions = "U can't be compared like this; use only the name of a variant, as in 'x == .n', or a pattern";
+    try expectDataError("_ = u == u;", "u == u", unions);
+    try expectDataError("_ = u == .n(3);", "u == .n(3)", unions);
+    try expectDataError("_ = u == .x;", ".x", "U has no variant '.x'");
+    try expectDataError("_ = .x != u;", ".x", "U has no variant '.x'");
+    try expectDataError("_ = .none < u;", ".none < u", "U can't be compared like this");
+    try expectDataError("_ = @tag(i);", "i", "'@tag' needs a union, found usize");
     try expectDataError("const x: ?i32 = 5;", "5", "expected ?i32, found a whole number");
     try expectDataError("_ = o + 1;", "o", "expected a number, found ?i32");
 }

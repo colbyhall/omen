@@ -69,7 +69,7 @@ pub const HashMapWith = fn(comptime K: type, comptime V: type, comptime Context:
         };
 
         pub const contains = fn(self: Self, key: K) bool {
-            return switch self.find(key, hash_of(key)) { .some(_) => true, .none => false };
+            return self.find(key, hash_of(key)) != .none;
         };
 
         // Replaces the value if the key is already there.
@@ -261,11 +261,11 @@ const compare = fn(comptime Map: type, comptime keys: usize) void {
         const key: usize = (random >> 8) % keys;
         // Fill it up, then empty it again.
         if (random >> 24) % 10 < (if round % 4000 < 2000 { 7 } else { 3 }) {
-            if const .none = simple[key] { count += 1; }
+            if simple[key] == .none { count += 1; }
             simple[key] = .some(random);
             map.put(gpa, key, random);
         } else {
-            if const .some(_) = simple[key] { count -= 1; }
+            if simple[key] != .none { count -= 1; }
             @expectEqual(map.remove(key), simple[key]);
             simple[key] = .none;
         }
