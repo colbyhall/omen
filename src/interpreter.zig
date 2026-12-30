@@ -40,6 +40,7 @@ pub fn checkResult(checker: *Checker, span: Span, t: Type, value: Value, depth: 
     if (depth > 500) return checker.fail(span, "this value is nested too deeply, or points back to itself", .{});
     switch (t) {
         .pointer => |p| {
+            if (value == .global) return;
             if (!p.is_const) return checker.fail(span, "what this points to can't change after compiling, so it has to be '*const' instead of {f}", .{t});
             try checkResult(checker, span, p.child, value.pointer.*, depth + 1);
         },
@@ -170,9 +171,9 @@ const Interpreter = struct {
                 }
                 return self.fail(node.span, "'{s}' isn't known while compiling", .{local.name});
             },
-            .global => |global| return self.fail(node.span, "'{s}' is a 'var', so its value isn't known while compiling", .{global.name}),
+            .global => |global| return self.pointee(node.span, .{ .global = global }),
             .field => |f| return &(try self.place(f.base)).aggregate[f.index],
-            .deref => |base| return (try self.eval(base)).pointer,
+            .deref => |base| return self.pointee(node.span, try self.eval(base)),
             .index => |i| {
                 var start: u64 = 0;
                 var len: u64 = undefined;
@@ -199,6 +200,12 @@ const Interpreter = struct {
         }
     }
 
+    /// What a pointer points to.
+    fn pointee(self: *Interpreter, span: Span, pointer: Value) Error!*Value {
+        if (pointer == .pointer) return pointer.pointer;
+        return self.fail(span, "'{s}' is a 'var', so its value isn't known while compiling", .{pointer.global.name});
+    }
+
     fn itemAt(self: *Interpreter, array: Value, index: u64) Error!*Value {
         // A string never changes, so a copy is as good as the original.
         if (array == .bytes) return self.create(array.item(@intCast(index)));
@@ -216,7 +223,10 @@ const Interpreter = struct {
             .local, .global, .field, .index, .deref => return self.copy((try self.place(node)).*),
             .len => |base| return .{ .int = (try self.place(base)).slice.len },
             .ptr => |base| return .{ .slice = (try self.place(base)).slice },
-            .address => |operand| return .{ .pointer = try self.place(operand) },
+            .address => |operand| {
+                if (operand.kind == .global) return .{ .global = operand.kind.global };
+                return .{ .pointer = try self.place(operand) };
+            },
             .slice => |slice| {
                 var base = (try self.eval(slice.base)).slice;
                 if (slice.base.type == .many_pointer) base.len = base.array.type.array.len - base.start;
@@ -246,7 +256,7 @@ const Interpreter = struct {
             } },
             .to_const => |operand| return self.eval(operand),
             .array_to_slice => |operand| {
-                const array = (try self.eval(operand)).pointer;
+                const array = try self.pointee(span, try self.eval(operand));
                 const is_known = operand.kind == .constant or operand.kind == .address and operand.kind.address.kind == .constant;
                 if (array.* == .repeat and !(is_known and operand.type.pointer.is_const)) array.* = try self.copy(array.*);
                 const child = operand.type.pointer.child;
@@ -286,7 +296,7 @@ const Interpreter = struct {
                 const a = try self.eval(binary.left);
                 const b = try self.eval(binary.right);
                 if (fold.compareValues(binary.op, a, b)) |result| return .{ .bool = result };
-                return .{ .bool = (a.pointer == b.pointer) == (binary.op == .equal_equal) };
+                return .{ .bool = fold.samePointer(a, b) == (binary.op == .equal_equal) };
             },
             .logical => |binary| {
                 const left = (try self.eval(binary.left)).bool;
@@ -318,7 +328,12 @@ const Interpreter = struct {
             },
             .print => return self.fail(span, "'@print' only works when the program runs", .{}),
             .runtime => return self.fail(span, "this only works when the program runs", .{}),
-            .ptr_cast => return self.fail(span, "a pointer can only change its type when the program runs", .{}),
+            .ptr_cast => |c| {
+                const value = try self.eval(c.operand);
+                // Only the type is different.
+                if (value == .global and t.pointer.child == .void) return value;
+                return self.fail(span, "a pointer can only change its type when the program runs", .{});
+            },
             .panic => |operand| {
                 const message = try self.eval(operand);
                 return self.fail(span, "{s}", .{try self.checker.stringBytes(message)});

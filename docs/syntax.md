@@ -522,6 +522,8 @@ Running code while compiling:
   million calls and rounds of loops.
 - Memory made while compiling can't be changed by the program, so a pointer to
   it has to be a `*const T` or `[]const T`.
+- The address of a `var` outside any function is known, so constants can hold it.
+  If the `var` has its type written out, even its own value can.
 - If the condition of an `if` is already known, only the branch that runs is
   checked. The same goes for `switch`, and for the right side of `&&` and `||`.
 - A generic function is checked for each set of types and known values it is
@@ -636,10 +638,47 @@ The standard library so far:
   args)` makes new memory of the right size. `std.fmt.write(&x, format, args)`
   writes to any type with a `pub` function `add(self: *T, bytes: []const u8) void`.
 - `std.fmt.parse_int(T, text)` and `parse_float(T, text)` return a `?T`.
-- `std.mem.Allocator` has `alloc`, `free`, `create` and `destroy`. There are
-  `std.heap.default` and `std.heap.Arena`. `Allocator.from(&x)` makes one from
-  any type with `pub` functions `alloc_bytes(self: *T, size: usize) [*]u8` and
-  `free_bytes(self: *T, bytes: []u8) void`.
+- `std.mem.Allocator` has `alloc`, `free`, `create`, `destroy` and `remap`.
+  `remap(items, count)` makes room for `count` items, which may move them. It
+  returns `.none` if copying them to new memory would be just as good. Running
+  out of memory stops the program.
+- `std.heap.default` is the memory of the operating system. `std.heap.Arena`
+  frees everything at once.
+- An `Allocator` is a pointer to its owner, if it needs one, and one to a table
+  of functions, so any type can be one:
+
+  ```zig
+  const Counting = struct {
+      child: Allocator,
+      used: usize = 0,
+
+      pub const allocator = fn(self: *Counting) Allocator {
+          return .{ .owner = .some(self), .vtable = &.{ .alloc = alloc, .remap = remap, .free = free } };
+      };
+
+      const alloc = fn(owner: ?*void, size: usize, alignment: usize) [*]u8 {
+          const self = self_of(owner);
+          self.used += size;
+          return self.child.alloc_bytes(size, alignment);
+      };
+      const remap = fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8 {
+          const self = self_of(owner);
+          const .some(moved) = self.child.remap_bytes(bytes, alignment, size) else { return .none; };
+          self.used = self.used - bytes.len + size;
+          return .some(moved);
+      };
+      const free = fn(owner: ?*void, bytes: []u8, alignment: usize) void {
+          const self = self_of(owner);
+          self.used -= bytes.len;
+          self.child.free_bytes(bytes, alignment);
+      };
+
+      const self_of = fn(owner: ?*void) *Counting {
+          const .some(self) = owner else { @panic("no owner"); };
+          return @ptrCast(*Counting, self);
+      };
+  };
+  ```
 - `std.c.string(gpa, text)` copies text with a zero at the end, for C.
   `std.c.text(pointer)` is the text up to the zero. A string that is written out
   can end with its own: `"rb\0".ptr`.

@@ -1,5 +1,6 @@
 // Copied to the top of every generated file.
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -188,8 +189,7 @@ static void rt_print_f32(float value) { rt_print_float(value, true); }
 // ---- Used by the standard library ----
 
 // Every type is aligned to at most 8 bytes, which malloc always gives.
-static uint8_t *rt_alloc(uint64_t size) {
-    uint8_t *memory = malloc(size ? size : 1);
+static uint8_t *rt_allocated(uint8_t *memory) {
     if (!memory) {
         fflush(stdout);
         fprintf(stderr, "out of memory\n");
@@ -197,6 +197,19 @@ static uint8_t *rt_alloc(uint64_t size) {
     }
     return memory;
 }
+// The alignment is a power of 2.
+static uint8_t *rt_alloc(uint64_t size, uint64_t alignment) {
+    uint8_t *memory = NULL;
+    if (alignment <= _Alignof(max_align_t)) {
+        memory = malloc(size ? size : 1);
+    } else if (size <= UINT64_MAX - alignment) {
+        // The size has to be a multiple of the alignment, and not 0.
+        memory = aligned_alloc(alignment, (size ? size + alignment - 1 : alignment) / alignment * alignment);
+    }
+    return rt_allocated(memory);
+}
+// Only for memory that wasn't given a larger alignment than `malloc` has.
+static uint8_t *rt_realloc(uint8_t *memory, uint64_t size) { return rt_allocated(realloc(memory, size ? size : 1)); }
 static void rt_free(uint8_t *memory) { free(memory); }
 
 static void rt_write(bool to_stderr, const uint8_t *bytes, uint64_t length) {
@@ -207,7 +220,7 @@ static void rt_write(bool to_stderr, const uint8_t *bytes, uint64_t length) {
 
 // The text has to be a valid number already.
 static const char *rt_c_string(const uint8_t *text, uint64_t length) {
-    char *copy = (char *)rt_alloc(length + 1);
+    char *copy = (char *)rt_alloc(length + 1, 1);
     if (length) memcpy(copy, text, length);
     copy[length] = 0;
     return copy;

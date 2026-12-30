@@ -499,7 +499,7 @@ pub const Checker = struct {
                 return self.node(span, local.type, .{ .local = local });
             },
             .global => |declaration| {
-                try self.resolve(declaration, span);
+                if (declaration.state != .working or declaration.global == null) try self.resolve(declaration, span);
                 if (declaration.global) |global| return self.node(span, global.type, .{ .global = global });
                 return self.constant(span, declaration.type, declaration.value);
             },
@@ -778,35 +778,41 @@ pub const Checker = struct {
         defer self.leave(saved);
 
         const source = declaration.source;
-        const value = try self.evaluate(try self.declaredValue(source, declaration.name, .outside));
+        const t = if (source.type) |t| try self.declaredType(t, source.value) else null;
+        if (source.is_var and t != null) {
+            // Its address is known before its value is.
+            declaration.global = try self.create(typed.Global{ .id = self.newId(), .name = declaration.name, .type = t.?, .value = .void });
+        }
+        const value = try self.evaluate(try self.declaredValue(source, t, declaration.name, .outside));
         const result = value.constant() orelse return self.fail(source.value.span, "this has no value to give '{s}'", .{declaration.name});
         declaration.type = value.type;
         declaration.value = result;
         if (source.is_var) {
-            const global = try self.create(typed.Global{
+            const global = declaration.global orelse try self.create(typed.Global{
                 .id = self.newId(),
                 .name = declaration.name,
                 .type = value.type,
-                .value = result,
+                .value = undefined,
             });
+            global.value = result;
             try self.globals.append(self.arena, global);
             declaration.global = global;
         }
         declaration.state = .done;
     }
 
-    /// The value of `const name: T = value` as a `T`.
-    fn declaredValue(self: *Checker, source: ast.Declaration, name: []const u8, where: enum { outside, inside }) Error!*Node {
+    /// The value of `const name: T = value` as a `T`, if it has one.
+    fn declaredValue(self: *Checker, source: ast.Declaration, type_: ?Type, name: []const u8, where: enum { outside, inside }) Error!*Node {
         if (source.is_comptime and !self.in_comptime) {
             if (source.is_var) return self.unsupported(source.span, "'comptime var' is");
             // As if it was `const name = comptime value`.
             const in_comptime = self.in_comptime;
             defer self.in_comptime = in_comptime;
             self.in_comptime = true;
-            return self.evaluate(try self.declaredValue(source, name, where));
+            return self.evaluate(try self.declaredValue(source, type_, name, where));
         }
-        const value = if (source.type) |t|
-            try self.checkAs(source.value, try self.declaredType(t, source.value))
+        const value = if (type_) |t|
+            try self.checkAs(source.value, t)
         else switch (source.value.kind) {
             // These take the name of what they are assigned to.
             .function => try self.checkFunction(source.value, name),
@@ -1194,7 +1200,8 @@ pub const Checker = struct {
                     .name => |name| name,
                     .pattern => |pattern| return self.checkUnwrap(source, pattern, out),
                 };
-                const value = try self.declaredValue(source, name, .inside);
+                const t = if (source.type) |t| try self.declaredType(t, source.value) else null;
+                const value = try self.declaredValue(source, t, name, .inside);
                 if (!source.is_var) if (value.constant()) |result| {
                     try self.declare(source.span, name, .{ .constant = .{ .type = value.type, .value = result } });
                     return false;
@@ -2305,7 +2312,7 @@ pub const Checker = struct {
     fn deref(self: *Checker, span: Span, pointer: *Node) Error!*Node {
         const t = pointer.type.pointer.child;
         if (t == .void) return self.fail(span, "what {f} points to isn't known; use '@ptrCast' first", .{pointer.type});
-        if (pointer.constant()) |known| return self.constant(span, t, known.pointer.*);
+        if (pointer.constant()) |known| if (known == .pointer) return self.constant(span, t, known.pointer.*);
         return self.node(span, t, .{ .deref = pointer });
     }
 
@@ -2948,7 +2955,8 @@ pub const Checker = struct {
         const text = try self.stringType();
         const f64_ = Type.named("f64").?;
         const params: []const Type, const result: Type = switch (function) {
-            .alloc => .{ &.{Type.usize_}, bytes },
+            .alloc => .{ &.{ Type.usize_, Type.usize_ }, bytes },
+            .realloc => .{ &.{ bytes, Type.usize_ }, bytes },
             .free => .{ &.{bytes}, .void },
             .write => .{ &.{ .bool, text }, .void },
             .float_text => .{ &.{ bytes, f64_, .bool }, Type.usize_ },
@@ -3217,9 +3225,9 @@ pub const Checker = struct {
             }
             if (conversion(from, to)) |kind| switch (kind) {
                 .widen => {},
-                .to_void => return self.toVoid(value, to),
+                .to_void => return if (known == .global) self.constant(value.span, to, known) else self.toVoid(value, to),
                 .to_const => return self.constant(value.span, to, known),
-                .array_to_slice => return self.constant(value.span, to, .{ .slice = .{
+                .array_to_slice => if (known == .global) return self.node(value.span, to, .{ .array_to_slice = value }) else return self.constant(value.span, to, .{ .slice = .{
                     .array = try self.create(typed.Constant{ .type = from.pointer.child, .value = known.pointer.* }),
                     .start = 0,
                     .len = from.pointer.child.array.len,

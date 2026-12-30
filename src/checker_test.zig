@@ -457,3 +457,19 @@ test "anytype values" {
         "the type of this isn't known here; use 'comptime for', or a 'comptime' parameter",
     );
 }
+
+test "pointers to globals" {
+    const unknown = "'g' is a 'var', so its value isn't known while compiling";
+    const cases = [_][3][]const u8{
+        .{ "var g: i32 = 1; const p = &g; const x = p.*;", "p.*", unknown },
+        .{ "var g: [2]i32 = .{ 1, 2 }; const s: []i32 = &g;", "&g", unknown },
+        .{ "var g: i32 = g;", "g", unknown },
+        .{ "var g = &g;", "g", "the value of 'g' depends on itself" },
+        .{ "var g: i32 = 1; const p: *const i32 = &g; const q: *i32 = p;", "p", "expected *i32, found *const i32" },
+    };
+    for (cases) |case| {
+        const source = try std.fmt.allocPrint(std.testing.allocator, "{s} const main = fn() void {{ }};", .{case[0]});
+        defer std.testing.allocator.free(source);
+        try expectErrors(source, &.{.{ case[1], case[2] }});
+    }
+}

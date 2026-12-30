@@ -188,9 +188,45 @@ pub const main = fn() void {
         rows[0][0] + rows[1][0] * 10 + rows[1][1] * 100
     };
     @print(known); //= 151
+
+    pointers();
 };
 
 const count_up = fn(calls: *i32) i32 {
     calls.* += 1;
     return calls.*;
+};
+
+// ---- Pointers to globals ----
+
+const Ring = struct { value: i32, next: *const Ring };
+
+// The address of a `var` is known while compiling, even if its value isn't.
+var one: Ring = .{ .value = 1, .next = &two };
+var two: Ring = .{ .value = 2, .next = &one };
+const first = &one;
+const list: [_]*Ring = .{ &one, &two };
+var numbers: [3]i32 = .{ 1, 2, 3 };
+const Slot = struct { at: *i32 = &single, untyped: *const void = &numbers };
+var single: i32 = 4;
+
+const Counter = fn(comptime at: *i32) type {
+    return struct { const add = fn() void { at.* += 1; }; };
+};
+
+const pointers = fn() void {
+    first.value = 5;
+    list[1].value += 1;
+    @print(one.next.next.value * 10 + one.next.value); //= 53
+    const slot = Slot.{};
+    slot.at.* += 1;
+    Counter(&single).add();
+    Counter(slot.at).add();
+    @print(single); //= 7
+    @print(comptime &one == list[0] && &one != &two); //= true
+    const array = &numbers;
+    const items: []i32 = array;
+    items[2] = 9;
+    @print(array[2] + @cast(i32, array.len)); //= 12
+    @print(slot.untyped == &numbers); //= true
 };

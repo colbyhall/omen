@@ -70,7 +70,7 @@ pub fn generate(arena: Allocator, program: typed.Program, files: *const Files) E
     try file.appendSlice(arena, "};\n");
     try file.appendSlice(arena, @embedFile("runtime.h"));
     try file.append(arena, '\n');
-    for ([_][]const u8{ g.forward.items, g.definitions.items, layouts.items, g.helpers.items, prototypes.items, g.statics.items, g.out.items }) |part| {
+    for ([_][]const u8{ g.forward.items, g.definitions.items, layouts.items, g.helpers.items, prototypes.items, g.declarations.items, g.statics.items, g.out.items }) |part| {
         try file.appendSlice(arena, part);
         if (part.len > 0) try file.append(arena, '\n');
     }
@@ -92,6 +92,9 @@ const Generator = struct {
     signatures: std.AutoHashMapUnmanaged(*const Type.Signature, []const u8) = .empty,
     /// Names of constants, by their type and value.
     constants: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// Globals that a constant points to, so they have to be declared before it.
+    pointed: std.AutoHashMapUnmanaged(*const typed.Global, void) = .empty,
+    declarations: std.ArrayList(u8) = .empty,
     /// The functions that check numbers from outside.
     enum_checks: std.StringHashMapUnmanaged(void) = .empty,
     enum_names: std.AutoHashMapUnmanaged(*const typed.Container, void) = .empty,
@@ -335,7 +338,15 @@ const Generator = struct {
         switch (t) {
             .int, .float, .bool => return self.scalar(t, value),
             .function => return self.name(value.function.name, value.function.id),
-            .pointer => |p| return self.format("({s})&{s}", .{ try self.cType(t), try self.static(p.child, value.pointer.*) }),
+            .pointer => |p| {
+                if (value == .pointer) return self.format("({s})&{s}", .{ try self.cType(t), try self.static(p.child, value.pointer.*) });
+                const global = value.global;
+                const target = try self.name(global.name, global.id);
+                if (!(try self.pointed.getOrPut(a, global)).found_existing) {
+                    try self.declarations.print(a, "static {s} {s};\n", .{ try self.cType(global.type), target });
+                }
+                return self.format("({s})&{s}", .{ try self.cType(t), target });
+            },
             .slice => |p| {
                 const slice = value.slice;
                 if (slice.len == 0) return "{ 0, 0 }";

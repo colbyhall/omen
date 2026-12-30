@@ -78,9 +78,15 @@ pub fn compareValues(op: Token.Tag, a: Value, b: Value) ?bool {
         .type => |value| value.eql(b.type) == (op == .equal_equal),
         .variant => |value| (value.index == b.variant.index) == (op == .equal_equal),
         .function => |value| (value == b.function) == (op == .equal_equal),
-        .pointer => null,
+        .pointer, .global => null,
         else => unreachable,
     };
+}
+
+/// Whether two known pointers point to the same thing.
+pub fn samePointer(a: Value, b: Value) bool {
+    if (a == .global and b == .global) return a.global == b.global;
+    return a == .pointer and b == .pointer and a.pointer == b.pointer;
 }
 
 /// Whether two values of the same type are the same all the way down.
@@ -99,7 +105,8 @@ pub fn same(a: Value, b: Value) bool {
             if (v.index != b.variant.index) return false;
             return v.payload == null or same(v.payload.?.*, b.variant.payload.?.*);
         },
-        .pointer => |target| return target == b.pointer or same(target.*, b.pointer.*),
+        .pointer => |target| return samePointer(a, b) or b == .pointer and same(target.*, b.pointer.*),
+        .global => return samePointer(a, b),
         .slice => |x| {
             const y = b.slice;
             if (x.len != y.len) return false;

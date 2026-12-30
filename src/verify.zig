@@ -25,7 +25,8 @@ pub fn addValue(checker: *Checker, value: typed.Value, functions: *Functions) Er
         .pointer => |target| try addValue(checker, target.*, functions),
         .slice => |s| try addValue(checker, s.array.value, functions),
         .any => |any| try addValue(checker, any.value, functions),
-        .int, .float, .bool, .void, .type, .bytes => {},
+        // Globals are looked at on their own.
+        .int, .float, .bool, .void, .type, .bytes, .global => {},
     }
 }
 

@@ -204,6 +204,8 @@ pub const Value = union(enum) {
     repeat: struct { item: *Value, count: u64 },
     variant: struct { index: u32, payload: ?*Value = null },
     pointer: *Value,
+    /// The address of a `var` outside any function. What it holds isn't known.
+    global: *Global,
     /// The first `len` items after `start` of a constant array. For a `[*]T`,
     /// `len` means nothing.
     slice: struct { array: *const Constant, start: u64, len: u64 },
@@ -246,7 +248,7 @@ pub const Program = struct {
 pub const Layout = struct { type: Type, size: u64, alignment: u64 };
 
 /// C functions that only the standard library can call.
-pub const Runtime = enum { alloc, free, write, float_text, parse_f64, parse_f32 };
+pub const Runtime = enum { alloc, realloc, free, write, float_text, parse_f64, parse_f32 };
 
 /// A `var` outside any function. Constants are replaced by their values.
 pub const Global = struct { id: u32, name: []const u8, type: Type, value: Value };

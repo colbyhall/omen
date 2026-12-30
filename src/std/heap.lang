@@ -2,17 +2,34 @@ const mem = @import("mem.lang");
 const Allocator = mem.Allocator;
 
 // The memory of the operating system.
-pub const default: Allocator = .system;
+pub const default: Allocator = .{
+    .owner = .none,
+    .vtable = &.{ .alloc = System.alloc, .remap = System.remap, .free = System.free },
+};
+
+const System = struct {
+    const alloc = fn(owner: ?*void, size: usize, alignment: usize) [*]u8 {
+        return @runtime("alloc", size, alignment);
+    };
+
+    const remap = fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8 {
+        // C can't keep larger alignments.
+        if alignment > 8 { return if size <= bytes.len { .some(bytes.ptr) } else { .none }; }
+        return .some(@runtime("realloc", bytes.ptr, size));
+    };
+
+    const free = fn(owner: ?*void, bytes: []u8, alignment: usize) void { @runtime("free", bytes.ptr); };
+};
 
 // Hands out memory that is all freed at once.
 pub const Arena = struct {
     child: Allocator,
     last: ?*Block = .none,
 
-    // The memory it hands out comes right after this.
-    const Block = struct { previous: ?*Block, size: usize, used: usize };
+    // The memory it hands out comes right after this, in the same allocation.
+    // `size` and `used` count both.
+    const Block = struct { previous: ?*Block, size: usize, used: usize, alignment: usize };
 
-    const alignment = 8;
     const first_size = 4096;
 
     pub const init = fn(child: Allocator) Arena {
@@ -22,38 +39,70 @@ pub const Arena = struct {
     pub const deinit = fn(self: *Arena) void {
         while const .some(block) = self.last {
             self.last = block.previous;
-            self.child.free_bytes(@ptrCast([*]u8, block)[0..@sizeOf(Block) + block.size]);
+            self.child.free_bytes(bytes_of(block), block.alignment);
         }
     };
 
+    // The arena has to stay where it is for as long as this is used.
     pub const allocator = fn(self: *Arena) Allocator {
-        return Allocator.from(self);
+        return .{ .owner = .some(self), .vtable = &.{ .alloc = alloc, .remap = remap, .free = free } };
     };
 
-    pub const alloc_bytes = fn(self: *Arena, size: usize) [*]u8 {
-        const needed = (size + alignment - 1) / alignment * alignment;
+    const alloc = fn(owner: ?*void, size: usize, alignment: usize) [*]u8 {
+        const self = arena_of(owner);
         if const .some(block) = self.last {
-            if needed <= block.size - block.used { return take(block, needed); }
+            const start = align_up(block.used, alignment);
+            if alignment <= block.alignment && start <= block.size && size <= block.size - start {
+                return take(block, start, size);
+            }
         }
-        return take(self.grow(needed), needed);
+        const start = align_up(@sizeOf(Block), alignment);
+        return take(self.grow(start + size, alignment), start, size);
+    };
+
+    // Only the memory that was handed out last can get bigger. Nothing moves.
+    const remap = fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8 {
+        const self = arena_of(owner);
+        if const .some(block) = self.last {
+            if bytes.len <= block.used {
+                const start = block.used - bytes.len;
+                if &bytes_of(block)[start] == &bytes[0] && size <= block.size - start {
+                    block.used = start + size;
+                    return .some(bytes.ptr);
+                }
+            }
+        }
+        return if size <= bytes.len { .some(bytes.ptr) } else { .none };
     };
 
     // Only `deinit` frees anything.
-    pub const free_bytes = fn(self: *Arena, bytes: []u8) void { };
+    const free = fn(owner: ?*void, bytes: []u8, alignment: usize) void { };
 
-    const take = fn(block: *Block, size: usize) [*]u8 {
-        const start = @sizeOf(Block) + block.used;
-        block.used += size;
-        return @ptrCast([*]u8, block)[start..start + size].ptr;
+    const arena_of = fn(owner: ?*void) *Arena {
+        const .some(arena) = owner else { @panic("an arena's allocator has no owner"); };
+        return @ptrCast(*Arena, arena);
+    };
+
+    const take = fn(block: *Block, start: usize, size: usize) [*]u8 {
+        block.used = start + size;
+        return bytes_of(block)[start..].ptr;
     };
 
     // Each block is twice as big as the one before.
-    const grow = fn(self: *Arena, needed: usize) *Block {
+    const grow = fn(self: *Arena, needed: usize, alignment_: usize) *Block {
         var size: usize = if const .some(block) = self.last { block.size * 2 } else { first_size };
         if size < needed { size = needed; }
-        const block = @ptrCast(*Block, self.child.alloc_bytes(@sizeOf(Block) + size));
-        block.* = .{ .previous = self.last, .size = size, .used = 0 };
+        // Enough for every type.
+        const alignment = if alignment_ < 16 { 16 } else { alignment_ };
+        const block = @ptrCast(*Block, self.child.alloc_bytes(size, alignment));
+        block.* = .{ .previous = self.last, .size = size, .used = @sizeOf(Block), .alignment = alignment };
         self.last = .some(block);
         return block;
+    };
+
+    const bytes_of = fn(block: *Block) []u8 { return @ptrCast([*]u8, block)[0..block.size]; };
+
+    const align_up = fn(n: usize, alignment: usize) usize {
+        return (n + alignment - 1) / alignment * alignment;
     };
 };
