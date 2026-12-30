@@ -1,0 +1,5 @@
+pub const half = fn(x: i32) i32 { return x / 2; };
+
+test "in a file that is imported" {
+    @expectEqual(half(9), 4);
+}

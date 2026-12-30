@@ -342,6 +342,7 @@ const Interpreter = struct {
                 const callee = try self.eval(call.callee);
                 return self.callFunction(span, callee.function, call.args);
             },
+            .unexpected => return self.fail(span, "this isn't what was expected", .{}),
             .print => return self.fail(span, "'@print' only works when the program runs", .{}),
             .ptr_cast => |c| {
                 const value = try self.eval(c.operand);

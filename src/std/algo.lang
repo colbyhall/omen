@@ -81,7 +81,7 @@ pub const is_sorted = fn(items: anytype) bool {
 // what is in them is.
 pub const index_of = fn(items: anytype, value: ItemOf(@TypeOf(items))) ?usize {
     for item, i in slice_of(items), 0.. {
-        if is_equal(item, value) { return .some(i); }
+        if hash.eql(@TypeOf(item), item, value) { return .some(i); }
     }
     return .none;
 };
@@ -170,13 +170,6 @@ pub const is_less = fn(a: anytype, b: @TypeOf(a)) bool {
 
 const no_order = fn(comptime T: type) []const u8 {
     return @typeName(T) ++ " has no usual order, so say what comes first, like with 'sort_by'";
-};
-
-const is_equal = fn(a: anytype, b: @TypeOf(a)) bool {
-    return switch @typeInfo(@TypeOf(a)) {
-        .float(_) => a == b,
-        _ => hash.eql(@TypeOf(a), a, b),
-    };
 };
 
 // ---- What a list is ----

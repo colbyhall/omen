@@ -260,13 +260,22 @@ pub const Constant = struct { type: Type, value: Value };
 pub const Program = struct {
     globals: []const *Global,
     functions: []const *Function,
-    main: *Function,
+    /// Null if this only runs tests.
+    main: ?*Function,
+    tests: []const Test,
+    /// Only for tests.
+    testing: ?Testing,
     /// In std/os.lang. Gets the arguments of the program before `main` runs.
     start: *Function,
     /// What the checker thinks about the size of types, for C to confirm.
     layouts: []const Layout,
     panics: Panics,
 };
+
+/// What runs one of the tests, in std/testing.lang.
+pub const Testing = struct { chosen: *Function, finish: *Function };
+
+pub const Test = struct { name: []const u8, function: *Function };
 
 /// The functions in std/panic.lang.
 pub const Panics = struct { message: *Function, index: *Function, part: *Function };
@@ -293,6 +302,8 @@ pub const Function = struct {
     return_type: Type,
     /// What it is called in C, if that is where the body is.
     extern_name: ?[]const u8 = null,
+    /// A `test` block, which a `try` that would return ends.
+    is_test: bool = false,
     /// Filled in once the body has been checked.
     body: *Node = undefined,
 };
@@ -364,6 +375,8 @@ pub const Node = struct {
         call_value: struct { callee: *Node, args: []const *Node },
         /// `@print`, which is this call.
         print: *Node,
+        /// The call that says what is wrong after '@expect' or '@expectEqual'.
+        unexpected: *Node,
         /// `@panic`, with a string.
         panic: *Node,
         /// `if const pattern = operand`. Only used as a condition.

@@ -193,6 +193,10 @@
     "keywords": {
       "patterns": [
         {
+          "match": "\\btest\\b(?=\\s*\")",
+          "name": "storage.type.test.lang"
+        },
+        {
           "match": "\\b(?:break|continue|defer|else|for|if|in|return|switch|try|while)\\b",
           "name": "keyword.control.lang"
         },

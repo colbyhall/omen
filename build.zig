@@ -76,6 +76,19 @@ pub fn build(b: *std.Build) void {
     with_exit.expectStdErrEqual("");
     with_exit.expectStdOutEqual(std.mem.trimEnd(u8, expectedOutput(b, "tests/process/exit.lang"), "\n"));
     test_step.dependOn(&with_exit.step);
+    // `test` blocks.
+    const passing = addCommand(b, exe, "test", "tests/testing/passing.lang");
+    passing.expectStdErrEqual("");
+    passing.expectStdOutEqual("8 passed\n");
+    test_step.dependOn(&passing.step);
+    const failing = addCommand(b, exe, "test", "tests/testing/failing.lang");
+    failing.expectExitCode(1);
+    failing.expectStdErrEqual("");
+    // The program gets the whole path of the file.
+    const wanted = readFile(b, "tests/testing/failing.txt");
+    const directory = b.fmt("{s}/", .{b.pathFromRoot("tests/testing")});
+    failing.expectStdOutEqual(std.mem.replaceOwned(u8, b.allocator, wanted, "tests/testing/", directory) catch @panic("OOM"));
+    test_step.dependOn(&failing.step);
     for (sourceFiles(b, "tests/panic")) |path| {
         const program = addProgram(b, exe, path);
         const source = readFile(b, path);
@@ -92,16 +105,20 @@ pub fn build(b: *std.Build) void {
 var program_names: std.StringHashMapUnmanaged(void) = .empty;
 
 fn addProgram(b: *std.Build, exe: *std.Build.Step.Compile, path: []const u8) *std.Build.Step.Run {
+    return addCommand(b, exe, "run", path);
+}
+
+fn addCommand(b: *std.Build, exe: *std.Build.Step.Compile, command: []const u8, path: []const u8) *std.Build.Step.Run {
     const name = std.fs.path.stem(path);
     if ((program_names.getOrPut(b.allocator, name) catch @panic("OOM")).found_existing) {
         std.debug.panic("two test programs are called '{s}'", .{name});
     }
     const run = b.addRunArtifact(exe);
-    run.addArg("run");
+    run.addArg(command);
     run.addFileArg(b.path(path));
     run.setCwd(b.path("."));
     // What the programs import.
-    for ([_][]const u8{ "tests/run/import", "tests/run/import/more", "tests/panic/import" }) |directory| {
+    for ([_][]const u8{ "tests/run/import", "tests/run/import/more", "tests/panic/import", "tests/testing" }) |directory| {
         for (sourceFiles(b, directory)) |file| run.addFileInput(b.path(file));
     }
     return run;

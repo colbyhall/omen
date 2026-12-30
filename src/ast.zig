@@ -83,6 +83,8 @@ pub const Member = union(enum) {
     field: struct { span: Span, name: []const u8, type: ?*Expr, default: ?*Expr },
     declaration: struct { is_pub: bool, declaration: Declaration },
     comptime_: *Block,
+    /// `test "name" { ... }`. The name keeps its quotes.
+    test_: struct { name: *Expr, body: *Block },
 };
 
 pub const Declaration = struct {

@@ -1,4 +1,4 @@
-// Hashes and compares values of any type, except for floats.
+// Hashes and compares values of any type. Floats can only be compared.
 //
 // Slices, arrays, structs and unions go by what is in them. A pointer goes by its
 // address, so not by what it points to.
@@ -8,7 +8,8 @@ pub const of = fn(value: anytype) u64 { return add(0, value); };
 
 pub const eql = fn(comptime T: type, a: T, b: T) bool {
     switch @typeInfo(T) {
-        .int(_) | .bool | .@"enum"(_) | .pointer(_) | .function(_) => { return a == b; },
+        .int(_) | .float(_) | .comptime_int | .comptime_float => { return a == b; },
+        .bool | .@"enum"(_) | .pointer(_) | .function(_) => { return a == b; },
         .slice(_) => {
             if a.len != b.len { return false; }
             return eql_items(T, a, b);

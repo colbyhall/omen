@@ -178,6 +178,15 @@ const Parser = struct {
                     try members.append(self.arena, .{ .comptime_ = try self.parseBlock(null, .plain) });
                 },
                 .identifier, .quoted_identifier => {
+                    // Everywhere else, `test` is a name like any other.
+                    if ((self.peekAt(1) == .string or self.peekAt(1) == .l_brace) and std.mem.eql(u8, self.tokens[self.index].text(self.source), "test")) {
+                        _ = self.advance();
+                        if (end != .eof) return self.failAt(self.spanFrom(from), "a 'test' can't be inside a type; put it next to the functions of the file", .{});
+                        if (self.peek() != .string) return self.failAt(self.spanFrom(from), "a test needs a name, as in 'test \"adds numbers\" {{ ... }}'", .{});
+                        const name = try self.parsePrimary();
+                        try members.append(self.arena, .{ .test_ = .{ .name = name, .body = try self.parseBlock(null, .plain) } });
+                        continue;
+                    }
                     const name = try self.expectName();
                     const type_ = if (self.eat(.colon)) try self.parsePrefix() else null;
                     const default = if (self.eat(.equal)) try self.parseExpr() else null;

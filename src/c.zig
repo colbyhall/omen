@@ -61,10 +61,18 @@ pub fn generate(arena: Allocator, program: typed.Program, files: *const Files) E
             kind[0], kind[1], try g.name(function.name, function.id), kind[2],
         });
     }
-    try g.out.print(arena, "\nint main(int count, char **arguments) {{\n    {s}(count, (void *)arguments);\n    {s}();\n    return 0;\n}}\n", .{
+    try g.out.print(arena, "\nint main(int count, char **arguments) {{\n    {s}(count, (void *)arguments);\n", .{
         try g.name(program.start.name, program.start.id),
-        try g.name(program.main.name, program.main.id),
     });
+    if (program.main) |main| try g.out.print(arena, "    {s}();\n", .{try g.name(main.name, main.id)});
+    if (program.testing) |testing| {
+        try g.out.print(arena, "    switch ({s}()) {{\n", .{try g.name(testing.chosen.name, testing.chosen.id)});
+        for (program.tests, 0..) |t, i| {
+            try g.out.print(arena, "    case {d}: {s}(); break;\n", .{ i, try g.name(t.function.name, t.function.id) });
+        }
+        try g.out.print(arena, "    }}\n    {s}();\n", .{try g.name(testing.finish.name, testing.finish.id)});
+    }
+    try g.out.appendSlice(arena, "    return 0;\n}\n");
 
     // A type may only be used for its size.
     var layouts: std.ArrayList(u8) = .empty;
@@ -804,7 +812,7 @@ const Generator = struct {
                 if (node.type != .void and node.type != .noreturn) return self.checkedEnums(node.type, text, try self.position(node));
                 return self.callStatement(node.type, text);
             },
-            .print => |call| return self.expr(call),
+            .print, .unexpected => |call| return self.expr(call),
             .if_ => |if_| {
                 const test_ = try self.condition(if_.condition);
                 self.depth += 1;
@@ -1306,7 +1314,7 @@ fn hasEffects(node: *const Node) bool {
         .variant => |v| v.payload != null and hasEffects(v.payload.?),
         .matches => |m| hasEffects(m.operand),
         .ptr_cast => |c| hasEffects(c.operand),
-        .call, .call_value, .print, .panic, .block, .loop, .switch_ => true,
+        .call, .call_value, .print, .unexpected, .panic, .block, .loop, .switch_ => true,
         .concat, .compile_error, .box, .make_type => unreachable,
     };
 }

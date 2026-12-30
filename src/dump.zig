@@ -47,6 +47,12 @@ const Dumper = struct {
                 if (d.is_pub) try w.writeAll("pub ");
                 try self.declaration(d.declaration);
             },
+            .test_ => |t| {
+                try self.labeled("(test ", t.name);
+                try w.writeByte(' ');
+                try self.block(t.body);
+                try w.writeByte(')');
+            },
             .comptime_ => |b| {
                 try w.writeAll("(comptime ");
                 try self.block(b);

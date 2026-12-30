@@ -31,6 +31,7 @@ const std_files = std.StaticStringMap([]const u8).initComptime(.{
     .{ std_directory ++ "/panic.lang", @embedFile("std/panic.lang") },
     .{ std_directory ++ "/process.lang", @embedFile("std/process.lang") },
     .{ std_directory ++ "/string.lang", @embedFile("std/string.lang") },
+    .{ std_directory ++ "/testing.lang", @embedFile("std/testing.lang") },
 });
 
 pub const File = struct {
@@ -56,6 +57,8 @@ pub const Files = struct {
     arena: Allocator,
     list: std.ArrayList(*const File) = .empty,
     target: Target = .host,
+    /// Whether the program is the tests instead of `main`.
+    for_tests: bool = false,
     /// Reads a file of the program. Returns null if it can't.
     context: *const anyopaque,
     read: *const fn (context: *const anyopaque, arena: Allocator, path: []const u8) ?[]const u8,

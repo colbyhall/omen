@@ -232,6 +232,9 @@ pub const Checker = struct {
     bodies: std.AutoHashMapUnmanaged(*const typed.Function, *Pending) = .empty,
     generics: std.AutoHashMapUnmanaged(*const typed.Function, *Generic) = .empty,
     comptime_blocks: std.ArrayList(ComptimeBlock) = .empty,
+    tests: std.ArrayList(typed.Test) = .empty,
+    /// Where each of them is.
+    test_files: std.ArrayList(*const File) = .empty,
     globals: std.ArrayList(*typed.Global) = .empty,
     declarations: std.ArrayList(*Declaration) = .empty,
     containers: std.ArrayList(*ContainerSource) = .empty,
@@ -571,6 +574,10 @@ pub const Checker = struct {
         }
 
         const start = (try self.stdMember("os.lang", "start")).constant().?.function;
+        const testing: ?typed.Testing = if (!self.files.for_tests) null else .{
+            .chosen = (try self.stdMember("testing.lang", "chosen")).constant().?.function,
+            .finish = (try self.stdMember("testing.lang", "finish")).constant().?.function,
+        };
 
         self.scope = &self.root;
         const file_type = try self.newFile(file);
@@ -606,20 +613,17 @@ pub const Checker = struct {
         var finite: std.AutoHashMapUnmanaged(*const typed.Container, bool) = .empty;
         for (self.containers.items) |source| try self.checkFinite(&finite, source, .{ .container = source.container });
 
-        const main = file_scope.names.get("main") orelse
-            return self.fail(.{ .start = 0, .end = 0 }, "the program needs a 'main' function", .{});
-        const declaration = main.global;
-        if (declaration.value != .function) return self.fail(declaration.source.span, "'main' must be a function", .{});
-        const function = declaration.value.function;
-        if (!declaration.type.eql(try self.functionType(&.{}, .void))) {
-            return self.fail(declaration.source.span, "'main' must be 'fn() void'", .{});
-        }
-        if (function.extern_name != null) return self.fail(declaration.source.span, "'main' can't be a C function", .{});
+        const main = if (testing == null) try self.findMain(file_scope) else null;
         // Only what `main` ends up using is part of the program. The rest may
         // be for use while compiling.
         var functions: std.AutoArrayHashMapUnmanaged(*typed.Function, void) = .empty;
-        try functions.put(self.arena, function, {});
+        if (main) |function| try functions.put(self.arena, function, {});
         try functions.put(self.arena, start, {});
+        if (testing) |t| {
+            try functions.put(self.arena, t.chosen, {});
+            try functions.put(self.arena, t.finish, {});
+            for (self.tests.items) |t_| try functions.put(self.arena, t_.function, {});
+        }
         inline for (@typeInfo(typed.Panics).@"struct".fields) |field| try functions.put(self.arena, @field(panics, field.name), {});
         for (self.globals.items) |global| try verify.addValue(self, global.value, &functions);
         var next: usize = 0;
@@ -633,11 +637,26 @@ pub const Checker = struct {
         return .{
             .globals = self.globals.items,
             .functions = functions.keys(),
-            .main = function,
+            .main = main,
+            .tests = self.tests.items,
+            .testing = testing,
             .start = start,
             .layouts = self.used_layouts.items,
             .panics = panics,
         };
+    }
+
+    fn findMain(self: *Checker, file_scope: *Scope) Error!*typed.Function {
+        const main = file_scope.names.get("main") orelse
+            return self.fail(.{ .start = 0, .end = 0 }, "the program needs a 'main' function", .{});
+        const declaration = main.global;
+        if (declaration.value != .function) return self.fail(declaration.source.span, "'main' must be a function", .{});
+        const function = declaration.value.function;
+        if (!declaration.type.eql(try self.functionType(&.{}, .void))) {
+            return self.fail(declaration.source.span, "'main' must be 'fn() void'", .{});
+        }
+        if (function.extern_name != null) return self.fail(declaration.source.span, "'main' can't be a C function", .{});
+        return function;
     }
 
     fn runComptimeBlock(self: *Checker, block: ComptimeBlock) Error!void {
@@ -686,6 +705,7 @@ pub const Checker = struct {
                 if (!is_lazy) try self.declarations.append(self.arena, declaration);
             },
             .field => {},
+            .test_ => |t| if (self.files.for_tests and !scope.findFile().isStd()) try self.addTest(t.name, t.body, scope),
             .comptime_ => |b| try self.comptime_blocks.append(self.arena, .{ .source = b, .scope = scope, .trace = trace }),
         };
         const info = try self.create(ContainerSource{
@@ -698,6 +718,30 @@ pub const Checker = struct {
         try self.containers.append(self.arena, info);
         try self.sources.put(self.arena, container, info);
         return .{ .container = container };
+    }
+
+    fn addTest(self: *Checker, name: *const ast.Expr, body: *ast.Block, scope: *Scope) Error!void {
+        const text = try self.knownString(name);
+        const file = scope.findFile();
+        for (self.tests.items, self.test_files.items) |other, other_file| {
+            if (other_file == file and std.mem.eql(u8, other.name, text)) {
+                // The rest of the file is still worth checking.
+                switch (self.fail(name.span, "this file already has a test with this name", .{})) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    error.CheckFailed => {},
+                }
+            }
+        }
+        const function = try self.create(typed.Function{
+            .id = self.newId(),
+            .name = "test",
+            .params = &.{},
+            .return_type = .void,
+            .is_test = true,
+        });
+        try self.addBody(function, body, scope);
+        try self.tests.append(self.arena, .{ .name = text, .function = function });
+        try self.test_files.append(self.arena, file);
     }
 
     fn resolveFields(self: *Checker, container: *typed.Container, used_at: Span) Error!void {
@@ -1522,6 +1566,21 @@ pub const Checker = struct {
         payload: union(enum) { known: ?*Value, local: *typed.Local },
     ) Error!*Node {
         const field = t.container.fields[index];
+        if (function.is_test) {
+            const value = if (payload == .known)
+                try self.constant(span, t, .{ .variant = .{ .index = index, .payload = payload.known } })
+            else if (field.type == .void)
+                try self.constant(span, t, .{ .variant = .{ .index = index } })
+            else
+                try self.node(span, t, .{ .variant = .{
+                    .index = index,
+                    .payload = try self.node(span, field.type, .{ .local = payload.local }),
+                } });
+            var statements: std.ArrayList(typed.Statement) = .empty;
+            const held = try self.hold(value, &statements);
+            const call = try self.callTesting(span, "try_failed", &.{ try self.placeOfFailure(span), held });
+            return self.statementsNode(&statements, try self.node(span, .noreturn, .{ .unexpected = call }));
+        }
         const to = function.return_type;
         const container = to.variants() orelse return self.fail(
             span,
@@ -1551,6 +1610,139 @@ pub const Checker = struct {
         const statements = try self.arena.dupe(typed.Statement, &.{.{ .return_ = value }});
         const block = try self.create(typed.Block{ .id = self.newId(), .statements = statements, .value = null });
         return self.node(span, .noreturn, .{ .block = block });
+    }
+
+    // ---- What tests expect ----
+
+    /// `@expect(condition)`
+    fn checkExpect(self: *Checker, span: Span, source: *const ast.Expr) Error!*Node {
+        var condition = try self.checkAs(source, .bool);
+        if (condition.type == .noreturn) return condition;
+        if (condition.constant()) |known| if (known.bool) return self.nothing(span);
+        const place = try self.placeOfFailure(span);
+        const text = try self.sourceText(source);
+        var statements: std.ArrayList(typed.Statement) = .empty;
+
+        const call = if (condition.kind == .compare and source.kind == .binary) call: {
+            // The message shows both sides, which should only run once.
+            const compare_ = condition.kind.compare;
+            const left = try self.hold(compare_.left, &statements);
+            const right = try self.hold(compare_.right, &statements);
+            condition = try self.node(condition.span, .bool, .{ .compare = .{ .op = compare_.op, .left = left, .right = right } });
+            const sources = source.kind.binary;
+            break :call try self.callTesting(span, "compare_failed", &.{
+                place,
+                text,
+                try self.sourceText(sources.left),
+                left,
+                try self.constant(span, .bool, .{ .bool = !isLiteral(sources.left) }),
+                try self.sourceText(sources.right),
+                right,
+                try self.constant(span, .bool, .{ .bool = !isLiteral(sources.right) }),
+            });
+        } else try self.callTesting(span, "failed", &.{ place, text });
+        return self.unlessTrue(&statements, condition, call);
+    }
+
+    /// `@expectEqual(found, wanted)`, which also works for what has no `==`.
+    fn checkExpectEqual(self: *Checker, span: Span, found_source: *const ast.Expr, wanted_source: *const ast.Expr) Error!*Node {
+        var found = try self.checkExpr(found_source, null);
+        if (found.type == .noreturn) return found;
+        var wanted: *Node = undefined;
+        if (found.type == .comptime_int or found.type == .comptime_float) {
+            wanted = try self.checkExpr(wanted_source, null);
+            const t = try self.commonType(span, found, wanted);
+            found = try self.coerce(found, t);
+            wanted = try self.coerce(wanted, t);
+        } else {
+            // So that a `[]u8` can be compared with a string.
+            var t = found.type;
+            if (t == .slice) t = try self.derive(.{ .slice = .{ .is_const = true, .child = t.slice.child } });
+            found = try self.coerce(found, t);
+            wanted = try self.checkAs(wanted_source, t);
+        }
+        if (wanted.type == .noreturn) return self.sequence(span, found, wanted);
+
+        var statements: std.ArrayList(typed.Statement) = .empty;
+        found = try self.hold(found, &statements);
+        wanted = try self.hold(wanted, &statements);
+        const condition = try self.callTesting(span, "is_equal", &.{ found, wanted });
+        const call = try self.callTesting(span, "equal_failed", &.{ try self.placeOfFailure(span), found, wanted });
+        return self.unlessTrue(&statements, condition, call);
+    }
+
+    /// Runs `call` unless the condition is true.
+    fn unlessTrue(self: *Checker, statements: *std.ArrayList(typed.Statement), condition: *Node, call: *Node) Error!*Node {
+        const failure = try self.node(call.span, .noreturn, .{ .unexpected = call });
+        return self.statementsNode(statements, try self.node(call.span, .void, .{ .if_ = .{
+            .condition = condition,
+            .then = try self.nothing(call.span),
+            .else_ = failure,
+        } }));
+    }
+
+    /// A block that ends with `last`, which has no value.
+    fn statementsNode(self: *Checker, statements: *std.ArrayList(typed.Statement), last: *Node) Error!*Node {
+        try statements.append(self.arena, .{ .expression = last });
+        const block = try self.create(typed.Block{ .id = self.newId(), .statements = statements.items, .value = null });
+        return self.node(last.span, last.type, .{ .block = block });
+    }
+
+    /// Something that can be used more than once, although `value` only runs once.
+    fn hold(self: *Checker, value: *Node, statements: *std.ArrayList(typed.Statement)) Error!*Node {
+        if (value.constant() != null) return value;
+        try self.needsRuntimeType(value);
+        const local = try self.newLocal("value", value.type, false);
+        try statements.append(self.arena, .{ .declare = .{ .local = local, .value = value } });
+        return self.node(value.span, value.type, .{ .local = local });
+    }
+
+    /// Calls a function in std/testing.lang with constants and locals.
+    fn callTesting(self: *Checker, span: Span, name: []const u8, values: []const *Node) Error!*Node {
+        const function = try self.stdMember("testing.lang", name);
+        try self.pushScope();
+        defer self.popScope();
+        const args = try self.arena.alloc(*ast.Expr, values.len);
+        for (values, args, 0..) |value, *arg, i| {
+            // No name in a program looks like this.
+            const arg_name = try std.fmt.allocPrint(self.arena, "${d}", .{i});
+            try self.declare(value.span, arg_name, switch (value.kind) {
+                .constant => |known| .{ .constant = .{ .type = value.type, .value = known } },
+                .local => |local| .{ .local = local },
+                else => unreachable,
+            });
+            arg.* = try self.create(ast.Expr{ .span = value.span, .kind = .{ .identifier = arg_name } });
+        }
+        return self.callFunction(span, function, null, args);
+    }
+
+    /// What a message starts with, like `list.lang:12:5`.
+    fn placeOfFailure(self: *Checker, span: Span) Error!*Node {
+        const at = self.files.locate(span.start);
+        const text = try std.fmt.allocPrint(self.arena, "{s}:{d}:{d}", .{ self.files.list.items[at.index].path, at.line, at.column });
+        return self.constant(span, try self.stringType(), try self.string(text));
+    }
+
+    /// The code itself, on one line.
+    fn sourceText(self: *Checker, source: *const ast.Expr) Error!*Node {
+        const file = self.files.find(source.span.start);
+        const code = file.source[source.span.start - file.base .. source.span.end - file.base];
+        var text: std.ArrayList(u8) = .empty;
+        var lines = std.mem.tokenizeAny(u8, code, "\r\n");
+        while (lines.next()) |line| {
+            if (text.items.len > 0) try text.append(self.arena, ' ');
+            try text.appendSlice(self.arena, std.mem.trim(u8, line, " \t"));
+        }
+        return self.constant(source.span, try self.stringType(), try self.string(text.items));
+    }
+
+    /// Whether the value of this is already clear from how it is written.
+    fn isLiteral(source: *const ast.Expr) bool {
+        return switch (source.kind) {
+            .number, .string, .char, .bool, .variant => true,
+            .unary => |unary| isLiteral(unary.operand),
+            else => false,
+        };
     }
 
     fn newLocal(self: *Checker, name: []const u8, t: Type, is_var: bool) Error!*typed.Local {
@@ -2996,12 +3188,14 @@ pub const Checker = struct {
             tagName,
             variant,
             compileError,
+            expect,
+            expectEqual,
         };
         const builtin = std.meta.stringToEnum(Builtin, name) orelse
             return self.fail(span, "'@{s}' is unknown or not supported by the compiler yet", .{name});
         const count: usize = switch (builtin) {
-            .cast, .truncate, .bitCast, .ptrCast, .field, .variant, .Enum => 2,
-            .import, .splat, .Struct, .Union, .print, .panic, .TypeOf, .typeName, .typeInfo, .sizeOf, .alignOf, .tagName, .compileError => 1,
+            .cast, .truncate, .bitCast, .ptrCast, .field, .variant, .Enum, .expectEqual => 2,
+            .import, .splat, .Struct, .Union, .print, .panic, .TypeOf, .typeName, .typeInfo, .sizeOf, .alignOf, .tagName, .compileError, .expect => 1,
         };
         if (args.len != count) return self.fail(span, "'@{s}' takes {d} argument(s), found {d}", .{ name, count, args.len });
 
@@ -3064,6 +3258,8 @@ pub const Checker = struct {
             },
             .tagName => return self.checkTagName(span, try self.checkExpr(args[0], null)),
             .variant => return self.checkVariantOf(span, try self.checkExpr(args[0], null), try self.knownString(args[1])),
+            .expect => return self.checkExpect(span, args[0]),
+            .expectEqual => return self.checkExpectEqual(span, args[0], args[1]),
             .print, .cast, .truncate => {},
         }
 

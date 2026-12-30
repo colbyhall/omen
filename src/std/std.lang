@@ -11,6 +11,7 @@ pub const io = @import("io.lang");
 pub const mem = @import("mem.lang");
 pub const process = @import("process.lang");
 pub const string = @import("string.lang");
+pub const testing = @import("testing.lang");
 
 pub const ArrayList = @import("array_list.lang").ArrayList;
 pub const HashMap = @import("hash_map.lang").HashMap;

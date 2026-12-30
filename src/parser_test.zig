@@ -191,3 +191,10 @@ test "extern functions" {
     try expectError("const a = extern i32;", "i32", "expected 'fn' after 'extern', found 'i32'");
     try expectError("const a = extern fn() void { };", "{", "expected no body, since that is in C, found '{'");
 }
+
+test "test blocks" {
+    try expectTree("test \"adds\" { a(); }", "(test \"adds\" (block\n  (call a)))");
+    try expectTree("const test = 1;", "(const test = 1)");
+    try expectError("test { }", "test", "a test needs a name, as in 'test \"adds numbers\" { ... }'");
+    try expectError("const S = struct { test \"a\" { } };", "test", "a 'test' can't be inside a type; put it next to the functions of the file");
+}

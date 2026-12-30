@@ -536,6 +536,37 @@ Both forms run together in reverse order. Reaching the end of a block or using
 
 The statement after a plain `defer` cannot start with `(`; wrap it in braces.
 
+### Tests
+
+```zig
+const half = fn(x: i32) i32 { return x / 2; };
+
+test "half rounds down" {
+    @expect(half(9) < 5);
+    @expectEqual(half(9), 4);
+}
+```
+
+`lang test file.lang` runs the tests in a file and in what it imports, except for
+the standard library. It needs no `main`. Everything else skips tests, without
+looking for mistakes in them.
+
+- A test goes next to the functions of a file, not inside a type. Everywhere else,
+  `test` is a name like any other.
+- `@expect(condition)` shows both sides if the condition is a comparison:
+  `expected n == limit, but n is 3 and limit is 4`.
+- `@expectEqual(found, wanted)` also works for what has no `==`, like strings,
+  structs and optionals. `wanted` gets the type of `found`.
+- Both work in any function, not only in tests. When it isn't what was expected, the
+  program stops.
+- A `try` that would return something fails the test.
+- Each test runs in a process of its own. So a panic or a crash only fails that test,
+  and a `var` outside functions starts over for each. One that takes over a minute
+  is stopped.
+- What a test prints is only shown if it fails.
+- `std.testing.gpa` is an allocator that fails the test if it doesn't free
+  everything.
+
 ## Proposed
 
 Chosen while writing the type checker, not yet confirmed.
@@ -881,6 +912,8 @@ The standard library so far:
   - A `writer()` collects small pieces. It remembers the first error, which
     `flush` returns. Without `flush` the last pieces are lost.
   - `File.stdin`, `File.stdout` and `File.stderr` are always open.
+- `std.testing.gpa` is for tests: a test that doesn't free everything it got from it
+  fails. See "Tests" above.
 - `std.process.args(gpa)` is what the program was started with, as a list that you
   free. The first one is its own name. `lang run file.lang -- one two` passes
   arguments on.

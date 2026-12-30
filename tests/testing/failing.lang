@@ -1,0 +1,73 @@
+// What `lang test` should print for this is in failing.txt.
+const std = @import("std");
+
+const Point = struct { x: f32, y: f32 };
+
+const abort = extern fn() void;
+
+const read = fn(path: []const u8) std.Result([]u8, std.fs.Error) { return .err(.not_found); };
+
+test "passes" {
+    @expect(true);
+}
+
+test "one side" {
+    var n: i32 = 3;
+    @expect(n + 1 == 5);
+}
+
+test "both sides" {
+    var n: i32 = 3;
+    const limit = 2;
+    @expect(n <
+        limit);
+}
+
+test "no sides" {
+    const list: [_]u8 = .{ 1, 2 };
+    @expect(std.algo.contains(&list, 3));
+}
+
+test "equal" {
+    const point: Point = .{ .x = 1.5, .y = 2 };
+    @expectEqual(point, .{ .x = 1.5, .y = 3 });
+}
+
+test "equal text" {
+    @expectEqual(std.string.trim(" a\nb "), "a b");
+}
+
+test "try with a value" {
+    const text = try(.ok) read("a");
+    @print(text);
+}
+
+test "try without a value" {
+    const start = try(.some) std.string.find("a", "b");
+    @print(start);
+}
+
+test "panic" {
+    @print("before");
+    std.io.print("it", .{});
+    const items: [_]u8 = .{ 1, 2 };
+    for i in 0..3 { _ = items[i]; }
+}
+
+test "crash" {
+    abort();
+}
+
+test "leak" {
+    _ = std.testing.gpa.alloc(u32, 10);
+}
+
+test "freed twice" {
+    const items = std.testing.gpa.alloc(u32, 10);
+    std.testing.gpa.free(items);
+    std.testing.gpa.free(items);
+}
+
+test "exit" {
+    std.process.exit(0);
+}

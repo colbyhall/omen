@@ -23,7 +23,8 @@ fn compileToC(
 ) !?[]const u8 {
     var files: Files = .{ .arena = arena, .context = undefined, .read = readOther };
     _ = try files.add(path, source);
-    return @import("main.zig").compileToC(arena, &files, diagnostics);
+    const generated = try @import("main.zig").compileToC(arena, &files, diagnostics) orelse return null;
+    return generated.code;
 }
 
 /// Each error is the text it should point to, then its message.
@@ -383,7 +384,7 @@ test "builtin" {
         var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
         var files: Files = .{ .arena = arena.allocator(), .context = undefined, .read = readOther, .target = Target.parse(case[0]).? };
         _ = try files.add("test.lang", source);
-        const generated = (try @import("main.zig").compileToC(arena.allocator(), &files, &diagnostics)).?;
+        const generated = (try @import("main.zig").compileToC(arena.allocator(), &files, &diagnostics)).?.code;
         for (case[1..]) |text| try std.testing.expect(std.mem.indexOf(u8, generated, text) != null);
         try std.testing.expect(std.mem.indexOf(u8, generated, other) == null);
     }
@@ -553,4 +554,16 @@ test "packed structs" {
     try expectErrors(start ++ "t.a = 1; };", &.{.{ "1", "expected bool, found a whole number" }});
     try expectErrors(start ++ "T.c.a = true; };", &.{.{ "T.c.a", "this can't be changed, because it is 'const'" }});
     try expectOk(start ++ "t.a = true; };");
+}
+
+test "tests are skipped when they don't run" {
+    try expectOk("const main = fn() void { }; const test = 1; test \"a\" { nothing(); }");
+}
+
+test "mistakes with what is expected" {
+    const main = "const main = fn() void { ";
+    try expectOk(main ++ "var x: i32 = 1; @expect(x == 1); @expectEqual(x, 1); };");
+    try expectErrors(main ++ "@expect(1); };", &.{.{ "1", "expected bool, found a whole number" }});
+    try expectErrors(main ++ "var x: i32 = 1; @expectEqual(x, true); };", &.{.{ "true", "expected i32, found bool" }});
+    try expectErrors(main ++ "comptime { @expect(1 == 2); } };", &.{.{ "@expect(1 == 2)", "this isn't what was expected" }});
 }

@@ -61,6 +61,7 @@ fn check(checker: *Checker, node: *const Node, functions: *Functions) Error!void
         .not,
         .bit_not,
         .print,
+        .unexpected,
         .panic,
         => |operand| try check(checker, operand, functions),
         .ptr_cast => |c| try check(checker, c.operand, functions),

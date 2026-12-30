@@ -7,6 +7,7 @@ const parser = @import("parser.zig");
 const dump = @import("dump.zig");
 const checker = @import("checker.zig");
 const c = @import("c.zig");
+const typed = @import("typed.zig");
 const files_ = @import("files.zig");
 
 const Files = files_.Files;
@@ -16,12 +17,13 @@ const usage =
     \\usage: lang <command> [--target <system>] <file> [for the C compiler...] [-- arguments...]
     \\
     \\  run     compile the file and run it
+    \\  test    run the 'test' blocks in the file and in what it imports
     \\  build   compile the file to lang-out/
     \\  c       print the generated C
     \\  parse   print the syntax tree
     \\  tokens  print the tokens
     \\
-    \\'run' and 'build' pass whatever follows the file to the C compiler, such as
+    \\'run', 'test' and 'build' pass whatever follows the file to the C compiler, such as
     \\'-lsqlite3' for a library or 'helper.c' for more code. With 'run', what follows
     \\'--' goes to the program.
     \\
@@ -30,7 +32,22 @@ const usage =
     \\
 ;
 
-const Command = enum { run, build, c, parse, tokens };
+const Command = enum {
+    run,
+    @"test",
+    build,
+    c,
+    parse,
+    tokens,
+
+    /// Whether this makes a program for the system it runs on.
+    fn needsHost(command: Command) bool {
+        return switch (command) {
+            .run, .@"test", .build => true,
+            .c, .parse, .tokens => false,
+        };
+    }
+};
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -57,7 +74,7 @@ pub fn main(init: std.process.Init) !u8 {
             try err.print("'{s}' isn't a system that lang knows, like 'aarch64-macos' or 'x86_64-linux'\n", .{rest[1]});
             return 2;
         };
-        if ((command == .run or command == .build) and !std.meta.eql(target, Target.host)) {
+        if (command.needsHost() and !std.meta.eql(target, Target.host)) {
             try err.print("'{t}' only works for this system, {f}; 'lang c' prints the C for {f}\n", .{ command, Target.host, target });
             return 2;
         }
@@ -75,7 +92,7 @@ pub fn main(init: std.process.Init) !u8 {
         for_cc = for_cc[0..i];
         break;
     }
-    if (for_cc.len > 0 and command != .run and command != .build) {
+    if (for_cc.len > 0 and !command.needsHost()) {
         try err.writeAll(usage);
         return 2;
     }
@@ -102,7 +119,7 @@ pub fn main(init: std.process.Init) !u8 {
         return 0;
     }
 
-    var files: Files = .{ .arena = arena, .context = &io, .read = readFile, .target = target };
+    var files: Files = .{ .arena = arena, .context = &io, .read = readFile, .target = target, .for_tests = command == .@"test" };
     if (try files.add(path, source) == null) {
         try err.print("{s} is too big\n", .{path});
         return 1;
@@ -127,16 +144,23 @@ pub fn main(init: std.process.Init) !u8 {
         return 1;
     };
     if (command == .c) {
-        try out.writeAll(generated);
+        try out.writeAll(generated.code);
         try out.flush();
         return 0;
     }
 
-    const name = std.fs.path.stem(path);
+    if (command == .@"test" and generated.tests.len == 0) {
+        try out.writeAll("there are no tests\n");
+        try out.flush();
+        return 0;
+    }
+
+    const stem = std.fs.path.stem(path);
+    const name = if (command == .@"test") try std.fmt.allocPrint(arena, "{s}-test", .{stem}) else stem;
     const c_path = try std.fmt.allocPrint(arena, "lang-out/{s}.c", .{name});
     const exe_path = try std.fmt.allocPrint(arena, "lang-out/{s}", .{name});
     try Io.Dir.cwd().createDirPath(io, "lang-out");
-    try Io.Dir.cwd().writeFile(io, .{ .sub_path = c_path, .data = generated });
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = c_path, .data = generated.code });
 
     // `-ffp-contract=off` stops C from changing how decimals are rounded, and
     // `-fno-strict-aliasing` lets memory be used as another type.
@@ -150,7 +174,7 @@ pub fn main(init: std.process.Init) !u8 {
     };
     if (cc_status != 0) {
         // Only the linker knows whether a C function exists.
-        const uses_c = for_cc.len > 0 or std.mem.indexOf(u8, generated, "\nextern ") != null;
+        const uses_c = for_cc.len > 0 or std.mem.indexOf(u8, generated.code, "\nextern ") != null;
         if (uses_c) {
             try err.writeAll("can't build this with C; check the names of the 'extern fn's, and that their libraries are given\n");
         } else {
@@ -159,10 +183,68 @@ pub fn main(init: std.process.Init) !u8 {
         return 1;
     }
     if (command == .build) return 0;
+    if (command == .@"test") {
+        const all_passed = try runTests(arena, io, out, exe_path, generated.tests);
+        try out.flush();
+        return if (all_passed) 0 else 1;
+    }
     var program: std.ArrayList([]const u8) = .empty;
     try program.append(arena, exe_path);
     for (for_program) |arg| try program.append(arena, arg);
     return try runProgram(io, program.items);
+}
+
+/// What a test ends with if it got to its end. std/testing.lang knows this too.
+const test_passed = 86;
+
+/// Runs every test by itself, so that one can't stop or change the others.
+/// Returns whether all of them passed.
+fn runTests(arena: Allocator, io: Io, out: *Io.Writer, exe_path: []const u8, tests: []const typed.Test) !bool {
+    var failed: usize = 0;
+    for (tests, 0..) |t, i| {
+        const number = try std.fmt.allocPrint(arena, "{d}", .{i});
+        const result = std.process.run(arena, io, .{
+            .argv = &.{ exe_path, number },
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(test_seconds), .clock = .awake } },
+        }) catch |e| switch (e) {
+            error.Timeout => {
+                failed += 1;
+                try out.print("failed: {s}\n    it was stopped after {d} seconds\n", .{ t.name, test_seconds });
+                continue;
+            },
+            else => return e,
+        };
+        if (result.term == .exited and result.term.exited == test_passed) continue;
+        failed += 1;
+        try out.print("failed: {s}\n", .{t.name});
+        try indented(out, "    ", result.stderr);
+        switch (result.term) {
+            // The message is above.
+            .exited => |code| if (code != 1 or result.stderr.len == 0) {
+                try out.print("    it ended the program with exit code {d}\n", .{code});
+            },
+            .signal => |signal| try out.print("    it crashed with SIG{t}\n", .{signal}),
+            else => try out.writeAll("    it was stopped\n"),
+        }
+        if (result.stdout.len > 0) {
+            try out.writeAll("    it printed:\n");
+            try indented(out, "        ", result.stdout);
+        }
+        try out.flush();
+    }
+    if (failed > 0) {
+        try out.print("{d} passed, {d} failed\n", .{ tests.len - failed, failed });
+    } else {
+        try out.print("{d} passed\n", .{tests.len});
+    }
+    return failed == 0;
+}
+
+const test_seconds = 60;
+
+fn indented(out: *Io.Writer, indent: []const u8, text: []const u8) !void {
+    var lines = std.mem.splitScalar(u8, std.mem.trimEnd(u8, text, "\n"), '\n');
+    if (text.len > 0) while (lines.next()) |line| try out.print("{s}{s}\n", .{ if (line.len > 0) indent else "", line });
 }
 
 /// Returns the exit code, using the shell's convention for signals.
@@ -180,16 +262,18 @@ fn readFile(context: *const anyopaque, arena: Allocator, path: []const u8) ?[]co
     return Io.Dir.cwd().readFileAlloc(io.*, path, arena, .limited(std.math.maxInt(u32))) catch null;
 }
 
+const Generated = struct { code: []const u8, tests: []const typed.Test };
+
 /// Compiles the first file and whatever it imports. Returns null after adding
 /// to `diagnostics` if the program has mistakes.
 pub fn compileToC(
     arena: Allocator,
     files: *Files,
     diagnostics: *std.ArrayList(parser.Diagnostic),
-) error{OutOfMemory}!?[]const u8 {
+) error{OutOfMemory}!?Generated {
     // Code that runs while compiling can be deeply recursive, which the
     // normal stack has no room for.
-    var result: error{OutOfMemory}!?[]const u8 = null;
+    var result: error{OutOfMemory}!?Generated = null;
     const thread = std.Thread.spawn(.{ .stack_size = 1 << 30 }, checkAndGenerate, .{
         &result, arena, files, diagnostics,
     }) catch return error.OutOfMemory;
@@ -198,7 +282,7 @@ pub fn compileToC(
 }
 
 fn checkAndGenerate(
-    result: *error{OutOfMemory}!?[]const u8,
+    result: *error{OutOfMemory}!?Generated,
     arena: Allocator,
     files: *Files,
     diagnostics: *std.ArrayList(parser.Diagnostic),
@@ -207,7 +291,8 @@ fn checkAndGenerate(
         result.* = e;
         return;
     };
-    result.* = if (program) |p| (c.generate(arena, p, files) catch |e| e) else null;
+    const p = program orelse return;
+    result.* = if (c.generate(arena, p, files)) |code| .{ .code = code, .tests = p.tests } else |e| e;
 }
 
 fn printDiagnostic(w: *Io.Writer, files: *const Files, diagnostic: parser.Diagnostic) !void {
