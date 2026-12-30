@@ -1,0 +1,87 @@
+// Mistakes with types as data, and in calls of the standard library. Each function
+// stops at its first one.
+
+const std = @import("std");
+const TypeInfo = std.TypeInfo;
+const Field = TypeInfo.Field;
+
+const a1 = @Struct(&.{ .{ .name = "x", .type = i32 }, .{ .name = "x", .type = u8 } });
+const a2 = @Struct(&.{.{ .name = "", .type = i32 }});
+const a3 = @Struct(&.{.{ .name = "x", .type = void }});
+const a4 = @Struct(&.{.{ .name = "x", .type = u8, .default = .some(300) }});
+const a5 = @Struct(&.{.{ .name = "x", .type = u8, .default = .some("text") }});
+const a6 = @Struct(5);
+const a7 = @Struct(&.{5});
+const a8 = @Struct(&.{.{ .name = "x" }});
+const a9 = @Enum(u8, &.{ .{ .name = "x", .value = 1 }, .{ .name = "y", .value = 1 } });
+const a10 = @Enum(u8, &.{.{ .name = "x", .value = 256 }});
+const a11 = @Enum(f32, &.{});
+const a12 = @Union(&.{.{ .name = "x", .type = 5 }});
+const a13: @Struct(&.{ .{ .name = "x", .type = i32 }, .{ .name = "y", .type = i32 } }) = .{ .x = 1 };
+const a14: @Union(&.{ .{ .name = "x", .type = i32 }, .{ .name = "n", .type = void } }) = .y;
+const Large = enum(u128) { all = 0xffffffffffffffffffffffffffffffff };
+const a15 = @typeInfo(Large);
+const a16 = @typeInfo(5);
+const a17 = @Struct(&.{ .{ .name = "a", .type = i32 }, .{ .name = "b", .type = i32 }, .{ .name = "c", .type = i32 },
+    .{ .name = "d", .type = i32 }, .{ .name = "e", .type = i32 } }).nothing;
+const Named = @Struct(&.{.{ .name = "a", .type = i32 }});
+const a18: Named = 5;
+const a19: @Struct(&.{.{ .name = "b", .type = i32 }}) = 5;
+
+const Optional = fn(comptime T: type) type {
+    const .@"struct"(info) = @typeInfo(T) else { @compileError("needs a struct, not " ++ @typeName(T)); };
+    var fields: [info.fields.len]Field = @splat(.{ .name = "", .type = u8 });
+    for *field, old in fields, info.fields {
+        const child = old.type;
+        field.* = .{ .name = old.name, .type = ?child, .default = .some(.none) };
+    }
+    return @Struct(&fields);
+};
+const b1: Optional(i32) = .{};
+const b2: Optional(struct { x: i32 }) = .{ .x = 5, .y = 1 };
+
+const U = union(enum) { a: i32, b };
+const c1 = fn(u: U) bool { return u == .c; };
+const c2 = fn(u: U) bool { return .c != u; };
+const c3 = fn(u: U) bool { return @tag(u) == .c; };
+const c4 = fn(u: U) i32 { return @tag(u); };
+const c5 = fn(u: U) i32 { return @tag(5); };
+const c6 = fn(u: ?i32) bool { return u == .none(5); };
+const c7 = fn(u: U) std.Tag(i32) { return u; };
+const c8 = comptime { @print(5); };
+const c9 = fn(u: U) bool { return switch @tag(u) { .a => true }; };
+
+const d1 = fn() void { std.io.print("{d} {d}", .{1}); };
+const d2 = fn() void { std.io.print("{d}", .{ 1, 2 }); };
+const d3 = fn() void { std.io.print("{d}", .{"text"}); };
+const d4 = fn() void { std.io.print("{q}", .{1}); };
+const d5 = fn(text: []const u8) void { std.io.print(text, .{}); };
+const d6 = fn(list: std.ArrayList(i32)) void { list.append(std.heap.default, 5); };
+const d7 = fn(map: std.HashMap(i32, u8)) ?u8 { return map.get("text"); };
+const d8 = fn(list: []i32) void { std.algo.sort_by_field(list, "x"); };
+const d9 = fn(value: anytype) void { std.io.print("{d}", .{value.missing}); };
+const d10 = fn() void { d9(5); };
+const d11 = fn() void { std.nothing(); };
+const d12 = fn(list: std.ArrayList(i32)) void { std.array_list.grow(5); };
+const e1 = fn(value: anytype) i32 { const .int(info) = @typeInfo(@TypeOf(value)) else { return "text"; }; return info.bits; };
+const e2 = fn() i32 { return e1(1.5) + e1(@cast(u8, 1)); };
+const any = @typeInfo(struct { x: i32 = 5 }).@"struct".fields[0].default;
+const e3 = fn(x: i32) i32 {
+    const .@"struct"(info) = @typeInfo(struct { a: i32 = 5, b: u8 = 1 }) else { return 0; };
+    var sum = x;
+    comptime for field in info.fields { if const .some(default) = field.default { sum += default; } }
+    return sum;
+};
+const e4 = fn(x: i32) i32 {
+    const .@"struct"(info) = @typeInfo(struct { a: i32 = 5, b: []const u8 = "x" }) else { return 0; };
+    var sum = x;
+    comptime for field in info.fields { if const .some(default) = field.default { sum += default; } }
+    return sum;
+};
+const e5 = fn(i: usize) i32 {
+    const .@"struct"(info) = @typeInfo(struct { a: i32 = 5, b: u8 = 1 }) else { return 0; };
+    const .some(default) = info.fields[i].default else { return 0; };
+    return default + 1;
+};
+
+const main = fn() void { };

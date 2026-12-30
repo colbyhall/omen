@@ -75,8 +75,16 @@ pub const generate = fn(gpa: Allocator, program: typed.Program, files: *const Fi
         g.out.add(g.hoisted.bytes());
         g.out.add(written);
     }
-    g.out.add(bare_panics);
-    g.out.print("\nint main(int count, char **arguments) {{\n    {s}();\n    return 0;\n}}\n", .{g.name(program.main.name, program.main.id)});
+    if const .some(panics) = program.panics {
+        g.panic_helper("text", panics.message, "const uint8_t *text, uint64_t length", "text, length");
+        g.panic_helper("index", panics.index, "uint64_t index, uint64_t length", "index, length");
+        g.panic_helper("part", panics.part, "uint64_t start, uint64_t end, uint64_t length", "start, end, length");
+    } else {
+        g.out.add(bare_panics);
+    }
+    g.out.add("\nint main(int count, char **arguments) {\n");
+    if const .some(start) = program.start { g.out.print("    {s}(count, (void *)arguments);\n", .{g.name(start.name, start.id)}); }
+    g.out.print("    {s}();\n    return 0;\n}}\n", .{g.name(program.main.name, program.main.id)});
 
     // A type may only be used for its size.
     var layouts: Text = .{ .gpa = gpa };
@@ -261,7 +269,7 @@ const Generator = struct {
                 self.add_type(text, t);
                 return text;
             },
-            .comptime_int | .comptime_float | .type => @panic("this type only exists while compiling"),
+            .comptime_int | .comptime_float | .type | .any | .generic_function => @panic("this type only exists while compiling"),
         }
     };
 
@@ -415,7 +423,7 @@ const Generator = struct {
                     self.tag(container, variant.index), self.field_name(container, variant.index), inner,
                 });
             },
-            .void | .type(_) => @panic("this value only exists while compiling"),
+            .void | .type(_) | .any(_) => @panic("this value only exists while compiling"),
         }
     };
 
@@ -711,7 +719,12 @@ const Generator = struct {
             },
             .switch_(switch_) => return self.switch_expr(node, switch_),
             .matches(_) => @panic("a pattern is only used as a condition"),
-            .concat(_) | .compile_error(_) => @panic("this only exists while compiling"),
+            .concat(_) | .compile_error(_) | .box(_) | .make_type(_) => @panic("this only exists while compiling"),
+            .print(call) => return self.expr(call),
+            .tag(operand) => {
+                if operand.type.is_nullable() { return self.format("(({s})({s} == 0))", .{ t, self.expr(operand) }); }
+                return self.format("{s}.tag", .{self.expr(operand)});
+            },
             .widen(operand) | .truncate(operand) => return self.format("(({s}){s})", .{ t, self.expr(operand) }),
             .bit_cast(operand) => {
                 var value = self.expr(operand);
@@ -768,6 +781,12 @@ const Generator = struct {
                 return "";
             },
         }
+    };
+
+    // A function that a failed check calls, which goes on to one in std/panic.lang.
+    const panic_helper = fn(self: *Generator, kind: []const u8, function: *const typed.Function, params: []const u8, args: []const u8) void {
+        self.out.print("\nstatic _Noreturn void rt_panic_{s}({s}, rt_at at) {{\n", .{ kind, params });
+        self.out.print("    {s}({s}, RT_PLACE(at));\n    __builtin_unreachable();\n}}\n", .{ self.name(function.name, function.id), args });
     };
 
     const call_result = fn(
@@ -1255,7 +1274,7 @@ const has_effects = fn(node: *const Node) bool {
     return switch node.kind {
         .constant(_) | .local(_) | .global(_) => false,
         .widen(operand) | .cast(operand) | .truncate(operand) | .bit_cast(operand) |
-        .negate(operand) | .not(operand) | .bit_not(operand) | .splat(operand) | .len(operand) | .ptr(operand) |
+        .negate(operand) | .not(operand) | .bit_not(operand) | .tag(operand) | .splat(operand) | .len(operand) | .ptr(operand) |
         .deref(operand) | .address(operand) | .to_const(operand) | .array_to_slice(operand) => has_effects(operand),
         .field(f) => has_effects(f.base),
         .index(i) => has_effects(i.base) || has_effects(i.index),
@@ -1275,8 +1294,8 @@ const has_effects = fn(node: *const Node) bool {
             const otherwise = if const .some(else_) = branches.else_ { has_effects(else_) } else { false };
             has_effects(branches.condition) || has_effects(branches.then) || otherwise
         },
-        .call(_) | .call_value(_) | .panic(_) | .block(_) | .loop(_) | .switch_(_) => true,
-        .concat(_) | .compile_error(_) => @panic("this only exists while compiling"),
+        .call(_) | .call_value(_) | .print(_) | .panic(_) | .block(_) | .loop(_) | .switch_(_) => true,
+        .concat(_) | .compile_error(_) | .box(_) | .make_type(_) => @panic("this only exists while compiling"),
     };
 };
 

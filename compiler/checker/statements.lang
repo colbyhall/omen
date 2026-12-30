@@ -5,6 +5,7 @@ const ast = @import("../ast.lang");
 const checker = @import("../checker.lang");
 const patterns = @import("patterns.lang");
 const typed = @import("../typed.lang");
+const Number = @import("../number.lang").Number;
 const Tag = @import("../tokenizer.lang").Tag;
 const ArrayList = std.ArrayList;
 const Checked = checker.Checked;
@@ -108,6 +109,9 @@ const check_statement = fn(self: *Checker, statement: ast.Statement, out: *Array
                 },
                 .block(_) | .switch_(_) => {
                     if const .some(source) = jump.value {
+                        if target.round != .none {
+                            return .err(self.fail(source.span, "a loop has no value, so 'break' can't give it one", .{}));
+                        }
                         value = .some(try(.ok) break_value(self, target, try(.ok) self.check_expr(source, target.type)));
                     } else {
                         if const .some(t) = target.type {
@@ -133,6 +137,15 @@ const check_statement = fn(self: *Checker, statement: ast.Statement, out: *Array
                     return .err(self.fail(source.span, "'continue' only takes a value for a labeled 'switch'", .{}));
                 },
                 .block(_) => {
+                    if const .some(round) = target.round {
+                        if const .some(source) = jump.value {
+                            return .err(self.fail(source.span, "'continue' only takes a value for a labeled 'switch'", .{}));
+                        }
+                        // The rounds follow each other, so leaving one is enough.
+                        round.has_break = true;
+                        out.append(self.gpa, .break_(.{ .target = .block(round), .value = .none }));
+                        return .ok(true);
+                    }
                     const label = if const .some(label) = jump.label { label } else { "" };
                     return .err(self.fail(span, "'continue' needs a loop or a 'switch', and '{s}' is a block", .{label}));
                 },
@@ -200,7 +213,7 @@ const find_target = fn(self: *Checker, span: Span, what: []const u8, label: ?[]c
     while const .some(target) = next {
         if const .some(wanted) = label {
             if const .some(found) = target.label { if std.mem.eql(u8, found, wanted) { return .ok(target); } }
-        } else if target.kind == .loop {
+        } else if target.kind == .loop || target.round != .none {
             return .ok(target);
         }
         next = target.parent;
@@ -317,6 +330,110 @@ const check_body = fn(self: *Checker, label: ?[]const u8, loop: *typed.Loop, sou
     defer self.context.target = outer;
     loop.body = .some(try(.ok) self.coerce(try(.ok) self.check_block(source, .some(.void)), .void));
     return .ok;
+};
+
+// How often `comptime for` can repeat its body.
+const max_unrolled = 10000;
+
+// An input of a `comptime for`: items, or numbers from `first` on.
+const KnownInput = struct { type: Type, first: Number = .zero, items: ?typed.Value = .none, len: ?u128 };
+
+const known_input = fn(self: *Checker, source: ast.Input, by_pointer: bool) Checked(KnownInput) {
+    const .range(range) = source else .value(value) {
+        if by_pointer { return .err(self.fail(value.span, "these items are constants, so remove the '*'", .{})); }
+        const items = try(.ok) self.evaluate(try(.ok) self.items_of(try(.ok) self.check_expr(value, .none)));
+        const .some(known) = items.constant() else { return .err(self.fail(value.span, "this has no items", .{})); };
+        return .ok(switch items.type {
+            .array(array) => .{ .type = array.child, .items = .some(known), .len = .some(array.len) },
+            .slice(p) => .{ .type = p.child, .items = .some(known), .len = .some(typed.slice_of(known).len) },
+            _ => @panic("only these have items"),
+        });
+    };
+    const span = range.start.span;
+    if by_pointer { return .err(self.fail(span, "the numbers in a range have no address, so remove the '*'", .{})); }
+    const start = try(.ok) self.check_expr(range.start, .none);
+    var t = start.type;
+    var end: ?*Node = .none;
+    if const .some(end_source) = range.end {
+        const value = try(.ok) self.check_expr(end_source, .none);
+        end = .some(value);
+        t = try(.ok) self.common_type(value.span, start, value);
+    }
+    if t == .comptime_int { t = Type.usize_; }
+    if t != .int { return .err(self.fail(span, "a range needs whole numbers, found {s}", .{self.text_of(t)})); }
+    const first = typed.int_of(try(.ok) self.value_of(try(.ok) self.coerce(start, t)));
+    const .some(last) = end else { return .ok(.{ .type = t, .first = first, .len = .none }); };
+    const .some(len) = typed.int_of(try(.ok) self.value_of(try(.ok) self.coerce(last, t))).sub(first) else {
+        @panic("both ends have the same type");
+    };
+    if len.is_negative { return .err(self.fail(span, "this range ends before it starts", .{})); }
+    return .ok(.{ .type = t, .first = first, .len = .some(len.size) });
+};
+
+// Repeats the body once for each item, with the item as a constant. So the items can be
+// types, or have different types.
+pub const check_comptime_for = fn(
+    self: *Checker,
+    span: Span,
+    label: ?[]const u8,
+    names: []const ast.Name,
+    sources: []const ast.Input,
+    body: *const ast.Block,
+) Checked(*Node) {
+    const inputs = self.gpa.alloc(KnownInput, sources.len);
+    var length: ?u128 = .none;
+    for source, name, *input in sources, names, inputs {
+        input.* = try(.ok) known_input(self, source, name.by_pointer);
+        const .some(len) = input.len else { continue; };
+        if const .some(wanted) = length {
+            if wanted != len { return .err(self.fail(span, "the inputs of this loop have different lengths", .{})); }
+        }
+        length = .some(len);
+    }
+    const .some(count) = length else {
+        return .err(self.fail(span, "this loop has no end; give one of its ranges an end", .{}));
+    };
+    if count > max_unrolled { return .err(self.fail(span, "{d} rounds are too many to unroll", .{count})); }
+
+    const outer = self.create(typed.Block.{ .id = self.new_id() });
+    var rounds: ArrayList(Statement) = .empty;
+    for i in 0..@cast(usize, count) {
+        self.push_scope();
+        defer self.pop_scope();
+        for name, input in names, inputs {
+            if std.mem.eql(u8, name.name, "_") { continue; }
+            const value = if const .some(items) = input.items {
+                if const .slice(slice) = items { slice.item(i) } else { items.item(i) }
+            } else {
+                const .some(number) = input.first.add(.of(i)) else { @panic("this number is in the range"); };
+                try(.ok) self.int_value(span, input.type, number)
+            };
+            try(.ok) self.declare(span, name.name, .constant(.{ .type = input.type, .value = value }));
+        }
+
+        const round = self.create(typed.Block.{ .id = self.new_id() });
+        const around = self.context.target;
+        var target: Target = .{ .parent = around, .label = label, .kind = .block(outer), .round = .some(round) };
+        self.context.target = .some(&target);
+        defer self.context.target = around;
+        const checked = try(.ok) self.coerce(try(.ok) self.check_block(body, .some(.void)), .void);
+        round.statements = single(self, checked);
+        // If so, nothing after this runs.
+        const ends = checked.type == .noreturn && !round.has_break;
+        rounds.append(self.gpa, .expression(self.node(body.span, if ends { .noreturn } else { .void }, .block(round))));
+        if ends {
+            outer.statements = rounds.items;
+            return .ok(self.node(span, if outer.has_break { .void } else { .noreturn }, .block(outer)));
+        }
+    }
+    outer.statements = rounds.items;
+    return .ok(self.node(span, .void, .block(outer)));
+};
+
+const single = fn(self: *Checker, node: *Node) []const Statement {
+    const statements = self.gpa.alloc(Statement, 1);
+    statements[0] = .expression(node);
+    return statements;
 };
 
 pub const check_for = fn(

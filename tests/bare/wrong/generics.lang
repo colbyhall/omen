@@ -1,0 +1,117 @@
+// Mistakes around functions with parameters that are only known at each call.
+
+const max = fn(comptime T: type, a: T, b: T) T { return if a > b { a } else { b }; };
+const twice = fn(value: anytype) @TypeOf(value) { return value + value; };
+const forgot = fn(T: type) void { };
+const nothing = fn() void { };
+const Pair = struct {
+    x: i32,
+    f: fn(i32) i32,
+    const set = fn(self: *Pair, value: anytype) void { self.x = value; };
+    const any = fn(self: anytype) i32 { return self.x; };
+    const other = fn(comptime T: type, x: T) T { return x; };
+    const none = fn() void { };
+};
+const run = fn(f: fn(i32) i32) i32 { return f(1); };
+const generic_value = fn(comptime n: i32, x: [n]u8) void { };
+const List = fn(comptime T: type) type {
+    return struct {
+        item: T,
+        const wrong = fn(self: @This()) i32 { return self.item + "a"; };
+        const fine = fn(self: @This()) T { return self.item; };
+    };
+};
+const deep = fn(comptime n: u32) u32 { return deep(n + 1); };
+const inner = fn(x: anytype) i32 { return x.missing; };
+const middle = fn(x: anytype) i32 { return inner(x); };
+const only = fn(comptime T: type) type { if T != u8 { @compileError("only for u8, not " ++ @typeName(T)); } return T; };
+const makes_void = fn(comptime T: type) T { };
+const Broken = fn(comptime T: type) type { return struct { a: T, a: T }; };
+const Again = fn(comptime T: type) type { return struct { next: Again(T) }; };
+
+const calls1 = fn(a: i32, b: u8, c: bool) void { _ = max(i32, a); };
+const calls2 = fn(a: i32, b: u8, c: bool) void { _ = max(5, a, a); };
+const calls3 = fn(a: i32, b: u8, c: bool) void { _ = max(i32, b, c); };
+const calls4 = fn(a: i32, b: u8, c: bool) void { _ = max(bool, c, c); };
+const calls5 = fn(a: i32, b: u8, c: bool) void { _ = max(bool, c, c); };
+const calls6 = fn(a: i32, b: u8, c: bool) void { _ = twice(c); };
+const calls7 = fn(a: i32, b: u8, c: bool) void { _ = twice(nothing()); };
+const calls8 = fn(a: i32, b: u8, c: bool) void { _ = twice(@panic("stops")) + 1; };
+const calls9 = fn(a: i32, b: u8, c: bool) void { _ = twice(5); };
+const calls10 = fn(a: i32, b: u8, c: bool) void { _ = max(a, a, a); };
+const calls11 = fn(a: i32, b: u8, c: bool) void { generic_value(a, .{}); };
+const calls12 = fn(a: i32, b: u8, c: bool) void { generic_value(-1, .{}); };
+const calls13 = fn(a: i32, b: u8, c: bool) void { generic_value(2, .{1}); };
+const methods1 = fn(p: Pair) void { p.set(5); };
+const methods2 = fn(p: Pair) void { var q = p; q.set(true); };
+const methods3 = fn(p: Pair) void { var q = p; q.set(1, 2); };
+const methods4 = fn(p: Pair) void { var q = p; q.other(5); };
+const methods5 = fn(p: Pair) void { var q = p; q.none(); };
+const methods6 = fn(p: Pair) void { var q = p; _ = q.any(1); };
+const methods7 = fn(p: Pair) void { var q = p; _ = q.any(); };
+const methods8 = fn(p: Pair) void { var q = p; q.x(1); };
+const methods9 = fn(p: Pair) void { _ = p.f(1) + p.f(c); };
+const methods10 = fn(p: Pair) void { twice.x = 5; };
+const values1 = fn(a: i32) void { _ = run(twice); };
+const values2 = fn(a: i32) void { var f = twice; };
+const values3 = fn(a: i32) void { const g = &twice; };
+const values4 = fn(a: i32) void { _ = twice == twice; };
+const values5 = fn(a: i32) void { const list: [2]fn(anytype) void = .{ 1, 2 }; };
+const values6 = fn(a: i32) void { const h: fn(comptime i32) void = nothing; };
+const values7 = fn(a: i32) void { _ = [_]anytype; };
+const values8 = fn(a: i32) void { const x: anytype = a; };
+const values9 = fn(a: i32) void { _ = x + 1; };
+const values10 = fn(a: i32) void { _ = if a > 1 { twice } else { max }; };
+const values11 = fn(a: i32) void { var t: type = i32; };
+const values12 = fn(a: i32) void { const u = if a > 1 { i32 } else { u8 }; };
+const values13 = fn(a: i32) void { const size = @sizeOf(anytype); };
+const values14 = fn(a: i32) void { _ = @sizeOf(@TypeOf(twice)); };
+const lists1 = fn(a: i32) void { const x: List(i32) = .{ .item = a }; };
+const lists2 = fn(a: i32) void { const x: List(i32) = .{ .item = a }; _ = x.fine() + x.wrong(); };
+const lists3 = fn(a: i32) void { const x: List(i32) = .{ .item = a }; _ = x.wrong(); };
+const lists4 = fn(a: i32) void { const y: List(u8) = .{ .item = a }; };
+const lists5 = fn(a: i32) void { const y: List(u8) = .{ .item = 1 }; _ = y.wrong(); };
+const lists6 = fn(a: i32) void { const z: List(5) = 1; };
+const lists7 = fn(a: i32) void { _ = deep(0); };
+const lists8 = fn(a: i32) void { const x: List(i32) = .{ .item = a }; _ = inner(a) + middle(x); };
+const lists9 = fn(a: i32) void { const x: List(i32) = .{ .item = a }; _ = middle(x); };
+const lists10 = fn(a: i32) void { _ = only(u8) == only(i32); };
+const lists11 = fn(a: i32) void { _ = makes_void(i32); };
+const lists12 = fn(a: i32) void { makes_void(void); };
+const lists13 = fn(a: i32) void { const b: Broken(u8) = .{}; };
+const lists14 = fn(a: i32) void { const c: Again(u8) = .{ .next = 1 }; };
+const three: [_]type = .{ u8, i8, bool };
+const unrolled1 = fn(list: []const u8, a: i32) void { comptime for x in list { } };
+const unrolled2 = fn(list: []const u8, a: i32) void { comptime for *x in three { } };
+const unrolled3 = fn(list: []const u8, a: i32) void { comptime for *x in 0..3 { } };
+const unrolled4 = fn(list: []const u8, a: i32) void { comptime for x in 0..a { } };
+const unrolled5 = fn(list: []const u8, a: i32) void { comptime for x in 0.. { } };
+const unrolled6 = fn(list: []const u8, a: i32) void { comptime for x in 5..2 { } };
+const unrolled7 = fn(list: []const u8, a: i32) void { comptime for x in 0..20000 { } };
+const unrolled8 = fn(list: []const u8, a: i32) void { comptime for x, y in three, 0..2 { } };
+const unrolled9 = fn(list: []const u8, a: i32) void { comptime for x in 1.5..2 { } };
+const unrolled10 = fn(list: []const u8, a: i32) void { comptime for x in true..2 { } };
+const unrolled11 = fn(list: []const u8, a: i32) void { comptime for x in 5 { } };
+const unrolled12 = fn(list: []const u8, a: i32) void { comptime for T in three { const x: T = 5; } };
+const unrolled13 = fn(list: []const u8, a: i32) void { comptime for T in three { break 5; } };
+const unrolled14 = fn(list: []const u8, a: i32) void { comptime for T in three { continue 5; } };
+const unrolled15 = fn(list: []const u8, a: i32) void { comptime loop: for T in three { T } };
+const unrolled16 = fn(list: []const u8, a: i32) void { const result: i32 = comptime for T in three { }; };
+const unrolled17 = fn(list: []const u8, a: i32) void { for T in three { } };
+const ends = fn(a: i32) i32 {
+    comptime for T in three { if T == i8 { return a; } }
+};
+const continues = fn(a: i32) i32 {
+    comptime for T in three { if a == 5 { continue; } return a; }
+};
+const breaks = fn(a: i32) i32 {
+    comptime for T in three { if a == 5 { break; } return a; }
+};
+const info1 = fn(u: union(enum) { a: i32, b }) bool { _ = @typeInfo(i32); };
+const info2 = fn(u: union(enum) { a: i32, b }) bool { _ = @Struct(&.{}); };
+const info3 = fn(u: union(enum) { a: i32, b }) bool { _ = @tag(u); };
+const info4 = fn(u: union(enum) { a: i32, b }) bool { _ = @tag(5); };
+const info5 = fn(u: union(enum) { a: i32, b }) bool { return u == .a || .b != u; };
+
+const main = fn() void { };
+const generic_main = fn(comptime T: type) void { };

@@ -107,7 +107,7 @@ pub fn build(b: *std.Build) void {
     const both: Both = .{ .b = b, .exe = exe, .own_path = b.pathFromRoot("lang-out/lang"), .own = &own.step, .test_step = test_step };
     // Both have to find the same tokens and make the same trees.
     _ = both.compare(&.{"tokens"}, "tests/tokens/broken.txt", 0);
-    for ([_][]const u8{ "compiler", "compiler/checker", "examples", "src", "src/std", "tests/bare", "tests/run", "tests/testing" }) |place| {
+    for ([_][]const u8{ "compiler", "compiler/checker", "examples", "src", "src/std", "tests/bare", "tests/run", "tests/testing", "tests/wrong" }) |place| {
         for (sourceFiles(b, place)) |path| {
             _ = both.compare(&.{"tokens"}, path, 0);
             _ = both.compare(&.{"parse"}, path, 0);
@@ -124,6 +124,13 @@ pub fn build(b: *std.Build) void {
     }
     for (sourceFiles(b, "tests/bare/wrong")) |path| _ = both.compare(&.{ "c", "--bare" }, path, 1);
     _ = both.compare(&.{ "c", "--bare", "--target", "x86_64-linux" }, "tests/bare/functions.lang", 0);
+    // These use the standard library.
+    for ([_][]const u8{ "arithmetic", "builtin", "comptime", "control", "data", "generics", "import", "output", "types" }) |name| {
+        _ = both.compare(&.{"c"}, b.fmt("tests/run/{s}.lang", .{name}), 0);
+    }
+    _ = both.compare(&.{ "c", "--target", "x86_64-linux" }, "tests/run/builtin.lang", 0);
+    _ = both.compare(&.{"c"}, "examples/fib.lang", 0);
+    for (sourceFiles(b, "tests/wrong")) |path| _ = both.compare(&.{"c"}, path, 1);
 
     for (sourceFiles(b, "tests/panic")) |path| {
         const program = addProgram(b, exe, path);
@@ -157,7 +164,7 @@ const Both = struct {
         for ([_]*std.Build.Step.Run{ zig, own }, &outputs) |run, *output| {
             run.addArgs(command);
             run.addFileArg(b.path(path));
-            for ([_][]const u8{ "tests/bare", "tests/bare/more", "tests/bare/wrong/names" }) |directory| {
+            for ([_][]const u8{ "tests/bare", "tests/bare/more", "tests/bare/wrong/names", "tests/run/import" }) |directory| {
                 for (sourceFiles(b, directory)) |file| run.addFileInput(b.path(file));
             }
             run.expectExitCode(exit_code);

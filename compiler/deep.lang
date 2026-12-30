@@ -1,0 +1,55 @@
+// Runs something with a lot of stack. Nested code, and code that runs while compiling,
+// can go deeper than the normal stack has room for.
+
+const std = @import("std");
+
+const Run = fn(data: ?*void) ?*void;
+
+const c = struct {
+    // This has room for a `pthread_attr_t`, which has 56 or 64 bytes.
+    const Attributes = [16]u64;
+
+    const pthread_attr_init = extern fn(attributes: *Attributes) i32;
+    const pthread_attr_setstacksize = extern fn(attributes: *Attributes, size: usize) i32;
+    const pthread_create = extern fn(thread: *usize, attributes: *const Attributes, run: Run, data: ?*void) i32;
+    const pthread_join = extern fn(thread: usize, result: ?*void) i32;
+};
+
+// Only what is used of it takes memory.
+const stack_size = 1 << 30;
+
+// Returns once `function` has. If the system has no room for this much, `function`
+// runs on the normal stack.
+pub const run = fn(function: Run, data: *void) void {
+    var attributes: c.Attributes = @splat(0);
+    var thread: usize = 0;
+    const is_ready = c.pthread_attr_init(&attributes) == 0 && c.pthread_attr_setstacksize(&attributes, stack_size) == 0;
+    if is_ready && c.pthread_create(&thread, &attributes, function, .some(data)) == 0 {
+        _ = c.pthread_join(thread, .none);
+        return;
+    }
+    _ = function(.some(data));
+};
+
+// ---- Tests ----
+
+test "deep calls" {
+    const Job = struct {
+        sum: u64 = 0,
+
+        // About 100 MB of stack.
+        const add = fn(depth: u64) u64 {
+            const unused: [125]u64 = @splat(depth);
+            return if depth == 0 { 0 } else { add(depth - 1) + unused[@cast(usize, depth % 125)] - (depth - 1) };
+        };
+
+        const start = fn(data: ?*void) ?*void {
+            const .some(pointer) = data else { return .none; };
+            @ptrCast(*@This(), pointer).sum = add(100000);
+            return .none;
+        };
+    };
+    var job: Job = .{};
+    run(Job.start, &job);
+    @expectEqual(job.sum, 100000);
+}

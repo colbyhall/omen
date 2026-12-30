@@ -75,7 +75,7 @@ pub const is_comptime_only = fn(self: *Checker, t: Type) Checked(bool) {
 
 const find_comptime_only = fn(self: *Checker, seen: *HashMap(*const Container, bool), t: Type) Checked(bool) {
     switch t {
-        .comptime_int | .comptime_float | .type => return .ok(true),
+        .comptime_int | .comptime_float | .type | .any | .generic_function => return .ok(true),
         .function(signature) => {
             for param in signature.params { if try(.ok) find_comptime_only(self, seen, param) { return .ok(true); } }
             return find_comptime_only(self, seen, signature.return_type);
@@ -118,8 +118,18 @@ pub const new_container = fn(self: *Checker, source: ast.Container, name: []cons
     if kind == .@"struct" && source.tag_type != .none { return .err(self.unsupported(span, "packed structs are")); }
     const container = self.create(Container.{ .id = self.new_id(), .name = name, .kind = kind });
     const scope = self.create(Scope.{ .parent = .some(self.context.scope), .container = .some(container) });
-    const saved = self.enter(scope);
+    const trace = self.context.trace;
+    const saved = self.enter(scope, trace);
     defer self.context = saved;
+
+    // What a generic type declares may only make sense for some of the types it is
+    // used with, so it is only checked when used.
+    var is_lazy = false;
+    var outer: ?*Scope = .some(scope);
+    while const .some(around) = outer {
+        if around.is_lazy { is_lazy = true; }
+        outer = around.parent;
+    }
     for member in source.members {
         switch member {
             .declaration(d) => {
@@ -129,17 +139,18 @@ pub const new_container = fn(self: *Checker, source: ast.Container, name: []cons
                     .is_pub = d.is_pub,
                     .name = declared,
                     .scope = scope,
+                    .trace = trace,
                 });
                 const .ok = self.declare(d.declaration.span, declared, .global(declaration)) else { continue; };
-                self.declarations.append(self.gpa, declaration);
+                if !is_lazy { self.declarations.append(self.gpa, declaration); }
             },
             .field(_) => {},
             // These only matter for `lang test`.
             .test_(_) => {},
-            .comptime_(block) => return .err(self.unsupported(block.span, "'comptime' outside functions is")),
+            .comptime_(block) => self.comptime_blocks.append(self.gpa, .{ .source = block, .scope = scope, .trace = trace }),
         }
     }
-    const info = self.create(ContainerSource.{ .container = container, .source = source, .span = span, .scope = scope });
+    const info = self.create(ContainerSource.{ .container = container, .source = source, .span = span, .scope = scope, .trace = trace });
     self.containers.append(self.gpa, info);
     self.sources.put(self.gpa, container, info);
     return .ok(.container(container));
@@ -155,7 +166,7 @@ pub const resolve_fields = fn(self: *Checker, container: *Container, used_at: Sp
     }
     info.state = .working;
     defer(.err(_)) info.state = .failed;
-    const saved = self.enter(info.scope);
+    const saved = self.enter(info.scope, info.trace);
     defer self.context = saved;
 
     var fields: ArrayList(Container.Field) = .empty;
@@ -289,7 +300,7 @@ const layout_of = fn(self: *Checker, span: Span, t: Type) Checked(Size) {
             return .ok(.{ .size = size, .alignment = child.alignment });
         },
         .container(container) => return container_layout(self, span, t, container),
-        .void | .noreturn | .type | .comptime_int | .comptime_float => {
+        .void | .noreturn | .type | .any | .generic_function | .comptime_int | .comptime_float => {
             return .err(self.fail(span, "{s} isn't stored anywhere, so it has no size", .{self.text_of(t)}));
         },
     }

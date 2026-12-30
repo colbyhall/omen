@@ -1,0 +1,114 @@
+// Mistakes in code that runs while compiling. Each constant is checked on its own.
+
+const Point = struct { x: i32, y: i32 };
+const Shape = union(enum) { point: Point, none };
+const Kind = enum(u8) { one = 1, two };
+var global: i32 = 5;
+const getpid = extern fn() i32;
+
+const endless = fn() u32 { var i: u32 = 0; while true { i +%= 1; } };
+const c1 = endless();
+const deeper = fn(n: u32) u32 { return deeper(n +% 1); };
+const c2 = deeper(0);
+const c3 = getpid();
+const c4 = comptime getpid();
+
+const read = fn() i32 { return global; };
+const c5 = read();
+const through = fn(p: *const i32) i32 { return p.*; };
+const c6 = through(&global);
+const c7 = &global == &global;
+
+const at = fn(list: []const u8, i: usize) u8 { return list[i]; };
+const c8 = at("abc", 3);
+const at_array = fn(i: usize) u8 { const list: [3]u8 = @splat(1); return list[i]; };
+const c9 = at_array(9);
+const at_many = fn(p: [*]const u8, i: usize) u8 { return p[i]; };
+const c10 = at_many("abc"[1..].ptr, 2);
+const part = fn(list: []const u8, a: usize, b: usize) []const u8 { return list[a..b]; };
+const c11 = part("hello", 3, 2);
+const c12 = part("hello", 3, 6);
+const longer = fn() usize { var list: [3]u8 = @splat(1); var s = list[1..]; s.len = 2; s.len = 3; return s.len; };
+const c13 = longer();
+
+const divide = fn(a: i32, b: i32) i32 { return a / b + a % b; };
+const c14 = divide(1, 0);
+const add = fn(a: u8, b: u8) u8 { return a + b; };
+const c15 = add(200, 100);
+const shift = fn(a: u8, b: i32) u8 { return a << b; };
+const c16 = shift(1, 8);
+const c17 = shift(1, -1);
+const minus = fn(a: i8) i8 { return -a; };
+const c18 = minus(-128);
+const narrow = fn(a: i32) u8 { return @cast(u8, a); };
+const c19 = narrow(-1);
+const kind = fn(a: u8) Kind { return @cast(Kind, a); };
+const c20 = kind(7);
+const whole = fn(a: f64) i32 { return @cast(i32, a); };
+const c21 = whole(1e300);
+const c22 = whole(1e10);
+
+const lengths = fn(a: []const u8, b: []const u8) u32 { var n: u32 = 0; for x, y in a, b { n += x * y; } return n; };
+const c23 = lengths("ab", "abc");
+const backwards = fn(a: u32, b: u32) u32 { var n: u32 = 0; for i in a..b { n += i; } return n; };
+const c24 = backwards(5, 4);
+
+const stops = fn(x: i32) i32 { if x > 1 { @panic("too much: " ++ "x"); } return x; };
+const c25 = stops(2);
+const refuses = fn(x: i32) i32 { if x > 1 { @compileError("not this one"); } return x; };
+const c26 = comptime refuses(3);
+const cast = fn(p: *const i32) *const u32 { return @ptrCast(*const u32, p); };
+const two: i32 = 2;
+const c27 = cast(&two);
+
+const dangling = fn() *i32 { var x: i32 = 1; return &x; };
+const c28 = dangling();
+const dangling_part = fn() []i32 { var x: [2]i32 = .{ 1, 2 }; return x[0..]; };
+const c29 = dangling_part();
+const dangling_many = fn() [*]i32 { var x: [2]i32 = .{ 1, 2 }; return x[0..].ptr; };
+const c30 = dangling_many();
+const Holder = struct { inside: union(enum) { list: [2]*i32, none } };
+const held = fn() Holder { var x: i32 = 1; return .{ .inside = .list(.{ &x, &x }) }; };
+const c31 = held();
+const Ring = struct { next: ?*const Ring = .none };
+const ring = fn() *const Ring { var r: Ring = .{}; r.next = .some(&r); return &r; };
+const c32 = ring();
+const empty_part = fn() []i32 { var x: [2]i32 = .{ 1, 2 }; return x[2..]; };
+const c33 = empty_part();
+
+const huge = fn() u8 { var x: [3000000]u8 = @splat(1); x[5] = 2; return x[5]; };
+const c34 = huge();
+const itself: u32 = uses_itself();
+const uses_itself = fn() u32 { return itself; };
+const running = fn() u32 { const list: [running()]u8 = @splat(0); return list.len; };
+const c35 = running();
+const nothing = fn() void { };
+const c36 = nothing();
+const c37 = "a" ++ nothing();
+const wrong_body = fn() i32 { return true; };
+const c38 = wrong_body();
+const c39 = wrong_body() + 1;
+const no_value = fn(shape: Shape) i32 { const .point(p) = shape else { @panic("no point"); }; return p.x; };
+const c40 = no_value(.none);
+const pointer_types = fn(a: *const i32) bool { return a == &two; };
+const c41 = pointer_types(&two);
+
+const sees1 = fn(x: i32) i32 { return comptime x + 1; };
+const sees2 = fn(x: i32) i32 { return comptime { return 5; }; };
+const sees3 = fn(x: i32) i32 { const list: [x]u8 = @splat(0); return 1; };
+const sees4 = fn(x: usize) i32 { const list: [x]u8 = @splat(0); return 1; };
+const sees5 = fn(x: i32) i32 { while true { comptime { break; } } };
+const sees6 = fn(x: i32) i32 { return comptime { if x == 1 { return 5; } 6 }; };
+const sees7 = fn(x: i32) i32 { return comptime at("abc", 7); };
+const sees8 = fn(x: []const u8) void { _ = x ++ "a"; };
+const sees9 = fn(x: bool) void { if x { @compileError("never here"); } };
+const sees10 = fn(x: []const u8) void { @compileError(x); };
+const sees11 = fn(x: i32) void { comptime var y: i32 = 5; };
+const sees12 = fn(x: ?i32) void { comptime var .some(y) = x else { return; }; };
+const sees13 = fn(x: ?i32) void { comptime const .some(y) = x else { return; }; };
+comptime { if global == 5 { } }
+comptime { const n = add(255, 1); }
+comptime { return; }
+comptime { 5 }
+
+const main = fn() void { };

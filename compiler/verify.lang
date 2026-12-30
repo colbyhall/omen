@@ -30,6 +30,7 @@ pub const Functions = struct {
             .variant(v) => if const .some(payload) = v.payload { self.add_value(payload.*); },
             .pointer(target) => self.add_value(target.*),
             .slice(slice) => self.add_value(slice.array.value),
+            .any(any) => self.add_value(any.value),
             // Globals are looked at on their own.
             .int(_) | .float(_) | .bool(_) | .void | .type(_) | .bytes(_) | .global(_) => {},
         }
@@ -55,7 +56,7 @@ const check = fn(checker: *Checker, node: *const Node, used: *Functions) Checked
         .field(f) => return check(checker, f.base, used),
         .len(operand) | .ptr(operand) | .deref(operand) | .address(operand) | .array_to_slice(operand) |
         .to_const(operand) | .splat(operand) | .panic(operand) | .widen(operand) | .cast(operand) | .truncate(operand) | .bit_cast(operand) |
-        .negate(operand) | .not(operand) | .bit_not(operand) => return check(checker, operand, used),
+        .negate(operand) | .not(operand) | .bit_not(operand) | .tag(operand) | .print(operand) => return check(checker, operand, used),
         .arithmetic(binary) | .compare(binary) | .logical(binary) => {
             try(.ok) check(checker, binary.left, used);
             try(.ok) check(checker, binary.right, used);
@@ -72,6 +73,7 @@ const check = fn(checker: *Checker, node: *const Node, used: *Functions) Checked
         },
         .aggregate(elements) => for element in elements { try(.ok) check(checker, element.value, used); },
         .variant(v) => return check(checker, v.payload, used),
+        .box(_) | .make_type(_) => @panic("these have types that only exist while compiling"),
         .concat(_) => return .err(checker.fail(node.span, "'++' only works on values that are known while compiling", .{})),
         .compile_error(message) => return .err(checker.fail(message.span, "this text has to be known while compiling", .{})),
         .matches(m) => return check(checker, m.operand, used),

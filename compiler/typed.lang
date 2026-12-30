@@ -21,6 +21,10 @@ pub const Type = union(enum) {
     comptime_int,
     comptime_float,
     type,
+    // A value together with its type.
+    any,
+    // A function with `comptime` or `anytype` parameters.
+    generic_function,
 
     // `fn(A, B) C`. Stored as a pointer to the code.
     function: *const Signature,
@@ -114,6 +118,8 @@ pub const Type = union(enum) {
             .comptime_int => "a whole number",
             .comptime_float => "a decimal number",
             .type => "a type",
+            .any => "anytype",
+            .generic_function => "a generic function",
             .function(signature) => {
                 var params: std.ArrayList([]const u8) = .empty;
                 for param in signature.params { params.append(gpa, param.inner_text(gpa)); }
@@ -150,6 +156,8 @@ pub const Container = struct {
     optional_child: ?Type = .none,
     // For `.{ 1, 2 }` without a type. The fields are called `0`, `1` and so on.
     is_tuple: bool = false,
+    // The enum with the same variants as this union, once something needed it.
+    tag_enum: ?Type = .none,
 
     pub const Kind = enum { @"struct", @"enum", @"union" };
 
@@ -168,6 +176,8 @@ pub const Container = struct {
     };
 };
 
+// The interpreter keeps variables in these, and changes them in place. Constants are
+// shared, and never change.
 pub const Value = union(enum) {
     int: Number,
     float: f64,
@@ -176,16 +186,18 @@ pub const Value = union(enum) {
     type: Type,
     function: *Function,
     // The fields of a struct or the items of an array.
-    aggregate: []const Value,
+    aggregate: []Value,
     // An array of `u8`, from a string.
     bytes: []const u8,
     // An array with the same item everywhere, from `@splat`.
-    repeat: struct { item: *const Value, count: u64 },
-    variant: struct { index: u32, payload: ?*const Value },
-    pointer: *const Value,
+    repeat: struct { item: *Value, count: u64 },
+    variant: struct { index: u32, payload: ?*Value },
+    pointer: *Value,
     // The address of a `var` outside any function. What it holds isn't known.
     global: *Global,
     slice: Slice,
+    // In an `anytype`.
+    any: *const Constant,
 
     // The first `len` items after `start` of a constant array. For a `[*]T`, `len`
     // means nothing.
@@ -196,6 +208,8 @@ pub const Value = union(enum) {
 
         pub const item = fn(self: Slice, index: u64) Value { return self.array.value.item(self.start + index); };
     };
+
+    pub const is_array = fn(self: Value) bool { return self == .aggregate || self == .bytes || self == .repeat; };
 
     // Of an array.
     pub const len = fn(self: Value) u64 {
@@ -216,6 +230,90 @@ pub const Value = union(enum) {
             _ => @panic("only arrays and structs have items"),
         };
     };
+
+    // Whether nothing can tell these apart, except by the address of a constant.
+    pub const same = fn(a: Value, b: Value) bool {
+        if a.is_array() && b.is_array() {
+            if a.len() != b.len() { return false; }
+            if const .repeat(x) = a {
+                if const .repeat(y) = b { return x.count == 0 || x.item.same(y.item.*); }
+            }
+            for i in 0..a.len() { if !a.item(i).same(b.item(i)) { return false; } }
+            return true;
+        }
+        if std.tag(a) != std.tag(b) { return false; }
+        return switch a {
+            .int(x) => x.eql(int_of(b)),
+            // NaN has to equal itself here, and 0 and -0 differ.
+            .float(x) => if const .float(y) = b { @bitCast(u64, x) == @bitCast(u64, y) } else { false },
+            .bool(x) => if const .bool(y) = b { x == y } else { false },
+            .type(x) => if const .type(y) = b { x.eql(y) } else { false },
+            .function(x) => if const .function(y) = b { x == y } else { false },
+            .global(_) => is_same_pointer(a, b),
+            .pointer(x) => {
+                const .pointer(y) = b else { @panic("these have the same tag"); };
+                x == y || x.same(y.*)
+            },
+            .variant(x) => {
+                const .variant(y) = b else { @panic("these have the same tag"); };
+                if x.index != y.index { return false; }
+                const .some(payload) = x.payload else { return true; };
+                if const .some(other) = y.payload { payload.same(other.*) } else { false }
+            },
+            .slice(x) => {
+                const .slice(y) = b else { @panic("these have the same tag"); };
+                if x.len != y.len { return false; }
+                for i in 0..x.len { if !x.item(i).same(y.item(i)) { return false; } }
+                true
+            },
+            .any(x) => if const .any(y) = b { x.type.eql(y.type) && x.value.same(y.value) } else { false },
+            .void | .aggregate(_) | .bytes(_) | .repeat(_) => true,
+        };
+    };
+
+    pub const is_same_pointer = fn(a: Value, b: Value) bool {
+        if const .global(x) = a { return if const .global(y) = b { x == y } else { false }; }
+        if const .pointer(x) = a { return if const .pointer(y) = b { x == y } else { false }; }
+        return false;
+    };
+
+    // A copy that can change without changing this one. What it points to is shared.
+    pub const clone = fn(self: Value, gpa: Allocator) Value {
+        switch self {
+            .aggregate(items) => {
+                const copies = gpa.alloc(Value, items.len);
+                for item_, *slot in items, copies { slot.* = item_.clone(gpa); }
+                return .aggregate(copies);
+            },
+            .variant(v) => {
+                const .some(payload) = v.payload else { return self; };
+                const copied = gpa.create(Value);
+                copied.* = payload.clone(gpa);
+                return .variant(.{ .index = v.index, .payload = .some(copied) });
+            },
+            _ => return self,
+        }
+    };
+};
+
+pub const int_of = fn(value: Value) Number {
+    const .int(int) = value else { @panic("expected a whole number"); };
+    return int;
+};
+
+pub const slice_of = fn(value: Value) Value.Slice {
+    const .slice(slice) = value else { @panic("expected a slice"); };
+    return slice;
+};
+
+pub const type_of = fn(value: Value) Type {
+    const .type(t) = value else { @panic("expected a type"); };
+    return t;
+};
+
+pub const function_of = fn(value: Value) *Function {
+    const .function(function) = value else { @panic("expected a function"); };
+    return function;
 };
 
 // A known array that a slice is part of.
@@ -225,9 +323,15 @@ pub const Program = struct {
     globals: []const *Global,
     functions: []const *Function,
     main: *Function,
+    // Gets the arguments of the program. None with `--bare`, like `panics`.
+    start: ?*Function,
+    panics: ?Panics,
     // What the checker thinks about the size of types, for C to confirm.
     layouts: []const Layout,
 };
+
+// The functions in std/panic.lang that a program ends with.
+pub const Panics = struct { message: *Function, index: *Function, part: *Function };
 
 // How a type is stored, in bytes.
 pub const Layout = struct { type: Type, size: u64, alignment: u64 };
@@ -302,11 +406,17 @@ pub const Node = struct {
         not: *Node,
         bit_not: *Node,
         arithmetic: Binary,
+        // `@tag`: which variant a union has.
+        tag: *Node,
         compare: Binary,
         // `&&` or `||`
         logical: Binary,
         // `++`. Only exists while compiling.
         concat: struct { left: *Node, right: *Node },
+        // As an `anytype`. Only exists while compiling, like `make_type`.
+        box: *Node,
+        // `@Struct` and the like, from a list of fields.
+        make_type: struct { kind: Container.Kind, tag: ?Type.Int, fields: *Node },
         // `@compileError`, for code that only runs while compiling.
         compile_error: *Node,
         call: struct { function: *Function, args: []const *Node },
@@ -314,6 +424,8 @@ pub const Node = struct {
         call_value: struct { callee: *Node, args: []const *Node },
         // `@panic`, with a string.
         panic: *Node,
+        // `@print`, which is a call to std/io.lang. Only works when the program runs.
+        print: *Node,
         // `if const pattern = operand`. Only used as a condition.
         matches: struct { operand: *Node, pattern: *const Pattern },
         if_: If,

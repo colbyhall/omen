@@ -1,0 +1,124 @@
+// Functions with parameters that are only known at each call.
+
+const max = fn(comptime T: type, a: T, b: T) T { return if a > b { a } else { b }; };
+const twice = fn(value: anytype) @TypeOf(value) { return value + value; };
+const power = fn(comptime n: u32, x: anytype) @TypeOf(x) {
+    // The other branch doesn't have to make sense.
+    return if n == 0 { 1 } else { x * power(n - 1, x) };
+};
+const type_name = fn(value: anytype) []const u8 { return @typeName(@TypeOf(value)); };
+const apply = fn(f: anytype, x: i32) i32 { return f(x) + f(1); };
+const add = fn(comptime amount: i32) fn(i32) i32 {
+    return struct { const f = fn(x: i32) i32 { return x + amount; }; }.f;
+};
+const fill = fn(comptime T: type, comptime len: usize, value: T) [len]T { return @splat(value); };
+const size_of = fn(comptime T: type) usize {
+    return switch T { u8 | i8 => 1, u16 => 2, []const u8 => 16, _ => @sizeOf(T) };
+};
+
+const List = fn(comptime T: type, comptime room: usize) type {
+    return struct {
+        items: [room]T = undefined_items,
+        len: usize = 0,
+
+        const Self = @This();
+        const undefined_items: [room]T = @splat(empty);
+        const empty: T = if T == bool { false } else { 0 };
+        // Never used, so nothing looks at it.
+        const wrong: T = "text" + 5;
+
+        const push = fn(self: *Self, item: T) void {
+            self.items[self.len] = item;
+            self.len += 1;
+        };
+        const last = fn(self: Self) ?T { return if self.len == 0 { .none } else { .some(self.items[self.len - 1]) }; };
+        const map = fn(self: *const Self, comptime R: type, f: fn(T) R) List(R, room) {
+            var result: List(R, room) = .{};
+            for item in self.items[0..self.len] { result.push(f(item)); }
+            return result;
+        };
+        const each = fn(self: anytype, comptime name: []const u8) usize { return @field(self, name); };
+        comptime { if room == 0 { @compileError("this needs some room"); } }
+    };
+};
+
+const Tree = fn(comptime T: type) type { return struct { value: T, left: ?*const Tree(T) = .none }; };
+
+const same = fn(comptime T: type, a: T, b: T) bool {
+    if T == Pair { return a.x == b.x && a.y == b.y; }
+    return a == b;
+};
+const Pair = struct { x: i32, y: i32 };
+
+const sum = fn(list: anytype) i64 {
+    var total: i64 = 0;
+    comptime for i in 0..list.len { total += list[i]; }
+    return total;
+};
+
+const describe = fn(comptime text: []const u8, comptime kind: Kind, comptime f: fn(i32) i32, comptime is_on: bool, x: i32) i32 {
+    return f(x) + @cast(i32, text.len) + if is_on && kind == .big { 1 } else { 2 };
+};
+const Kind = enum { small, big };
+const negative = fn(x: i32) i32 { return -x; };
+const odd = fn(x: i32) bool { return x % 2 != 0; };
+
+const first_match = fn(comptime names: []const []const u8, name: []const u8) usize {
+    comptime for wanted, i in names, 0.. {
+        if wanted.len == name.len { return i; }
+        if wanted.len == 0 { continue; }
+        if wanted.len == 5 { break; }
+    }
+    return names.len;
+};
+
+const loops = fn(x: i32) i32 {
+    var total = x;
+    const types: [_]type = .{ u8, i32, u64 };
+    comptime for T, n in types, 1.. {
+        if T == i32 { continue; }
+        total += @cast(i32, @sizeOf(T) * n);
+    }
+    comptime outer: for i in 0..4 {
+        for j in 0..@cast(i32, 10) { if j == x { break :outer; } if j == 5 { continue :outer; } }
+        total += @cast(i32, i);
+    }
+    comptime for _ in 0..0 { nonsense; }
+    return total;
+};
+
+const stop = fn(comptime code: u8) noreturn { @panic("stop" ++ &.{code}); };
+
+var numbers: List(i32, 4) = .{};
+var tree: Tree(u8) = .{ .value = 1 };
+
+const main = fn() void {
+    var a: i32 = 3;
+    var b: u8 = 4;
+    a = max(i32, a, 5) + max(i32, a, b);
+    b = max(u8, b, 2);
+    a = twice(a) + @cast(i32, twice(b)) + twice(@cast(i32, 21));
+    a = power(3, a) + power(0, a) + power(2, a);
+    var names = type_name(a);
+    names = type_name(names);
+    names = type_name(5);
+    a = apply(negative, a) + apply(add(5), a) + add(5)(a) + add(6)(a);
+    const filled = fill(u8, size_of(u16) + size_of(i64), b);
+    b = filled[@cast(usize, a - a)];
+    numbers.push(a);
+    numbers.push(5);
+    const mapped = numbers.map(bool, odd);
+    if const .some(last) = mapped.last() { if last { a = 1; } }
+    var other: List(bool, 4) = mapped;
+    other = .{};
+    const count = numbers.each("len") + (&numbers).each("len");
+    _ = count;
+    const leaf: Tree(u8) = .{ .value = b };
+    tree = .{ .value = 2, .left = .some(&leaf) };
+    if same(Pair, .{ .x = a, .y = 1 }, .{ .x = 1, .y = a }) || same(i32, a, 5) { a = 0; }
+    var total = sum(.{ a, 2, b });
+    total += describe("abc", .big, negative, true, a) + describe("abc", .big, negative, true, 2) + describe("", .small, add(1), false, 3);
+    total += @cast(i64, first_match(&.{ "one", "", "three", "four" }, names));
+    total += loops(a);
+    if total == 12345 { stop('!'); }
+};

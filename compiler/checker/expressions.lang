@@ -43,8 +43,11 @@ pub const known_type = fn(self: *Checker, value: *const Node) Checked(Type) {
 };
 
 // `expected` is only a hint; the result can have another type.
-pub const check_expr = fn(self: *Checker, expr: *const ast.Expr, expected: ?Type) Checked(*Node) {
+pub const check_expr = fn(self: *Checker, expr: *const ast.Expr, hint: ?Type) Checked(*Node) {
     const span = expr.span;
+    // `anytype` says nothing about what the value should be.
+    const is_any = if const .some(t) = hint { t == .any } else { false };
+    const expected: ?Type = if is_any { .none } else { hint };
     switch expr.kind {
         .identifier(name) => return self.check_name(span, name),
         .number(text) => return check_number(self, span, text),
@@ -90,7 +93,9 @@ pub const check_expr = fn(self: *Checker, expr: *const ast.Expr, expected: ?Type
         .switch_(source) => return self.check_switch(span, source.label, source.operand, source.arms, expected),
         .try_(_) => return .err(self.unsupported(span, "'try' is")),
         .comptime_(operand) => {
-            if operand.kind == .for_ { return .err(self.unsupported(span, "'comptime for' is")); }
+            if const .for_(source) = operand.kind {
+                return self.check_comptime_for(span, source.label, source.names, source.inputs, source.body);
+            }
             if self.context.in_comptime { return self.check_expr(operand, expected); }
             return self.check_comptime(operand, expected);
         },
@@ -161,16 +166,22 @@ const check_binary = fn(self: *Checker, expr: *const ast.Expr, expected: ?Type) 
         },
         .equal_equal | .bang_equal | .less | .less_equal | .greater | .greater_equal => {
             const is_equality = op == .equal_equal || op == .bang_equal;
-            const tags = "comparing a union with the name of a variant is";
             // In `.add == op`, the right side says what `.add` is.
             if binary.left.kind == .variant && binary.right.kind != .variant {
                 const right = try(.ok) self.check_expr(binary.right, .none);
-                if is_equality && right.type.is_union() { return .err(self.unsupported(span, tags)); }
+                if is_equality && right.type.is_union() {
+                    const tag = try(.ok) self.tag_of(right);
+                    return self.compare(span, op, try(.ok) self.tag_named(binary.left, right.type, tag.type), tag);
+                }
                 const left = try(.ok) self.check_expr(binary.left, .some(right.type));
                 return self.compare(span, op, left, right);
             }
             const left = try(.ok) self.check_expr(binary.left, .none);
-            if binary.right.kind == .variant && is_equality && left.type.is_union() { return .err(self.unsupported(span, tags)); }
+            // `x == .some` asks which variant `x` has, whatever that holds.
+            if binary.right.kind == .variant && is_equality && left.type.is_union() {
+                const tag = try(.ok) self.tag_of(left);
+                return self.compare(span, op, tag, try(.ok) self.tag_named(binary.right, left.type, tag.type));
+            }
             // Numbers of different types can still be compared.
             const right = try(.ok) self.check_expr(binary.right, if left.type.is_number() { .none } else { .some(left.type) });
             return self.compare(span, op, left, right);

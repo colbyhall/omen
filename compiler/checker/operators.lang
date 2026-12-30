@@ -13,12 +13,14 @@ const Node = typed.Node;
 const Span = ast.Span;
 const Type = typed.Type;
 const Value = typed.Value;
+const int_of = typed.int_of;
 
 pub const arithmetic = fn(self: *Checker, span: Span, op: Tag, left_: *Node, right_: *Node) Checked(*Node) {
     var left = left_;
     var right = right_;
     const both: [2]*Node = .{ left, right };
     for side in both {
+        if side.type == .any { return .err(self.unknown_type(side)); }
         if side.type != .noreturn && !side.type.is_number() {
             return .err(self.fail(side.span, "expected a number, found {s}", .{self.text_of(side.type)}));
         }
@@ -157,11 +159,6 @@ pub const check_unary = fn(self: *Checker, span: Span, op: Tag, source: *const a
 
 // ---- Known values ----
 
-const int_of = fn(value: Value) Number {
-    const .int(int) = value else { @panic("expected a whole number"); };
-    return int;
-};
-
 const float_of = fn(value: Value) f64 {
     const .float(float) = value else { @panic("expected a decimal number"); };
     return float;
@@ -244,7 +241,7 @@ pub const round_to = fn(t: Type, value: f64) f64 {
     return value;
 };
 
-const compare_values = fn(op: Tag, a: Value, b: Value) bool {
+pub const compare_values = fn(op: Tag, a: Value, b: Value) bool {
     return switch a {
         .int(value) => {
             const order = value.compare(int_of(b));

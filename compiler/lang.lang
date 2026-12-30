@@ -1,10 +1,10 @@
 // The compiler, written in its own language. The one that is used for everything is
-// still in src/. This one parses everything, but only compiles small programs so far,
-// and only with `--bare`.
+// still in src/. This one parses everything, but can't compile everything yet.
 
 const std = @import("std");
 const c = @import("c.lang");
 const checker = @import("checker.lang");
+const deep = @import("deep.lang");
 const dump = @import("dump.lang");
 const files_ = @import("files.lang");
 const parser = @import("parser.lang");
@@ -12,15 +12,17 @@ const Target = @import("target.lang").Target;
 const Tokenizer = @import("tokenizer.lang").Tokenizer;
 const mem = std.mem;
 const Files = files_.Files;
+const Span = @import("ast.lang").Span;
 
 const usage =
     "usage: lang <command> <file>\n"
     "\n"
-    "  c --bare  print the generated C, without the standard library\n"
-    "  parse     print the syntax tree\n"
-    "  tokens    print the tokens\n"
+    "  c       print the generated C\n"
+    "  parse   print the syntax tree\n"
+    "  tokens  print the tokens\n"
     "\n"
-    "'c' also takes '--target' with a system like 'aarch64-macos' or 'x86_64-linux'.\n";
+    "'c' also takes '--target' with a system like 'aarch64-macos' or 'x86_64-linux', and\n"
+    "'--bare' to leave the standard library out.\n";
 
 const Command = enum { c, parse, tokens };
 
@@ -34,11 +36,10 @@ const main = fn() void {
         .tokens
     };
     var files: Files = .{ .gpa = gpa };
-    var is_bare = false;
     var rest = args[2..];
     while command == .c && rest.len > 1 && std.string.starts_with(rest[0], "--") {
         if mem.eql(u8, rest[0], "--bare") {
-            is_bare = true;
+            files.is_bare = true;
             rest = rest[1..];
             continue;
         }
@@ -68,12 +69,29 @@ const main = fn() void {
         std.io.print("{s}", .{dump.file(gpa, tree)});
         return;
     }
-    if !is_bare { stop(1, "this compiler doesn't have the standard library yet; use '--bare' to leave it out\n", .{}); }
-    const .ok(program) = checker.check(gpa, &files) else .err(mistakes) {
-        for mistake in mistakes { print_diagnostic(gpa, &files, mistake); }
-        std.process.exit(1);
+    var job: Compiling = .{ .files = &files };
+    deep.run(Compiling.run, &job);
+    for mistake in job.mistakes { print_diagnostic(gpa, &files, mistake); }
+    if job.mistakes.len > 0 { std.process.exit(1); }
+    std.io.print("{s}", .{job.code});
+};
+
+const Compiling = struct {
+    files: *Files,
+    // Set when this is done. There is only code without mistakes.
+    code: []const u8 = "",
+    mistakes: []const parser.Diagnostic = &.{},
+
+    const run = fn(data: ?*void) ?*void {
+        const .some(pointer) = data else { @panic("there is always a job"); };
+        const self = @ptrCast(*Compiling, pointer);
+        const gpa = self.files.gpa;
+        switch checker.check(gpa, self.files) {
+            .ok(program) => self.code = c.generate(gpa, program, self.files),
+            .err(mistakes) => self.mistakes = mistakes,
+        }
+        return .none;
     };
-    std.io.print("{s}", .{c.generate(gpa, program, &files)});
 };
 
 const stop = fn(code: u8, comptime format: []const u8, args: anytype) noreturn {
@@ -95,11 +113,16 @@ const print_tokens = fn(source: []const u8) void {
     }
 };
 
-// The message, and the line it is about with a marker below it.
 const print_diagnostic = fn(gpa: mem.Allocator, files: *const Files, diagnostic: parser.Diagnostic) void {
-    const at = files.locate(diagnostic.span.start);
+    print_message(gpa, files, diagnostic.span, "error", diagnostic.message);
+    for span in diagnostic.trace { print_message(gpa, files, span, "note", "needed here"); }
+};
+
+// The message, and the line it is about with a marker below it.
+const print_message = fn(gpa: mem.Allocator, files: *const Files, span: Span, kind: []const u8, message: []const u8) void {
+    const at = files.locate(span.start);
     const source = at.file.source;
-    const start: usize = diagnostic.span.start - at.file.base;
+    const start: usize = span.start - at.file.base;
     const line_start = start - (at.column - 1);
     var line_end = start;
     while line_end < source.len && source[line_end] != '\n' { line_end += 1; }
@@ -110,11 +133,11 @@ const print_diagnostic = fn(gpa: mem.Allocator, files: *const Files, diagnostic:
     marker.append(gpa, '^');
     // It stays on the first line.
     var i = start + 1;
-    while i < diagnostic.span.end - at.file.base && i < line_end {
+    while i < span.end - at.file.base && i < line_end {
         marker.append(gpa, '^');
         i += 1;
     }
-    std.io.write(.stderr, "{s}:{d}:{d}: error: {s}\n    {s}\n    {s}\n", .{
-        at.file.path, at.line, at.column, diagnostic.message, source[line_start..line_end], marker.items,
+    std.io.write(.stderr, "{s}:{d}:{d}: {s}: {s}\n    {s}\n    {s}\n", .{
+        at.file.path, at.line, at.column, kind, message, source[line_start..line_end], marker.items,
     });
 };

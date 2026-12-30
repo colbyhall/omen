@@ -18,7 +18,12 @@ const Expr = ast.Expr;
 const Pattern = ast.Pattern;
 const Span = ast.Span;
 
-pub const Diagnostic = struct { span: Span, message: []const u8 };
+pub const Diagnostic = struct {
+    span: Span,
+    message: []const u8,
+    // How the code came to be needed, innermost first.
+    trace: []const Span = &.{},
+};
 
 pub const Parsed = fn(comptime T: type) type { return std.Result(T, Diagnostic); };
 

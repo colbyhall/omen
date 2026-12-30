@@ -249,7 +249,9 @@ pub const deref = fn(self: *Checker, span: Span, pointer: *Node) Checked(*Node) 
 
 pub const address_of = fn(self: *Checker, span: Span, value: *Node) Checked(*Node) {
     if value.type == .noreturn { return .ok(value); }
-    if value.type.is_literal() { return .err(self.fail(value.span, "this needs a type before anything can point to it", .{})); }
+    if value.type.is_literal() || value.type == .generic_function {
+        return .err(self.fail(value.span, "this needs a type before anything can point to it", .{}));
+    }
     if value.type == .void { return .err(self.fail(value.span, "this has no value to point to", .{})); }
     const t = self.derive(.pointer(.{ .is_const = place_of(value) != .variable, .child = value.type }));
     if const .some(known) = value.constant() { return .ok(self.constant(span, t, .pointer(self.create(known)))); }
