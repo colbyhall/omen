@@ -807,6 +807,28 @@ The standard library so far:
     there are no items.
   - `min(a, b)`, `max(a, b)`, `clamp(x, low, high)`, `swap(&a, &b)` and
     `is_less(a, b)`, the order that `sort` uses.
+- `std.string` looks through strings, cuts them and makes new ones. It has no type of
+  its own: a string is a `[]const u8`, and everything goes by bytes.
+
+  ```zig
+  var lines = string.lines(text);
+  while const .some(line) = lines.next() {
+      const .some(setting) = string.cut(line, "=") else { continue; };
+      put(string.trim(setting.before), string.trim(setting.after));
+  }
+  ```
+
+  - `find(text, part)` and `find_last` are where it starts, as a `?usize`.
+    `contains`, `starts_with`, `ends_with` and `eql_ignore_case` are a `bool`.
+  - `trim`, `trim_start` and `trim_end` leave out the spaces, tabs and line ends
+    around it. `cut(text, separator)` is what is `before` and `after` the first
+    separator, or `.none`.
+  - `split(text, separator)`, `lines(text)` and `words(text)` return the parts one
+    after another. None of these copy anything, so the parts last as long as the
+    text does.
+  - `join(gpa, parts, separator)`, `replace(gpa, text, old, new)`, `to_upper(gpa,
+    text)` and `to_lower` make a new string, which you free. Only the letters from a
+    to z have an upper and a lower case.
 - `std.fs` has files and folders. Everything that can fail returns a
   `Result(T, fs.Error)`. Paths are relative to where the program was started.
 

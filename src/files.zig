@@ -29,6 +29,7 @@ const std_files = std.StaticStringMap([]const u8).initComptime(.{
     .{ std_directory ++ "/mem.lang", @embedFile("std/mem.lang") },
     .{ std_directory ++ "/os.lang", @embedFile("std/os.lang") },
     .{ std_directory ++ "/panic.lang", @embedFile("std/panic.lang") },
+    .{ std_directory ++ "/string.lang", @embedFile("std/string.lang") },
 });
 
 pub const File = struct {

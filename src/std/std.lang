@@ -9,6 +9,7 @@ pub const hash = @import("hash.lang");
 pub const heap = @import("heap.lang");
 pub const io = @import("io.lang");
 pub const mem = @import("mem.lang");
+pub const string = @import("string.lang");
 
 pub const ArrayList = @import("array_list.lang").ArrayList;
 pub const HashMap = @import("hash_map.lang").HashMap;

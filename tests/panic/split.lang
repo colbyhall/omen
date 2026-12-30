@@ -1,0 +1,8 @@
+const std = @import("std");
+
+const main = fn() void {
+    var separator: []const u8 = "";
+    var parts = std.string.split("a,b", separator);
+    _ = parts.next();
+};
+//! 'split' needs a separator
