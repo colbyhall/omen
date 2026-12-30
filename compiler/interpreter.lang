@@ -1,0 +1,168 @@
+// Runs code while compiling. So far that is only expressions without statements in
+// them, such as the address of a `var`. Nothing can change what is known then.
+
+const std = @import("std");
+const ast = @import("ast.lang");
+const checker_ = @import("checker.lang");
+const typed = @import("typed.lang");
+const Number = @import("number.lang").Number;
+const operators = @import("checker/operators.lang");
+const Checked = checker_.Checked;
+const Checker = checker_.Checker;
+const Node = typed.Node;
+const Span = ast.Span;
+const Value = typed.Value;
+
+// The value of an expression.
+pub const run = fn(checker: *Checker, node: *const Node) Checked(Value) {
+    const interpreter: Interpreter = .{ .checker = checker, .all = node };
+    return interpreter.eval(node);
+};
+
+const Interpreter = struct {
+    checker: *Checker,
+    // The whole expression, for what doesn't work yet.
+    all: *const Node,
+
+    const eval = fn(self: Interpreter, node: *const Node) Checked(Value) {
+        const checker = self.checker;
+        const span = node.span;
+        const t = node.type;
+        switch node.kind {
+            .constant(value) => return .ok(value),
+            .local(local) => return .err(checker.fail(span, "'{s}' isn't known while compiling", .{local.name})),
+            .global(global) => return self.pointee(span, .global(global)),
+            .field(f) => return .ok((try(.ok) self.eval(f.base)).item(f.index)),
+            .deref(base) => return self.pointee(span, try(.ok) self.eval(base)),
+            .len(base) => return .ok(.int(.of(slice_of(try(.ok) self.eval(base)).len))),
+            .ptr(base) => return self.eval(base),
+            .index(i) => {
+                const base = try(.ok) self.eval(i.base);
+                const len = switch i.base.type {
+                    .array(array) => array.len,
+                    .slice(_) => slice_of(base).len,
+                    // A `[*]T` doesn't know, but going past the array is wrong.
+                    _ => slice_of(base).array.value.len() - slice_of(base).start,
+                };
+                const index = int_of(try(.ok) self.eval(i.index));
+                if index.compare(.of(len)) != .less {
+                    const numbers = .{ index.to_text(checker.gpa), len };
+                    return .err(checker.fail(i.index.span, "there is no item {s}, since the length is {d}", numbers));
+                }
+                const at = @cast(u64, index.size);
+                return .ok(if const .slice(slice) = base { slice.item(at) } else { base.item(at) });
+            },
+            .address(operand) => {
+                if const .global(global) = operand.kind { return .ok(.global(global)); }
+                return .ok(.pointer(checker.create(try(.ok) self.eval(operand))));
+            },
+            .slice(source) => {
+                var base = slice_of(try(.ok) self.eval(source.base));
+                if source.base.type == .many_pointer { base.len = base.array.value.len() - base.start; }
+                const start = int_of(try(.ok) self.eval(source.start));
+                const end = if const .some(end) = source.end { int_of(try(.ok) self.eval(end)) } else { Number.of(base.len) };
+                if start.compare(end) == .greater || end.compare(.of(base.len)) == .greater {
+                    const numbers = .{ start.to_text(checker.gpa), end.to_text(checker.gpa), base.len };
+                    return .err(checker.fail(span, "{s}..{s} is outside a length of {d}", numbers));
+                }
+                return .ok(.slice(.{
+                    .array = base.array,
+                    .start = base.start + @cast(u64, start.size),
+                    .len = @cast(u64, end.size - start.size),
+                }));
+            },
+            .aggregate(elements) => {
+                const items = checker.gpa.alloc(Value, elements.len);
+                for element in elements { items[element.index] = try(.ok) self.eval(element.value); }
+                return .ok(.aggregate(items));
+            },
+            .splat(operand) => {
+                const .array(array) = t else { @panic("only arrays are filled"); };
+                return .ok(.repeat(.{ .item = checker.create(try(.ok) self.eval(operand)), .count = array.len }));
+            },
+            .variant(v) => return .ok(.variant(.{ .index = v.index, .payload = .some(checker.create(try(.ok) self.eval(v.payload))) })),
+            .to_const(operand) => return self.eval(operand),
+            .array_to_slice(operand) => {
+                const array = try(.ok) self.pointee(span, try(.ok) self.eval(operand));
+                const .pointer(pointer) = operand.type else { @panic("expected a pointer to an array"); };
+                const contents = checker.create(typed.Constant.{ .type = pointer.child, .value = array });
+                return .ok(.slice(.{ .array = contents, .start = 0, .len = array.len() }));
+            },
+            .widen(operand) | .cast(operand) => return checker.cast_value(span, operand.type, t, try(.ok) self.eval(operand)),
+            .arithmetic(binary) => {
+                const a = try(.ok) self.eval(binary.left);
+                const b = try(.ok) self.eval(binary.right);
+                return operators.fold(checker, span, binary, t, a, b);
+            },
+            .logical(binary) => {
+                const left = try(.ok) self.eval(binary.left);
+                const .bool(value) = left else { @panic("expected a bool"); };
+                if value == (binary.op == .pipe_pipe) { return .ok(left); }
+                return self.eval(binary.right);
+            },
+            .concat(sides) => {
+                const a = try(.ok) self.eval(sides.left);
+                const b = try(.ok) self.eval(sides.right);
+                return .ok(checker.concat_value(t, a, b));
+            },
+            .compile_error(operand) | .panic(operand) => {
+                const message = try(.ok) self.eval(operand);
+                return .err(checker.fail(span, "{s}", .{checker.string_bytes(message)}));
+            },
+            .ptr_cast(c) => {
+                const value = try(.ok) self.eval(c.operand);
+                // Only the type is different.
+                if const .pointer(pointer) = t { if pointer.child == .void && value == .global { return .ok(value); } }
+                return .err(checker.fail(span, "a pointer can only change its type when the program runs", .{}));
+            },
+            // Their operands come first, and are never known here.
+            .truncate(operand) | .bit_cast(operand) | .negate(operand) | .not(operand) | .bit_not(operand) => {
+                _ = try(.ok) self.eval(operand);
+                return .err(self.unsupported());
+            },
+            .compare(binary) => {
+                _ = try(.ok) self.eval(binary.left);
+                _ = try(.ok) self.eval(binary.right);
+                return .err(self.unsupported());
+            },
+            .if_(branches) => {
+                _ = try(.ok) self.eval(branches.condition);
+                return .err(self.unsupported());
+            },
+            .matches(m) => {
+                _ = try(.ok) self.eval(m.operand);
+                return .err(self.unsupported());
+            },
+            .switch_(switch_) => {
+                _ = try(.ok) self.eval(switch_.operand);
+                return .err(self.unsupported());
+            },
+            .call(_) | .call_value(_) | .block(_) | .loop(_) => return .err(self.unsupported()),
+        }
+    };
+
+    // What a pointer points to.
+    const pointee = fn(self: Interpreter, span: Span, pointer: Value) Checked(Value) {
+        switch pointer {
+            .pointer(target) => return .ok(target.*),
+            .global(global) => {
+                return .err(self.checker.fail(span, "'{s}' is a 'var', so its value isn't known while compiling", .{global.name}));
+            },
+            _ => @panic("expected a pointer"),
+        }
+    };
+
+    const unsupported = fn(self: Interpreter) checker_.Failed {
+        return self.checker.unsupported(self.all.span, "running this while compiling is");
+    };
+};
+
+const slice_of = fn(value: Value) Value.Slice {
+    const .slice(slice) = value else { @panic("expected a slice"); };
+    return slice;
+};
+
+const int_of = fn(value: Value) Number {
+    const .int(int) = value else { @panic("expected a whole number"); };
+    return int;
+};

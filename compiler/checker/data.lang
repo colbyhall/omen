@@ -1,0 +1,423 @@
+// Values with parts: fields, items, variants, and pointers to them. See checker.lang.
+
+const std = @import("std");
+const ast = @import("../ast.lang");
+const checker = @import("../checker.lang");
+const patterns = @import("patterns.lang");
+const typed = @import("../typed.lang");
+const Number = @import("../number.lang").Number;
+const mem = std.mem;
+const place_of = patterns.place_of;
+const ArrayList = std.ArrayList;
+const Checked = checker.Checked;
+const Checker = checker.Checker;
+const Container = typed.Container;
+const Node = typed.Node;
+const Span = ast.Span;
+const Type = typed.Type;
+const Value = typed.Value;
+
+// ---- Literals ----
+
+pub const check_literal = fn(self: *Checker, span: Span, t: Type, source: []const ast.Element) Checked(*Node) {
+    var elements: ArrayList(Node.Element) = .empty;
+    switch t {
+        .array(array) => {
+            if source.len != array.len {
+                return .err(self.fail(span, "{s} needs {d} item(s), found {d}", .{ self.text_of(t), array.len, source.len }));
+            }
+            for element, i in source, 0.. {
+                if element.name != .none { return .err(self.fail(element.value.span, "the items of an array don't have names", .{})); }
+                const value = try(.ok) self.check_as(element.value, array.child);
+                elements.append(self.gpa, .{ .index = @cast(u32, i), .value = value });
+            }
+            return .ok(aggregate(self, span, t, elements.items));
+        },
+        .container(container) => {
+            if container.kind != .@"struct" {
+                return .err(self.fail(span, "{s} is made with one of its variants, as in '.name'", .{self.text_of(t)}));
+            }
+            try(.ok) self.resolve_fields(container, span);
+            try(.ok) check_fields(self, span, t, container, source, &elements);
+            return .ok(aggregate(self, span, t, elements.items));
+        },
+        .slice(_) => return .err(self.fail(span, "a slice points to its items, so write '&.{{ ... }}'", .{})),
+        _ => return .err(self.fail(span, "expected {s}, found a literal with fields or items", .{self.text_of(t)})),
+    }
+};
+
+const check_fields = fn(
+    self: *Checker,
+    span: Span,
+    t: Type,
+    container: *Container,
+    source: []const ast.Element,
+    elements: *ArrayList(Node.Element),
+) Checked(void) {
+    const given = self.gpa.alloc(bool, container.fields.len);
+    for *one in given { one.* = false; }
+    for element in source {
+        const .some(name) = element.name else {
+            return .err(self.fail(element.value.span, "the fields of {s} need names, as in '.x = 1'", .{self.text_of(t)}));
+        };
+        const .some(index) = container.find(name) else {
+            return .err(self.fail(element.value.span, "{s} has no field '{s}'", .{ self.text_of(t), name }));
+        };
+        if given[index] { return .err(self.fail(element.value.span, "'{s}' is given twice", .{name})); }
+        given[index] = true;
+        const value = try(.ok) self.check_as(element.value, container.fields[index].type);
+        elements.append(self.gpa, .{ .index = index, .value = value });
+    }
+    for field, was_given, i in container.fields, given, 0.. {
+        if was_given { continue; }
+        const .some(default) = field.default else { return .err(self.fail(span, "the field '{s}' is missing", .{field.name})); };
+        elements.append(self.gpa, .{ .index = @cast(u32, i), .value = self.constant(span, field.type, default) });
+    }
+    return .ok;
+};
+
+// There is an element for every part.
+const aggregate = fn(self: *Checker, span: Span, t: Type, elements: []const Node.Element) *Node {
+    const nodes = self.gpa.alloc(*Node, elements.len);
+    for element, *one in elements, nodes { one.* = element.value; }
+    if const .some(node) = self.unfinished(span, nodes) { return node; }
+    const values = self.gpa.alloc(Value, elements.len);
+    for element in elements {
+        const .some(value) = element.value.constant() else { return self.node(span, t, .aggregate(elements)); };
+        values[element.index] = value;
+    }
+    return self.constant(span, t, .aggregate(values));
+};
+
+// `.{ ... }` where nothing says what type it should be. It gets a struct of its own,
+// which has numbers for names if the literal has none.
+pub const check_anonymous = fn(self: *Checker, span: Span, source: []const ast.Element) Checked(*Node) {
+    // The parser made sure that either all of them have names or none.
+    const is_tuple = source.len == 0 || source[0].name == .none;
+    const fields = self.gpa.alloc(Container.Field, source.len);
+    const elements = self.gpa.alloc(Node.Element, source.len);
+    for element, i in source, 0.. {
+        const value = try(.ok) self.with_default_type(try(.ok) self.check_expr(element.value, .none));
+        if value.type == .void { return .err(self.fail(value.span, "this has no value", .{})); }
+        elements[i] = .{ .index = @cast(u32, i), .value = value };
+        if value.type == .noreturn { return .ok(aggregate(self, span, .noreturn, elements[0..i + 1])); }
+        const name = if const .some(name) = element.name { name } else { std.fmt.alloc(self.gpa, "{d}", .{i}) };
+        for other in fields[0..i] {
+            if mem.eql(u8, other.name, name) { return .err(self.fail(element.value.span, "'{s}' is given twice", .{name})); }
+        }
+        fields[i] = .{ .name = name, .type = value.type };
+    }
+    return .ok(aggregate(self, span, .container(anonymous_type(self, is_tuple, fields)), elements));
+};
+
+const anonymous_type = fn(self: *Checker, is_tuple: bool, fields: []const Container.Field) *Container {
+    next: for other in self.anonymous.items {
+        if other.is_tuple != is_tuple || other.fields.len != fields.len { continue; }
+        for a, b in other.fields, fields { if !a.type.eql(b.type) || !mem.eql(u8, a.name, b.name) { continue :next; } }
+        return other;
+    }
+    var parts: ArrayList([]const u8) = .empty;
+    for field in fields {
+        const t = self.text_of(field.type);
+        parts.append(self.gpa, if is_tuple { t } else { std.fmt.alloc(self.gpa, ".{s}: {s}", .{ field.name, t }) });
+    }
+    const name = if fields.len == 0 { ".{}" } else {
+        std.fmt.alloc(self.gpa, ".{{ {s} }}", .{std.string.join(self.gpa, parts.items, ", ")})
+    };
+    const container = self.create(Container.{
+        .id = self.new_id(),
+        .name = name,
+        .kind = .@"struct",
+        .fields = fields,
+        .is_tuple = is_tuple,
+    });
+    self.anonymous.append(self.gpa, container);
+    return container;
+};
+
+// ---- Variants ----
+
+// `.name` or `.name(payload)`
+pub const check_variant = fn(self: *Checker, span: Span, t: Type, name: []const u8, args: ?[]const *ast.Expr) Checked(*Node) {
+    const .some(container) = t.variants() else {
+        if t == .container { return check_own(self, span, t, name, args); }
+        return .err(self.fail(span, "expected {s}, found the variant '.{s}'", .{ self.text_of(t), name }));
+    };
+    try(.ok) self.resolve_fields(container, span);
+    const .some(index) = container.find(name) else {
+        return .err(self.fail(span, "{s} has no variant '.{s}'", .{ self.text_of(t), name }));
+    };
+    const payload = container.fields[index].type;
+    const .some(list) = args else {
+        if payload != .void { return .err(self.fail(span, "'.{s}' needs a value of type {s}", .{ name, self.text_of(payload) })); }
+        return .ok(self.constant(span, t, .variant(.{ .index = index, .payload = .none })));
+    };
+    if payload == .void { return .err(self.fail(span, "'.{s}' doesn't take a value", .{name})); }
+    if list.len != 1 { return .err(self.fail(span, "'.{s}' takes 1 value, found {d}", .{ name, list.len })); }
+    const value = try(.ok) self.check_as(list[0], payload);
+    if value.type == .noreturn { return .ok(value); }
+    if const .some(known) = value.constant() {
+        return .ok(self.constant(span, t, .variant(.{ .index = index, .payload = .some(self.create(known)) })));
+    }
+    return .ok(self.node(span, t, .variant(.{ .index = index, .payload = value })));
+};
+
+// `.name` or `.name(args)` for something declared inside the struct `t` that gives a
+// value of that struct.
+const check_own = fn(self: *Checker, span: Span, t: Type, name: []const u8, args: ?[]const *ast.Expr) Checked(*Node) {
+    const member = try(.ok) self.namespace_member(span, t, name);
+    if member.constant() == .none {
+        const names = .{ name, self.text_of(t), name };
+        return .err(self.fail(span, "'{s}' is a 'var', so it needs its type in front, as in '{s}.{s}'", names));
+    }
+    const .some(list) = args else {
+        if member.type.eql(t) { return .ok(member); }
+        const names = .{ name, self.text_of(t), self.text_of(member.type) };
+        return .err(self.fail(span, "'.{s}' has to be a {s} here, but it is {s}", names));
+    };
+    const result = try(.ok) self.call_function(span, member, .none, list);
+    if result.type != .noreturn && !result.type.eql(t) {
+        const names = .{ name, self.text_of(t), self.text_of(result.type) };
+        return .err(self.fail(span, "'.{s}(...)' has to return a {s} here, but it returns {s}", names));
+    }
+    return .ok(result);
+};
+
+// ---- Fields ----
+
+pub const field_of = fn(self: *Checker, span: Span, base_: *Node, name: []const u8) Checked(*Node) {
+    var base = base_;
+    if base.type == .noreturn { return .ok(base); }
+    if base.type == .type {
+        const t = try(.ok) self.known_type(base);
+        if const .some(container) = t.variants() {
+            try(.ok) self.resolve_fields(container, span);
+            if container.find(name) != .none { return self.check_variant(span, t, name, .none); }
+        }
+        return self.namespace_member(span, t, name);
+    }
+    if base.type == .pointer { base = try(.ok) self.deref(base.span, base); }
+    const is_len = mem.eql(u8, name, "len");
+    switch base.type {
+        .container(container) => {
+            try(.ok) self.resolve_fields(container, span);
+            const found = container.find(name);
+            if const .some(index) = found {
+                if container.kind == .@"struct" {
+                    const t = container.fields[index].type;
+                    if const .some(known) = base.constant() { return .ok(self.constant(span, t, known.item(index))); }
+                    return .ok(self.node(span, t, .field(.{ .base = base, .index = index })));
+                }
+            }
+            if const .some(source) = self.sources.get(container) {
+                if source.scope.names.contains(name) {
+                    const names = .{ name, self.text_of(base.type), name };
+                    return .err(self.fail(span, "'{s}' belongs to the type, so call it or use '{s}.{s}'", names));
+                }
+            }
+            if container.is_tuple && is_len { return .ok(size_constant(self, span, container.fields.len)); }
+            if found != .none { return .err(self.fail(span, "use 'switch' or 'if const' to get at '.{s}'", .{name})); }
+        },
+        .array(array) => if is_len { return .ok(size_constant(self, span, array.len)); },
+        .slice(p) => if is_len {
+            if const .constant(.slice(known)) = base.kind { return .ok(size_constant(self, span, known.len)); }
+            return .ok(self.node(span, Type.usize_, .len(base)));
+        } else if mem.eql(u8, name, "ptr") {
+            const t = self.derive(.many_pointer(p.*));
+            if const .some(known) = base.constant() { return .ok(self.constant(span, t, known)); }
+            return .ok(self.node(span, t, .ptr(base)));
+        },
+        _ => {},
+    }
+    return .err(self.fail(span, "{s} has no field '{s}'", .{ self.text_of(base.type), name }));
+};
+
+const size_constant = fn(self: *Checker, span: Span, value: u64) *Node {
+    return self.constant(span, Type.usize_, .int(.of(value)));
+};
+
+// ---- Pointers ----
+
+pub const deref = fn(self: *Checker, span: Span, pointer: *Node) Checked(*Node) {
+    const .pointer(p) = pointer.type else { @panic("expected a pointer"); };
+    if p.child == .void {
+        return .err(self.fail(span, "what {s} points to isn't known; use '@ptrCast' first", .{self.text_of(pointer.type)}));
+    }
+    if const .constant(.pointer(known)) = pointer.kind { return .ok(self.constant(span, p.child, known.*)); }
+    return .ok(self.node(span, p.child, .deref(pointer)));
+};
+
+pub const address_of = fn(self: *Checker, span: Span, value: *Node) Checked(*Node) {
+    if value.type == .noreturn { return .ok(value); }
+    if value.type.is_literal() { return .err(self.fail(value.span, "this needs a type before anything can point to it", .{})); }
+    if value.type == .void { return .err(self.fail(value.span, "this has no value to point to", .{})); }
+    const t = self.derive(.pointer(.{ .is_const = place_of(value) != .variable, .child = value.type }));
+    if const .some(known) = value.constant() { return .ok(self.constant(span, t, .pointer(self.create(known)))); }
+    return .ok(self.node(span, t, .address(value)));
+};
+
+// ---- Items ----
+
+// Something with items: a slice, an array, or a pointer to an array.
+pub const items_of = fn(self: *Checker, base: *Node) Checked(*Node) {
+    const t = if const .pointer(p) = base.type { p.child } else { base.type };
+    if t == .slice || t == .array { return if base.type == .pointer { self.deref(base.span, base) } else { .ok(base) }; }
+    if t == .noreturn { return .ok(base); }
+    return .err(self.fail(base.span, "expected an array or a slice, found {s}", .{self.text_of(base.type)}));
+};
+
+pub const check_index = fn(self: *Checker, span: Span, base_source: *const ast.Expr, index_source: *const ast.Expr) Checked(*Node) {
+    var base = try(.ok) self.check_expr(base_source, .none);
+    const through = if const .pointer(p) = base.type { p.child } else { base.type };
+    if const .container(tuple) = through { if tuple.is_tuple { return check_tuple_index(self, span, base, tuple, index_source); } }
+    if base.type != .many_pointer { base = try(.ok) self.items_of(base); }
+    const index = try(.ok) self.check_as(index_source, Type.usize_);
+    if base.type == .noreturn || index.type == .noreturn { return .ok(self.sequence(span, base, index)); }
+    const child = switch base.type {
+        .many_pointer(p) => return .ok(self.node(span, p.child, .index(.{ .base = base, .index = index }))),
+        .slice(p) => p.child,
+        .array(array) => array.child,
+        _ => @panic("only these have items"),
+    };
+    const known = base.constant();
+    const len: ?u64 = if const .array(array) = base.type { .some(array.len) } else if const .some(.slice(slice)) = known {
+        .some(slice.len)
+    } else {
+        .none
+    };
+    if const .constant(.int(i)) = index.kind {
+        if const .some(limit) = len {
+            if i.compare(.of(limit)) != .less { return .err(no_item(self, index.span, i, limit)); }
+            const at = @cast(u64, i.size);
+            if const .some(items) = known {
+                return .ok(self.constant(span, child, if const .slice(slice) = items { slice.item(at) } else { items.item(at) }));
+            }
+        }
+    }
+    return .ok(self.node(span, child, .index(.{ .base = base, .index = index })));
+};
+
+const no_item = fn(self: *Checker, span: Span, index: Number, len: u64) checker.Failed {
+    return self.fail(span, "there is no item {s}, since the length is {d}", .{ index.to_text(self.gpa), len });
+};
+
+const check_tuple_index = fn(self: *Checker, span: Span, base: *Node, tuple: *Container, source: *const ast.Expr) Checked(*Node) {
+    const .int(i) = try(.ok) self.value_of(try(.ok) self.check_as(source, Type.usize_)) else { @panic("expected a whole number"); };
+    if i.compare(.of(tuple.fields.len)) != .less { return .err(no_item(self, source.span, i, tuple.fields.len)); }
+    return self.field_of(span, base, tuple.fields[@cast(usize, i.size)].name);
+};
+
+pub const check_slice = fn(
+    self: *Checker,
+    span: Span,
+    base_source: *const ast.Expr,
+    start_source: *const ast.Expr,
+    end_source: ?*ast.Expr,
+) Checked(*Node) {
+    const source = try(.ok) self.check_expr(base_source, .none);
+    const is_many = source.type == .many_pointer;
+    if is_many && end_source == .none {
+        return .err(self.fail(span, "{s} has no length, so this needs an end", .{self.text_of(source.type)}));
+    }
+    const items = if is_many { source } else { try(.ok) self.items_of(source) };
+    const start = try(.ok) self.check_as(start_source, Type.usize_);
+    var end: ?*Node = .none;
+    if const .some(expr) = end_source { end = .some(try(.ok) self.check_as(expr, Type.usize_)); }
+    if items.type == .noreturn || start.type == .noreturn { return .ok(self.sequence(span, items, start)); }
+    if const .some(last) = end { if last.type == .noreturn { return .ok(self.sequence(span, start, last)); } }
+    if const .many_pointer(p) = items.type {
+        return .ok(self.node(span, self.derive(.slice(p.*)), .slice(.{ .base = items, .start = start, .end = end })));
+    }
+    const base = try(.ok) self.as_slice(items);
+    if const .constant(.slice(known)) = base.kind {
+        if const .constant(.int(first)) = start.kind {
+            const last: ?Number = if const .some(node) = end {
+                if const .constant(.int(value)) = node.kind { .some(value) } else { .none }
+            } else {
+                .some(.of(known.len))
+            };
+            if const .some(after) = last {
+                if first.compare(after) == .greater || after.compare(.of(known.len)) == .greater {
+                    const numbers = .{ first.to_text(self.gpa), after.to_text(self.gpa), known.len };
+                    return .err(self.fail(span, "{s}..{s} is outside a length of {d}", numbers));
+                }
+                return .ok(self.constant(span, base.type, .slice(.{
+                    .array = known.array,
+                    .start = known.start + @cast(u64, first.size),
+                    .len = @cast(u64, after.size - first.size),
+                })));
+            }
+        }
+    }
+    return .ok(self.node(span, base.type, .slice(.{ .base = base, .start = start, .end = end })));
+};
+
+// Turns an array into a slice of all of it.
+pub const as_slice = fn(self: *Checker, items: *Node) Checked(*Node) {
+    const .array(array) = items.type else { return .ok(items); };
+    const pointer = try(.ok) self.address_of(items.span, items);
+    const .pointer(p) = pointer.type else { @panic("expected a pointer"); };
+    return self.coerce(pointer, self.derive(.slice(.{ .is_const = p.is_const, .child = array.child })));
+};
+
+// `a ++ b`, for arrays and slices that are known while compiling.
+pub const check_concat = fn(self: *Checker, span: Span, left_source: *const ast.Expr, right_source: *const ast.Expr) Checked(*Node) {
+    var left = try(.ok) self.check_expr(left_source, .none);
+    var right = try(.ok) self.check_expr(right_source, .some(left.type));
+    if left.type == .noreturn || right.type == .noreturn { return .ok(self.sequence(span, left, right)); }
+    const child = try(.ok) joined_child(self, left);
+    if !child.eql(try(.ok) joined_child(self, right)) {
+        return .err(self.fail(span, "{s} and {s} don't mix", .{ self.text_of(left.type), self.text_of(right.type) }));
+    }
+
+    var t = self.derive(.slice(.{ .is_const = true, .child = child }));
+    var is_array = false;
+    if const .array(a) = left.type {
+        if const .array(b) = right.type {
+            t = self.derive(.array(.{ .len = a.len + b.len, .child = child }));
+            is_array = true;
+        }
+    }
+    if !is_array {
+        left = try(.ok) self.coerce(try(.ok) self.as_slice(left), t);
+        right = try(.ok) self.coerce(try(.ok) self.as_slice(right), t);
+    }
+    if const .some(a) = left.constant() {
+        if const .some(b) = right.constant() { return .ok(self.constant(span, t, self.concat_value(t, a, b))); }
+    }
+    return .ok(self.node(span, t, .concat(.{ .left = left, .right = right })));
+};
+
+const joined_child = fn(self: *Checker, side: *const Node) Checked(Type) {
+    switch side.type {
+        .slice(p) => return .ok(p.child),
+        .array(array) => return .ok(array.child),
+        .pointer(p) => if const .array(array) = p.child { return .ok(array.child); },
+        _ => {},
+    }
+    return .err(self.fail(side.span, "'++' joins arrays and slices, found {s}", .{self.text_of(side.type)}));
+};
+
+pub const concat_value = fn(self: *Checker, t: Type, a: Value, b: Value) Value {
+    if t.eql(self.string_type()) {
+        const parts: [2][]const u8 = .{ self.string_bytes(a), self.string_bytes(b) };
+        return self.string(std.string.join(self.gpa, &parts, ""));
+    }
+    var items: ArrayList(Value) = .empty;
+    const sides: [2]Value = .{ a, b };
+    for side in sides {
+        if const .slice(slice) = side {
+            for i in 0..slice.len { items.append(self.gpa, slice.item(i)); }
+        } else {
+            for i in 0..side.len() { items.append(self.gpa, side.item(i)); }
+        }
+    }
+    const joined: Value = .aggregate(items.items);
+    const .slice(p) = t else { return joined; };
+    const array = self.derive(.array(.{ .len = items.items.len, .child = p.child }));
+    return .slice(.{
+        .array = self.create(typed.Constant.{ .type = array, .value = joined }),
+        .start = 0,
+        .len = items.items.len,
+    });
+};

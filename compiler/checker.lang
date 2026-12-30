@@ -16,12 +16,16 @@ const ast = @import("ast.lang");
 const files_ = @import("files.lang");
 const parser = @import("parser.lang");
 const typed = @import("typed.lang");
+const interpreter = @import("interpreter.lang");
 const verify = @import("verify.lang");
 const conversions = @import("checker/conversions.lang");
+const data = @import("checker/data.lang");
 const expressions = @import("checker/expressions.lang");
 const functions = @import("checker/functions.lang");
 const operators = @import("checker/operators.lang");
+const patterns = @import("checker/patterns.lang");
 const statements = @import("checker/statements.lang");
+const types = @import("checker/types.lang");
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const ArrayList = std.ArrayList;
@@ -127,6 +131,15 @@ pub const Declaration = struct {
     global: ?*typed.Global = .none,
 };
 
+// What is needed to work out the fields of a struct, an enum or a union.
+pub const ContainerSource = struct {
+    container: *typed.Container,
+    source: ast.Container,
+    span: Span,
+    scope: *Scope,
+    state: State = .waiting,
+};
+
 // The body of a function that has to be checked at some point.
 pub const Pending = struct {
     function: *typed.Function,
@@ -139,7 +152,7 @@ pub const Target = struct {
     parent: ?*Target,
     label: ?[]const u8,
     kind: typed.Target,
-    // For a labeled block: what its value should be, once known.
+    // For a labeled block or `switch`: what its value should be, once known.
     type: ?Type = .none,
 };
 
@@ -164,14 +177,30 @@ pub const Checker = struct {
     pending: ArrayList(*Pending) = .empty,
     globals: ArrayList(*typed.Global) = .empty,
     declarations: ArrayList(*Declaration) = .empty,
-    // What is declared in each struct.
-    scopes: HashMap(*const typed.Container, *Scope) = .empty,
+    containers: ArrayList(*ContainerSource) = .empty,
+    // Only for types that have one: options and types of literals don't.
+    sources: HashMap(*const typed.Container, *ContainerSource) = .empty,
+    derived: HashMap(types.Derived, Type) = .empty,
+    // The types of literals like `.{ 1, 2 }`. Each is created only once.
+    anonymous: ArrayList(*typed.Container) = .empty,
+    // How each type is stored. None while that is being worked out.
+    sizes: HashMap(*const typed.Container, ?types.Size) = .empty,
     signatures: ArrayList(*const Type.Signature) = .empty,
     layouts: ArrayList(typed.Layout) = .empty,
     next_id: u32 = 1,
     context: Context,
 
     // ---- Topics ----
+
+    pub const derive = types.derive;
+    pub const function_type = types.function_type;
+    pub const string_type = types.string_type;
+    pub const is_comptime_only = types.is_comptime_only;
+    pub const is_comptime_function = types.is_comptime_function;
+    pub const new_container = types.new_container;
+    pub const resolve_fields = types.resolve_fields;
+    const check_finite = types.check_finite;
+    pub const used_layout = types.used_layout;
 
     pub const check_function = functions.check_function;
     pub const check_extern = functions.check_extern;
@@ -180,25 +209,50 @@ pub const Checker = struct {
     pub const check_method = functions.check_method;
 
     pub const check_block = statements.check_block;
-    pub const check_condition = statements.check_condition;
     pub const check_while = statements.check_while;
     pub const check_for = statements.check_for;
+    pub const new_local = statements.new_local;
 
     pub const check_expr = expressions.check_expr;
     pub const check_as = expressions.check_as;
     pub const type_value = expressions.type_value;
+    pub const item_type = expressions.item_type;
     pub const return_type = expressions.return_type;
-    pub const known_string = expressions.known_string;
+    pub const known_type = expressions.known_type;
+    pub const check_comptime = expressions.check_comptime;
+
+    pub const check_literal = data.check_literal;
+    pub const check_anonymous = data.check_anonymous;
+    pub const check_variant = data.check_variant;
+    pub const field_of = data.field_of;
+    pub const deref = data.deref;
+    pub const address_of = data.address_of;
+    pub const items_of = data.items_of;
+    pub const as_slice = data.as_slice;
+    pub const check_index = data.check_index;
+    pub const check_slice = data.check_slice;
+    pub const check_concat = data.check_concat;
+    pub const concat_value = data.concat_value;
+
+    pub const check_condition = patterns.check_condition;
+    pub const check_pattern = patterns.check_pattern;
+    pub const bind_known = patterns.bind_known;
+    pub const check_switch = patterns.check_switch;
+    pub const switch_on = patterns.switch_on;
 
     pub const arithmetic = operators.arithmetic;
     pub const compare = operators.compare;
     pub const check_unary = operators.check_unary;
     pub const sequence = operators.sequence;
+    pub const unfinished = operators.unfinished;
+    pub const fold_int = operators.fold_int;
 
     pub const check_builtin = conversions.check_builtin;
     pub const common_type = conversions.common_type;
     pub const coerce = conversions.coerce;
     pub const int_constant = conversions.int_constant;
+    pub const int_value = conversions.int_value;
+    pub const cast_value = conversions.cast_value;
     pub const needs_runtime_type = conversions.needs_runtime_type;
     pub const with_default_type = conversions.with_default_type;
 
@@ -245,37 +299,6 @@ pub const Checker = struct {
         return self.node(span, .void, .block(self.create(typed.Block.{ .id = self.new_id() })));
     };
 
-    // The type of a function, created only once.
-    pub const function_type = fn(self: *Checker, params: []const Type, result: Type) Type {
-        next: for known in self.signatures.items {
-            if known.params.len != params.len || !known.return_type.eql(result) { continue; }
-            for a, b in known.params, params { if !a.eql(b) { continue :next; } }
-            return .function(known);
-        }
-        const signature = self.create(Type.Signature.{ .params = params, .return_type = result });
-        self.signatures.append(self.gpa, signature);
-        return .function(signature);
-    };
-
-    // Whether values of this type only exist while compiling.
-    pub const is_comptime_only = fn(self: *Checker, t: Type) bool {
-        return switch t {
-            .comptime_int | .comptime_float | .type => true,
-            .function(signature) => {
-                for param in signature.params { if self.is_comptime_only(param) { return true; } }
-                self.is_comptime_only(signature.return_type)
-            },
-            .int(_) | .float(_) | .bool | .void | .noreturn | .container(_) => false,
-        };
-    };
-
-    // Whether every call has to run while compiling, because a parameter or the
-    // result only exists then.
-    pub const is_comptime_function = fn(self: *Checker, function: *const typed.Function) bool {
-        for param in function.params { if self.is_comptime_only(param.type) { return true; } }
-        return self.is_comptime_only(function.return_type);
-    };
-
     // Switches to checking something outside any function. Afterwards `context` has
     // to get back what this returns.
     pub const enter = fn(self: *Checker, scope: *Scope) Context {
@@ -284,28 +307,42 @@ pub const Checker = struct {
         return saved;
     };
 
+    // ---- Known values ----
+
     // The value of an expression, which may have to run now to find out.
     pub const value_of = fn(self: *Checker, value: *const Node) Checked(Value) {
         if const .some(known) = value.constant() { return .ok(known); }
-        const .some(unknown) = first_unknown(value) else { return .err(self.unsupported(value.span, "running this while compiling is")); };
-        return switch unknown.kind {
-            .local(local) => .err(self.fail(unknown.span, "'{s}' isn't known while compiling", .{local.name})),
-            .global(global) => .err(self.fail(unknown.span, "'{s}' is a 'var', so its value isn't known while compiling", .{global.name})),
-            _ => .err(self.unsupported(value.span, "running this while compiling is")),
-        };
+        return interpreter.run(self, value);
     };
 
-    // The first part of an expression that isn't known, in the order they run.
-    const first_unknown = fn(value: *const Node) ?*const Node {
-        return switch value.kind {
-            .constant(_) => .none,
-            .widen(operand) | .cast(operand) | .truncate(operand) | .bit_cast(operand) |
-            .negate(operand) | .not(operand) | .bit_not(operand) => first_unknown(operand),
-            .arithmetic(binary) | .compare(binary) | .logical(binary) => {
-                if const .some(found) = first_unknown(binary.left) { .some(found) } else { first_unknown(binary.right) }
-            },
-            _ => .some(value),
-        };
+    // Replaces an expression by its value.
+    pub const evaluate = fn(self: *Checker, value: *Node) Checked(*Node) {
+        if value.constant() != .none { return .ok(value); }
+        return .ok(self.constant(value.span, value.type, try(.ok) self.value_of(value)));
+    };
+
+    pub const string = fn(self: *Checker, bytes: []const u8) Value {
+        const array = self.derive(.array(.{ .len = bytes.len, .child = Type.byte }));
+        const contents = self.create(typed.Constant.{ .type = array, .value = .bytes(bytes) });
+        return .slice(.{ .array = contents, .start = 0, .len = bytes.len });
+    };
+
+    // The bytes of a string, once its value is known.
+    pub const string_bytes = fn(self: *Checker, value: Value) []const u8 {
+        const .slice(slice) = value else { @panic("expected a string"); };
+        if const .bytes(bytes) = slice.array.value { return bytes[slice.start..slice.start + slice.len]; }
+        const bytes = self.gpa.alloc(u8, slice.len);
+        for *byte, i in bytes, 0.. {
+            const .int(number) = slice.item(i) else { @panic("expected a byte"); };
+            byte.* = @cast(u8, number.size);
+        }
+        return bytes;
+    };
+
+    // What a string means that has to be known here.
+    pub const known_string = fn(self: *Checker, source: *const ast.Expr) Checked([]const u8) {
+        const value = try(.ok) self.value_of(try(.ok) self.check_as(source, self.string_type()));
+        return .ok(self.string_bytes(value));
     };
 
     // ---- Names ----
@@ -362,14 +399,15 @@ pub const Checker = struct {
     // Something declared inside a type, such as `Point.origin`.
     pub const namespace_member = fn(self: *Checker, span: Span, t: Type, name: []const u8) Checked(*Node) {
         if const .container(container) = t {
-            const .some(scope) = self.scopes.get(container) else { @panic("every struct has a scope"); };
-            if const .some(entry) = scope.names.get(name) {
-                const .global(declaration) = entry else { @panic("only declarations are in a struct"); };
-                const file = scope.find_file();
-                if !declaration.is_pub && self.context.scope.find_file() != file {
-                    return .err(self.fail(span, "'{s}' is private to {s}, because it isn't 'pub'", .{ name, file.path }));
+            if const .some(source) = self.sources.get(container) {
+                if const .some(entry) = source.scope.names.get(name) {
+                    const .global(declaration) = entry else { @panic("only declarations are in a type"); };
+                    const file = source.scope.find_file();
+                    if !declaration.is_pub && self.context.scope.find_file() != file {
+                        return .err(self.fail(span, "'{s}' is private to {s}, because it isn't 'pub'", .{ name, file.path }));
+                    }
+                    return self.use_entry(span, name, entry);
                 }
-                return self.use_entry(span, name, entry);
             }
         }
         return .err(self.fail(span, "{s} has nothing named '{s}'", .{ self.text_of(t), name }));
@@ -383,12 +421,17 @@ pub const Checker = struct {
         // Checking one thing can add more to any of these lists. Mistakes are
         // already in the list, so look for more.
         var declarations: usize = 0;
+        var containers: usize = 0;
         var bodies: usize = 0;
         while true {
             if declarations < self.declarations.items.len {
                 const declaration = self.declarations.items[declarations];
                 declarations += 1;
                 _ = self.resolve(declaration, declaration.source.span);
+            } else if containers < self.containers.items.len {
+                const source = self.containers.items[containers];
+                containers += 1;
+                _ = self.resolve_fields(source.container, source.span);
             } else if bodies < self.pending.items.len {
                 const pending = self.pending.items[bodies];
                 bodies += 1;
@@ -398,6 +441,8 @@ pub const Checker = struct {
             }
         }
         if self.diagnostics.items.len > 0 { return .err(.failed); }
+        var finite: HashMap(*const typed.Container, bool) = .empty;
+        for source in self.containers.items { try(.ok) self.check_finite(&finite, source, .container(source.container)); }
 
         const main = try(.ok) self.find_main(file_type);
         // Only what `main` ends up using is part of the program. The rest may be for
@@ -422,8 +467,8 @@ pub const Checker = struct {
 
     const find_main = fn(self: *Checker, file_type: Type) Checked(*typed.Function) {
         const .container(container) = file_type else { @panic("a file is a struct"); };
-        const .some(scope) = self.scopes.get(container) else { @panic("every struct has a scope"); };
-        const .some(.global(declaration)) = scope.names.get("main") else {
+        const .some(source) = self.sources.get(container) else { @panic("a file has a scope"); };
+        const .some(.global(declaration)) = source.scope.names.get("main") else {
             return .err(self.fail(.{ .start = 0, .end = 0 }, "the program needs a 'main' function", .{}));
         };
         const span = declaration.source.span;
@@ -462,37 +507,6 @@ pub const Checker = struct {
         return self.new_file(file);
     };
 
-    // Creates the type and its scope.
-    pub const new_container = fn(self: *Checker, source: ast.Container, name: []const u8, span: Span) Checked(Type) {
-        if source.kind != .@"struct" { return .err(self.unsupported(span, "enums and unions are")); }
-        if source.tag_type != .none { return .err(self.unsupported(span, "packed structs are")); }
-        const container = self.create(typed.Container.{ .id = self.new_id(), .name = name });
-        const scope = self.create(Scope.{ .parent = .some(self.context.scope), .container = .some(container) });
-        const saved = self.enter(scope);
-        defer self.context = saved;
-        for member in source.members {
-            switch member {
-                .declaration(d) => {
-                    const .name(declared) = d.declaration.target else { @panic("only names are declared outside functions"); };
-                    const declaration = self.create(Declaration.{
-                        .source = d.declaration,
-                        .is_pub = d.is_pub,
-                        .name = declared,
-                        .scope = scope,
-                    });
-                    const .ok = self.declare(d.declaration.span, declared, .global(declaration)) else { continue; };
-                    self.declarations.append(self.gpa, declaration);
-                },
-                .field(field) => return .err(self.unsupported(field.span, "fields are")),
-                // These only matter for `lang test`.
-                .test_(_) => {},
-                .comptime_(block) => return .err(self.unsupported(block.span, "'comptime' outside functions is")),
-            }
-        }
-        self.scopes.put(self.gpa, container, scope);
-        return .ok(.container(container));
-    };
-
     const resolve = fn(self: *Checker, declaration: *Declaration, used_at: Span) Checked(void) {
         switch declaration.state {
             .done => return .ok,
@@ -509,7 +523,7 @@ pub const Checker = struct {
 
         const source = declaration.source;
         const name = declaration.name;
-        const t: ?Type = if const .some(t) = source.type { .some(try(.ok) self.type_value(t)) } else { .none };
+        const t = try(.ok) self.declared_type(source);
         if const .some(known) = t {
             // Its address is known before its value is.
             if source.is_var {
@@ -532,6 +546,23 @@ pub const Checker = struct {
         return .ok;
     };
 
+    // The type that a declaration says it has. Fills in the length of `[_]T`.
+    pub const declared_type = fn(self: *Checker, source: ast.Declaration) Checked(?Type) {
+        const .some(t) = source.type else { return .ok(.none); };
+        if const .array_type(array) = t.kind {
+            if array.len == .none {
+                if const .literal(literal) = source.value.kind {
+                    if literal.type == .none {
+                        const child = try(.ok) self.item_type(array.child);
+                        return .ok(.some(self.derive(.array(.{ .len = literal.elements.len, .child = child }))));
+                    }
+                }
+                return .err(self.fail(t.span, "'[_]' needs a literal to count, as in '.{{ 1, 2 }}'", .{}));
+            }
+        }
+        return .ok(.some(try(.ok) self.type_value(t)));
+    };
+
     // The value of `const name: T = value` as a `T`, if it has one.
     pub const declared_value = fn(self: *Checker, source: ast.Declaration, t: ?Type, name: []const u8, in_function: bool) Checked(*Node) {
         const span = source.value.span;
@@ -540,9 +571,7 @@ pub const Checker = struct {
             // As if it was `const name = comptime value`.
             self.context.in_comptime = true;
             defer self.context.in_comptime = false;
-            const value = try(.ok) self.declared_value(source, t, name, in_function);
-            _ = try(.ok) self.value_of(value);
-            return .ok(value);
+            return self.evaluate(try(.ok) self.declared_value(source, t, name, in_function));
         }
         const value = if const .some(known) = t { try(.ok) self.check_as(source.value, known) } else {
             // The first ones take the name of what they are assigned to.
@@ -556,7 +585,7 @@ pub const Checker = struct {
 
         // Outside functions, a constant always gets a known value in the end.
         const may_vary = source.is_var || value.constant() == .none && in_function;
-        if may_vary && self.is_comptime_only(value.type) {
+        if may_vary && try(.ok) self.is_comptime_only(value.type) {
             if value.type.is_number() {
                 const keyword = if source.is_var { "var" } else { "const" };
                 return .err(self.fail(span, "'{s}' needs a type, as in '{s} {s}: i32 = ...'", .{ name, keyword, name }));

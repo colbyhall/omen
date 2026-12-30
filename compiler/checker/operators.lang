@@ -49,16 +49,10 @@ pub const arithmetic = fn(self: *Checker, span: Span, op: Tag, left_: *Node, rig
             const is_zero = switch b { .int(value) => value.size == 0, .float(value) => t == .comptime_float && value == 0, _ => false };
             if is_zero { return .err(self.fail(right.span, "division by zero", .{})); }
         }
-        if is_shift {
-            const limit: u16 = if const .int(int) = t { int.bits } else { 128 };
-            const amount = int_of(b);
-            if amount.is_negative || amount.size >= limit {
-                return .err(self.fail(right.span, "can't shift {s} by {s} bits", .{ self.text_of(t), amount.to_text(self.gpa) }));
-            }
-        }
+        if is_shift { try(.ok) check_shift(self, right.span, t, int_of(b)); }
         if const .some(a) = left.constant() {
             if const .float(x) = a { return .ok(self.constant(span, t, .float(round_to(t, fold_float(op, x, float_of(b)))))); }
-            return fold_int(self, span, op, t, int_of(a), int_of(b));
+            return .ok(self.constant(span, t, try(.ok) self.fold_int(span, op, t, int_of(a), int_of(b))));
         }
     }
     if t == .noreturn { return .ok(self.sequence(span, left, right)); }
@@ -75,18 +69,45 @@ pub const sequence = fn(self: *Checker, span: Span, left: *Node, right: *Node) *
     return self.node(span, .noreturn, .block(self.create(typed.Block.{ .id = self.new_id(), .statements = both })));
 };
 
+// If one of these never finishes, this runs the ones up to it, in order.
+pub const unfinished = fn(self: *Checker, span: Span, nodes: []const *Node) ?*Node {
+    for last, i in nodes, 0.. {
+        if last.type != .noreturn { continue; }
+        const statements = self.gpa.alloc(typed.Statement, i + 1);
+        for one, *statement in nodes[0..i + 1], statements { statement.* = .expression(one); }
+        const block = self.create(typed.Block.{ .id = self.new_id(), .statements = statements });
+        return .some(self.node(span, .noreturn, .block(block)));
+    }
+    return .none;
+};
+
 pub const compare = fn(self: *Checker, span: Span, op: Tag, left_: *Node, right_: *Node) Checked(*Node) {
     const t = try(.ok) self.common_type(span, left_, right_);
     const left = try(.ok) self.coerce(left_, t);
     const right = try(.ok) self.coerce(right_, t);
     if t == .noreturn { return .ok(self.sequence(span, left, right)); }
     const is_equality = op == .equal_equal || op == .bang_equal;
-    const has_equality = t == .bool || t == .type || t == .function;
+    if const .container(container) = t { try(.ok) self.resolve_fields(container, span); }
+    const has_equality = switch t {
+        .bool | .type | .pointer(_) | .function(_) => true,
+        _ => t.enum_container() != .none,
+    };
     if !t.is_number() && !(is_equality && has_equality) {
+        if is_equality {
+            if const .some(container) = t.variants() {
+                if container.fields.len > 0 {
+                    const text = "{s} can't be compared like this; use only the name of a variant, as in 'x == .{s}', or a pattern";
+                    return .err(self.fail(span, text, .{ self.text_of(t), container.fields[0].name }));
+                }
+            }
+        }
         return .err(self.fail(span, "{s} can't be compared like this", .{self.text_of(t)}));
     }
     if const .some(a) = left.constant() {
-        if const .some(b) = right.constant() { return .ok(self.constant(span, .bool, .bool(compare_values(op, a, b)))); }
+        if const .some(b) = right.constant() {
+            // Whether equal constants share an address is up to C.
+            if t != .pointer { return .ok(self.constant(span, .bool, .bool(compare_values(op, a, b)))); }
+        }
     }
     try(.ok) self.needs_runtime_type(left);
     try(.ok) self.needs_runtime_type(right);
@@ -94,7 +115,19 @@ pub const compare = fn(self: *Checker, span: Span, op: Tag, left_: *Node, right_
 };
 
 pub const check_unary = fn(self: *Checker, span: Span, op: Tag, source: *const ast.Expr, expected: ?Type) Checked(*Node) {
-    if op == .ampersand { return .err(self.unsupported(span, "'&' in front of a value is")); }
+    if op == .ampersand {
+        // In `&.{ ... }` the literal is what will be pointed to.
+        var inner: ?Type = .none;
+        if const .some(t) = expected {
+            if const .pointer(p) = t { inner = .some(p.child); }
+            if const .slice(p) = t {
+                if const .literal(literal) = source.kind {
+                    if literal.type == .none { inner = .some(self.derive(.array(.{ .len = literal.elements.len, .child = p.child }))); }
+                }
+            }
+        }
+        return self.address_of(span, try(.ok) self.check_expr(source, inner));
+    }
     if op == .bang {
         const operand = try(.ok) self.check_as(source, .bool);
         if operand.constant() != .none { return .ok(self.constant(span, .bool, .bool(operand.is_known(false)))); }
@@ -134,7 +167,7 @@ const float_of = fn(value: Value) f64 {
     return float;
 };
 
-const fold_int = fn(self: *Checker, span: Span, op: Tag, t: Type, a: Number, b: Number) Checked(*Node) {
+pub const fold_int = fn(self: *Checker, span: Span, op: Tag, t: Type, a: Number, b: Number) Checked(Value) {
     if const .int(int) = t {
         const x = a.to_bits();
         const y = b.to_bits();
@@ -145,7 +178,7 @@ const fold_int = fn(self: *Checker, span: Span, op: Tag, t: Type, a: Number, b: 
             .less_less => .some(x << @truncate(u8, y)),
             _ => .none,
         };
-        if const .some(bits) = wrapped { return .ok(self.constant(span, t, .int(int.wrap(bits)))); }
+        if const .some(bits) = wrapped { return .ok(.int(int.wrap(bits))); }
     }
     // The amount of a shift was checked before.
     const count = @truncate(u8, b.size);
@@ -169,13 +202,29 @@ const fold_int = fn(self: *Checker, span: Span, op: Tag, t: Type, a: Number, b: 
             } else {
                 a.is_negative
             };
-            if is_low { return .ok(self.constant(span, t, .int(int.min()))); }
-            const .some(value) = exact else { return .ok(self.constant(span, t, .int(int.max()))); };
-            return .ok(self.constant(span, t, .int(if value.compare(int.max()) == .greater { int.max() } else { value })));
+            if is_low { return .ok(.int(int.min())); }
+            const .some(value) = exact else { return .ok(.int(int.max())); };
+            return .ok(.int(if value.compare(int.max()) == .greater { int.max() } else { value }));
         }
     }
     const .some(value) = exact else { return .err(self.fail(span, "this number is too big", .{})); };
-    return self.int_constant(span, t, value);
+    return self.int_value(span, t, value);
+};
+
+// For the interpreter, which finds out what is on both sides only later.
+pub const fold = fn(self: *Checker, span: Span, binary: Node.Binary, t: Type, a: Value, b: Value) Checked(Value) {
+    const op = binary.op;
+    if const .float(x) = a { return .ok(.float(round_to(t, fold_float(op, x, float_of(b))))); }
+    const amount = int_of(b);
+    if (op == .slash || op == .percent) && amount.size == 0 { return .err(self.fail(binary.right.span, "division by zero", .{})); }
+    if op == .less_less || op == .greater_greater { try(.ok) check_shift(self, binary.right.span, t, amount); }
+    return self.fold_int(span, op, t, int_of(a), amount);
+};
+
+const check_shift = fn(self: *Checker, span: Span, t: Type, amount: Number) Checked(void) {
+    const limit: u16 = if const .int(int) = t { int.bits } else { 128 };
+    if !amount.is_negative && amount.size < limit { return .ok; }
+    return .err(self.fail(span, "can't shift {s} by {s} bits", .{ self.text_of(t), amount.to_text(self.gpa) }));
 };
 
 const fold_float = fn(op: Tag, a: f64, b: f64) f64 {
@@ -219,7 +268,10 @@ const compare_values = fn(op: Tag, a: Value, b: Value) bool {
                 _ => x >= y,
             }
         },
-        .bool(_) | .type(_) | .function(_) => std.hash.eql(Value, a, b) == (op == .equal_equal),
-        .void => @panic("nothing can't be compared"),
+        .bool(x) => (if const .bool(y) = b { x == y } else { false }) == (op == .equal_equal),
+        .type(x) => (if const .type(y) = b { x.eql(y) } else { false }) == (op == .equal_equal),
+        .function(x) => (if const .function(y) = b { x == y } else { false }) == (op == .equal_equal),
+        .variant(x) => (if const .variant(y) = b { x.index == y.index } else { false }) == (op == .equal_equal),
+        _ => @panic("these can't be compared"),
     };
 };

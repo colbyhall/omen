@@ -1,0 +1,144 @@
+// Structs, arrays, slices and pointers.
+
+const Point = struct {
+    x: i32,
+    y: i32 = 7,
+
+    pub const zero: Point = .{ .x = 0, .y = 0 };
+    pub const on_axis = fn(x: i32) Point { return .{ .x = x, .y = 0 }; };
+    pub const sum = fn(self: Point) i32 { return self.x + self.y; };
+    pub const move = fn(self: *Point, by: i32) void { self.x += by; };
+    pub const read = fn(self: *const Point) i32 { return self.y; };
+};
+
+const Line = struct { from: Point, to: Point = .{ .x = 3 }, name: []const u8 = "line" };
+const Empty = struct {};
+
+const Chain = struct { items: []const u16, next: ?*const Chain };
+const last: Chain = .{ .items = &.{ 1, 2 }, .next = .none };
+var chain: Chain = .{ .items = &.{3}, .next = .some(&.{ .items = &.{ 4, 5 }, .next = .some(&.{
+    .items = &.{6}, .next = .some(&.{ .items = &.{7}, .next = .some(&last) }),
+}) }) };
+var origin: Point = .zero;
+var counter: u32 = 0;
+const to_counter: *u32 = &counter;
+const Holder = struct { target: *u32, bytes: [4]u8 };
+var holder: Holder = .{ .target = &counter, .bytes = @splat(3) };
+const table: [_]u16 = .{ 1, 2, 3, 5, 8 };
+const table_end = table[2..];
+const names: [_][]const u8 = .{ "one", "tw\x6f", "three" "!" };
+const grid: [2][3]u8 = .{ .{ 1, 2, 3 }, .{ 4, 5, 6 } };
+const big: [100]u32 = @splat(9);
+const zeros: [8]u64 = @splat(0);
+const joined = "ab" ++ "cd" ++ names[0];
+const more = table ++ table;
+
+const next = fn() u32 {
+    counter += 1;
+    return counter;
+};
+const make = fn(x: i32) Point { return .{ .x = x }; };
+const first = fn(items: []const u16) u16 { return items[0]; };
+const fill = fn(items: []u8, with: u8) void { for *item in items { item.* = with; } };
+const total = fn(items: []const u16) u16 {
+    var sum: u16 = 0;
+    for item in items { sum += item; }
+    return sum;
+};
+
+const structs = fn(n: i32) i32 {
+    var p: Point = .{ .y = n, .x = n + 1 };
+    const q = Point.{ .x = 2 };
+    p.move(q.x);
+    origin.move(n);
+    p.y += 1;
+    p.x = p.sum() + make(n).sum() + make(4).x;
+    var line: Line = .{ .from = p };
+    line.to.x -= 2;
+    line.to = line.from;
+    line.name = "other";
+    line.name.len -= 1;
+    const pointer = &line.from;
+    pointer.x += 1;
+    pointer.* = .on_axis(n);
+    const nothing: Empty = .{};
+    _ = nothing;
+    _ = Empty.{};
+    const pair = .{ n, true, "text" };
+    const named = .{ .a = n, .b = 1.5 };
+    _ = pair[1] && named.b > 1.0;
+    _ = pair.len;
+    return pointer.sum() + pointer.read() + line.to.y + Point.zero.x + pair[0] + named.a;
+};
+
+const arrays = fn(n: usize) u16 {
+    var numbers: [4]u16 = .{ 1, 2, 3, @cast(u16, n) };
+    numbers[n] += 1;
+    numbers[next()] = first(&numbers);
+    numbers[0] *= 2;
+    var rows: [2][3]u8 = grid;
+    rows[1][n] = 9;
+    rows[next() % 2][0] = @cast(u8, next() % 200);
+    fill(&rows[0], 1);
+    fill(rows[1][1..], 2);
+    const slice: []u16 = numbers[1..n];
+    slice[0] = 4;
+    const constant: []const u16 = slice;
+    const part = constant[0..1];
+    const pointer = numbers[0..].ptr;
+    pointer[1] = pointer[0];
+    const again = pointer[1..3];
+    const filled: [6]u16 = @splat(@cast(u16, n));
+    const empty: []u8 = &.{};
+    _ = empty.len;
+    _ = zeros[n] == 0;
+    return total(part) + total(&table) + total(table_end) + total(&more) + again[0] + filled[n]
+        + table[n] + table[1] + @cast(u16, big[n] % 7) + @cast(u16, names[n].len) + total(&.{ 1, 2, table[n] });
+};
+
+const text = fn(n: usize) u8 {
+    const words = "some words";
+    const all: []const u8 = joined;
+    return words[n] + words[0] + all[n] + words[2..4][n] + "abc"[1..][n];
+};
+
+const pointers = fn(n: u32) u32 {
+    var x = n;
+    const p = &x;
+    p.* += 1;
+    const fixed: *const u32 = p;
+    const unknown: *void = p;
+    const back: *u32 = @ptrCast(*u32, unknown);
+    const bytes = @ptrCast([*]const u8, fixed);
+    const wide = @ptrCast(*const u32, bytes);
+    const copy = &next();
+    to_counter.* += 1;
+    holder.target.* += holder.bytes[1];
+    _ = p == back;
+    _ = &origin != &origin;
+    return fixed.* + back.* + bytes[0] + wide.* + copy.*;
+};
+
+// None of these calls and literals ever happen.
+const unfinished = fn(p: Point, which: u8, f: fn(Point, i32) Point) Point {
+    const same = fn(a: Point, b: i32) Point { return a; };
+    if which == 0 { return same({ return p; }, 1); }
+    if which == 1 { return f(p, { return p; }); }
+    if which == 2 { return .{ .x = next_x(), .y = { return p; } }; }
+    if which == 3 { _ = .{ p, next_x(), { return p; }, 1 }; }
+    if which == 4 { return same(p, { return p; }); }
+    const items: [2]Point = .{ p, { return p; } };
+    return items[0];
+};
+const next_x = fn() i32 { return @cast(i32, next()); };
+
+pub const main = fn() void {
+    _ = chain.next;
+    _ = unfinished(.zero, 1, move_by);
+    _ = structs(3);
+    _ = arrays(2);
+    _ = text(1);
+    _ = pointers(4);
+};
+
+const move_by = fn(p: Point, by: i32) Point { return .{ .x = p.x + by, .y = p.y }; };

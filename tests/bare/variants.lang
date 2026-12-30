@@ -1,0 +1,171 @@
+// Enums, unions, options and patterns.
+
+const Color = enum { red, green, blue };
+const Level = enum(i16) { low = -5, middle, high = 100, top };
+const Wide = enum { small = 1, large = 70000 };
+const Shape = union(enum) {
+    empty,
+    circle: f32,
+    square: struct { side: i32, color: Color },
+    pair: [2]u8,
+    nested: ?u8,
+
+    pub const unit: Shape = .circle(1.0);
+    pub const area = fn(self: Shape) f32 {
+        return switch self {
+            .empty => 0.0,
+            .circle(r) => r * r * 3.0,
+            .square(s) => @cast(f32, s.side),
+            .pair(items) => @cast(f32, items[0]),
+            .nested(.some(n)) => @cast(f32, n),
+            .nested(.none) => 1.0,
+        };
+    };
+    pub const grow = fn(self: *Shape) void {
+        switch self.* {
+            .circle(*r) => r.* += 1.0,
+            .square(*s) => {
+                s.side += 1;
+                s.color = .blue;
+            },
+            _ => {},
+        }
+    };
+};
+const Result = union(enum) { ok: u32, err: Color };
+const One = union(enum) { only: u8 };
+
+const favorite: Color = .blue;
+const shapes: [_]Shape = .{ .empty, .circle(2.5), .square(.{ .side = 3, .color = .green }), .nested(.none), Shape.unit };
+var current: Shape = .pair(.{ 1, 2 });
+
+const number_of = fn(color: Color) u8 {
+    return switch color { .red => 1, .green | .blue => 2 };
+};
+
+const kind = fn(n: i32) u8 {
+    return switch n {
+        0 => 0,
+        1..=9 | -5 => 1,
+        -4..=-1 => 2,
+        'a' => 3,
+        _ => 4,
+    };
+};
+
+const both = fn(a: bool, small: u8) u8 {
+    const x: u8 = switch a { true => 1, false => 2 };
+    return x + switch small { 0..=127 => 0, 128..=255 => 1 };
+};
+
+const divide = fn(a: u32, b: u32) Result {
+    if b == 0 { return .err(.red); }
+    return .ok(a / b);
+};
+
+const find = fn(items: []const u8, wanted: u8) ?usize {
+    for item, i in items, 0.. { if item == wanted { return .some(i); } }
+    return .none;
+};
+
+const unwrap = fn(a: u32, b: u32) u32 {
+    const .ok(x) = divide(a, b) else .err(color) { return number_of(color); };
+    const .ok(y) = divide(x, 2) else { return 0; };
+    var .some(at) = find("abc", 'b') else { return 1; };
+    at += 1;
+    const .some(known) = find_known else { return 2; };
+    return x + y + @cast(u32, at) + known;
+};
+const find_known: ?u32 = .some(4);
+
+const conditions = fn(shape: *Shape, option: ?*u32, maybe: ?u8) i32 {
+    var sum: i32 = 0;
+    if const .circle(r) = shape.* { sum += @cast(i32, r); }
+    if const .square(*s) = shape.* { s.side *= 2; } else { sum += 1; }
+    if var .some(x) = maybe {
+        x +|= 200;
+        sum += x;
+    }
+    if const .some(p) = option { p.* += 1; }
+    if const .some(1..=5 | 9) = maybe { sum += 3; }
+    if const .square(_) = shape.* { sum += 5; }
+    if const .some(_) = option { sum += 7; }
+    if const .some(k) = find_known { sum += @cast(i32, k); }
+    var left: ?u8 = maybe;
+    while const .some(n) = left {
+        left = if n == 0 { .none } else { .some(n / 2) };
+        sum += 1;
+    }
+    const value = if const .some(n) = maybe { n } else { 3 };
+    return sum + value;
+};
+
+const machine = fn(start: Color) u32 {
+    var steps: u32 = 0;
+    run: switch start {
+        .red => {
+            steps += 1;
+            continue :run .green;
+        },
+        .green => {
+            if steps > 5 { break :run; }
+            steps += 2;
+            continue :run if steps == 3 { .red } else { .blue };
+        },
+        .blue => continue :run .green,
+    }
+    const result: u32 = pick: switch steps {
+        0 => 1,
+        1 => break :pick 5,
+        _ => {
+            if steps == 6 { continue :pick 1; }
+            9
+        },
+    };
+    return result + steps;
+};
+
+const names = fn(a: Shape, b: Result) u32 {
+    const all = switch b {
+        .ok(n) => n,
+        .err(.red) => 1,
+        .err(c) => @cast(u32, c),
+    };
+    const some: u8 = switch a {
+        .nested(.some(n)) | .nested(.some(n)) => n,
+        _ => 0,
+    };
+    return all + some;
+};
+
+const numbers = fn(n: u8, level: Level) i16 {
+    const color = @cast(Color, n);
+    const back: i16 = @cast(i16, level);
+    _ = color == .red || .blue != color;
+    _ = @cast(Level, back);
+    _ = @cast(Wide, n);
+    return back + @cast(i16, color) + @cast(i16, Level.top) + @cast(i16, @cast(Level, 100));
+};
+
+const read = fn(shape: Shape, color: Color) usize {
+    const .some(square) = @variant(shape, "square") else { return @tagName(color).len; };
+    if const .some(r) = @variant(&shape, "circle") { _ = r; }
+    const one: One = .only(3);
+    _ = @variant(one, "only");
+    return @tagName(square.color).len + @tagName(shape).len + @tagName(favorite).len;
+};
+
+pub const main = fn() void {
+    for shape in shapes { _ = shape.area(); }
+    current.grow();
+    var n: u32 = 3;
+    _ = number_of(favorite) + kind(4) + both(true, 200);
+    _ = unwrap(8, 2);
+    _ = conditions(&current, .some(&n), .some(4));
+    _ = machine(.red);
+    _ = names(.nested(.some(3)), .ok(2));
+    _ = numbers(1, .low);
+    _ = read(.empty, .green);
+    switch @sizeOf(usize) { 8 => {}, _ => @compileError("only 64 bits") }
+    switch Color { Color => {}, _ => @compileError("wrong type") }
+};

@@ -1,0 +1,8 @@
+// These would never end.
+
+const A = struct { a: ?A };
+const B = struct { c: C };
+const C = union(enum) { b: [2]B, none };
+const Fine = struct { next: ?*const Fine, all: []const Fine };
+
+pub const main = fn() void {};

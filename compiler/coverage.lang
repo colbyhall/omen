@@ -1,0 +1,118 @@
+// Works out whether the arms of a `switch` handle every value, and whether an arm can
+// run at all.
+
+const std = @import("std");
+const Number = @import("number.lang").Number;
+const typed = @import("typed.lang");
+const Allocator = std.mem.Allocator;
+const ArrayList = std.ArrayList;
+const Pattern = typed.Pattern;
+const Type = typed.Type;
+
+// Splits `a | b` into separate patterns.
+pub const flatten = fn(gpa: Allocator, list: *ArrayList(Pattern), pattern: Pattern) void {
+    if const .any_of(patterns) = pattern {
+        for one in patterns { flatten(gpa, list, one); }
+    } else {
+        list.append(gpa, pattern);
+    }
+};
+
+const matches_all = fn(pattern: Pattern) bool { return pattern == .any || pattern == .bind; };
+
+// What the patterns say about the payload of one variant.
+const payloads = fn(gpa: Allocator, patterns: []const Pattern, index: u32) []const Pattern {
+    var list: ArrayList(Pattern) = .empty;
+    for pattern in patterns {
+        const .variant(variant) = pattern else { continue; };
+        if variant.index == index { flatten(gpa, &list, payload_of(variant.payload)); }
+    }
+    return list.items;
+};
+
+const payload_of = fn(payload: ?*const Pattern) Pattern {
+    return if const .some(pattern) = payload { pattern.* } else { .any };
+};
+
+// Describes a value that no pattern matches. None if every value is handled.
+pub const missing = fn(gpa: Allocator, t: Type, patterns: []const Pattern) ?[]const u8 {
+    const .some(what) = missing_part(gpa, t, patterns) else { return .none; };
+    // This one is a sentence of its own.
+    if t == .type { return .some(what); }
+    return .some(std.fmt.alloc(gpa, "'{s}'", .{what}));
+};
+
+const missing_part = fn(gpa: Allocator, t: Type, patterns: []const Pattern) ?[]const u8 {
+    for pattern in patterns { if matches_all(pattern) { return .none; } }
+    if const .some(container) = t.variants() {
+        for field, i in container.fields, 0.. {
+            const inner = payloads(gpa, patterns, @cast(u32, i));
+            if inner.len == 0 { return .some(std.fmt.alloc(gpa, ".{s}", .{field.name})); }
+            if const .some(what) = missing_part(gpa, field.type, inner) {
+                return .some(std.fmt.alloc(gpa, ".{s}({s})", .{ field.name, what }));
+            }
+        }
+        return .none;
+    }
+    switch t {
+        .bool => {
+            if !has_bool(patterns, true) { return .some("true"); }
+            return if has_bool(patterns, false) { .none } else { .some("false") };
+        },
+        .int(int) => {
+            const value = try(.some) gap(gpa, patterns, int.min(), int.max());
+            return .some(value.to_text(gpa));
+        },
+        .type => return .some("every type; add a '_' arm"),
+        _ => return .some("_"),
+    }
+};
+
+const has_bool = fn(patterns: []const Pattern, wanted: bool) bool {
+    for pattern in patterns { if const .bool(value) = pattern { if value == wanted { return true; } } }
+    return false;
+};
+
+const Range = struct { first: Number, last: Number };
+
+// The first number from `first` to `last` that is in none of the ranges.
+const gap = fn(gpa: Allocator, patterns: []const Pattern, first: Number, last: Number) ?Number {
+    var ranges: ArrayList(Range) = .empty;
+    for pattern in patterns {
+        if const .range(range) = pattern { ranges.append(gpa, .{ .first = range.first, .last = range.last }); }
+    }
+    const starts_first = fn(a: Range, b: Range) bool { return a.first.compare(b.first) == .less; };
+    std.algo.sort_by(ranges.items, starts_first);
+    var next = first;
+    for range in ranges.items {
+        if range.first.compare(next) == .greater { break; }
+        if range.last.compare(next) == .less { continue; }
+        if range.last.compare(last) != .less { return .none; }
+        next = try(.some) range.last.add(.of(1));
+    }
+    return .some(next);
+};
+
+// Whether the earlier patterns already match everything that this one does.
+pub const covered = fn(gpa: Allocator, t: Type, earlier: []const Pattern, pattern: Pattern) bool {
+    for one in earlier { if matches_all(one) { return true; } }
+    switch pattern {
+        .any | .bind(_) => return missing_part(gpa, t, earlier) == .none,
+        .variant(variant) => {
+            const inner = payloads(gpa, earlier, variant.index);
+            if inner.len == 0 { return false; }
+            const .container(container) = t else { @panic("only enums and unions have variants"); };
+            return covered(gpa, container.fields[variant.index].type, inner, payload_of(variant.payload));
+        },
+        .bool(value) => return has_bool(earlier, value),
+        .range(range) => return gap(gpa, earlier, range.first, range.last) == .none,
+        .type(value) => {
+            for one in earlier { if const .type(other) = one { if other.eql(value) { return true; } } }
+            return false;
+        },
+        .any_of(patterns) => {
+            for one in patterns { if !covered(gpa, t, earlier, one) { return false; } }
+            return true;
+        },
+    }
+};

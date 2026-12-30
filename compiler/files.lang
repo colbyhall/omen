@@ -29,6 +29,8 @@ pub const Files = struct {
     gpa: Allocator,
     list: ArrayList(*const File) = .empty,
     target: Target = .host,
+    // What was read, by path. None if that failed.
+    contents: std.HashMap([]const u8, ?[]const u8) = .empty,
 
     // None if there is no room for more positions.
     pub const add = fn(self: *Files, path: []const u8, source: []const u8) ?*const File {
@@ -46,8 +48,15 @@ pub const Files = struct {
     };
 
     pub const load = fn(self: *Files, path: []const u8) ?*const File {
-        const .ok(source) = std.fs.read(self.gpa, path) else { return .none; };
-        return self.add(path, source);
+        return self.add(path, try(.some) self.read(path));
+    };
+
+    // The same file is only read once.
+    pub const read = fn(self: *Files, path: []const u8) ?[]const u8 {
+        if const .some(known) = self.contents.get(path) { return known; }
+        const contents: ?[]const u8 = if const .ok(text) = std.fs.read(self.gpa, path) { .some(text) } else { .none };
+        self.contents.put(self.gpa, path, contents);
+        return contents;
     };
 
     // The path of `name` when imported from a file. The same file always gets the

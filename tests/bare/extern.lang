@@ -1,0 +1,24 @@
+// Values from C can hold a number that no variant has.
+
+const Color = enum(u8) { red, green };
+const Mode = enum(i32) { off = -1, on = 1 };
+const Inner = struct { color: Color, count: i32 };
+const Event = struct { mode: Mode, parts: [3]Inner, pointer: ?*Inner };
+
+const next_mode = extern fn(Color) Mode;
+const next_event = extern fn(*const Event, ?fn(Mode) Color, *void) Event;
+const next_pointer = extern fn([*]const u8, usize) ?*Inner;
+
+const back = fn(mode: Mode) Color { return @cast(Color, @cast(i32, mode)); };
+
+const use = fn(f: fn(Color) Mode, event: Event) void {
+    var other = event;
+    _ = f(.red);
+    _ = next_event(&event, .some(back), &other);
+    _ = next_event(&event, .none, &other.parts);
+    if const .some(inner) = next_pointer("abc".ptr, 3) { inner.count += 1; }
+};
+
+pub const main = fn() void {
+    use(next_mode, .{ .mode = next_mode(.red), .parts = @splat(.{ .color = .green, .count = 2 }), .pointer = .none });
+};

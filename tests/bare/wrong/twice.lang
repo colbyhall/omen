@@ -1,0 +1,7 @@
+// Contains itself through another type.
+
+const B = struct { c: C };
+const C = union(enum) { b: [2]B, none };
+const Size = struct { x: [@sizeOf(B)]u8 };
+
+pub const main = fn() void {};

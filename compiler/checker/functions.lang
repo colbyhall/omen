@@ -4,9 +4,10 @@ const std = @import("std");
 const ast = @import("../ast.lang");
 const checker = @import("../checker.lang");
 const typed = @import("../typed.lang");
+const place_of = @import("patterns.lang").place_of;
 const Checked = checker.Checked;
 const Checker = checker.Checker;
-const Failed = checker.Failed;
+const ArrayList = std.ArrayList;
 const Node = typed.Node;
 const Scope = checker.Scope;
 const Span = ast.Span;
@@ -94,12 +95,21 @@ const is_c_name = fn(text: []const u8) bool {
 
 // Fails for types that a C function can't take or return.
 const needs_c_type = fn(self: *Checker, span: Span, t: Type) Checked(void) {
-    if self.is_comptime_only(t) {
-        return .err(self.fail(span, "{s} only exists while compiling, so C can't use it", .{self.text_of(t)}));
+    const text = self.text_of(t);
+    if try(.ok) self.is_comptime_only(t) {
+        return .err(self.fail(span, "{s} only exists while compiling, so C can't use it", .{text}));
     }
-    if const .function(signature) = t {
-        for param in signature.params { try(.ok) needs_c_type(self, span, param); }
-        try(.ok) needs_c_type(self, span, signature.return_type);
+    switch t {
+        .slice(_) => return .err(self.fail(span, "C has no slices; pass '.ptr' and '.len' instead of {s}", .{text})),
+        .array(_) => return .err(self.fail(span, "C can't take an array itself; pass a pointer instead of {s}", .{text})),
+        .container(_) => if t.is_union() && !t.is_nullable() {
+            return .err(self.fail(span, "C doesn't know {s}; only an optional pointer or function works", .{text}));
+        },
+        .function(signature) => {
+            for param in signature.params { try(.ok) needs_c_type(self, span, param); }
+            return needs_c_type(self, span, signature.return_type);
+        },
+        _ => {},
     }
     return .ok;
 };
@@ -151,7 +161,7 @@ pub const need_body = fn(self: *Checker, pending: *const checker.Pending) Checke
     const saved = self.enter(pending.scope);
     defer self.context = saved;
     self.context.function = .some(function);
-    self.context.in_comptime = self.is_comptime_function(function);
+    self.context.in_comptime = try(.ok) self.is_comptime_function(function);
     const body = try(.ok) self.check_block(pending.body, .some(.void));
     if body.type != .noreturn && function.return_type != .void {
         const end = pending.body.span.end;
@@ -165,27 +175,68 @@ pub const need_body = fn(self: *Checker, pending: *const checker.Pending) Checke
     return .ok;
 };
 
-pub const call_function = fn(self: *Checker, span: Span, callee: *Node, args: []const *ast.Expr) Checked(*Node) {
+// `receiver` is what comes before the dot in `a.f()`. It is passed first.
+pub const call_function = fn(self: *Checker, span: Span, callee: *Node, receiver: ?*Node, args: []const *ast.Expr) Checked(*Node) {
     const .function(signature) = callee.type else {
         return .err(self.fail(callee.span, "expected a function to call, found {s}", .{self.text_of(callee.type)}));
     };
     const known: ?*typed.Function = if const .constant(.function(function)) = callee.kind { .some(function) } else { .none };
-    if args.len != signature.params.len {
+    var values: ArrayList(*Node) = .empty;
+    if const .some(first) = receiver { values.append(self.gpa, first); }
+    if args.len + values.items.len != signature.params.len {
         const name = if const .some(function) = known { std.fmt.alloc(self.gpa, "'{s}'", .{function.name}) } else { "this function" };
-        return .err(self.fail(span, "{s} takes {d} argument(s), found {d}", .{ name, signature.params.len, args.len }));
+        const wanted = signature.params.len - values.items.len;
+        return .err(self.fail(span, "{s} takes {d} argument(s), found {d}", .{ name, wanted, args.len }));
     }
-    const values = self.gpa.alloc(*Node, args.len);
-    for arg, param, *value in args, signature.params, values { value.* = try(.ok) self.check_as(arg, param); }
+    for arg, param in args, signature.params[values.items.len..] { values.append(self.gpa, try(.ok) self.check_as(arg, param)); }
+    if const .some(node) = self.unfinished(span, values.items) { return .ok(node); }
     const .some(function) = known else {
-        return .ok(self.node(span, signature.return_type, .call_value(.{ .callee = callee, .args = values })));
+        return .ok(self.node(span, signature.return_type, .call_value(.{ .callee = callee, .args = values.items })));
     };
     // Calls that only make sense while compiling run right away, if they can.
-    if self.is_comptime_function(function) { return .err(self.unsupported(span, "running this while compiling is")); }
-    return .ok(self.node(span, function.return_type, .call(.{ .function = function, .args = values })));
+    if try(.ok) self.is_comptime_function(function) { return .err(self.unsupported(span, "running this while compiling is")); }
+    return .ok(self.node(span, function.return_type, .call(.{ .function = function, .args = values.items })));
 };
 
-// `base.name(args)`, where `base` is a value.
-pub const check_method = fn(self: *Checker, span: Span, base: *Node, name: []const u8) Failed {
+// `base.name(args)`, where `base` is a value or a pointer to one.
+pub const check_method = fn(self: *Checker, span: Span, base: *Node, name: []const u8, args: []const *ast.Expr) Checked(*Node) {
+    const t = if const .pointer(p) = base.type { p.child } else { base.type };
     const name_span: Span = .{ .start = base.span.start, .end = span.end };
-    return self.fail(name_span, "{s} has no functions, so there is no '{s}'", .{ self.text_of(base.type), name });
+    const .container(container) = t else {
+        return .err(self.fail(name_span, "{s} has no functions, so there is no '{s}'", .{ self.text_of(t), name }));
+    };
+    try(.ok) self.resolve_fields(container, span);
+    if container.kind == .@"struct" {
+        if const .some(index) = container.find(name) {
+            // A function in a field doesn't know what it is a field of.
+            if container.fields[index].type == .function {
+                return self.call_function(span, try(.ok) self.field_of(name_span, base, name), .none, args);
+            }
+            return .err(self.fail(name_span, "'{s}' is a field, not a function", .{name}));
+        }
+    }
+    const callee = try(.ok) self.namespace_member(name_span, t, name);
+    const .function(signature) = callee.type else {
+        return .err(self.fail(name_span, "'{s}' is {s}, not a function", .{ name, self.text_of(callee.type) }));
+    };
+
+    // The first parameter can be the value or a pointer to it.
+    const first: Type = if signature.params.len > 0 { signature.params[0] } else { .void };
+    if first.eql(t) {
+        const receiver = if base.type == .pointer { try(.ok) self.deref(base.span, base) } else { base };
+        return self.call_function(span, callee, .some(receiver), args);
+    }
+    if const .pointer(p) = first {
+        if p.child.eql(t) {
+            var receiver = base;
+            if base.type != .pointer {
+                if !p.is_const && place_of(base) != .variable {
+                    return .err(self.fail(base.span, "'{s}' changes this, so it has to be a 'var'", .{name}));
+                }
+                receiver = try(.ok) self.address_of(base.span, base);
+            }
+            return self.call_function(span, callee, .some(try(.ok) self.coerce(receiver, first)), args);
+        }
+    }
+    return .err(self.fail(name_span, "'{s}' doesn't take a {s} first, so it can't be called on one", .{ name, self.text_of(t) }));
 };

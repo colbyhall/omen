@@ -9,7 +9,6 @@ const string = std.string;
 const ArrayList = std.ArrayList;
 const Checked = checker.Checked;
 const Checker = checker.Checker;
-const Failed = checker.Failed;
 const Node = typed.Node;
 const Span = ast.Span;
 const Type = typed.Type;
@@ -21,7 +20,13 @@ pub const check_as = fn(self: *Checker, expr: *const ast.Expr, t: Type) Checked(
 pub const type_value = fn(self: *Checker, expr: *const ast.Expr) Checked(Type) {
     const t = try(.ok) self.return_type(expr);
     if t == .noreturn { return .err(self.fail(expr.span, "'noreturn' only works as what a function returns", .{})); }
-    if t == .container { return .err(self.unsupported(expr.span, "using a struct as the type of something is")); }
+    return .ok(t);
+};
+
+// The `T` in `[*]T`, `[]T`, `[n]T` and `?T`.
+pub const item_type = fn(self: *Checker, expr: *const ast.Expr) Checked(Type) {
+    const t = try(.ok) self.type_value(expr);
+    if t == .void { return .err(self.fail(expr.span, "'void' has no values, so it can't be used here", .{})); }
     return .ok(t);
 };
 
@@ -29,10 +34,10 @@ pub const type_value = fn(self: *Checker, expr: *const ast.Expr) Checked(Type) {
 pub const return_type = fn(self: *Checker, expr: *const ast.Expr) Checked(Type) {
     const value = try(.ok) self.check_expr(expr, .some(.type));
     if value.type != .type { return .err(self.fail(expr.span, "expected a type, found {s}", .{self.text_of(value.type)})); }
-    return known_type(self, value);
+    return self.known_type(value);
 };
 
-const known_type = fn(self: *Checker, value: *const Node) Checked(Type) {
+pub const known_type = fn(self: *Checker, value: *const Node) Checked(Type) {
     const .type(t) = try(.ok) self.value_of(value) else { @panic("expected a type"); };
     return .ok(t);
 };
@@ -50,14 +55,26 @@ pub const check_expr = fn(self: *Checker, expr: *const ast.Expr, expected: ?Type
             return .ok(self.constant(span, .comptime_int, .int(.of(value))));
         },
         .bool(value) => return .ok(self.constant(span, .bool, .bool(value))),
-        .string(_) => return .err(self.unsupported(span, "a string is")),
-        .variant(name) => return .err(check_variant(self, span, expected, name)),
-        .literal(_) => return .err(self.unsupported(span, "a literal with braces is")),
-        .field(field) => return check_field(self, span, field.base, field.name),
-        .deref(_) => return .err(self.unsupported(span, "'.*' is")),
-        .index(_) | .slice(_) => return .err(self.unsupported(span, "'[' after a value is")),
+        .string(pieces) => return check_string(self, span, pieces),
+        .variant(name) => return check_variant(self, span, span, expected, name, .none),
+        .literal(literal) => {
+            if const .some(t) = literal.type { return self.check_literal(span, try(.ok) self.type_value(t), literal.elements); }
+            const .some(t) = expected else { return self.check_anonymous(span, literal.elements); };
+            return self.check_literal(span, t, literal.elements);
+        },
+        .field(field) => return self.field_of(span, try(.ok) self.check_expr(field.base, .none), field.name),
+        .deref(base) => {
+            const pointer = try(.ok) self.check_expr(base, .none);
+            if pointer.type == .noreturn { return .ok(pointer); }
+            if pointer.type != .pointer {
+                return .err(self.fail(pointer.span, "'.*' needs a pointer, found {s}", .{self.text_of(pointer.type)}));
+            }
+            return self.deref(span, pointer);
+        },
+        .index(index) => return self.check_index(span, index.base, index.index),
+        .slice(slice) => return self.check_slice(span, slice.base, slice.start, slice.end),
         .pointer_type(_) | .slice_type(_) | .many_type(_) | .array_type(_) | .optional_type(_) => {
-            return .err(self.unsupported(span, "this type is"));
+            return .ok(self.constant(span, .type, .type(try(.ok) check_derived_type(self, expr))));
         },
         .container(source) => return .ok(self.constant(span, .type, .type(try(.ok) self.new_container(source, "anonymous", span)))),
         .unary(unary) => return self.check_unary(span, unary.op, unary.operand, expected),
@@ -70,20 +87,61 @@ pub const check_expr = fn(self: *Checker, expr: *const ast.Expr, expected: ?Type
         .while_(source) => return self.check_while(span, source.label, source.condition, source.body),
         .builtin(name) => return .err(self.fail(span, "'@{s}' has to be called", .{name})),
         .for_(source) => return self.check_for(span, source.label, source.names, source.inputs, source.body),
-        .switch_(_) => return .err(self.unsupported(span, "'switch' is")),
+        .switch_(source) => return self.check_switch(span, source.label, source.operand, source.arms, expected),
         .try_(_) => return .err(self.unsupported(span, "'try' is")),
         .comptime_(operand) => {
             if operand.kind == .for_ { return .err(self.unsupported(span, "'comptime for' is")); }
             if self.context.in_comptime { return self.check_expr(operand, expected); }
-            const saved = self.context;
-            defer self.context = saved;
-            self.context.target = .none;
-            self.context.in_comptime = true;
-            const value = try(.ok) self.check_expr(operand, expected);
-            _ = try(.ok) self.value_of(value);
-            return .ok(value);
+            return self.check_comptime(operand, expected);
         },
     }
+};
+
+// `comptime expr`, in code that otherwise runs later.
+pub const check_comptime = fn(self: *Checker, expr: *const ast.Expr, expected: ?Type) Checked(*Node) {
+    const saved = self.context;
+    defer self.context = saved;
+    self.context.target = .none;
+    self.context.in_comptime = true;
+    return self.evaluate(try(.ok) self.check_expr(expr, expected));
+};
+
+// `*T`, `[]T`, `[*]T`, `[n]T` or `?T`
+const check_derived_type = fn(self: *Checker, expr: *const ast.Expr) Checked(Type) {
+    switch expr.kind {
+        // `*void` points to something unknown.
+        .pointer_type(p) => {
+            return .ok(self.derive(.pointer(.{ .is_const = p.is_const, .child = try(.ok) self.type_value(p.child) })));
+        },
+        .slice_type(p) => return .ok(self.derive(.slice(.{ .is_const = p.is_const, .child = try(.ok) self.item_type(p.child) }))),
+        .many_type(p) => {
+            return .ok(self.derive(.many_pointer(.{ .is_const = p.is_const, .child = try(.ok) self.item_type(p.child) })));
+        },
+        .array_type(array) => {
+            const .some(source) = array.len else {
+                return .err(self.fail(expr.span, "'[_]' only works as the type of a declaration", .{}));
+            };
+            const .int(len) = try(.ok) self.value_of(try(.ok) self.check_as(source, Type.usize_)) else {
+                @panic("expected a whole number");
+            };
+            return .ok(self.derive(.array(.{ .len = @cast(u64, len.size), .child = try(.ok) self.item_type(array.child) })));
+        },
+        .optional_type(child) => return .ok(self.derive(.optional(try(.ok) self.item_type(child)))),
+        _ => @panic("this isn't one of these types"),
+    }
+};
+
+// `span` is where the type is missing if nothing is expected.
+const check_variant = fn(
+    self: *Checker,
+    span: Span,
+    name_span: Span,
+    expected: ?Type,
+    name: []const u8,
+    args: ?[]const *ast.Expr,
+) Checked(*Node) {
+    const .some(t) = expected else { return .err(self.fail(name_span, "the type of '.{s}' isn't known here", .{name})); };
+    return self.check_variant(span, t, name, args);
 };
 
 const check_binary = fn(self: *Checker, expr: *const ast.Expr, expected: ?Type) Checked(*Node) {
@@ -102,18 +160,22 @@ const check_binary = fn(self: *Checker, expr: *const ast.Expr, expected: ?Type) 
             return .ok(self.node(span, .bool, .logical(.{ .op = op, .left = left, .right = right })));
         },
         .equal_equal | .bang_equal | .less | .less_equal | .greater | .greater_equal => {
+            const is_equality = op == .equal_equal || op == .bang_equal;
+            const tags = "comparing a union with the name of a variant is";
             // In `.add == op`, the right side says what `.add` is.
             if binary.left.kind == .variant && binary.right.kind != .variant {
                 const right = try(.ok) self.check_expr(binary.right, .none);
+                if is_equality && right.type.is_union() { return .err(self.unsupported(span, tags)); }
                 const left = try(.ok) self.check_expr(binary.left, .some(right.type));
                 return self.compare(span, op, left, right);
             }
             const left = try(.ok) self.check_expr(binary.left, .none);
+            if binary.right.kind == .variant && is_equality && left.type.is_union() { return .err(self.unsupported(span, tags)); }
             // Numbers of different types can still be compared.
             const right = try(.ok) self.check_expr(binary.right, if left.type.is_number() { .none } else { .some(left.type) });
             return self.compare(span, op, left, right);
         },
-        .plus_plus => return .err(self.unsupported(span, "'++' is")),
+        .plus_plus => return self.check_concat(span, binary.left, binary.right),
         _ => {
             const is_number = if const .some(t) = expected { t.is_number() } else { false };
             const number: ?Type = if is_number { expected } else { .none };
@@ -170,34 +232,21 @@ const check_if = fn(
 
 const check_call = fn(self: *Checker, span: Span, callee: *const ast.Expr, args: []const *ast.Expr, expected: ?Type) Checked(*Node) {
     switch callee.kind {
-        .builtin(name) => return self.check_builtin(span, name, args),
-        .variant(name) => {
-            // The type can be missing for the name alone.
-            const where = if expected == .none { callee.span } else { span };
-            return .err(check_variant(self, where, expected, name));
-        },
+        .builtin(name) => return self.check_builtin(span, name, args, expected),
+        .variant(name) => return check_variant(self, span, callee.span, expected, name, .some(args)),
         .field(field) => {
             const base = try(.ok) self.check_expr(field.base, .none);
             if base.type == .noreturn { return .ok(base); }
-            if base.type != .type { return .err(self.check_method(span, base, field.name)); }
-            const t = try(.ok) known_type(self, base);
-            return self.call_function(span, try(.ok) self.namespace_member(callee.span, t, field.name), args);
+            if base.type != .type { return self.check_method(span, base, field.name, args); }
+            const t = try(.ok) self.known_type(base);
+            if const .some(container) = t.variants() {
+                try(.ok) self.resolve_fields(container, span);
+                if container.find(field.name) != .none { return self.check_variant(span, t, field.name, .some(args)); }
+            }
+            return self.call_function(span, try(.ok) self.namespace_member(callee.span, t, field.name), .none, args);
         },
-        _ => return self.call_function(span, try(.ok) self.check_expr(callee, .none), args),
+        _ => return self.call_function(span, try(.ok) self.check_expr(callee, .none), .none, args),
     }
-};
-
-const check_field = fn(self: *Checker, span: Span, base_source: *const ast.Expr, name: []const u8) Checked(*Node) {
-    const base = try(.ok) self.check_expr(base_source, .none);
-    if base.type == .noreturn { return .ok(base); }
-    if base.type == .type { return self.namespace_member(span, try(.ok) known_type(self, base), name); }
-    return .err(self.fail(span, "{s} has no field '{s}'", .{ self.text_of(base.type), name }));
-};
-
-// Only enums and unions have variants, so for now this is always a mistake.
-const check_variant = fn(self: *Checker, span: Span, expected: ?Type, name: []const u8) Failed {
-    const .some(t) = expected else { return self.fail(span, "the type of '.{s}' isn't known here", .{name}); };
-    return self.fail(span, "expected {s}, found the variant '.{s}'", .{ self.text_of(t), name });
 };
 
 // ---- Literals ----
@@ -224,13 +273,7 @@ const check_number = fn(self: *Checker, span: Span, text: []const u8) Checked(*N
     return .ok(self.constant(span, .comptime_int, .int(.of(found))));
 };
 
-// What a string means that has to be known here.
-pub const known_string = fn(self: *Checker, source: *const ast.Expr) Checked([]const u8) {
-    const .string(pieces) = source.kind else {
-        // Nothing else can be a string yet.
-        const value = try(.ok) self.check_expr(source, .none);
-        return .err(self.fail(source.span, "expected []const u8, found {s}", .{self.text_of(value.type)}));
-    };
+const check_string = fn(self: *Checker, span: Span, pieces: []const ast.StringPiece) Checked(*Node) {
     var bytes: ArrayList(u8) = .empty;
     // One at a time, so that no escape goes on in the next one.
     for piece in pieces {
@@ -238,7 +281,7 @@ pub const known_string = fn(self: *Checker, source: *const ast.Expr) Checked([]c
             return .err(self.fail(piece.span, "this string has an unknown escape", .{}));
         }
     }
-    return .ok(bytes.items);
+    return .ok(self.constant(span, self.string_type(), self.string(bytes.items)));
 };
 
 const decode_string = fn(self: *Checker, text: []const u8, bytes: *ArrayList(u8)) bool {

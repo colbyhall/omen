@@ -1,0 +1,5 @@
+// Only wrong because the program uses it.
+
+const join = fn(p: []const u8) void { _ = "a" ++ p; };
+
+pub const main = fn() void { join("b"); };
