@@ -383,6 +383,24 @@ test "mistakes with functions as values" {
     try expectErrors(main ++ "const t = fn() type { return i32; }; const h = fn() void { var v = t; };", &.{.{ "t", "a variable can't hold fn() type, which only exists while compiling" }});
 }
 
+test "mistakes with C functions" {
+    const main = "const main = fn() void { }; ";
+    try expectErrors(main ++ "const f = extern fn(x: []const u8) void;", &.{.{ "[]const u8", "C has no slices; pass '.ptr' and '.len' instead of []const u8" }});
+    try expectErrors(main ++ "const f = extern fn(x: [4]u8) void;", &.{.{ "[4]u8", "C can't take an array itself; pass a pointer instead of [4]u8" }});
+    try expectErrors(main ++ "const f = extern fn() ?i32;", &.{.{ "?i32", "C doesn't know ?i32; only an optional pointer or function works" }});
+    try expectErrors(main ++ "const f = extern(\"a b\") fn() void;", &.{.{ "\"a b\"", "'a b' can't be a name in C" }});
+    try expectErrors(main ++ "const s: struct { f: fn() void } = .{ .f = extern fn() void };", &.{.{ "extern fn() void", "this needs its name in C, as in 'extern(\"puts\") fn'" }});
+    try expectErrors(main ++ "const f = extern fn() i32; const x = f();", &.{.{ "f()", "'f' is a C function, so it only works when the program runs" }});
+    try expectErrors("const main = extern fn() void;", &.{.{ "const main = extern fn() void;", "'main' can't be a C function" }});
+}
+
+test "mistakes with void pointers" {
+    try expectDataError("var n = i; const v: *void = &n; _ = v.*;", "v.*", "what *void points to isn't known; use '@ptrCast' first");
+    try expectDataError("const v: *void = &i;", "&i", "expected *void, found *const usize");
+    try expectDataError("const v: *const void = &i; const n: *const usize = v;", "v", "expected *const usize, found *const void");
+    try expectDataError("const v: ?void = .none;", "void", "'void' has no values, so it can't be used here");
+}
+
 test "mistakes with pointers and built-in functions" {
     try expectDataError("const p = @ptrCast(*u32, &p);", "@ptrCast(*u32, &p)", "*const P can't change what it points to, but *u32 could");
     try expectDataError("const s = \"abc\".ptr; _ = s[1..];", "s[1..]", "[*]const u8 has no length, so this needs an end");

@@ -9,6 +9,7 @@ const Allocator = std.mem.Allocator;
 const std_directory = "<std>";
 const std_files = std.StaticStringMap([]const u8).initComptime(.{
     .{ std_directory ++ "/std.lang", @embedFile("std/std.lang") },
+    .{ std_directory ++ "/c.lang", @embedFile("std/c.lang") },
     .{ std_directory ++ "/debug.lang", @embedFile("std/debug.lang") },
     .{ std_directory ++ "/fmt.lang", @embedFile("std/fmt.lang") },
     .{ std_directory ++ "/heap.lang", @embedFile("std/heap.lang") },

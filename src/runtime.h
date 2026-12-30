@@ -9,6 +9,11 @@
 typedef uint64_t rt_at;
 #define RT_AT(file, line, column) ((rt_at)(file) << 48 | (rt_at)(line) << 20 | (rt_at)(column))
 
+// The name of a function in C, which some systems put a '_' in front of.
+#define RT_TEXT_(x) #x
+#define RT_TEXT(x) RT_TEXT_(x)
+#define RT_SYMBOL(name) __asm__(RT_TEXT(__USER_LABEL_PREFIX__) name)
+
 static _Noreturn void rt_panic(const char *message, rt_at at) {
     fflush(stdout);
     fprintf(stderr, "%s:%u:%u: panic: %s\n", rt_files[at >> 48], (uint32_t)(at >> 20 & 0xfffffff),

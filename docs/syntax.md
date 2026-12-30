@@ -320,6 +320,31 @@ const std = @import("std");
 pub const parse = fn(src: []const u8) Result(Ast, ParseError) { ... };
 ```
 
+### Calling C
+
+`extern fn` declares a function whose body is in C. The name in C is the name of
+the constant, unless another is given in parentheses.
+
+```zig
+const abs = extern fn(i32) i32;
+const init = extern("SDL_Init") fn(flags: u32) i32;
+```
+
+`*void` is C's `void *`: a pointer to something unknown. Other pointers turn into
+it without a cast, and `@ptrCast` gets back. There is no `opaque`; a handle from C
+is wrapped in a struct:
+
+```zig
+const File = struct {
+    handle: *void,
+
+    const fclose = extern fn(file: *void) i32;
+    pub const close = fn(self: File) void { _ = fclose(self.handle); };
+};
+```
+
+C headers can't be imported, so there is no `@cImport`.
+
 ### Unwrapping with `else`
 
 `const <pattern> = expr else <pattern> { };` unwraps one variant and handles the
@@ -480,6 +505,21 @@ Functions as values:
   function with a body.
 - A known function passed as `anytype` stays known, so calls to it are direct.
 
+Calling C:
+
+- An `extern fn` is a function value like any other, but can't run while
+  compiling. Functions of a program can be passed to C as they are.
+- A pointer from C that can be null is a `?*T`, `?[*]T` or `?*void`. A plain `*T`
+  promises that it never is.
+- Structs are stored as in C, with the fields in order, so C can take them. An
+  enum is its integer, so C's enums are `enum(u32)` or `enum(i32)`. C can't take
+  slices, arrays, unions or other options.
+- For arithmetic on a `*void`, cast it to `[*]u8`: `p[a..b].ptr`.
+- `run` and `build` pass whatever follows the file to the C compiler:
+  `lang run a.lang -lsqlite3 helper.c`. The C library is always there.
+- C functions that take any number of arguments, such as `printf`, don't work
+  yet, and neither do variables from C.
+
 Files:
 
 - The path in `@import("dir/a.lang")` starts from the file it is written in.
@@ -522,11 +562,13 @@ The standard library so far:
   `std.heap.default` and `std.heap.Arena`. `Allocator.from(&x)` makes one from
   any type with `pub` functions `alloc_bytes(self: *T, size: usize) [*]u8` and
   `free_bytes(self: *T, bytes: []u8) void`.
+- `std.c.string(gpa, text)` copies text with a zero at the end, for C.
+  `std.c.text(pointer)` is the text up to the zero. A string that is written out
+  can end with its own: `"rb\0".ptr`.
 - `std.mem` also has `eql`, `copy` and `filled`.
 
 Not in the compiler yet: names inside `a | b` patterns, `*name` in a labeled
-`switch`, unions without `(enum)`, `comptime var`, `@bitCast`, and calling C
-functions.
+`switch`, unions without `(enum)`, `comptime var` and `@bitCast`.
 
 ## Open
 

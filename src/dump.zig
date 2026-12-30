@@ -266,6 +266,15 @@ const Dumper = struct {
                 }
                 try w.writeByte(')');
             },
+            .extern_ => |x| {
+                try w.writeAll("(extern ");
+                if (x.name) |name| {
+                    try self.expr(name);
+                    try w.writeByte(' ');
+                }
+                try self.expr(x.function);
+                try w.writeByte(')');
+            },
             .container => |c| {
                 try w.writeByte('(');
                 try w.writeAll(switch (c.kind) {

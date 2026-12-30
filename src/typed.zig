@@ -249,6 +249,8 @@ pub const Function = struct {
     name: []const u8,
     params: []const *Local,
     return_type: Type,
+    /// What it is called in C, if that is where the body is.
+    extern_name: ?[]const u8 = null,
     /// Filled in once the body has been checked.
     body: *Node = undefined,
 };
@@ -290,7 +292,7 @@ pub const Node = struct {
         /// `@cast`, which traps if the value doesn't fit.
         cast: *Node,
         truncate: *Node,
-        /// To a pointer to something else.
+        /// To a pointer to something else, or to a `*void`.
         ptr_cast: struct { operand: *Node, alignment: u64 },
         negate: *Node,
         not: *Node,

@@ -283,7 +283,7 @@ const Interpreter = struct {
             },
             .print => return self.fail(span, "'@print' only works when the program runs", .{}),
             .runtime => return self.fail(span, "this only works when the program runs", .{}),
-            .ptr_cast => return self.fail(span, "'@ptrCast' only works when the program runs", .{}),
+            .ptr_cast => return self.fail(span, "a pointer can only change its type when the program runs", .{}),
             .panic => |operand| {
                 const message = try self.eval(operand);
                 return self.fail(span, "{s}", .{try self.checker.stringBytes(message)});

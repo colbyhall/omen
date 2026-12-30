@@ -773,6 +773,21 @@ const Parser = struct {
                 return self.newExpr(from, .{ .variant = name });
             },
             .kw_fn => return self.parseFunction(),
+            .kw_extern => {
+                _ = self.advance();
+                var name: ?*Expr = null;
+                if (self.eat(.l_paren)) {
+                    name = try self.parseExpr();
+                    try self.expect(.r_paren);
+                }
+                if (self.peek() != .kw_fn) return self.failExpected("'fn' after 'extern'");
+                const saved = self.takes_body;
+                defer self.takes_body = saved;
+                self.takes_body = false;
+                const function = try self.parseFunction();
+                if (saved and self.peek() == .l_brace) return self.failExpected("no body, since that is in C");
+                return self.newExpr(from, .{ .extern_ = .{ .name = name, .function = function } });
+            },
             .kw_struct, .kw_enum, .kw_union => return self.parseContainer(),
             else => return self.failExpected("an expression"),
         }

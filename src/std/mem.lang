@@ -3,11 +3,11 @@ pub const Allocator = union(enum) {
     // The memory of the operating system.
     system,
     // Made by `from`.
-    custom: struct { state: *u8, functions: *const Functions },
+    custom: struct { state: *void, functions: *const Functions },
 
     const Functions = struct {
-        alloc: fn(state: *u8, size: usize) [*]u8,
-        free: fn(state: *u8, bytes: []u8) void,
+        alloc: fn(state: *void, size: usize) [*]u8,
+        free: fn(state: *void, bytes: []u8) void,
     };
 
     // Uses a type of your own, which needs these two functions:
@@ -24,15 +24,15 @@ pub const Allocator = union(enum) {
         if info.is_const { @compileError("'from' can't take a const pointer"); }
         const T = info.child;
         const wrapped = struct {
-            const alloc = fn(state: *u8, size: usize) [*]u8 {
+            const alloc = fn(state: *void, size: usize) [*]u8 {
                 return T.alloc_bytes(@ptrCast(*T, state), size);
             };
-            const free = fn(state: *u8, bytes: []u8) void {
+            const free = fn(state: *void, bytes: []u8) void {
                 T.free_bytes(@ptrCast(*T, state), bytes);
             };
         };
         return .custom(.{
-            .state = @ptrCast(*u8, self),
+            .state = self,
             .functions = &Functions.{ .alloc = wrapped.alloc, .free = wrapped.free },
         });
     };

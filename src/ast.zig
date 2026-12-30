@@ -43,6 +43,8 @@ pub const Expr = struct {
         optional_type: *Expr,
         /// Without a body this is a function type.
         function: struct { params: []const Param, return_type: *Expr, body: ?*Block },
+        /// `extern fn(A) B` or `extern("name") fn(A) B`. The function has no body.
+        extern_: struct { name: ?*Expr, function: *Expr },
         container: Container,
 
         block: *Block,

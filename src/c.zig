@@ -27,8 +27,14 @@ pub fn generate(arena: Allocator, program: typed.Program, files: *const Files) E
     }
     // Constants can point to functions.
     var prototypes: std.ArrayList(u8) = .empty;
-    for (program.functions) |function| try prototypes.print(arena, "{s};\n", .{try g.signature(function)});
     for (program.functions) |function| {
+        try prototypes.appendSlice(arena, try g.signature(function));
+        // Renaming it like this can't clash with what the C headers say.
+        if (function.extern_name) |symbol| try prototypes.print(arena, " RT_SYMBOL(\"{s}\")", .{symbol});
+        try prototypes.appendSlice(arena, ";\n");
+    }
+    for (program.functions) |function| {
+        if (function.extern_name != null) continue;
         try g.out.print(arena, "\n{s} {{", .{try g.signature(function)});
         const before = g.out;
         g.out = .empty;
@@ -145,7 +151,8 @@ const Generator = struct {
 
     fn signature(self: *Generator, function: *const typed.Function) Error![]const u8 {
         var text: std.ArrayList(u8) = .empty;
-        try text.print(self.arena, "static {s} {s}(", .{ try self.cType(function.return_type), try self.name(function.name, function.id) });
+        const linkage = if (function.extern_name == null) "static" else "extern";
+        try text.print(self.arena, "{s} {s} {s}(", .{ linkage, try self.cType(function.return_type), try self.name(function.name, function.id) });
         for (function.params, 0..) |param, i| {
             if (i > 0) try text.appendSlice(self.arena, ", ");
             try text.print(self.arena, "{s} {s}", .{ try self.cType(param.type), try self.name(param.name, param.id) });

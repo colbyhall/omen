@@ -12,13 +12,16 @@ const files_ = @import("files.zig");
 const Files = files_.Files;
 
 const usage =
-    \\usage: lang <command> <file>
+    \\usage: lang <command> <file> [for the C compiler...]
     \\
     \\  run     compile the file and run it
     \\  build   compile the file to lang-out/
     \\  c       print the generated C
     \\  parse   print the syntax tree
     \\  tokens  print the tokens
+    \\
+    \\'run' and 'build' pass whatever follows the file to the C compiler, such as
+    \\'-lsqlite3' for a library or 'helper.c' for more code.
     \\
 ;
 
@@ -34,10 +37,15 @@ pub fn main(init: std.process.Init) !u8 {
     defer err.flush() catch {};
 
     const args = try init.minimal.args.toSlice(arena);
-    const command = (if (args.len == 3) std.meta.stringToEnum(Command, args[1]) else null) orelse {
+    const command = (if (args.len >= 3) std.meta.stringToEnum(Command, args[1]) else null) orelse {
         try err.writeAll(usage);
         return 2;
     };
+    const for_cc = args[3..];
+    if (for_cc.len > 0 and command != .run and command != .build) {
+        try err.writeAll(usage);
+        return 2;
+    }
 
     const path = args[2];
     const limit: Io.Limit = .limited(std.math.maxInt(u32));
@@ -99,13 +107,22 @@ pub fn main(init: std.process.Init) !u8 {
 
     // `-ffp-contract=off` stops C from changing how decimals are rounded, and
     // `-fno-strict-aliasing` lets memory be used as another type.
-    const cc = [_][]const u8{ "cc", "-std=c11", "-O1", "-w", "-ffp-contract=off", "-fno-strict-aliasing", "-o", exe_path, c_path, "-lm" };
-    const cc_status = runProgram(io, &cc) catch |e| {
+    var cc: std.ArrayList([]const u8) = .empty;
+    try cc.appendSlice(arena, &.{ "cc", "-std=c11", "-O1", "-w", "-ffp-contract=off", "-fno-strict-aliasing", "-o", exe_path, c_path });
+    for (for_cc) |arg| try cc.append(arena, arg);
+    try cc.append(arena, "-lm");
+    const cc_status = runProgram(io, cc.items) catch |e| {
         try err.print("can't run the C compiler 'cc': {t}\n", .{e});
         return 1;
     };
     if (cc_status != 0) {
-        try err.print("the C compiler rejected {s}; this is a bug in lang\n", .{c_path});
+        // Only the linker knows whether a C function exists.
+        const uses_c = for_cc.len > 0 or std.mem.indexOf(u8, generated, "\nextern ") != null;
+        if (uses_c) {
+            try err.writeAll("can't build this with C; check the names of the 'extern fn's, and that their libraries are given\n");
+        } else {
+            try err.print("the C compiler rejected {s}; this is a bug in lang\n", .{c_path});
+        }
         return 1;
     }
     if (command == .build) return 0;

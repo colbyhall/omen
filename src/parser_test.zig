@@ -177,3 +177,10 @@ test "a function type leaves the block after it alone" {
     try expectBody("if t == (fn() void { }) { a(); }", "  (if (== t (fn () void (block))) (block\n    (call a)))");
     try expectBody("if f(fn() void { }) { a(); }", "  (if (call f (fn () void (block))) (block\n    (call a)))");
 }
+
+test "extern functions" {
+    try expectExpr("extern fn(i32) bool", "(extern (fn (i32) bool))");
+    try expectExpr("extern(\"b\") fn(x: *void) void", "(extern \"b\" (fn (x: *void) void))");
+    try expectError("const a = extern i32;", "i32", "expected 'fn' after 'extern', found 'i32'");
+    try expectError("const a = extern fn() void { };", "{", "expected no body, since that is in C, found '{'");
+}

@@ -182,14 +182,18 @@ const SignatureContext = struct {
     }
 };
 
-const Conversion = enum { widen, to_const, array_to_slice };
+const Conversion = enum { widen, to_const, array_to_slice, to_void };
 
 /// How to turn one type into another without losing anything.
 fn conversion(from: Type, to: Type) ?Conversion {
     switch (from) {
         .int, .float => return if (fold.widens(from, to)) .widen else null,
         .pointer => |a| switch (to) {
-            .pointer => |b| return if (b.is_const and a.child.eql(b.child)) .to_const else null,
+            .pointer => |b| {
+                if (a.is_const and !b.is_const) return null;
+                if (b.child == .void and a.child != .void) return .to_void;
+                return if (b.is_const and a.child.eql(b.child)) .to_const else null;
+            },
             .slice => |b| {
                 if (a.child != .array or !a.child.array.child.eql(b.child)) return null;
                 // Nothing can be changed through an empty slice.
@@ -199,6 +203,7 @@ fn conversion(from: Type, to: Type) ?Conversion {
         },
         .slice => |a| return if (to == .slice and to.slice.is_const and a.child.eql(to.slice.child)) .to_const else null,
         .many_pointer => |a| {
+            if (to == .pointer and to.pointer.child == .void) return if (a.is_const and !to.pointer.is_const) null else .to_void;
             return if (to == .many_pointer and to.many_pointer.is_const and a.child.eql(to.many_pointer.child)) .to_const else null;
         },
         else => return null,
@@ -574,6 +579,7 @@ pub const Checker = struct {
         if (!declaration.type.eql(try self.functionType(&.{}, .void))) {
             return self.fail(declaration.source.span, "'main' must be 'fn() void'", .{});
         }
+        if (function.extern_name != null) return self.fail(declaration.source.span, "'main' can't be a C function", .{});
         // Only what `main` ends up using is part of the program. The rest may
         // be for use while compiling.
         var functions: std.AutoArrayHashMapUnmanaged(*typed.Function, void) = .empty;
@@ -582,6 +588,7 @@ pub const Checker = struct {
         var next: usize = 0;
         while (next < functions.count()) : (next += 1) {
             const f = functions.keys()[next];
+            if (f.extern_name != null) continue;
             self.trace = self.bodies.get(f).?.trace;
             verify.function(self, f, &functions) catch |e| if (e == error.OutOfMemory) return e;
         }
@@ -798,6 +805,7 @@ pub const Checker = struct {
         else switch (source.value.kind) {
             // These take the name of what they are assigned to.
             .function => try self.checkFunction(source.value, name),
+            .extern_ => try self.checkExtern(source.value, name),
             .container => |c| try self.constant(source.value.span, .type, .{
                 .type = try self.newContainer(c, name, source.value.span),
             }),
@@ -829,7 +837,7 @@ pub const Checker = struct {
         return self.derive(.{ .array = .{ .len = value.kind.literal.elements.len, .child = child } });
     }
 
-    /// The `T` in `*T`, `[]T`, `[n]T` and `?T`.
+    /// The `T` in `[*]T`, `[]T`, `[n]T` and `?T`.
     fn itemType(self: *Checker, source: *const ast.Expr) Error!Type {
         const t = try self.typeValue(source);
         if (t == .void) return self.fail(source.span, "'void' has no values, so it can't be used here", .{});
@@ -876,6 +884,58 @@ pub const Checker = struct {
         return self.constant(expr.span, try self.functionType(types, function.return_type), .{ .function = function });
     }
 
+    /// `extern fn(A, B) C`. `name` is what it is assigned to.
+    fn checkExtern(self: *Checker, expr: *const ast.Expr, name: ?[]const u8) Error!*Node {
+        const source = expr.kind.extern_;
+        const symbol = if (source.name) |given| try self.knownString(given) else name orelse
+            return self.fail(expr.span, "this needs its name in C, as in 'extern(\"puts\") fn'", .{});
+        const is_valid = for (symbol, 0..) |char, i| {
+            if (!std.ascii.isAlphanumeric(char) and char != '_' or i == 0 and std.ascii.isDigit(char)) break false;
+        } else symbol.len > 0;
+        if (!is_valid) return self.fail(if (source.name) |given| given.span else expr.span, "'{s}' can't be a name in C", .{symbol});
+
+        const parts = source.function.kind.function;
+        const t = (try self.checkFunctionType(source.function.span, parts.params, parts.return_type)).constant().?.type;
+        const function = try self.create(typed.Function{
+            .id = self.newId(),
+            .name = symbol,
+            .params = &.{},
+            .return_type = t.function.return_type,
+            .extern_name = symbol,
+        });
+        const params = try self.arena.alloc(*typed.Local, parts.params.len);
+        for (parts.params, t.function.params, params) |param, param_type, *slot| {
+            try self.needsCType(param.type.span, param_type);
+            slot.* = try self.create(typed.Local{
+                .id = self.newId(),
+                .name = param.name orelse "",
+                .type = param_type,
+                .is_var = false,
+                .function = function,
+            });
+        }
+        try self.needsCType(parts.return_type.span, function.return_type);
+        function.params = params;
+        return self.constant(expr.span, t, .{ .function = function });
+    }
+
+    /// Fails for types that a C function can't take or return.
+    fn needsCType(self: *Checker, span: Span, t: Type) Error!void {
+        if (try self.isComptimeOnly(t)) return self.fail(span, "{f} only exists while compiling, so C can't use it", .{t});
+        switch (t) {
+            .slice => return self.fail(span, "C has no slices; pass '.ptr' and '.len' instead of {f}", .{t}),
+            .array => return self.fail(span, "C can't take an array itself; pass a pointer instead of {f}", .{t}),
+            .container => |c| if (c.kind == .@"union" and !t.isNullable()) {
+                return self.fail(span, "C doesn't know {f}; only an optional pointer or function works", .{t});
+            },
+            .function => |f| {
+                for (f.params) |param| try self.needsCType(span, param);
+                try self.needsCType(span, f.return_type);
+            },
+            else => {},
+        }
+    }
+
     /// `fn(A, B) C`, without a body.
     fn checkFunctionType(self: *Checker, span: Span, params: []const ast.Param, return_type: *const ast.Expr) Error!*Node {
         const types = try self.arena.alloc(Type, params.len);
@@ -919,7 +979,8 @@ pub const Checker = struct {
 
     /// Checks the body of a function unless that already happened.
     pub fn needBody(self: *Checker, function: *typed.Function, used_at: Span) Error!void {
-        const pending = self.bodies.get(function).?;
+        const pending = self.bodies.get(function) orelse
+            return self.fail(used_at, "'{s}' is a C function, so it only works when the program runs", .{function.name});
         switch (pending.state) {
             .done => return,
             .failed => return error.CheckFailed,
@@ -1538,7 +1599,8 @@ pub const Checker = struct {
             .index => |index| return self.checkIndex(span, index.base, index.index),
             .slice => |slice| return self.checkSlice(span, slice.base, slice.start, slice.end),
             .pointer_type => |p| return self.constant(span, .type, .{
-                .type = try self.derive(.{ .pointer = .{ .is_const = p.is_const, .child = try self.itemType(p.child) } }),
+                // `*void` points to something unknown.
+                .type = try self.derive(.{ .pointer = .{ .is_const = p.is_const, .child = try self.typeValue(p.child) } }),
             }),
             .slice_type => |p| return self.constant(span, .type, .{
                 .type = try self.derive(.{ .slice = .{ .is_const = p.is_const, .child = try self.itemType(p.child) } }),
@@ -1596,6 +1658,7 @@ pub const Checker = struct {
             },
             .call => |call| return self.checkCall(span, call.callee, call.args, expected),
             .function => return self.checkFunction(expr, "anonymous"),
+            .extern_ => return self.checkExtern(expr, null),
             .block => |block| return self.checkBlock(block, expected),
             .if_ => |source| {
                 try self.pushScope();
@@ -2120,6 +2183,7 @@ pub const Checker = struct {
 
     fn deref(self: *Checker, span: Span, pointer: *Node) Error!*Node {
         const t = pointer.type.pointer.child;
+        if (t == .void) return self.fail(span, "what {f} points to isn't known; use '@ptrCast' first", .{pointer.type});
         if (pointer.constant()) |known| return self.constant(span, t, known.pointer.*);
         return self.node(span, t, .{ .deref = pointer });
     }
@@ -2741,8 +2805,9 @@ pub const Checker = struct {
         if (from.is_const and !target.is_const) {
             return self.fail(span, "{f} can't change what it points to, but {f} could", .{ value.type, to });
         }
-        const before = try self.usedLayout(span, from.child);
-        const after = try self.usedLayout(span, target.child);
+        // Nothing is known about a `*void`.
+        const before: Layout = if (from.child == .void) .{ .size = 0, .alignment = 1 } else try self.usedLayout(span, from.child);
+        const after: Layout = if (target.child == .void) .{ .size = 0, .alignment = 1 } else try self.usedLayout(span, target.child);
         return self.node(span, to, .{
             .ptr_cast = .{
                 .operand = value,
@@ -2975,6 +3040,7 @@ pub const Checker = struct {
             }
             if (conversion(from, to)) |kind| switch (kind) {
                 .widen => {},
+                .to_void => return self.toVoid(value, to),
                 .to_const => return self.constant(value.span, to, known),
                 .array_to_slice => return self.constant(value.span, to, .{ .slice = .{
                     .array = try self.create(typed.Constant{ .type = from.pointer.child, .value = known.pointer.* }),
@@ -3012,6 +3078,7 @@ pub const Checker = struct {
         } else if (conversion(from, to)) |kind| {
             return self.node(value.span, to, switch (kind) {
                 .widen => .{ .widen = value },
+                .to_void => return self.toVoid(value, to),
                 .to_const => .{ .to_const = value },
                 .array_to_slice => .{ .array_to_slice = value },
             });
@@ -3024,6 +3091,10 @@ pub const Checker = struct {
             return self.fail(value.span, "expected {f}, found {f}; use '@cast({f}, ...)' to convert it", .{ to, from, to });
         }
         return self.fail(value.span, "expected {f}, found {f}", .{ to, from });
+    }
+
+    fn toVoid(self: *Checker, value: *Node, to: Type) Error!*Node {
+        return self.node(value.span, to, .{ .ptr_cast = .{ .operand = value, .alignment = 1 } });
     }
 
     /// Literals inside a block or an `if` only get a type from their

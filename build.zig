@@ -52,6 +52,12 @@ pub fn build(b: *std.Build) void {
         \\
     );
     test_step.dependOn(&calc.step);
+    // Together with code in C.
+    const with_c = addProgram(b, exe, "tests/c/main.lang");
+    with_c.addFileArg(b.path("tests/c/helper.c"));
+    with_c.expectStdErrEqual("");
+    with_c.expectStdOutEqual(expectedOutput(b, "tests/c/main.lang"));
+    test_step.dependOn(&with_c.step);
     for (sourceFiles(b, "tests/panic")) |path| {
         const program = addProgram(b, exe, path);
         const source = readFile(b, path);
