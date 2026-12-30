@@ -395,8 +395,33 @@ Chosen while writing the type checker, not yet confirmed.
 - A shift amount can be any integer type. Shifting by the full width or more
   traps, and `<<` drops bits that don't fit.
 
-`@print(x)` prints one number or `bool`. It is a stand-in until there is a
-standard library.
+- `value.f()` passes `value` as the first argument, or a pointer to it if that is
+  what `f` takes. If `f` takes a `*T`, `value` has to be a `var`.
+- `.` looks through one pointer: `p.x` and `p.f()` work on a `*Point`.
+- `&x` is a `*T` if `x` can be changed and a `*const T` if not. `*T` turns into
+  `*const T`, `[]T` into `[]const T`, and a pointer to an array into a slice,
+  without a cast.
+- `&.{ 1, 2 }` and `&f()` point to a temporary that lasts until the function
+  returns.
+- `==` works on numbers, `bool`, enums, pointers and types. It doesn't work on
+  structs, unions, slices or arrays.
+- A `switch` has to handle every value, and an arm that can never match is an
+  error. The error names a value that is missing, such as `'.lex(.bad)'`.
+- `for x in list` takes an array or a slice directly. With several inputs, the
+  lengths have to be equal, which is checked when the loop starts. `0..` has no
+  length, so it needs another input next to it. `a..b` traps if `b` is below `a`.
+- A string is a `[]const u8`. The escapes are `\n`, `\r`, `\t`, `\0`, `\\`, `\'`,
+  `\"` and `\x41`.
+- A default for a field has to be known while compiling. A field and a
+  declaration of the same type can't share a name.
+- An enum is stored in the smallest integer that fits, or in the one given, as in
+  `enum(u16)`. Values can be given, as in `missing = 404`.
+
+`@print(x)` prints one number, `bool`, string or enum. It is a stand-in until
+there is a standard library.
+
+Not in the compiler yet: names inside `a | b` patterns, `*name` in a labeled
+`switch`, and unions without `(enum)`.
 
 ## Open
 

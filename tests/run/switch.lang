@@ -1,0 +1,176 @@
+const Op = enum {
+    add,
+    sub,
+    mul,
+
+    const level = fn(self: Op) u8 {
+        return switch self {
+            .add | .sub => 1,
+            .mul => 2,
+        };
+    };
+};
+
+const Code = enum(u16) { ok = 200, missing = 404, gone, odd = 1 };
+
+const Token = union(enum) {
+    number: i32,
+    op: Op,
+    pair: struct { a: i32, b: i32 },
+    end,
+
+    const value = fn(self: Token) i32 {
+        return switch self {
+            .number(n) => n,
+            .op(.add) => 1,
+            .op(op) => @cast(i32, op.level()) * 10,
+            .pair(p) => p.a * p.b,
+            .end => 0,
+        };
+    };
+};
+
+const LexError = union(enum) { bad: u8, at: usize };
+const Error = union(enum) { lex: LexError, zero };
+const Result = union(enum) { ok: i32, err: Error };
+
+const divide = fn(a: i32, b: i32) Result {
+    if b == 0 { return .err(.zero); }
+    if a == 13 { return .err(.lex(.bad('!'))); }
+    return .ok(a / b);
+};
+
+const report = fn(r: Result) void {
+    switch r {
+        .ok(n) => @print(n),
+        .err(.lex(.bad(c))) => @print(c),
+        .err(.lex(.at)) => @print("at"),
+        .err(.zero) => @print("zero"),
+    }
+};
+
+const Expr = union(enum) {
+    number: i32,
+    negate: *const Expr,
+    add: struct { left: *const Expr, right: *const Expr },
+
+    const eval = fn(self: *const Expr) i32 {
+        return switch self.* {
+            .number(n) => n,
+            .negate(inner) => -inner.eval(),
+            .add(both) => both.left.eval() + both.right.eval(),
+        };
+    };
+};
+
+const kind = fn(c: u8) []const u8 {
+    return switch c {
+        '0'..='9' => "digit",
+        'a'..='z' | 'A'..='Z' | '_' => "letter",
+        ' ' => "space",
+        _ => "other",
+    };
+};
+
+const State = enum { integer, fraction };
+
+// The length of the number at the start.
+const number_len = fn(src: []const u8) usize {
+    var i: usize = 0;
+    state: switch State.integer {
+        .integer => switch at(src, i) {
+            '0'..='9' => { i += 1; continue :state .integer; },
+            '.' => { i += 1; continue :state .fraction; },
+            _ => {},
+        },
+        .fraction => switch at(src, i) {
+            '0'..='9' => { i += 1; continue :state .fraction; },
+            _ => {},
+        },
+    }
+    return i;
+};
+const at = fn(src: []const u8, i: usize) u8 { return if i < src.len { src[i] } else { 0 }; };
+
+const retry = fn(limit: u32) u32 {
+    const Step = union(enum) { attempt: u32, done };
+    var tries: u32 = 0;
+    return step: switch Step.attempt(1) {
+        .attempt(n) => {
+            tries += 1;
+            if n >= limit { continue :step .done; }
+            if tries > 50 { break :step 0; }
+            continue :step .attempt(n * 2);
+        },
+        .done => tries,
+    };
+};
+
+pub const main = fn() void {
+    @print(Op.mul.level()); //= 2
+    @print(Op.add); //= .add
+    @print(Code.gone); //= .gone
+    const op: Op = .sub;
+    @print(op == .sub); //= true
+    @print(.add == op); //= false
+
+    @print(Token.number(5).value()); //= 5
+    @print(Token.op(.add).value()); //= 1
+    @print(Token.op(.mul).value()); //= 20
+    @print(Token.pair(.{ .a = 6, .b = 7 }).value()); //= 42
+    @print(Token.end.value()); //= 0
+
+    report(divide(12, 4)); //= 3
+    report(divide(1, 0)); //= zero
+    report(divide(13, 1)); //= 33
+    report(.err(.lex(.at(4)))); //= at
+
+    const two = Expr.number(2);
+    const minus = Expr.negate(&two);
+    const sum = Expr.add(.{ .left = &minus, .right = &.number(5) });
+    @print(sum.eval()); //= 3
+
+    for c in "7x _?" { @print(kind(c)); } //= digit letter space letter other
+    @print(number_len("12.50.1")); //= 5
+    @print(number_len("x")); //= 0
+    @print(retry(5)); //= 4
+
+    // Changing what a pattern found.
+    var token = Token.pair(.{ .a = 1, .b = 2 });
+    switch token {
+        .pair(*p) => { p.a = 10; },
+        _ => {},
+    }
+    if const .pair(*p) = token { p.b += 1; }
+    @print(token.value()); //= 30
+
+    // A copy, so changing the original doesn't matter.
+    switch token {
+        .pair(p) => { token = .end; @print(p.a); }, //= 10
+        _ => {},
+    }
+    @print(token.value()); //= 0
+
+    var maybe: ?i32 = .some(4);
+    if var .some(n) = maybe { n += 1; @print(n); } //= 5
+    if const .some(*n) = maybe { n.* = 9; }
+    if const .some(9) = maybe { @print("nine"); } else { @print("no"); } //= nine
+    maybe = .none;
+    if const .none = maybe { @print("gone"); } //= gone
+
+    var steps: i32 = 0;
+    while true {
+        switch steps {
+            0..=2 => { steps += 1; continue; },
+            3 => break,
+            _ => @print("never"),
+        }
+    }
+    @print(steps); //= 3
+
+    const flag = steps == 3;
+    const x: u8 = switch flag { true => 1, false => 2 };
+    @print(x); //= 1
+    const nested: ??i32 = .some(.none);
+    @print(switch nested { .some(.some(n)) => n, .some(.none) => 1, .none => 2 }); //= 1
+};

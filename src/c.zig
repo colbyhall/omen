@@ -16,28 +16,47 @@ const Error = error{OutOfMemory};
 
 pub fn generate(arena: Allocator, program: typed.Program, path: []const u8, source: []const u8) Error![]const u8 {
     var g: Generator = .{ .arena = arena, .source = source };
-    try g.out.print(arena, "static const char rt_file[] = {s};\n", .{try quoted(arena, path)});
-    try g.out.appendSlice(arena, @embedFile("runtime.h"));
-    try g.out.append(arena, '\n');
 
+    // Types and constants are collected while the functions are written, and
+    // then go before them.
     for (program.globals) |global| {
         try g.out.print(arena, "static {s} {s} = {s};\n", .{
-            cType(global.type), try g.name(global.name, global.id), try g.literal(global.type, global.value),
+            try g.cType(global.type), try g.name(global.name, global.id), try g.initializer(global.type, global.value),
         });
     }
     for (program.functions) |function| try g.out.print(arena, "{s};\n", .{try g.signature(function)});
     for (program.functions) |function| {
         try g.out.print(arena, "\n{s} {{", .{try g.signature(function)});
+        const before = g.out;
+        g.out = .empty;
+        g.hoisted = .empty;
         g.depth = 1;
         const value = try g.expr(function.body);
         std.debug.assert(function.body.type == .noreturn or value.len == 0);
         g.depth = 0;
         try g.line("}}\n", .{});
+        const body = g.out;
+        g.out = before;
+        try g.out.appendSlice(arena, g.hoisted.items);
+        try g.out.appendSlice(arena, body.items);
     }
     try g.out.print(arena, "\nint main(void) {{\n    {s}();\n    return 0;\n}}\n", .{
         try g.name(program.main.name, program.main.id),
     });
-    return g.out.items;
+
+    // Defining a type can bring in more types.
+    var i: usize = 0;
+    while (i < g.types.count()) : (i += 1) try g.define(g.types.values()[i].type);
+
+    var file: std.ArrayList(u8) = .empty;
+    try file.print(arena, "static const char rt_file[] = {s};\n", .{try quoted(arena, path)});
+    try file.appendSlice(arena, @embedFile("runtime.h"));
+    try file.append(arena, '\n');
+    for ([_][]const u8{ g.forward.items, g.definitions.items, g.helpers.items, g.statics.items, g.out.items }) |part| {
+        try file.appendSlice(arena, part);
+        if (part.len > 0) try file.append(arena, '\n');
+    }
+    return file.items;
 }
 
 const Generator = struct {
@@ -46,10 +65,26 @@ const Generator = struct {
     out: std.ArrayList(u8) = .empty,
     depth: usize = 0,
     next_temporary: u32 = 1,
+
+    /// Every struct in the output, by its C name.
+    types: std.StringArrayHashMapUnmanaged(struct { type: Type, defined: bool }) = .empty,
+    /// Names of slice types, by the C name of their items.
+    slices: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// Names of constants, by their type and value.
+    constants: std.StringHashMapUnmanaged([]const u8) = .empty,
+    enum_names: std.AutoHashMapUnmanaged(*const typed.Container, void) = .empty,
+    forward: std.ArrayList(u8) = .empty,
+    definitions: std.ArrayList(u8) = .empty,
+    helpers: std.ArrayList(u8) = .empty,
+    statics: std.ArrayList(u8) = .empty,
+    /// Variables of the current function that something might point to for
+    /// longer than the C block they are used in.
+    hoisted: std.ArrayList(u8) = .empty,
+
     /// The loop that a plain C `break` or `continue` would act on.
     loop: ?*typed.Loop = null,
-    /// Where the value of each block with a `break` goes.
-    results: std.AutoHashMapUnmanaged(*typed.Block, []const u8) = .empty,
+    /// Where the value of each block or `switch` with a `break` goes, by id.
+    results: std.AutoHashMapUnmanaged(u32, []const u8) = .empty,
     /// Loops that need a label because something jumps out of an inner loop.
     break_labels: std.AutoHashMapUnmanaged(*typed.Loop, void) = .empty,
     continue_labels: std.AutoHashMapUnmanaged(*typed.Loop, void) = .empty,
@@ -81,10 +116,10 @@ const Generator = struct {
 
     fn signature(self: *Generator, function: *const typed.Function) Error![]const u8 {
         var text: std.ArrayList(u8) = .empty;
-        try text.print(self.arena, "static {s} {s}(", .{ cType(function.return_type), try self.name(function.name, function.id) });
+        try text.print(self.arena, "static {s} {s}(", .{ try self.cType(function.return_type), try self.name(function.name, function.id) });
         for (function.params, 0..) |param, i| {
             if (i > 0) try text.appendSlice(self.arena, ", ");
-            try text.print(self.arena, "{s} {s}", .{ cType(param.type), try self.name(param.name, param.id) });
+            try text.print(self.arena, "{s} {s}", .{ try self.cType(param.type), try self.name(param.name, param.id) });
         }
         if (function.params.len == 0) try text.appendSlice(self.arena, "void");
         try text.append(self.arena, ')');
@@ -98,19 +133,230 @@ const Generator = struct {
         return self.format("{d}, {d}", .{ std.mem.count(u8, before, "\n") + 1, before.len - line_start + 1 });
     }
 
+    // ---- Types ----
+
+    fn cType(self: *Generator, t: Type) Error![]const u8 {
+        switch (t) {
+            .int => |int| return switch (int.bits) {
+                8 => if (int.signed) "int8_t" else "uint8_t",
+                16 => if (int.signed) "int16_t" else "uint16_t",
+                32 => if (int.signed) "int32_t" else "uint32_t",
+                64 => if (int.signed) "int64_t" else "uint64_t",
+                else => unreachable,
+            },
+            .float => |bits| return if (bits == 32) "float" else "double",
+            .bool => return "bool",
+            .void, .noreturn => return "void",
+            .comptime_int, .comptime_float, .type, .function => unreachable,
+            .pointer => |p| {
+                const child = try self.cType(p.child);
+                return self.format("{s}{s}*", .{ child, if (child[child.len - 1] == '*') "" else " " });
+            },
+            .slice => |p| {
+                // `const` makes no difference here, so both kinds share a type.
+                const child = try self.cType(p.child);
+                const entry = try self.slices.getOrPut(self.arena, child);
+                if (!entry.found_existing) {
+                    // Names from the source end in `_<id>`, so this can't clash.
+                    entry.value_ptr.* = try self.format("slice{d}", .{self.slices.count()});
+                    try self.addType(entry.value_ptr.*, t);
+                }
+                return entry.value_ptr.*;
+            },
+            .array => |a| {
+                const child = try self.cType(a.child);
+                const text = try self.format("array{d}_{s}", .{ a.len, try self.identifier(child) });
+                try self.addType(text, t);
+                return text;
+            },
+            .container => |c| {
+                if (c.kind == .@"enum") return self.cType(.{ .int = c.tag });
+                if (isNullable(t)) return self.cType(c.optional_child.?);
+                const text = try self.name(c.name, c.id);
+                try self.addType(text, t);
+                return text;
+            },
+        }
+    }
+
+    fn identifier(self: *Generator, text: []const u8) Error![]const u8 {
+        const clean = try self.arena.dupe(u8, text);
+        for (clean) |*c| switch (c.*) {
+            '*' => c.* = 'p',
+            ' ' => c.* = '_',
+            else => {},
+        };
+        return clean;
+    }
+
+    fn addType(self: *Generator, text: []const u8, t: Type) Error!void {
+        const entry = try self.types.getOrPut(self.arena, text);
+        if (entry.found_existing) return;
+        entry.value_ptr.* = .{ .type = t, .defined = false };
+        try self.forward.print(self.arena, "typedef struct {s} {s};\n", .{ text, text });
+    }
+
+    /// Writes the struct for a type, after the ones it contains.
+    fn define(self: *Generator, t: Type) Error!void {
+        switch (t) {
+            .slice, .array => {},
+            .container => |c| if (c.kind == .@"enum" or isNullable(t)) return,
+            else => return,
+        }
+        const text = try self.cType(t);
+        const entry = self.types.getPtr(text).?;
+        if (entry.defined) return;
+        entry.defined = true;
+
+        var body: std.ArrayList(u8) = .empty;
+        switch (t) {
+            .slice => |p| {
+                const child = try self.cType(p.child);
+                try body.print(self.arena, "    {s} *ptr;\n    uint64_t len;\n", .{child});
+                try self.helpers.print(self.arena,
+                    \\static inline {1s} *{0s}_at({0s} s, uint64_t i, uint32_t line, uint32_t column) {{
+                    \\    return &s.ptr[rt_index(i, s.len, line, column)];
+                    \\}}
+                    \\static inline {0s} {0s}_part({0s} s, uint64_t start, uint64_t end, uint32_t line, uint32_t column) {{
+                    \\    rt_check_part(start, end, s.len, line, column);
+                    \\    return ({0s}){{ start ? s.ptr + start : s.ptr, end - start }};
+                    \\}}
+                    \\static inline {0s} {0s}_from({0s} s, uint64_t start, uint32_t line, uint32_t column) {{
+                    \\    return {0s}_part(s, start, s.len, line, column);
+                    \\}}
+                    \\
+                , .{ text, child });
+            },
+            .array => |a| {
+                try self.define(a.child);
+                // C has no arrays of length 0.
+                try body.print(self.arena, "    {s} items[{d}];\n", .{ try self.cType(a.child), @max(a.len, 1) });
+            },
+            .container => |c| {
+                if (c.kind == .@"union") {
+                    try body.print(self.arena, "    {s} tag;\n    union {{\n", .{try self.cType(.{ .int = c.tag })});
+                }
+                const indent = if (c.kind == .@"union") "        " else "    ";
+                var count: usize = 0;
+                for (c.fields, 0..) |field, i| {
+                    if (field.type == .void) continue;
+                    try self.define(field.type);
+                    try body.print(self.arena, "{s}{s} {s};\n", .{ indent, try self.cType(field.type), try self.fieldName(c, i) });
+                    count += 1;
+                }
+                // C has no empty structs either.
+                if (count == 0) try body.print(self.arena, "{s}char unused;\n", .{indent});
+                if (c.kind == .@"union") try body.appendSlice(self.arena, "    } as;\n");
+            },
+            else => unreachable,
+        }
+        try self.definitions.print(self.arena, "struct {s} {{\n{s}}};\n", .{ text, body.items });
+    }
+
+    fn fieldName(self: *Generator, container: *const typed.Container, index: usize) Error![]const u8 {
+        return self.name(container.fields[index].name, @intCast(index));
+    }
+
+    // ---- Constants ----
+
+    /// The name of a constant with this value.
+    fn static(self: *Generator, t: Type, value: typed.Value) Error![]const u8 {
+        const text = try self.format("{s} = {s}", .{ try self.cType(t), try self.initializer(t, value) });
+        const entry = try self.constants.getOrPut(self.arena, text);
+        if (!entry.found_existing) {
+            const constant_name = try self.format("c{d}", .{self.constants.count()});
+            entry.value_ptr.* = constant_name;
+            try self.statics.print(self.arena, "static const {s} {s} = {s};\n", .{
+                try self.cType(t), constant_name, try self.initializer(t, value),
+            });
+        }
+        return entry.value_ptr.*;
+    }
+
+    /// The value as C wants it after `=`.
+    fn initializer(self: *Generator, t: Type, value: typed.Value) Error![]const u8 {
+        var text: std.ArrayList(u8) = .empty;
+        const a = self.arena;
+        switch (t) {
+            .int, .float, .bool => return self.scalar(t, value),
+            .pointer => |p| return self.format("({s})&{s}", .{ try self.cType(t), try self.static(p.child, value.pointer.value) }),
+            .slice => |p| {
+                const slice = value.slice;
+                if (slice.len == 0) return "{ 0, 0 }";
+                const child = try self.cType(p.child);
+                if (slice.array.value == .bytes) {
+                    const bytes = slice.array.value.bytes[@intCast(slice.start)..][0..@intCast(slice.len)];
+                    return self.format("{{ ({s} *){s}, {d} }}", .{ child, try quoted(a, bytes), slice.len });
+                }
+                const array = try self.static(slice.array.type, slice.array.value);
+                return self.format("{{ ({s} *){s}.items + {d}, {d} }}", .{ child, array, slice.start, slice.len });
+            },
+            .array => |array| {
+                if (array.len == 0) return "{ 0 }";
+                if (value == .bytes) return self.format("{{ {s} }}", .{try quoted(a, value.bytes)});
+                try text.appendSlice(a, "{ { ");
+                for (value.aggregate) |item| try text.print(a, "{s}, ", .{try self.initializer(array.child, item)});
+                try text.appendSlice(a, "} }");
+                return text.items;
+            },
+            .container => |c| switch (c.kind) {
+                .@"struct" => {
+                    if (c.fields.len == 0) return "{ 0 }";
+                    try text.appendSlice(a, "{ ");
+                    for (c.fields, value.aggregate, 0..) |field, item, i| {
+                        try text.print(a, ".{s} = {s}, ", .{ try self.fieldName(c, i), try self.initializer(field.type, item) });
+                    }
+                    try text.append(a, '}');
+                    return text.items;
+                },
+                .@"enum" => return self.tag(c, value.variant.index),
+                .@"union" => {
+                    const index = value.variant.index;
+                    const payload = value.variant.payload orelse {
+                        return if (isNullable(t)) "0" else self.format("{{ .tag = {s} }}", .{try self.tag(c, index)});
+                    };
+                    const inner = try self.initializer(c.fields[index].type, payload.*);
+                    if (isNullable(t)) return inner;
+                    return self.format("{{ .tag = {s}, .as.{s} = {s} }}", .{ try self.tag(c, index), try self.fieldName(c, index), inner });
+                },
+            },
+            else => unreachable,
+        }
+    }
+
+    /// The value as an expression.
     fn literal(self: *Generator, t: Type, value: typed.Value) Error![]const u8 {
+        const text = switch (t) {
+            .array => return self.static(t, value),
+            .slice => try self.initializer(t, value),
+            .container => |c| if (c.kind == .@"enum") return self.tag(c, value.variant.index) else if (isNullable(t))
+                return self.format("(({s}){s})", .{ try self.cType(t), try self.initializer(t, value) })
+            else
+                try self.initializer(t, value),
+            .pointer => return self.format("({s})", .{try self.initializer(t, value)}),
+            else => return self.scalar(t, value),
+        };
+        return self.format("(({s}){s})", .{ try self.cType(t), text });
+    }
+
+    /// The number that a variant is stored as.
+    fn tag(self: *Generator, container: *const typed.Container, index: u32) Error![]const u8 {
+        return self.scalar(.{ .int = container.tag }, .{ .int = container.fields[index].tag_value });
+    }
+
+    fn scalar(self: *Generator, t: Type, value: typed.Value) Error![]const u8 {
         switch (value) {
             .bool => |b| return if (b) "true" else "false",
             .int => |int| {
                 const info = t.int;
                 if (!info.signed) {
                     if (info.bits == 64) return self.format("UINT64_C({d})", .{int});
-                    return self.format("(({s}){d}u)", .{ cType(t), int });
+                    return self.format("(({s}){d}u)", .{ try self.cType(t), int });
                 }
                 // `-9223372036854775808` is out of range in C before the minus.
                 if (int == info.min()) return self.format("INT{d}_MIN", .{info.bits});
                 if (info.bits == 32) return if (int < 0) self.format("({d})", .{int}) else self.format("{d}", .{int});
-                return self.format("(({s}){d})", .{ cType(t), int });
+                return self.format("(({s}){d})", .{ try self.cType(t), int });
             },
             .float => |float| {
                 const text = if (std.math.isNan(float))
@@ -119,10 +365,133 @@ const Generator = struct {
                     @as([]const u8, if (float > 0) "__builtin_inf()" else "-__builtin_inf()")
                 else
                     try self.format("{e}", .{float});
-                return self.format("(({s}){s})", .{ cType(t), text });
+                return self.format("(({s}){s})", .{ try self.cType(t), text });
             },
-            .void, .type, .function => unreachable,
+            else => unreachable,
         }
+    }
+
+    // ---- Places ----
+
+    /// Writes the statements for `node` and returns C that can be assigned to
+    /// or pointed to, if `node` is a place at all.
+    fn place(self: *Generator, node: *const Node) Error![]const u8 {
+        switch (node.kind) {
+            .constant => |value| return self.static(node.type, value),
+            .local => |local| return self.name(local.name, local.id),
+            .global => |global| return self.name(global.name, global.id),
+            .field => |f| return self.format("{s}.{s}", .{
+                try self.place(f.base), try self.fieldName(f.base.type.container, f.index),
+            }),
+            .len => |base| return self.format("{s}.len", .{try self.place(base)}),
+            .deref => |base| return self.format("(*{s})", .{try self.expr(base)}),
+            .index => |i| {
+                if (i.base.type == .slice) {
+                    const sides = try self.operands(&.{ i.base, i.index });
+                    return self.format("(*{s}_at({s}, {s}, {s}))", .{
+                        try self.cType(i.base.type), sides[0], sides[1], try self.position(i.index),
+                    });
+                }
+                var base = try self.place(i.base);
+                if (hasEffects(i.index)) base = try self.subject(i.base);
+                return self.format("{s}.items[rt_index({s}, {d}, {s})]", .{
+                    base, try self.expr(i.index), i.base.type.array.len, try self.position(i.index),
+                });
+            },
+            else => return self.expr(node),
+        }
+    }
+
+    /// Something to look at several times, without running `node` again. It
+    /// is the original if that has an address, not a copy.
+    fn subject(self: *Generator, node: *const Node) Error![]const u8 {
+        if (!hasAddress(node)) return self.save(node.type, try self.expr(node));
+        const text = try self.place(node);
+        if (node.kind == .local or node.kind == .global or node.kind == .constant) return text;
+        const saved = try self.temporary();
+        try self.line("{s} *{s} = &{s};", .{ try self.cType(node.type), saved, text });
+        return self.format("(*{s})", .{saved});
+    }
+
+    fn save(self: *Generator, t: Type, value: []const u8) Error![]const u8 {
+        const saved = try self.temporary();
+        if (t == .noreturn) return "0";
+        try self.line("{s} {s} = {s};", .{ try self.cType(t), saved, value });
+        return saved;
+    }
+
+    // ---- Patterns ----
+
+    /// C that is true if the pattern matches, or null if it always does.
+    fn patternTest(self: *Generator, pattern: typed.Pattern, t: Type, path: []const u8) Error!?[]const u8 {
+        switch (pattern) {
+            .any, .bind => return null,
+            .bool => |value| return if (value) path else try self.format("(!{s})", .{path}),
+            .range => |range| {
+                const first = try self.scalar(t, .{ .int = range.first });
+                if (range.first == range.last) return try self.format("({s} == {s})", .{ path, first });
+                return try self.format("({0s} >= {1s} && {0s} <= {2s})", .{
+                    path, first, try self.scalar(t, .{ .int = range.last }),
+                });
+            },
+            .variant => |variant| {
+                const container = t.container;
+                const matches = if (isNullable(t))
+                    try self.format("({s} {s} 0)", .{ path, if (variant.index == 0) "!=" else "==" })
+                else
+                    try self.format("({s}{s} == {s})", .{
+                        path, if (container.kind == .@"enum") "" else ".tag", try self.tag(container, variant.index),
+                    });
+                const payload = variant.payload orelse return matches;
+                const inner = try self.patternTest(
+                    payload.*,
+                    container.fields[variant.index].type,
+                    try self.payloadPath(t, variant.index, path),
+                ) orelse return matches;
+                return try self.format("({s} && {s})", .{ matches, inner });
+            },
+            .any_of => |patterns| {
+                const tests = try self.arena.alloc([]const u8, patterns.len);
+                for (patterns, tests) |p, *text| text.* = try self.patternTest(p, t, path) orelse return null;
+                return try self.format("({s})", .{try std.mem.join(self.arena, " || ", tests)});
+            },
+        }
+    }
+
+    fn payloadPath(self: *Generator, t: Type, index: u32, path: []const u8) Error![]const u8 {
+        if (isNullable(t)) return path;
+        return self.format("{s}.as.{s}", .{ path, try self.fieldName(t.container, index) });
+    }
+
+    /// Declares the names in a pattern that has matched.
+    fn bindNames(self: *Generator, pattern: typed.Pattern, t: Type, path: []const u8) Error!void {
+        switch (pattern) {
+            .bind => |bind| try self.line("{s} {s} = {s}{s};", .{
+                try self.cType(bind.local.type),  try self.name(bind.local.name, bind.local.id),
+                if (bind.by_pointer) "&" else "", path,
+            }),
+            .variant => |variant| if (variant.payload) |payload| {
+                const inner = try self.payloadPath(t, variant.index, path);
+                try self.bindNames(payload.*, t.container.fields[variant.index].type, inner);
+            },
+            .any, .bool, .range, .any_of => {},
+        }
+    }
+
+    const Match = struct { pattern: typed.Pattern, type: Type, path: []const u8 };
+    const Condition = struct { value: []const u8, match: ?Match };
+
+    /// The condition of an `if` or `while`. If it has a pattern, the names in
+    /// it still have to be declared where they are used.
+    fn condition(self: *Generator, node: *const Node) Error!Condition {
+        if (node.kind != .matches) return .{ .value = try self.expr(node), .match = null };
+        const matches = node.kind.matches;
+        const t = matches.operand.type;
+        const path = try self.subject(matches.operand);
+        return .{
+            .value = try self.patternTest(matches.pattern.*, t, path) orelse "true",
+            .match = .{ .pattern = matches.pattern.*, .type = t, .path = path },
+        };
     }
 
     // ---- Expressions ----
@@ -136,11 +505,59 @@ const Generator = struct {
     }
 
     fn exprInner(self: *Generator, node: *const Node) Error![]const u8 {
-        const t = cType(node.type);
+        const t = if (node.type == .function or node.type == .type) unreachable else try self.cType(node.type);
         switch (node.kind) {
             .constant => |value| return self.literal(node.type, value),
-            .local => |local| return self.name(local.name, local.id),
-            .global => |global| return self.name(global.name, global.id),
+            .local, .global, .field, .len, .index, .deref => return self.place(node),
+            .address => |operand| {
+                if (hasAddress(operand)) return self.format("(&{s})", .{try self.place(operand)});
+                const value = try self.expr(operand);
+                const saved = try self.temporary();
+                try self.hoisted.print(self.arena, "\n    {s} {s};", .{ try self.cType(operand.type), saved });
+                try self.line("{s} = {s};", .{ saved, value });
+                return self.format("(&{s})", .{saved});
+            },
+            .to_const => |operand| return self.expr(operand),
+            .array_to_slice => |operand| return self.format("(({s}){{ {s}->items, {d} }})", .{
+                t, try self.expr(operand), operand.type.pointer.child.array.len,
+            }),
+            .slice => |slice| {
+                const at = try self.position(node);
+                if (slice.end) |end| {
+                    const sides = try self.operands(&.{ slice.base, slice.start, end });
+                    return self.format("{s}_part({s}, {s}, {s}, {s})", .{ t, sides[0], sides[1], sides[2], at });
+                }
+                const sides = try self.operands(&.{ slice.base, slice.start });
+                return self.format("{s}_from({s}, {s}, {s})", .{ t, sides[0], sides[1], at });
+            },
+            .aggregate => |elements| {
+                if (elements.len == 0) return self.format("(({s}){{ 0 }})", .{t});
+                const nodes = try self.arena.alloc(*Node, elements.len);
+                for (elements, nodes) |element, *n| n.* = element.value;
+                const values = try self.operands(nodes);
+                const is_array = node.type == .array;
+                var text: std.ArrayList(u8) = .empty;
+                try text.print(self.arena, "(({s}){{ {s}", .{ t, if (is_array) "{ " else "" });
+                for (elements, values) |element, value| {
+                    if (is_array) {
+                        try text.print(self.arena, "[{d}] = {s}, ", .{ element.index, value });
+                    } else {
+                        try text.print(self.arena, ".{s} = {s}, ", .{ try self.fieldName(node.type.container, element.index), value });
+                    }
+                }
+                try text.appendSlice(self.arena, if (is_array) "} })" else "})");
+                return text.items;
+            },
+            .variant => |variant| {
+                const value = try self.expr(variant.payload.?);
+                if (isNullable(node.type)) return value;
+                const container = node.type.container;
+                return self.format("(({s}){{ .tag = {s}, .as.{s} = {s} }})", .{
+                    t, try self.tag(container, variant.index), try self.fieldName(container, variant.index), value,
+                });
+            },
+            .matches => unreachable, // Only used as a condition.
+            .switch_ => |switch_| return self.switchExpr(node, switch_),
             .widen => |operand| return self.format("(({s}){s})", .{ t, try self.expr(operand) }),
             .truncate => |operand| return self.format("(({s}){s})", .{ t, try self.expr(operand) }),
             .cast => |operand| {
@@ -195,6 +612,14 @@ const Generator = struct {
             },
             .print => |operand| {
                 const value = try self.expr(operand);
+                if (operand.type == .slice) {
+                    try self.line("rt_print_bytes({s});", .{try self.spread(operand.type, value)});
+                    return "";
+                }
+                if (operand.type == .container) {
+                    try self.line("puts({s}({s}));", .{ try self.enumNames(operand.type.container), value });
+                    return "";
+                }
                 const kind = switch (operand.type) {
                     .int => |int| if (int.signed) "signed" else "unsigned",
                     .float => |bits| if (bits == 32) "f32" else "f64",
@@ -205,18 +630,18 @@ const Generator = struct {
                 return "";
             },
             .if_ => |if_| {
-                const condition = try self.expr(if_.condition);
+                const test_ = try self.condition(if_.condition);
                 self.depth += 1;
-                const then = try self.capture(if_.then);
+                const then = try self.captureAfter(test_.match, if_.then);
                 const else_: ?Captured = if (if_.else_) |e| try self.capture(e) else null;
                 self.depth -= 1;
                 const has_value = node.type != .void and node.type != .noreturn;
                 if (has_value and then.statements.len == 0 and else_.?.statements.len == 0) {
-                    return self.format("({s} ? {s} : {s})", .{ condition, then.value, else_.?.value });
+                    return self.format("({s} ? {s} : {s})", .{ test_.value, then.value, else_.?.value });
                 }
                 const result = if (has_value) try self.temporary() else "";
                 if (has_value) try self.line("{s} {s};", .{ t, result });
-                try self.line("if ({s}) {{", .{condition});
+                try self.line("if ({s}) {{", .{test_.value});
                 try self.branch(then, if_.then, result);
                 if (else_) |captured| {
                     try self.line("}} else {{", .{});
@@ -234,7 +659,7 @@ const Generator = struct {
     }
 
     fn arithmetic(self: *Generator, node: *const Node, binary: Node.Binary) Error![]const u8 {
-        const t = cType(node.type);
+        const t = try self.cType(node.type);
         const sides = try self.operands(&.{ binary.left, binary.right });
         if (node.type == .float) {
             if (binary.op == .percent) return self.format("(({s})__builtin_fmod({s}, {s}))", .{ t, sides[0], sides[1] });
@@ -274,7 +699,7 @@ const Generator = struct {
             for (nodes[i + 1 ..]) |later| {
                 if (!hasEffects(later)) continue;
                 const saved = try self.temporary();
-                try self.line("{s} {s} = {s};", .{ cType(node.type), saved, value.* });
+                try self.line("{s} {s} = {s};", .{ try self.cType(node.type), saved, value.* });
                 value.* = saved;
                 break;
             }
@@ -286,8 +711,14 @@ const Generator = struct {
 
     /// Like `expr`, but keeps the statements apart so they can go in braces.
     fn capture(self: *Generator, node: *const Node) Error!Captured {
+        return self.captureAfter(null, node);
+    }
+
+    /// Declares the names of a match first.
+    fn captureAfter(self: *Generator, match: ?Match, node: *const Node) Error!Captured {
         const saved = self.out;
         self.out = .empty;
+        if (match) |m| try self.bindNames(m.pattern, m.type, m.path);
         const value = try self.expr(node);
         const statements = self.out.items;
         self.out = saved;
@@ -312,8 +743,8 @@ const Generator = struct {
             return "";
         }
         const result = if (has_value) try self.temporary() else "";
-        if (has_value) try self.line("{s} {s};", .{ cType(node.type), result });
-        try self.results.put(self.arena, block, result);
+        if (has_value) try self.line("{s} {s};", .{ try self.cType(node.type), result });
+        try self.results.put(self.arena, block.id, result);
         for (block.statements) |s| try self.statement(s);
         if (block.value) |value| {
             const text = try self.expr(value);
@@ -323,30 +754,133 @@ const Generator = struct {
         return result;
     }
 
+    fn switchExpr(self: *Generator, node: *const Node, switch_: *typed.Switch) Error![]const u8 {
+        const t = switch_.operand.type;
+        const has_value = node.type != .void and node.type != .noreturn;
+        var path: []const u8 = undefined;
+        if (switch_.has_continue) {
+            // A `continue` changes this and jumps back.
+            path = try self.format("s{d}", .{switch_.id});
+            try self.line("{s} {s} = {s};", .{ try self.cType(t), path, try self.expr(switch_.operand) });
+        } else path = try self.subject(switch_.operand);
+
+        const result = if (has_value) try self.temporary() else "";
+        if (has_value) try self.line("{s} {s};", .{ try self.cType(node.type), result });
+        if (switch_.has_break) try self.results.put(self.arena, switch_.id, result);
+        if (switch_.has_continue) try self.line("top_{d}:;", .{switch_.id});
+
+        for (switch_.arms, 0..) |arm, i| {
+            const matches = try self.patternTest(arm.pattern, t, path);
+            const otherwise = if (i == 0) "" else "} else ";
+            if (matches) |text| try self.line("{s}if ({s}) {{", .{ otherwise, text }) else try self.line("{s}{{", .{otherwise});
+            self.depth += 1;
+            const captured = try self.captureAfter(.{ .pattern = arm.pattern, .type = t, .path = path }, arm.body);
+            self.depth -= 1;
+            try self.branch(captured, arm.body, result);
+            // The checker made sure that nothing comes after this one.
+            if (matches == null) break;
+        } else if (switch_.arms.len > 0) try self.line("}} else {{ __builtin_unreachable();", .{});
+        if (switch_.arms.len > 0) try self.line("}}", .{});
+        if (switch_.has_break) try self.line("end_{d}:;", .{switch_.id});
+        return result;
+    }
+
     fn loopStatement(self: *Generator, loop: *typed.Loop) Error!void {
         const outer = self.loop;
         self.loop = loop;
         defer self.loop = outer;
 
-        self.depth += 1;
-        const condition = try self.capture(loop.condition);
-        const body = try self.capture(loop.body);
-        self.depth -= 1;
+        switch (loop.kind) {
+            .while_ => |source| {
+                self.depth += 1;
+                const saved = self.out;
+                self.out = .empty;
+                const test_ = try self.condition(source);
+                const statements = self.out.items;
+                self.out = saved;
+                const body = try self.captureAfter(test_.match, loop.body);
+                self.depth -= 1;
 
-        if (condition.statements.len == 0) {
-            try self.line("while ({s}) {{", .{condition.value});
-        } else {
-            // The statements have to run again before each check.
-            try self.line("while (true) {{", .{});
-            try self.out.appendSlice(self.arena, condition.statements);
-            self.depth += 1;
-            try self.line("if (!{s}) break;", .{condition.value});
-            self.depth -= 1;
+                if (statements.len == 0) {
+                    try self.line("while ({s}) {{", .{test_.value});
+                } else {
+                    // The statements have to run again before each check.
+                    try self.line("while (true) {{", .{});
+                    try self.out.appendSlice(self.arena, statements);
+                    self.depth += 1;
+                    try self.line("if (!({s})) break;", .{test_.value});
+                    self.depth -= 1;
+                }
+                try self.out.appendSlice(self.arena, body.statements);
+            },
+            .for_ => |inputs| try self.forStatement(loop, inputs),
         }
-        try self.out.appendSlice(self.arena, body.statements);
         if (self.continue_labels.contains(loop)) try self.line("next_{d}:;", .{loop.id});
         try self.line("}}", .{});
         if (self.break_labels.contains(loop)) try self.line("end_{d}:;", .{loop.id});
+    }
+
+    fn forStatement(self: *Generator, loop: *typed.Loop, inputs: []const typed.Loop.Input) Error!void {
+        const starts = try self.arena.alloc([]const u8, inputs.len);
+        const at = try self.position(loop.body);
+        var length: ?[]const u8 = null;
+        for (inputs, starts) |input, *start| {
+            var this_length: []const u8 = undefined;
+            switch (input.kind) {
+                .items => |items| {
+                    start.* = try self.save(items.slice.type, try self.expr(items.slice));
+                    this_length = try self.format("{s}.len", .{start.*});
+                },
+                .range => |range| {
+                    start.* = try self.save(range.start.type, try self.expr(range.start));
+                    const end_node = range.end orelse continue;
+                    const end = try self.save(end_node.type, try self.expr(end_node));
+                    this_length = try self.format("rt_range_length({s} <= {s}, (uint64_t){s} - (uint64_t){s}, {s})", .{
+                        start.*, end, end, start.*, try self.position(range.start),
+                    });
+                },
+            }
+            if (length) |first| {
+                try self.line("if ({s} != {s}) rt_panic(\"the inputs of this loop have different lengths\", {s});", .{ first, this_length, at });
+            } else length = try self.save(Type.usize_, this_length);
+        }
+        try self.line("for (uint64_t i{0d} = 0; i{0d} < {1s}; i{0d}++) {{", .{ loop.id, length.? });
+        self.depth += 1;
+        for (inputs, starts) |input, start| {
+            const t = try self.cType(input.local.type);
+            const local = try self.name(input.local.name, input.local.id);
+            switch (input.kind) {
+                .items => |items| try self.line("{s} {s} = {s}{s}.ptr[i{d}];", .{
+                    t, local, if (items.by_pointer) "&" else "", start, loop.id,
+                }),
+                .range => try self.line("{s} {s} = ({s})({s} + i{d});", .{ t, local, t, start, loop.id }),
+            }
+        }
+        const body = try self.capture(loop.body);
+        self.depth -= 1;
+        try self.out.appendSlice(self.arena, body.statements);
+    }
+
+    /// The pointer and length of a slice, as two arguments.
+    fn spread(self: *Generator, t: Type, value: []const u8) Error![]const u8 {
+        const saved = try self.save(t, value);
+        return self.format("{0s}.ptr, {0s}.len", .{saved});
+    }
+
+    /// A C function that returns the name of a variant.
+    fn enumNames(self: *Generator, container: *const typed.Container) Error![]const u8 {
+        const text = try self.format("{s}_text", .{try self.name(container.name, container.id)});
+        if ((try self.enum_names.getOrPut(self.arena, container)).found_existing) return text;
+        try self.helpers.print(self.arena, "static const char *{s}({s} value) {{\n    switch (value) {{\n", .{
+            text, try self.cType(.{ .container = @constCast(container) }),
+        });
+        for (container.fields, 0..) |field, i| {
+            try self.helpers.print(self.arena, "    case {s}: return {s};\n", .{
+                try self.tag(container, @intCast(i)), try quoted(self.arena, try self.format(".{s}", .{field.name})),
+            });
+        }
+        try self.helpers.appendSlice(self.arena, "    }\n    __builtin_unreachable();\n}\n");
+        return text;
     }
 
     // ---- Statements ----
@@ -355,11 +889,15 @@ const Generator = struct {
         switch (s) {
             .declare => |d| {
                 const value = try self.expr(d.value);
-                try self.line("{s} {s} = {s};", .{ cType(d.local.type), try self.name(d.local.name, d.local.id), value });
+                try self.line("{s} {s} = {s};", .{ try self.cType(d.local.type), try self.name(d.local.name, d.local.id), value });
             },
             .assign => |a| {
+                // The target is worked out first, like the left side of any
+                // other operator.
+                const simple = a.target.kind == .local or a.target.kind == .global;
+                const target = if (!simple and hasEffects(a.value)) try self.subject(a.target) else try self.place(a.target);
                 const value = try self.expr(a.value);
-                try self.line("{s} = {s};", .{ try self.expr(a.target), value });
+                try self.line("{s} = {s};", .{ target, value });
             },
             .expression => |node| {
                 const value = try self.expr(node);
@@ -375,23 +913,51 @@ const Generator = struct {
                     try self.break_labels.put(self.arena, loop, {});
                     try self.line("goto end_{d};", .{loop.id});
                 },
-                .block => |block| {
-                    if (b.value) |node| {
-                        const value = try self.expr(node);
-                        const result = self.results.get(block).?;
-                        if (result.len > 0 and node.type != .noreturn) try self.line("{s} = {s};", .{ result, value });
-                    }
-                    try self.line("goto end_{d};", .{block.id});
-                },
+                .block => |block| try self.breakWith(block.id, b.value),
+                .switch_ => |switch_| try self.breakWith(switch_.id, b.value),
             },
-            .continue_ => |loop| {
-                if (loop == self.loop) return self.line("continue;", .{});
-                try self.continue_labels.put(self.arena, loop, {});
-                try self.line("goto next_{d};", .{loop.id});
+            .continue_ => |c| switch (c.target) {
+                .loop => |loop| {
+                    if (loop == self.loop) return self.line("continue;", .{});
+                    try self.continue_labels.put(self.arena, loop, {});
+                    try self.line("goto next_{d};", .{loop.id});
+                },
+                .switch_ => |switch_| {
+                    const value = try self.expr(c.value.?);
+                    if (c.value.?.type != .noreturn) try self.line("s{d} = {s};", .{ switch_.id, value });
+                    try self.line("goto top_{d};", .{switch_.id});
+                },
+                .block => unreachable,
             },
         }
     }
+
+    fn breakWith(self: *Generator, id: u32, value: ?*const Node) Error!void {
+        if (value) |node| {
+            const text = try self.expr(node);
+            const result = self.results.get(id).?;
+            if (result.len > 0 and node.type != .noreturn) try self.line("{s} = {s};", .{ result, text });
+        }
+        try self.line("goto end_{d};", .{id});
+    }
 };
+
+/// `?*T` is stored as a pointer that can be null.
+fn isNullable(t: Type) bool {
+    return t == .container and t.container.optional_child != null and t.container.optional_child.? == .pointer;
+}
+
+/// Whether this is somewhere in memory. Part of a value that a function just
+/// returned is not.
+fn hasAddress(node: *const Node) bool {
+    return switch (node.kind) {
+        .constant, .local, .global, .deref => true,
+        .field => |f| hasAddress(f.base),
+        .len => |base| hasAddress(base),
+        .index => |i| i.base.type == .slice or hasAddress(i.base),
+        else => false,
+    };
+}
 
 /// Whether evaluating this can change a variable, print, or jump elsewhere.
 fn hasEffects(node: *const Node) bool {
@@ -401,23 +967,16 @@ fn hasEffects(node: *const Node) bool {
         .arithmetic, .compare, .logical => |binary| hasEffects(binary.left) or hasEffects(binary.right),
         .if_ => |if_| hasEffects(if_.condition) or hasEffects(if_.then) or
             (if_.else_ != null and hasEffects(if_.else_.?)),
-        .call, .print, .block, .loop => true,
-    };
-}
-
-fn cType(t: Type) []const u8 {
-    return switch (t) {
-        .int => |int| switch (int.bits) {
-            8 => if (int.signed) "int8_t" else "uint8_t",
-            16 => if (int.signed) "int16_t" else "uint16_t",
-            32 => if (int.signed) "int32_t" else "uint32_t",
-            64 => if (int.signed) "int64_t" else "uint64_t",
-            else => unreachable,
-        },
-        .float => |bits| if (bits == 32) "float" else "double",
-        .bool => "bool",
-        .void, .noreturn => "void",
-        .comptime_int, .comptime_float, .type, .function => unreachable,
+        .field => |f| hasEffects(f.base),
+        .len, .deref, .address, .to_const, .array_to_slice => |operand| hasEffects(operand),
+        .index => |i| hasEffects(i.base) or hasEffects(i.index),
+        .slice => |s| hasEffects(s.base) or hasEffects(s.start) or (s.end != null and hasEffects(s.end.?)),
+        .aggregate => |elements| for (elements) |element| {
+            if (hasEffects(element.value)) break true;
+        } else false,
+        .variant => |v| v.payload != null and hasEffects(v.payload.?),
+        .matches => |m| hasEffects(m.operand),
+        .call, .print, .block, .loop, .switch_ => true,
     };
 }
 

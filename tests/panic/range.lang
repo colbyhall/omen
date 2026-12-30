@@ -1,0 +1,5 @@
+const f = fn(a: u32) void { for x in a..2 { @print(x); } };
+pub const main = fn() void {
+    f(3);
+};
+//! this range ends before it starts

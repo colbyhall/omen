@@ -1,0 +1,5 @@
+const f = fn(a: []const u8, b: []const u8) void { for x, y in a, b { @print(x + y); } };
+pub const main = fn() void {
+    f("ab", "c");
+};
+//! the inputs of this loop have different lengths

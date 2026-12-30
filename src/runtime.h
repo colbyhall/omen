@@ -10,6 +10,30 @@ static _Noreturn void rt_panic(const char *message, uint32_t line, uint32_t colu
     exit(1);
 }
 
+static inline uint64_t rt_index(uint64_t index, uint64_t length, uint32_t line, uint32_t column) {
+    if (index >= length) {
+        char message[96];
+        snprintf(message, sizeof message, "there is no item %llu, since the length is %llu",
+                 (unsigned long long)index, (unsigned long long)length);
+        rt_panic(message, line, column);
+    }
+    return index;
+}
+
+static inline void rt_check_part(uint64_t start, uint64_t end, uint64_t length, uint32_t line, uint32_t column) {
+    if (start > end || end > length) {
+        char message[96];
+        snprintf(message, sizeof message, "%llu..%llu is outside a length of %llu",
+                 (unsigned long long)start, (unsigned long long)end, (unsigned long long)length);
+        rt_panic(message, line, column);
+    }
+}
+
+static inline uint64_t rt_range_length(bool in_order, uint64_t length, uint32_t line, uint32_t column) {
+    if (!in_order) rt_panic("this range ends before it starts", line, column);
+    return length;
+}
+
 // Checked arithmetic for one integer type. `at` stands for a line and a column.
 #define RT_INT(T, N, BITS, MIN, MAX)                                                               \
     static inline T rt_add_##N(T a, T b, uint32_t line, uint32_t column) {                         \
@@ -90,6 +114,10 @@ RT_INT(uint64_t, usize, 64, 0, UINT64_MAX)
 
 static void rt_print_signed(int64_t value) { printf("%lld\n", (long long)value); }
 static void rt_print_unsigned(uint64_t value) { printf("%llu\n", (unsigned long long)value); }
+static void rt_print_bytes(const uint8_t *bytes, uint64_t length) {
+    fwrite(bytes, 1, length, stdout);
+    putchar('\n');
+}
 static void rt_print_bool(bool value) { puts(value ? "true" : "false"); }
 
 // Prints as few digits as it takes to read back the same number.

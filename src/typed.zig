@@ -5,6 +5,8 @@ const std = @import("std");
 const ast = @import("ast.zig");
 const Token = @import("tokenizer.zig").Token;
 
+/// Two equal types are always the same value: pointers, slices, arrays and
+/// optionals are created once each, by the checker.
 pub const Type = union(enum) {
     int: Int,
     /// 32 or 64 bits.
@@ -19,6 +21,14 @@ pub const Type = union(enum) {
     comptime_float,
     type,
     function,
+
+    pointer: *const Pointer,
+    slice: *const Pointer,
+    array: *const Array,
+    container: *Container,
+
+    pub const Pointer = struct { is_const: bool, child: Type };
+    pub const Array = struct { len: u64, child: Type };
 
     pub const Int = struct {
         signed: bool,
@@ -39,6 +49,9 @@ pub const Type = union(enum) {
         }
     };
 
+    pub const usize_: Type = .{ .int = .{ .signed = false, .bits = 64, .is_size = true } };
+    pub const byte: Type = .{ .int = .{ .signed = false, .bits = 8 } };
+
     pub fn eql(a: Type, b: Type) bool {
         return std.meta.eql(a, b);
     }
@@ -58,6 +71,11 @@ pub const Type = union(enum) {
         };
     }
 
+    /// The enum or union, if this is one.
+    pub fn variants(t: Type) ?*Container {
+        return if (t == .container and t.container.kind != .@"struct") t.container else null;
+    }
+
     pub fn named(name: []const u8) ?Type {
         const names = std.StaticStringMap(Type).initComptime(.{
             .{ "i8", Type{ .int = .{ .signed = true, .bits = 8 } } },
@@ -65,11 +83,11 @@ pub const Type = union(enum) {
             .{ "i32", Type{ .int = .{ .signed = true, .bits = 32 } } },
             .{ "i64", Type{ .int = .{ .signed = true, .bits = 64 } } },
             .{ "isize", Type{ .int = .{ .signed = true, .bits = 64, .is_size = true } } },
-            .{ "u8", Type{ .int = .{ .signed = false, .bits = 8 } } },
+            .{ "u8", byte },
             .{ "u16", Type{ .int = .{ .signed = false, .bits = 16 } } },
             .{ "u32", Type{ .int = .{ .signed = false, .bits = 32 } } },
             .{ "u64", Type{ .int = .{ .signed = false, .bits = 64 } } },
-            .{ "usize", Type{ .int = .{ .signed = false, .bits = 64, .is_size = true } } },
+            .{ "usize", usize_ },
             .{ "f32", Type{ .float = 32 } },
             .{ "f64", Type{ .float = 64 } },
             .{ "bool", Type.bool },
@@ -91,7 +109,40 @@ pub const Type = union(enum) {
             .function => try w.writeAll("a function"),
             .type => try w.writeAll("a type"),
             .bool, .void, .noreturn => try w.writeAll(@tagName(t)),
+            .pointer => |p| try w.print("*{s}{f}", .{ if (p.is_const) "const " else "", p.child }),
+            .slice => |p| try w.print("[]{s}{f}", .{ if (p.is_const) "const " else "", p.child }),
+            .array => |a| try w.print("[{d}]{f}", .{ a.len, a.child }),
+            .container => |c| if (c.optional_child) |child| try w.print("?{f}", .{child}) else try w.writeAll(c.name),
         }
+    }
+};
+
+/// A struct, an enum or a union.
+pub const Container = struct {
+    id: u32,
+    name: []const u8,
+    kind: enum { @"struct", @"enum", @"union" },
+    /// Worked out when first needed, since types can refer to each other.
+    fields: []const Field = &.{},
+    /// How the variant of an enum or union is stored.
+    tag: Type.Int = Type.byte.int,
+    /// For `?T`: the `T`. It is a union of `some: T` and `none`, in that order.
+    optional_child: ?Type = null,
+
+    pub const Field = struct {
+        name: []const u8,
+        /// `void` for a variant with no payload.
+        type: Type,
+        default: ?Value = null,
+        /// The number that stands for a variant.
+        tag_value: i128 = 0,
+    };
+
+    pub fn find(container: *const Container, name: []const u8) ?u32 {
+        for (container.fields, 0..) |field, i| {
+            if (std.mem.eql(u8, field.name, name)) return @intCast(i);
+        }
+        return null;
     }
 };
 
@@ -102,7 +153,26 @@ pub const Value = union(enum) {
     void,
     type: Type,
     function: *Function,
+    /// The fields of a struct or the items of an array.
+    aggregate: []const Value,
+    /// An array of `u8`, from a string.
+    bytes: []const u8,
+    variant: struct { index: u32, payload: ?*const Value = null },
+    pointer: *const Constant,
+    /// The first `len` items after `start` of a constant array.
+    slice: struct { array: *const Constant, start: u64, len: u64 },
+
+    pub fn item(value: Value, index: usize) Value {
+        return switch (value) {
+            .aggregate => |values| values[index],
+            .bytes => |bytes| .{ .int = bytes[index] },
+            else => unreachable,
+        };
+    }
 };
+
+/// A known value that something points to.
+pub const Constant = struct { type: Type, value: Value };
 
 pub const Program = struct {
     globals: []const *Global,
@@ -137,10 +207,31 @@ pub const Node = struct {
 
     pub const Kind = union(enum) {
         constant: Value,
+
+        // Places: these have an address.
         local: *Local,
         global: *Global,
+        field: struct { base: *Node, index: u32 },
+        /// Of a slice.
+        len: *Node,
+        /// The base is a slice or an array.
+        index: struct { base: *Node, index: *Node },
+        deref: *Node,
+
+        /// Of a place, or of a copy if the operand isn't one.
+        address: *Node,
+        /// The base is a slice or a pointer to an array.
+        slice: struct { base: *Node, start: *Node, end: ?*Node },
+        /// Fields in the order they are written, which is the order they run.
+        aggregate: []const Element,
+        variant: struct { index: u32, payload: ?*Node },
+
         /// To a type that can hold every value of the old one.
         widen: *Node,
+        /// From a pointer to an array, to a slice.
+        array_to_slice: *Node,
+        /// Only adds `const` to a pointer or slice.
+        to_const: *Node,
         /// `@cast`, which traps if the value doesn't fit.
         cast: *Node,
         truncate: *Node,
@@ -153,16 +244,32 @@ pub const Node = struct {
         logical: Binary,
         call: struct { function: *Function, args: []const *Node },
         print: *Node,
+        /// `if const pattern = operand`. Only used as a condition.
+        matches: struct { operand: *Node, pattern: *Pattern },
         if_: struct { condition: *Node, then: *Node, else_: ?*Node },
         block: *Block,
         loop: *Loop,
+        switch_: *Switch,
     };
 
     pub const Binary = struct { op: Token.Tag, left: *Node, right: *Node };
+    pub const Element = struct { index: u32, value: *Node };
 
     pub fn constant(node: *const Node) ?Value {
         return if (node.kind == .constant) node.kind.constant else null;
     }
+};
+
+pub const Pattern = union(enum) {
+    any,
+    /// The local is a copy, or a pointer if `by_pointer`.
+    bind: struct { local: *Local, by_pointer: bool },
+    /// Without a pattern for the payload, any payload matches.
+    variant: struct { index: u32, payload: ?*const Pattern },
+    bool: bool,
+    /// Whole numbers, including both ends.
+    range: struct { first: i128, last: i128 },
+    any_of: []const Pattern,
 };
 
 pub const Block = struct {
@@ -175,20 +282,40 @@ pub const Block = struct {
 
 pub const Loop = struct {
     id: u32,
-    condition: *Node,
+    kind: union(enum) { while_: *Node, for_: []const Input },
     body: *Node,
     has_break: bool = false,
+
+    pub const Input = struct {
+        local: *Local,
+        kind: union(enum) {
+            range: struct { start: *Node, end: ?*Node },
+            /// A slice. The local is a pointer if `by_pointer`.
+            items: struct { slice: *Node, by_pointer: bool },
+        },
+    };
 };
 
-pub const Target = union(enum) { block: *Block, loop: *Loop };
+pub const Switch = struct {
+    id: u32,
+    operand: *Node,
+    arms: []Arm,
+    has_break: bool = false,
+    /// Whether a `continue` jumps back here with a new operand.
+    has_continue: bool = false,
+
+    pub const Arm = struct { pattern: Pattern, body: *Node };
+};
+
+pub const Target = union(enum) { block: *Block, loop: *Loop, switch_: *Switch };
 
 pub const Statement = union(enum) {
     declare: struct { local: *Local, value: *Node },
-    /// The target is a local or a global.
+    /// The target is a place.
     assign: struct { target: *Node, value: *Node },
     /// The value, if any, is ignored.
     expression: *Node,
     return_: ?*Node,
     break_: struct { target: Target, value: ?*Node },
-    continue_: *Loop,
+    continue_: struct { target: Target, value: ?*Node },
 };

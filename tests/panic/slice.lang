@@ -1,0 +1,5 @@
+const f = fn(s: []const u8, i: usize) []const u8 { return s[i..2]; };
+pub const main = fn() void {
+    @print(f("abc", 3));
+};
+//! 3..2 is outside a length of 3
