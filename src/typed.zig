@@ -63,6 +63,10 @@ pub const Type = union(enum) {
         return std.meta.eql(a, b);
     }
 
+    pub fn enumContainer(t: Type) ?*Container {
+        return if (t == .container and t.container.kind == .@"enum") t.container else null;
+    }
+
     pub fn isNumber(t: Type) bool {
         return switch (t) {
             .int, .float, .comptime_int, .comptime_float => true,

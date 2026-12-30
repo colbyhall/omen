@@ -13,6 +13,8 @@ const point_flip = extern fn(p: Point) Point;
 const point_move = extern fn(p: *Point, by: f64) void;
 const big_reverse = extern fn(Big) Big;
 const next = extern("color_next") fn(Color) Color;
+const Style = struct { main: Color, edge: struct { size: i64, color: Color } };
+const style_swap = extern fn(Style) Style;
 const mixed = extern fn(i8, u16, f32, f64, bool, u64) i8;
 
 const values = fn() void {
@@ -24,6 +26,12 @@ const values = fn() void {
     //== .{ .a = 4, .b = 3, .c = 2, .d = 1 }
     print("{any} {any} {any}\n", .{ next(.red), next(next(.red)), next(.blue) });
     //== .green .blue .red
+    // An enum is checked when it comes from C, in a struct and through a value too.
+    print("{any}\n", .{style_swap(.{ .main = .red, .edge = .{ .size = 7, .color = .blue } })});
+    //== .{ .main = .blue, .edge = .{ .size = 7, .color = .red } }
+    var after = next;
+    print("{any}\n", .{after(.green)});
+    //== .blue
     print("{d}\n", .{mixed(-1, 65535, 0.5, 0.1, true, 0xffffffffffffffff)});
     //== -7
 };

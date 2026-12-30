@@ -161,11 +161,35 @@ const into_memory = fn() void {
     //== 3
 };
 
+const Key = enum(i16) { left = -2, right = 300, up };
+
+const enums = fn() void {
+    var key = Key.right;
+    print("{d} {d} {d}\n", .{ @cast(i16, key), @cast(u64, key), @cast(i8, Key.left) });
+    //== 300 300 -2
+    var number: i64 = 301;
+    print("{any} {any}\n", .{ @cast(Key, number), comptime @cast(Key, -2) });
+    //== .up .left
+    print("{any} {any}\n", .{ std.enum_from(Key, number), std.enum_from(Key, 0) });
+    //== .some(.up) .none
+    // The number can have any type, even one that some variants don't fit in.
+    const small: i8 = -2;
+    const same_bits: u8 = 254;
+    const large: u64 = 0xfffffffffffffffe;
+    print("{any} {any} {any}\n", .{ std.enum_from(Key, small), std.enum_from(Key, same_bits), std.enum_from(Key, large) });
+    //== .some(.left) .none .none
+    key = @cast(Key, @cast(i16, key) + 1);
+    number = @cast(i64, key);
+    print("{any} {d}\n", .{ key, number });
+    //== .up 301
+};
+
 const main = fn() void {
     formats();
     parsing();
     memory();
     into_memory();
+    enums();
     const mem = std.mem;
     print("{any} {any} {any}\n", .{ mem.eql(u8, "ab", "ab"), mem.eql(u8, "ab", "ac"), mem.eql(u8, "ab", "a") });
     //== true false false

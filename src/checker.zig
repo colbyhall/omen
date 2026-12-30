@@ -2764,10 +2764,22 @@ pub const Checker = struct {
             if (value.constant()) |known| return self.constant(span, to, .{ .int = fold.wrap(to.int, known.int) });
             return self.node(span, to, .{ .truncate = value });
         }
+        const from_enum = value.type.enumContainer();
+        const to_enum = to.enumContainer();
+        if (from_enum != null or to_enum != null) {
+            if (value.type.eql(to)) return value;
+            const is_whole = if (to_enum == null) to == .int else value.type == .int or value.type == .comptime_int;
+            if (!is_whole) {
+                return self.fail(span, "an enum converts to and from whole numbers, not from {f} to {f}", .{ value.type, to });
+            }
+            try self.resolveFields(to_enum orelse from_enum.?, span);
+            if (value.constant()) |known| return self.constant(span, to, try self.castValue(span, value.type, to, known));
+            return self.node(span, to, .{ .cast = value });
+        }
         if (!to.isNumber() or !value.type.isNumber()) {
             return self.fail(span, "'@cast' converts between numbers, not from {f} to {f}", .{ value.type, to });
         }
-        if (value.constant()) |known_value| return self.constant(span, to, try self.castValue(span, to, known_value));
+        if (value.constant()) |known_value| return self.constant(span, to, try self.castValue(span, value.type, to, known_value));
         if (value.type.isLiteral()) return self.coerce(value, to);
         if (value.type.eql(to)) return value;
         return self.node(span, to, .{ .cast = value });
@@ -2871,9 +2883,16 @@ pub const Checker = struct {
         });
     }
 
-    pub fn castValue(self: *Checker, span: Span, to: Type, value: Value) Error!Value {
+    pub fn castValue(self: *Checker, span: Span, from: Type, to: Type, value: Value) Error!Value {
         switch (value) {
+            .variant => |v| return self.intValue(span, to, from.container.fields[v.index].tag_value),
             .int => |int| {
+                if (to.enumContainer()) |container| {
+                    for (container.fields, 0..) |field, i| {
+                        if (field.tag_value == int) return .{ .variant = .{ .index = @intCast(i) } };
+                    }
+                    return self.fail(span, "no variant of {f} has the number {d}", .{ to, int });
+                }
                 if (to == .int) return self.intValue(span, to, int);
                 return .{ .float = fold.roundTo(to, @floatFromInt(int)) };
             },

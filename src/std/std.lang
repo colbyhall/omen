@@ -12,6 +12,28 @@ pub const Option = fn(comptime T: type) type {
     return ?T;
 };
 
+// The variant of an enum with this number, if there is one. When there has to be
+// one, `@cast(E, number)` is shorter.
+pub const enum_from = fn(comptime E: type, number: anytype) ?E {
+    const .@"enum"(info) = @typeInfo(E) else { @compileError("'enum_from' can't make " ++ @typeName(E)); };
+    const is_u64 = comptime switch @typeInfo(@TypeOf(number)) {
+        .int(from) => from.bits == 64 && !from.signed,
+        .comptime_int => false,
+        _ => @compileError("'enum_from' takes a whole number, not " ++ @typeName(@TypeOf(number))),
+    };
+    const value: i64 = if is_u64 {
+        // Variants with larger numbers aren't in `info`.
+        if number > 0x7fffffffffffffff { return .none; }
+        @cast(i64, number)
+    } else {
+        number
+    };
+    comptime for field in info.fields {
+        if value == field.value { return .some(@field(E, field.name)); }
+    }
+    return .none;
+};
+
 pub const Result = fn(comptime T: type, comptime E: type) type {
     return union(enum) { ok: T, err: E };
 };

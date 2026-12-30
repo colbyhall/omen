@@ -92,6 +92,8 @@ const Generator = struct {
     signatures: std.AutoHashMapUnmanaged(*const Type.Signature, []const u8) = .empty,
     /// Names of constants, by their type and value.
     constants: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// The functions that check numbers from outside.
+    enum_checks: std.StringHashMapUnmanaged(void) = .empty,
     enum_names: std.AutoHashMapUnmanaged(*const typed.Container, void) = .empty,
     forward: std.ArrayList(u8) = .empty,
     definitions: std.ArrayList(u8) = .empty,
@@ -655,9 +657,13 @@ const Generator = struct {
             .cast => |operand| {
                 const value = try self.expr(operand);
                 if (node.type == .float) return self.format("(({s}){s})", .{ t, value });
+                if (node.type.enumContainer() != null) {
+                    return self.enumFrom(node.type, operand.type.int.signed, value, try self.position(node));
+                }
                 const from = switch (operand.type) {
                     .float => "float",
                     .int => |int| if (int.signed) "signed" else "unsigned",
+                    .container => |c| if (c.tag.signed) "signed" else "unsigned",
                     else => unreachable,
                 };
                 return self.format("rt_from_{s}_{f}({s}, {s})", .{ from, node.type, value, try self.position(node) });
@@ -698,7 +704,10 @@ const Generator = struct {
                     try self.name(call.function.name, call.function.id),
                     try std.mem.join(self.arena, ", ", args),
                 });
-                if (node.type != .void) return text;
+                if (node.type != .void) {
+                    if (call.function.extern_name == null) return text;
+                    return self.checkedEnums(node.type, text, try self.position(node));
+                }
                 try self.line("{s};", .{text});
                 return "";
             },
@@ -708,7 +717,8 @@ const Generator = struct {
                 @memcpy(nodes[1..], call.args);
                 const values = try self.operands(nodes);
                 const text = try self.format("{s}({s})", .{ values[0], try std.mem.join(self.arena, ", ", values[1..]) });
-                if (node.type != .void) return text;
+                // It could be a function in C.
+                if (node.type != .void) return self.checkedEnums(node.type, text, try self.position(node));
                 try self.line("{s};", .{text});
                 return "";
             },
@@ -1009,6 +1019,63 @@ const Generator = struct {
         return self.format("{0s}.ptr, {0s}.len", .{saved});
     }
 
+    /// The variant of an enum with the number `value`. Stops if there is none.
+    fn enumFrom(self: *Generator, t: Type, signed: bool, value: []const u8, at: []const u8) Error![]const u8 {
+        const container = t.container;
+        const from: Type = .{ .int = .{ .bits = 64, .signed = signed } };
+        const text = try self.format("{s}_from_{s}", .{
+            try self.name(container.name, container.id), if (signed) "signed" else "unsigned",
+        });
+        const call = try self.format("{s}({s}, {s})", .{ text, value, at });
+        if ((try self.enum_checks.getOrPut(self.arena, text)).found_existing) return call;
+        const c_type = try self.cType(t);
+        try self.helpers.print(self.arena, "static {s} {s}({s} value, rt_at at) {{\n    switch (value) {{\n", .{
+            c_type, text, try self.cType(from),
+        });
+        for (container.fields) |field| {
+            if (!from.int.fits(field.tag_value)) continue;
+            try self.helpers.print(self.arena, "    case {s}: return ({s})value;\n", .{
+                try self.scalar(from, .{ .int = field.tag_value }), c_type,
+            });
+        }
+        const message = try self.format("no variant of {f} has this number", .{t});
+        try self.helpers.print(self.arena, "    default: rt_panic({s}, at);\n    }}\n}}\n", .{try quoted(self.arena, message)});
+        return call;
+    }
+
+    /// `value`, which can come from C, after checking the enums in it.
+    fn checkedEnums(self: *Generator, t: Type, value: []const u8, at: []const u8) Error![]const u8 {
+        if (!hasEnum(t)) return value;
+        const container = t.container;
+        if (container.kind == .@"enum") return self.enumFrom(t, container.tag.signed, value, at);
+        const text = try self.format("{s}_checked", .{try self.name(container.name, container.id)});
+        const call = try self.format("{s}({s}, {s})", .{ text, value, at });
+        if ((try self.enum_checks.getOrPut(self.arena, text)).found_existing) return call;
+        var body: std.ArrayList(u8) = .empty;
+        try self.checkFields(&body, t, "value", 0);
+        try self.helpers.print(self.arena, "static {0s} {1s}({0s} value, rt_at at) {{\n{2s}    return value;\n}}\n", .{
+            try self.cType(t), text, body.items,
+        });
+        return call;
+    }
+
+    fn checkFields(self: *Generator, body: *std.ArrayList(u8), t: Type, path: []const u8, depth: usize) Error!void {
+        if (!hasEnum(t)) return;
+        switch (t) {
+            .array => |a| {
+                try body.print(self.arena, "    for (uint64_t i{0d} = 0; i{0d} < {1d}; i{0d}++) {{\n", .{ depth, a.len });
+                try self.checkFields(body, a.child, try self.format("{s}.items[i{d}]", .{ path, depth }), depth + 1);
+                try body.appendSlice(self.arena, "    }\n");
+            },
+            .container => |c| if (c.kind == .@"enum") {
+                try body.print(self.arena, "    {s};\n", .{try self.enumFrom(t, c.tag.signed, path, "at")});
+            } else for (c.fields, 0..) |field, i| {
+                try self.checkFields(body, field.type, try self.format("{s}.{s}", .{ path, try self.fieldName(c, i) }), depth);
+            },
+            else => unreachable,
+        }
+    }
+
     /// A C function that returns the name of a variant.
     fn enumNames(self: *Generator, container: *const typed.Container) Error![]const u8 {
         const text = try self.format("{s}_text", .{try self.name(container.name, container.id)});
@@ -1120,6 +1187,22 @@ fn hasAddress(node: *const Node) bool {
         .field => |f| hasAddress(f.base),
         .len => |base| hasAddress(base),
         .index => |i| i.base.type != .array or hasAddress(i.base),
+        else => false,
+    };
+}
+
+/// Whether there is an enum in a value of this type. Unions don't count, since
+/// C has no way to make one.
+fn hasEnum(t: Type) bool {
+    return switch (t) {
+        .array => |a| hasEnum(a.child),
+        .container => |c| switch (c.kind) {
+            .@"enum" => true,
+            .@"struct" => for (c.fields) |field| {
+                if (hasEnum(field.type)) break true;
+            } else false,
+            .@"union" => false,
+        },
         else => false,
     };
 }

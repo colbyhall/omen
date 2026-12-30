@@ -234,7 +234,7 @@ const Interpreter = struct {
                 const value = try self.eval(operand);
                 return if (value == .int and t == .float) .{ .float = fold.roundTo(t, @floatFromInt(value.int)) } else value;
             },
-            .cast => |operand| return self.checker.castValue(span, t, try self.eval(operand)),
+            .cast => |operand| return self.checker.castValue(span, operand.type, t, try self.eval(operand)),
             .truncate => |operand| return .{ .int = fold.wrap(t.int, (try self.eval(operand)).int) },
             .negate => |operand| switch (try self.eval(operand)) {
                 .float => |value| return .{ .float = -value },

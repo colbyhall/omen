@@ -99,14 +99,7 @@ pub const Key = enum(u32) { a = 4, d = 7, escape = 41, space = 44, right = 79, l
 
 pub const is_down = fn(key: Key) bool {
     const keys = SDL_GetKeyboardState(.none);
-    return switch key {
-        .a => keys[4],
-        .d => keys[7],
-        .escape => keys[41],
-        .space => keys[44],
-        .right => keys[79],
-        .left => keys[80],
-    };
+    return keys[@cast(usize, key)];
 };
 
 pub const Event = union(enum) { quit, key: Key, other };
@@ -137,11 +130,7 @@ pub const poll = fn() ?Event {
     if !SDL_PollEvent(&event) { return .none; }
     return .some(switch event.kind {
         0x100 => .quit,
-        0x300 => switch event.scancode {
-            41 => .key(.escape),
-            44 => .key(.space),
-            _ => .other,
-        },
+        0x300 => if const .some(key) = std.enum_from(Key, event.scancode) { .key(key) } else { .other },
         _ => .other,
     });
 };

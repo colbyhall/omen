@@ -159,6 +159,15 @@ const small = @cast(u8, total);     // traps in safe builds if it doesn't fit
 const whole = @cast(i32, 3.7);      // 3
 ```
 
+It converts enums to whole numbers and back as well:
+
+```zig
+const code = @cast(u32, key);       // 44
+const key = @cast(Key, 44);         // .space, traps if no variant is 44
+```
+
+When the number might be wrong, `std.enum_from(Key, number)` returns a `?Key`.
+
 Riskier conversions have their own names:
 
 - `@truncate(T, x)` drops the high bits.
@@ -514,6 +523,9 @@ Calling C:
 - Structs are stored as in C, with the fields in order, so C can take them. An
   enum is its integer, so C's enums are `enum(u32)` or `enum(i32)`. C can't take
   slices, arrays, unions or other options.
+- An enum that a C function returns is checked, also inside a struct, and traps
+  if it has no such variant. What C passes to a callback or writes through a
+  pointer isn't checked, so use a number there and `std.enum_from`.
 - For arithmetic on a `*void`, cast it to `[*]u8`: `p[a..b].ptr`.
 - `run` and `build` pass whatever follows the file to the C compiler:
   `lang run a.lang -lsqlite3 helper.c`. The C library is always there.
@@ -554,6 +566,7 @@ More built-in functions:
 The standard library so far:
 
 - `std.Option(T)`, which is `?T`, and `std.Result(T, E)` with `.ok` and `.err`.
+- `std.enum_from(E, number)` is the variant with that number, as an `?E`.
 - `std.debug.print` writes to stderr and `std.io.print` to stdout. Formats are
   checked while compiling: `{s}` text, `{d}` numbers, `{x}` base 16, `{c}` a
   character, and `{any}` anything, looking like the code that would make it.

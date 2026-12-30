@@ -16,6 +16,14 @@ void point_move(Point *p, double by) { p->x += by; }
 Big big_reverse(Big b) { return (Big){ b.d, b.c, b.b, b.a }; }
 Color color_next(Color c) { return c == RED ? GREEN : c == GREEN ? BLUE : RED; }
 
+typedef struct { Color main; struct { int64_t size; Color color; } edge; } Style;
+Style style_swap(Style s) {
+    Color c = s.main;
+    s.main = s.edge.color;
+    s.edge.color = c;
+    return s;
+}
+
 int8_t mixed(int8_t a, uint16_t b, float c, double d, bool e, uint64_t f) {
     return a == -1 && b == 65535 && c == 0.5f && d == 0.1 && e && f == UINT64_MAX ? -7 : 0;
 }
