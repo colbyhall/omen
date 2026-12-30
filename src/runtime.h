@@ -19,7 +19,7 @@ typedef uint64_t rt_at;
 #define RT_TEXT(x) RT_TEXT_(x)
 #define RT_SYMBOL(name) __asm__(RT_TEXT(__USER_LABEL_PREFIX__) name)
 
-// These call the functions in std/panic.lang.
+// These call the functions in std/panic.omen.
 static _Noreturn void rt_panic_text(const uint8_t *text, uint64_t length, rt_at at);
 static _Noreturn void rt_panic_index(uint64_t index, uint64_t length, rt_at at);
 static _Noreturn void rt_panic_part(uint64_t start, uint64_t end, uint64_t length, rt_at at);

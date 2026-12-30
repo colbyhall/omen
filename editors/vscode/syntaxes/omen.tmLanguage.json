@@ -1,0 +1,416 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Omen",
+  "scopeName": "source.omen",
+  "patterns": [
+    {
+      "include": "#code"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "match": "//.*$",
+          "name": "comment.line.double-slash.omen"
+        }
+      ]
+    },
+    "escapes": {
+      "patterns": [
+        {
+          "match": "\\\\(?:[nrt0\\\\'\\\"]|x[0-9A-Fa-f]{2})",
+          "name": "constant.character.escape.omen"
+        },
+        {
+          "match": "\\\\.",
+          "name": "invalid.illegal.escape.omen"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.omen",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "include": "#escapes"
+            },
+            {
+              "match": "\\{\\{|\\}\\}",
+              "name": "constant.character.escape.omen"
+            },
+            {
+              "match": "\\{(?:any|[dscx])\\}",
+              "name": "constant.other.placeholder.omen"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.omen",
+          "begin": "'",
+          "end": "'|$",
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "match": "\\b0x[0-9A-Fa-f_]+\\b",
+          "name": "constant.numeric.hex.omen"
+        },
+        {
+          "match": "\\b0o[0-7_]+\\b",
+          "name": "constant.numeric.octal.omen"
+        },
+        {
+          "match": "\\b0b[01_]+\\b",
+          "name": "constant.numeric.binary.omen"
+        },
+        {
+          "match": "\\b[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?\\b",
+          "name": "constant.numeric.decimal.omen"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(const|var)\\s+((?:[a-z_][A-Za-z0-9_]*|[A-Z][A-Z0-9]*_[A-Za-z0-9_]*))\\s*(=)\\s*(?=(?:extern\\s*(?:\\(\\s*\\\"[^\\\"]*\\\"\\s*\\)\\s*)?)?fn\\b)",
+          "captures": {
+            "1": {
+              "name": "storage.type.omen"
+            },
+            "2": {
+              "name": "entity.name.function.omen"
+            },
+            "3": {
+              "name": "keyword.operator.assignment.omen"
+            }
+          }
+        },
+        {
+          "match": "\\b(const|var)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(=)\\s*(?=(?:packed|struct|enum|union)\\b)",
+          "captures": {
+            "1": {
+              "name": "storage.type.omen"
+            },
+            "2": {
+              "name": "entity.name.type.omen"
+            },
+            "3": {
+              "name": "keyword.operator.assignment.omen"
+            }
+          }
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "begin": "\\b(fn)\\s*(\\()",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.function.omen"
+            },
+            "2": {
+              "name": "punctuation.section.parens.begin.omen"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.parens.end.omen"
+            }
+          },
+          "patterns": [
+            {
+              "match": "\\b(?!(?:comptime|fn)\\b)[A-Za-z_][A-Za-z0-9_]*(?=\\s*:)",
+              "name": "variable.parameter.omen"
+            },
+            {
+              "include": "#code"
+            }
+          ]
+        },
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [
+            {
+              "include": "#code"
+            }
+          ],
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.parens.begin.omen"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.parens.end.omen"
+            }
+          }
+        }
+      ]
+    },
+    "labels": {
+      "patterns": [
+        {
+          "match": "\\b(break|continue)\\s+(:)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.omen"
+            },
+            "2": {
+              "name": "punctuation.separator.label.omen"
+            },
+            "3": {
+              "name": "entity.name.label.omen"
+            }
+          }
+        },
+        {
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(:)\\s*(?=(?:while|for|switch)\\b|\\{)",
+          "captures": {
+            "1": {
+              "name": "entity.name.label.omen"
+            },
+            "2": {
+              "name": "punctuation.separator.label.omen"
+            }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "match": "\\btest\\b(?=\\s*\")",
+          "name": "storage.type.test.omen"
+        },
+        {
+          "match": "\\b(?:break|continue|defer|else|for|if|in|return|switch|try|while)\\b",
+          "name": "keyword.control.omen"
+        },
+        {
+          "match": "\\b(?:const|var|fn|packed|struct|enum|union)\\b",
+          "name": "storage.type.omen"
+        },
+        {
+          "match": "\\b(?:comptime|extern|pub)\\b",
+          "name": "storage.modifier.omen"
+        },
+        {
+          "match": "\\b(?:true|false)\\b",
+          "name": "constant.language.omen"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "match": "@\\\"(?:\\\\.|[^\\\"\\\\])*\\\"",
+          "name": "variable.other.quoted.omen"
+        },
+        {
+          "match": "@[A-Za-z_][A-Za-z0-9_]*",
+          "name": "support.function.builtin.omen"
+        }
+      ]
+    },
+    "members": {
+      "patterns": [
+        {
+          "match": "(?<![A-Za-z0-9_)\\]}*\\\"'])(\\.)([A-Za-z_][A-Za-z0-9_]*)(?=\\s*=(?![=>]))",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.omen"
+            },
+            "2": {
+              "name": "variable.other.property.omen"
+            }
+          }
+        },
+        {
+          "match": "(?<![A-Za-z0-9_)\\]}*\\\"'])(\\.)([A-Za-z_][A-Za-z0-9_]*|@\\\"(?:\\\\.|[^\\\"\\\\])*\\\")",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.omen"
+            },
+            "2": {
+              "name": "variable.other.enummember.omen"
+            }
+          }
+        },
+        {
+          "match": "(\\.)([a-z_][A-Za-z0-9_]*)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.omen"
+            },
+            "2": {
+              "name": "entity.name.function.omen"
+            }
+          }
+        },
+        {
+          "match": "(\\.)([a-z_][A-Za-z0-9_]*)\\b",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.omen"
+            },
+            "2": {
+              "name": "variable.other.property.omen"
+            }
+          }
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "match": "\\b(?:[iu](?:8|16|32|64|128|size)|f32|f64|bool|void|noreturn|type|anytype)\\b",
+          "name": "support.type.primitive.omen"
+        },
+        {
+          "match": "\\b[A-Z][A-Z0-9]*_[A-Za-z0-9_]*(?=\\s*\\()",
+          "name": "entity.name.function.omen"
+        },
+        {
+          "match": "\\b[A-Z][A-Za-z0-9]*\\b",
+          "name": "entity.name.type.omen"
+        }
+      ]
+    },
+    "names": {
+      "patterns": [
+        {
+          "match": "\\bself\\b",
+          "name": "variable.language.self.omen"
+        },
+        {
+          "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()",
+          "name": "entity.name.function.omen"
+        },
+        {
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b",
+          "name": "variable.other.omen"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "match": "(?:<<|>>|[-+*][%|]?|[/%&|^])=(?!=)",
+          "name": "keyword.operator.assignment.omen"
+        },
+        {
+          "match": "=>",
+          "name": "keyword.operator.arrow.omen"
+        },
+        {
+          "match": "==|!=|<=|>=|<(?!<)|>(?!>)",
+          "name": "keyword.operator.comparison.omen"
+        },
+        {
+          "match": "&&|\\|\\||!",
+          "name": "keyword.operator.logical.omen"
+        },
+        {
+          "match": "\\+\\+|[-+*][%|]?|<<|>>|[/%&|^~]",
+          "name": "keyword.operator.arithmetic.omen"
+        },
+        {
+          "match": "=",
+          "name": "keyword.operator.assignment.omen"
+        },
+        {
+          "match": "\\?",
+          "name": "keyword.operator.optional.omen"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "match": ";",
+          "name": "punctuation.terminator.omen"
+        },
+        {
+          "match": "[,:]",
+          "name": "punctuation.separator.omen"
+        },
+        {
+          "match": "\\.",
+          "name": "punctuation.accessor.omen"
+        }
+      ]
+    },
+    "code": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#builtins"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#declarations"
+        },
+        {
+          "include": "#functions"
+        },
+        {
+          "include": "#labels"
+        },
+        {
+          "include": "#operators-first"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#members"
+        },
+        {
+          "include": "#types"
+        },
+        {
+          "include": "#names"
+        },
+        {
+          "include": "#operators"
+        },
+        {
+          "include": "#punctuation"
+        }
+      ]
+    },
+    "operators-first": {
+      "patterns": [
+        {
+          "match": "\\.\\.=?",
+          "name": "keyword.operator.range.omen"
+        },
+        {
+          "match": "\\.\\*",
+          "name": "keyword.operator.dereference.omen"
+        }
+      ]
+    }
+  }
+}

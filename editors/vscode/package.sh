@@ -1,9 +1,9 @@
 #!/bin/sh
-# Makes lang.vsix, which VS Code can install. A .vsix is a zip with the
+# Makes omen.vsix, which VS Code can install. A .vsix is a zip with the
 # extension inside a folder called "extension".
 set -e
 cd "$(dirname "$0")"
-out="$PWD/lang.vsix"
+out="$PWD/omen.vsix"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/extension"

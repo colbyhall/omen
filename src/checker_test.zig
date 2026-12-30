@@ -5,10 +5,10 @@ const Target = @import("target.zig").Target;
 
 /// What `@import` finds besides the program itself.
 const other_files = std.StaticStringMap([]const u8).initComptime(.{
-    .{ "dir/a.lang", "pub const one = 1; const hidden = 2; pub const b = @import(\"../b.lang\"); pub const P = struct { x: i32, const secret = fn() void { }; };" },
-    .{ "b.lang", "pub const a = @import(\"dir/a.lang\"); pub const two = a.one + 1;" },
-    .{ "broken.lang", "const x = ;" },
-    .{ "wrong.lang", "pub const fine = 1; const x: i32 = true;" },
+    .{ "dir/a.omen", "pub const one = 1; const hidden = 2; pub const b = @import(\"../b.omen\"); pub const P = struct { x: i32, const secret = fn() void { }; };" },
+    .{ "b.omen", "pub const a = @import(\"dir/a.omen\"); pub const two = a.one + 1;" },
+    .{ "broken.omen", "const x = ;" },
+    .{ "wrong.omen", "pub const fine = 1; const x: i32 = true;" },
 });
 
 fn readOther(_: *const anyopaque, _: std.mem.Allocator, path: []const u8) ?[]const u8 {
@@ -32,7 +32,7 @@ fn expectErrors(source: []const u8, expected: []const [2][]const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
-    try std.testing.expectEqual(null, try compileToC(arena.allocator(), "test.lang", source, &diagnostics));
+    try std.testing.expectEqual(null, try compileToC(arena.allocator(), "test.omen", source, &diagnostics));
     for (diagnostics.items, 0..) |diagnostic, i| {
         if (i >= expected.len) {
             std.debug.print("unexpected error: {s}\n", .{diagnostic.message});
@@ -70,7 +70,7 @@ fn expectOk(source: []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
-    const result = try compileToC(arena.allocator(), "test.lang", source, &diagnostics);
+    const result = try compileToC(arena.allocator(), "test.omen", source, &diagnostics);
     for (diagnostics.items) |diagnostic| std.debug.print("{s}\n", .{diagnostic.message});
     try std.testing.expect(result != null);
 }
@@ -294,7 +294,7 @@ test "mistakes in generic code say where it was used" {
     defer arena.deinit();
     const source = "const f = fn(x: anytype) void { g(x); }; const g = fn(x: anytype) void { x.y(); }; const main = fn() void { f(true); };";
     var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
-    try std.testing.expectEqual(null, try compileToC(arena.allocator(), "test.lang", source, &diagnostics));
+    try std.testing.expectEqual(null, try compileToC(arena.allocator(), "test.omen", source, &diagnostics));
     try std.testing.expectEqual(1, diagnostics.items.len);
     const trace = diagnostics.items[0].trace;
     try std.testing.expectEqual(2, trace.len);
@@ -379,14 +379,14 @@ test "variants without a value" {
 }
 
 test "imports" {
-    const a = "const a = @import(\"dir/a.lang\"); ";
+    const a = "const a = @import(\"dir/a.omen\"); ";
     const main = a ++ "const main = fn() void { }; ";
     // Files can import each other, and a file is only ever loaded once.
     try expectOk(main ++ "const x: i32 = a.one + a.b.two; const same = a.b.a == a; comptime { if !same { @compileError(\"no\"); } }");
-    try expectErrors(main ++ "const x = a.hidden;", &.{.{ "a.hidden", "'hidden' is private to dir/a.lang, because it isn't 'pub'" }});
-    try expectErrors(main ++ "const x = a.P.{ .x = 1 }; const y = x.secret();", &.{.{ "x.secret()", "'secret' is private to dir/a.lang, because it isn't 'pub'" }});
+    try expectErrors(main ++ "const x = a.hidden;", &.{.{ "a.hidden", "'hidden' is private to dir/a.omen, because it isn't 'pub'" }});
+    try expectErrors(main ++ "const x = a.P.{ .x = 1 }; const y = x.secret();", &.{.{ "x.secret()", "'secret' is private to dir/a.omen, because it isn't 'pub'" }});
     try expectErrors(main ++ "const x = a.nope;", &.{.{ "a.nope", "a has nothing named 'nope'" }});
-    try expectErrors(main ++ "const x = @import(\"nope.lang\");", &.{.{ "@import(\"nope.lang\")", "can't read 'nope.lang'" }});
+    try expectErrors(main ++ "const x = @import(\"nope.omen\");", &.{.{ "@import(\"nope.omen\")", "can't read 'nope.omen'" }});
     try expectErrors(main ++ "const x = @embedFile(\"dir/nope.txt\");", &.{.{ "@embedFile(\"dir/nope.txt\")", "can't read 'dir/nope.txt'" }});
 }
 
@@ -403,7 +403,7 @@ test "builtin" {
     }, [_][]const u8{ "on_macos", "on_linux" }) |case, other| {
         var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
         var files: Files = .{ .arena = arena.allocator(), .context = undefined, .read_program = readOther, .target = Target.parse(case[0]).? };
-        _ = try files.add("test.lang", source);
+        _ = try files.add("test.omen", source);
         const generated = (try @import("main.zig").compileToC(arena.allocator(), &files, &diagnostics)).?.code;
         for (case[1..]) |text| try std.testing.expect(std.mem.indexOf(u8, generated, text) != null);
         try std.testing.expect(std.mem.indexOf(u8, generated, other) == null);
@@ -419,7 +419,7 @@ fn expectErrorElsewhere(source: []const u8, path: []const u8, message: []const u
     defer arena.deinit();
     var diagnostics: std.ArrayList(parser.Diagnostic) = .empty;
     var files: Files = .{ .arena = arena.allocator(), .context = undefined, .read_program = readOther };
-    _ = try files.add("test.lang", source);
+    _ = try files.add("test.omen", source);
     try std.testing.expectEqual(null, try @import("main.zig").compileToC(arena.allocator(), &files, &diagnostics));
     try std.testing.expectEqual(1, diagnostics.items.len);
     try std.testing.expectEqualStrings(message, diagnostics.items[0].message);
@@ -476,8 +476,8 @@ test "mistakes with pointers and built-in functions" {
 test "mistakes in imported files" {
     const main = " const main = fn() void { };";
     // Reported once, however often it is imported.
-    try expectErrorElsewhere("const a = @import(\"broken.lang\"); const b = @import(\"./broken.lang\");" ++ main, "broken.lang", "expected an expression, found ';'");
-    try expectErrorElsewhere("const a = @import(\"wrong.lang\"); const b = a.fine;" ++ main, "wrong.lang", "expected i32, found bool");
+    try expectErrorElsewhere("const a = @import(\"broken.omen\"); const b = @import(\"./broken.omen\");" ++ main, "broken.omen", "expected an expression, found ';'");
+    try expectErrorElsewhere("const a = @import(\"wrong.omen\"); const b = a.fine;" ++ main, "wrong.omen", "expected i32, found bool");
 }
 
 test "types from data" {

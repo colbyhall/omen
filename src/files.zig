@@ -8,35 +8,35 @@ const Target = @import("target.zig").Target;
 const Allocator = std.mem.Allocator;
 
 /// Written for each build.
-const builtin_path = "<builtin>/builtin.lang";
+const builtin_path = "<builtin>/builtin.omen";
 
 /// The standard library is part of the compiler.
 const std_directory = "<std>";
 pub const std_files = [_]struct { path: []const u8, source: []const u8 }{
-    .{ .path = std_directory ++ "/std.lang", .source = @embedFile("std/std.lang") },
-    .{ .path = std_directory ++ "/algo.lang", .source = @embedFile("std/algo.lang") },
-    .{ .path = std_directory ++ "/array_list.lang", .source = @embedFile("std/array_list.lang") },
-    .{ .path = std_directory ++ "/c.lang", .source = @embedFile("std/c.lang") },
-    .{ .path = std_directory ++ "/debug.lang", .source = @embedFile("std/debug.lang") },
-    .{ .path = std_directory ++ "/float.lang", .source = @embedFile("std/float.lang") },
-    .{ .path = std_directory ++ "/float_table.lang", .source = @embedFile("std/float_table.lang") },
-    .{ .path = std_directory ++ "/fmt.lang", .source = @embedFile("std/fmt.lang") },
-    .{ .path = std_directory ++ "/fs.lang", .source = @embedFile("std/fs.lang") },
-    .{ .path = std_directory ++ "/hash.lang", .source = @embedFile("std/hash.lang") },
-    .{ .path = std_directory ++ "/hash_map.lang", .source = @embedFile("std/hash_map.lang") },
-    .{ .path = std_directory ++ "/heap.lang", .source = @embedFile("std/heap.lang") },
-    .{ .path = std_directory ++ "/io.lang", .source = @embedFile("std/io.lang") },
-    .{ .path = std_directory ++ "/math.lang", .source = @embedFile("std/math.lang") },
-    .{ .path = std_directory ++ "/mem.lang", .source = @embedFile("std/mem.lang") },
-    .{ .path = std_directory ++ "/os.lang", .source = @embedFile("std/os.lang") },
-    .{ .path = std_directory ++ "/panic.lang", .source = @embedFile("std/panic.lang") },
-    .{ .path = std_directory ++ "/process.lang", .source = @embedFile("std/process.lang") },
-    .{ .path = std_directory ++ "/string.lang", .source = @embedFile("std/string.lang") },
-    .{ .path = std_directory ++ "/testing.lang", .source = @embedFile("std/testing.lang") },
+    .{ .path = std_directory ++ "/std.omen", .source = @embedFile("std/std.omen") },
+    .{ .path = std_directory ++ "/algo.omen", .source = @embedFile("std/algo.omen") },
+    .{ .path = std_directory ++ "/array_list.omen", .source = @embedFile("std/array_list.omen") },
+    .{ .path = std_directory ++ "/c.omen", .source = @embedFile("std/c.omen") },
+    .{ .path = std_directory ++ "/debug.omen", .source = @embedFile("std/debug.omen") },
+    .{ .path = std_directory ++ "/float.omen", .source = @embedFile("std/float.omen") },
+    .{ .path = std_directory ++ "/float_table.omen", .source = @embedFile("std/float_table.omen") },
+    .{ .path = std_directory ++ "/fmt.omen", .source = @embedFile("std/fmt.omen") },
+    .{ .path = std_directory ++ "/fs.omen", .source = @embedFile("std/fs.omen") },
+    .{ .path = std_directory ++ "/hash.omen", .source = @embedFile("std/hash.omen") },
+    .{ .path = std_directory ++ "/hash_map.omen", .source = @embedFile("std/hash_map.omen") },
+    .{ .path = std_directory ++ "/heap.omen", .source = @embedFile("std/heap.omen") },
+    .{ .path = std_directory ++ "/io.omen", .source = @embedFile("std/io.omen") },
+    .{ .path = std_directory ++ "/math.omen", .source = @embedFile("std/math.omen") },
+    .{ .path = std_directory ++ "/mem.omen", .source = @embedFile("std/mem.omen") },
+    .{ .path = std_directory ++ "/os.omen", .source = @embedFile("std/os.omen") },
+    .{ .path = std_directory ++ "/panic.omen", .source = @embedFile("std/panic.omen") },
+    .{ .path = std_directory ++ "/process.omen", .source = @embedFile("std/process.omen") },
+    .{ .path = std_directory ++ "/string.omen", .source = @embedFile("std/string.omen") },
+    .{ .path = std_directory ++ "/testing.omen", .source = @embedFile("std/testing.omen") },
 };
 
 /// What `@import("std")` is.
-pub const std_path = std_directory ++ "/std.lang";
+pub const std_path = std_directory ++ "/std.omen";
 
 pub fn stdSource(path: []const u8) ?[]const u8 {
     for (std_files) |file| if (std.mem.eql(u8, file.path, path)) return file.source;
@@ -53,7 +53,7 @@ pub const File = struct {
         return std.mem.startsWith(u8, file.path, std_directory ++ "/");
     }
 
-    /// `src/list.lang` is called `list`.
+    /// `src/list.omen` is called `list`.
     pub fn name(file: *const File) []const u8 {
         return std.fs.path.stem(file.path);
     }

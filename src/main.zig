@@ -14,23 +14,23 @@ const Files = files_.Files;
 const Target = @import("target.zig").Target;
 
 const usage =
-    \\usage: lang <command> [--target <system>] <file> [for the C compiler...] [-- arguments...]
+    \\usage: omen <command> [--target <system>] <file> [for the C compiler...] [-- arguments...]
     \\
     \\  run     compile the file and run it
     \\  test    run the 'test' blocks in the file and in what it imports
-    \\  build   compile the file to lang-out/
+    \\  build   compile the file to omen-out/
     \\  c       print the generated C
     \\  parse   print the syntax tree
     \\  tokens  print the tokens
     \\
     \\'run', 'test' and 'build' pass whatever follows the file to the C compiler, such as
     \\'-lsqlite3' for a library or 'helper.c' for more code. With 'run', what follows
-    \\'--' goes to the program. 'lang test std' tests the standard library.
+    \\'--' goes to the program. 'omen test std' tests the standard library.
     \\
     \\'--target' is for 'c'. A system is like 'aarch64-macos' or 'x86_64-linux', and
     \\this one if it is left out. '--bare' is for 'c' too. It leaves out what the standard
     \\library adds to every program, such as the messages when a check fails. '--tests'
-    \\makes the program that 'lang test' runs.
+    \\makes the program that 'omen test' runs.
     \\
 ;
 
@@ -85,11 +85,11 @@ pub fn main(init: std.process.Init) !u8 {
             return 2;
         }
         target = Target.parse(rest[1]) orelse {
-            try err.print("'{s}' isn't a system that lang knows, like 'aarch64-macos' or 'x86_64-linux'\n", .{rest[1]});
+            try err.print("'{s}' isn't a system that omen knows, like 'aarch64-macos' or 'x86_64-linux'\n", .{rest[1]});
             return 2;
         };
         if (command.needsHost() and !std.meta.eql(target, Target.host)) {
-            try err.print("'{t}' only works for this system, {f}; 'lang c' prints the C for {f}\n", .{ command, Target.host, target });
+            try err.print("'{t}' only works for this system, {f}; 'omen c' prints the C for {f}\n", .{ command, Target.host, target });
             return 2;
         }
         rest = rest[2..];
@@ -173,9 +173,9 @@ pub fn main(init: std.process.Init) !u8 {
 
     const stem = std.fs.path.stem(path);
     const name = if (command == .@"test") try std.fmt.allocPrint(arena, "{s}-test", .{stem}) else stem;
-    const c_path = try std.fmt.allocPrint(arena, "lang-out/{s}.c", .{name});
-    const exe_path = try std.fmt.allocPrint(arena, "lang-out/{s}", .{name});
-    try Io.Dir.cwd().createDirPath(io, "lang-out");
+    const c_path = try std.fmt.allocPrint(arena, "omen-out/{s}.c", .{name});
+    const exe_path = try std.fmt.allocPrint(arena, "omen-out/{s}", .{name});
+    try Io.Dir.cwd().createDirPath(io, "omen-out");
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = c_path, .data = generated.code });
 
     // `-ffp-contract=off` stops C from changing how decimals are rounded, and
@@ -194,7 +194,7 @@ pub fn main(init: std.process.Init) !u8 {
         if (uses_c) {
             try err.writeAll("can't build this with C; check the names of the 'extern fn's, and that their libraries are given\n");
         } else {
-            try err.print("the C compiler rejected {s}; this is a bug in lang\n", .{c_path});
+            try err.print("the C compiler rejected {s}; this is a bug in omen\n", .{c_path});
         }
         return 1;
     }
@@ -210,7 +210,7 @@ pub fn main(init: std.process.Init) !u8 {
     return try runProgram(io, program.items);
 }
 
-/// What a test ends with if it got to its end. std/testing.lang knows this too.
+/// What a test ends with if it got to its end. std/testing.omen knows this too.
 const test_passed = 86;
 
 /// Runs every test by itself, so that one can't stop or change the others.

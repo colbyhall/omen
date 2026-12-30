@@ -274,7 +274,7 @@ pub const Program = struct {
     tests: []const Test,
     /// Only for tests.
     testing: ?Testing,
-    /// In std/os.lang. Gets the arguments of the program before `main` runs.
+    /// In std/os.omen. Gets the arguments of the program before `main` runs.
     /// Null for a bare program.
     start: ?*Function,
     /// What the checker thinks about the size of types, for C to confirm.
@@ -283,12 +283,12 @@ pub const Program = struct {
     panics: ?Panics,
 };
 
-/// What runs one of the tests, in std/testing.lang.
+/// What runs one of the tests, in std/testing.omen.
 pub const Testing = struct { chosen: *Function, finish: *Function };
 
 pub const Test = struct { name: []const u8, function: *Function };
 
-/// The functions in std/panic.lang.
+/// The functions in std/panic.omen.
 pub const Panics = struct { message: *Function, index: *Function, part: *Function };
 
 /// How a type is stored, in bytes.

@@ -1,0 +1,583 @@
+// Statements, blocks and loops. See checker.omen.
+
+const std = @import("std");
+const ast = @import("../ast.omen");
+const checker = @import("../checker.omen");
+const patterns = @import("patterns.omen");
+const typed = @import("../typed.omen");
+const Number = @import("../number.omen").Number;
+const Tag = @import("../tokenizer.omen").Tag;
+const ArrayList = std.ArrayList;
+const Checked = checker.Checked;
+const Checker = checker.Checker;
+const Node = typed.Node;
+const Span = ast.Span;
+const Statement = typed.Statement;
+const Target = checker.Target;
+const Type = typed.Type;
+
+pub const check_block = fn(self: *Checker, source: *const ast.Block, expected: ?Type) Checked(*Node) {
+    self.push_scope();
+    defer self.pop_scope();
+    const block = self.create(typed.Block.{ .id = self.new_id() });
+    const outer = self.context.target;
+    var target: Target = .{ .parent = outer, .label = source.label, .kind = .block(block), .type = expected };
+    if source.label != .none { self.context.target = .some(&target); }
+    defer self.context.target = outer;
+
+    var statements: ArrayList(Statement) = .empty;
+    var leaves = false;
+    // What comes after something that always leaves never runs, so it doesn't have to
+    // make sense. After a plain `return` it can only be a mistake, so that is still
+    // checked.
+    var is_skipped = false;
+    for statement in source.statements {
+        if !try(.ok) check_statement(self, statement, &statements) { continue; }
+        leaves = true;
+        is_skipped = switch statement.kind { .return_(_) | .break_(_) | .continue_(_) => false, _ => true };
+        if is_skipped { break; }
+    }
+    block.statements = statements.items;
+
+    var t: Type = if leaves { .noreturn } else { .void };
+    if is_skipped {
+        // The value never exists either.
+    } else if const .some(source_value) = source.value {
+        var value = try(.ok) self.check_expr(source_value, target.type);
+        if block.has_break { value = try(.ok) break_value(self, &target, value); }
+        if statements.items.len == 0 && !block.has_break { return .ok(value); }
+        // After something like `return`, the value can't be reached.
+        if !leaves {
+            block.value = .some(value);
+            t = value.type;
+        }
+    } else if block.has_break && !leaves {
+        if const .some(wanted) = target.type {
+            if wanted != .void { return .err(self.fail(source.span, "this block can reach its end without a value", .{})); }
+        }
+    }
+    if block.has_break { t = if const .some(wanted) = target.type { wanted } else { .void }; }
+    return .ok(self.node(source.span, t, .block(block)));
+};
+
+// Every value a labeled block can have must be of one type.
+const break_value = fn(self: *Checker, target: *Target, value: *Node) Checked(*Node) {
+    if value.type == .noreturn { return .ok(value); }
+    if const .some(t) = target.type { return self.coerce(value, t); }
+    if value.type.is_literal() {
+        return .err(self.fail(value.span, "give the result of this block a type, as in 'const x: i32 = ...'", .{}));
+    }
+    target.type = .some(value.type);
+    return .ok(value);
+};
+
+// Returns whether the code after the statement can't be reached.
+const check_statement = fn(self: *Checker, statement: ast.Statement, out: *ArrayList(Statement)) Checked(bool) {
+    const span = statement.span;
+    switch statement.kind {
+        .declaration(source) => return check_declaration(self, source, out),
+        .assign(source) => return check_assign(self, span, source.op, source.target, source.value, out),
+        .defer_(source) => {
+            const deferred = try(.ok) check_defer(self, source.pattern, source.body);
+            out.append(self.gpa, .defer_(deferred));
+            return .ok(false);
+        },
+        .return_(source) => {
+            const function = try(.ok) self.returning_function(span, "return");
+            if function.return_type == .noreturn {
+                return .err(self.fail(span, "'{s}' is 'noreturn', so it can't return", .{function.name}));
+            }
+            var value: ?*Node = .none;
+            if const .some(expr) = source {
+                if function.return_type == .void {
+                    return .err(self.fail(expr.span, "'{s}' returns nothing, so 'return' can't have a value", .{function.name}));
+                }
+                value = .some(try(.ok) returned_value(self, expr, function));
+            } else if function.return_type != .void {
+                return .err(self.fail(span, "'{s}' has to return {s}", .{ function.name, self.text_of(function.return_type) }));
+            }
+            out.append(self.gpa, .return_(value));
+            return .ok(true);
+        },
+        .break_(jump) => {
+            const target = try(.ok) find_target(self, span, "break", jump.label);
+            var value: ?*Node = .none;
+            switch target.kind {
+                .loop(loop) => {
+                    if const .some(source) = jump.value {
+                        return .err(self.fail(source.span, "a loop has no value, so 'break' can't give it one", .{}));
+                    }
+                    loop.has_break = true;
+                },
+                .block(_) | .switch_(_) => {
+                    if const .some(source) = jump.value {
+                        if target.round != .none {
+                            return .err(self.fail(source.span, "a loop has no value, so 'break' can't give it one", .{}));
+                        }
+                        value = .some(try(.ok) break_value(self, target, try(.ok) self.check_expr(source, target.type)));
+                    } else {
+                        if const .some(t) = target.type {
+                            if t != .void { return .err(self.fail(span, "this 'break' needs a value of type {s}", .{self.text_of(t)})); }
+                        }
+                        target.type = .some(.void);
+                    }
+                    switch target.kind {
+                        .block(block) => block.has_break = true,
+                        .switch_(switch_) => switch_.has_break = true,
+                        .loop(_) => {},
+                    }
+                },
+            }
+            out.append(self.gpa, .break_(.{ .target = target.kind, .value = value }));
+            return .ok(true);
+        },
+        .continue_(jump) => {
+            const target = try(.ok) find_target(self, span, "continue", jump.label);
+            var value: ?*Node = .none;
+            switch target.kind {
+                .loop(_) => if const .some(source) = jump.value {
+                    return .err(self.fail(source.span, "'continue' only takes a value for a labeled 'switch'", .{}));
+                },
+                .block(_) => {
+                    if const .some(round) = target.round {
+                        if const .some(source) = jump.value {
+                            return .err(self.fail(source.span, "'continue' only takes a value for a labeled 'switch'", .{}));
+                        }
+                        // The rounds follow each other, so leaving one is enough.
+                        round.has_break = true;
+                        out.append(self.gpa, .break_(.{ .target = .block(round), .value = .none }));
+                        return .ok(true);
+                    }
+                    const label = if const .some(label) = jump.label { label } else { "" };
+                    return .err(self.fail(span, "'continue' needs a loop or a 'switch', and '{s}' is a block", .{label}));
+                },
+                .switch_(switch_) => {
+                    const .some(source) = jump.value else {
+                        return .err(self.fail(span, "this 'continue' needs the next value to switch on", .{}));
+                    };
+                    value = .some(try(.ok) self.check_as(source, switch_.operand.type));
+                    switch_.has_continue = true;
+                },
+            }
+            out.append(self.gpa, .continue_(.{ .target = target.kind, .value = value }));
+            return .ok(true);
+        },
+        .expression(source) => {
+            const value = try(.ok) self.check_as(source, .void);
+            out.append(self.gpa, .expression(value));
+            return .ok(value.type == .noreturn);
+        },
+    }
+};
+
+// The function that something here would return from.
+pub const returning_function = fn(self: *Checker, span: Span, what: []const u8) Checked(*typed.Function) {
+    const .some(function) = self.context.function else {
+        return .err(self.fail(span, "'{s}' only works inside a function", .{what}));
+    };
+    if self.context.in_defer { return .err(self.fail(span, "'{s}' can't leave a 'defer'", .{what})); }
+    return .ok(function);
+};
+
+const check_defer = fn(self: *Checker, pattern_source: ?*ast.Pattern, body: *const ast.Expr) Checked(typed.Defer) {
+    self.push_scope();
+    defer self.pop_scope();
+    var pattern: ?typed.Pattern = .none;
+    if const .some(source) = pattern_source {
+        const .some(function) = self.context.function else {
+            return .err(self.fail(source.span, "'defer' with a pattern only works inside a function", .{}));
+        };
+        const t = function.return_type;
+        if t == .noreturn {
+            return .err(self.fail(source.span, "'{s}' never returns, so there is nothing to match", .{function.name}));
+        }
+        if t == .void { return .err(self.fail(source.span, "'{s}' returns nothing, so there is nothing to match", .{function.name})); }
+        pattern = .some(try(.ok) self.check_pattern(source, t, .{ .place = .none }));
+    }
+    const target = self.context.target;
+    const in_defer = self.context.in_defer;
+    defer {
+        self.context.target = target;
+        self.context.in_defer = in_defer;
+    }
+    self.context.target = .none;
+    self.context.in_defer = true;
+    return .ok(.{ .pattern = pattern, .body = try(.ok) self.check_as(body, .void) });
+};
+
+const returned_value = fn(self: *Checker, expr: *const ast.Expr, function: *const typed.Function) Checked(*Node) {
+    if const .container(source) = expr.kind {
+        // `List(i32)` is a better name than none.
+        if function.return_type == .type {
+            return .ok(self.constant(expr.span, .type, .type(try(.ok) self.new_container(source, function.name, expr.span))));
+        }
+    }
+    return self.check_as(expr, function.return_type);
+};
+
+const check_declaration = fn(self: *Checker, source: ast.Declaration, out: *ArrayList(Statement)) Checked(bool) {
+    const .name(name) = source.target else .pattern(pattern) { return patterns.check_unwrap(self, source, pattern, out); };
+    const t = try(.ok) self.declared_type(source);
+    const value = try(.ok) self.declared_value(source, t, name, true);
+    if !source.is_var {
+        if const .some(known) = value.constant() {
+            try(.ok) self.declare(source.span, name, .constant(.{ .type = value.type, .value = known }));
+            return .ok(false);
+        }
+    }
+    if value.type == .noreturn {
+        out.append(self.gpa, .expression(value));
+        return .ok(true);
+    }
+    const local = self.new_local(name, value.type, source.is_var);
+    try(.ok) self.declare(source.span, name, .local(local));
+    out.append(self.gpa, .declare(.{ .local = local, .value = value }));
+    return .ok(false);
+};
+
+pub const new_local = fn(self: *Checker, name: []const u8, t: Type, is_var: bool) *typed.Local {
+    return self.create(typed.Local.{
+        .id = self.new_id(),
+        .name = name,
+        .type = t,
+        .is_var = is_var,
+        .function = self.context.function,
+    });
+};
+
+const find_target = fn(self: *Checker, span: Span, what: []const u8, label: ?[]const u8) Checked(*Target) {
+    var next = self.context.target;
+    while const .some(target) = next {
+        if const .some(wanted) = label {
+            if const .some(found) = target.label { if std.mem.eql(u8, found, wanted) { return .ok(target); } }
+        } else if target.kind == .loop || target.round != .none {
+            return .ok(target);
+        }
+        next = target.parent;
+    }
+    if self.context.in_defer { return .err(self.fail(span, "'{s}' can't leave a 'defer'", .{what})); }
+    if const .some(wanted) = label { return .err(self.fail(span, "nothing around this is labeled '{s}'", .{wanted})); }
+    return .err(self.fail(span, "'{s}' only works inside a loop", .{what}));
+};
+
+// Returns whether the code after it can't be reached.
+const check_assign = fn(
+    self: *Checker,
+    span: Span,
+    op: Tag,
+    target_source: *const ast.Expr,
+    value_source: *const ast.Expr,
+    out: *ArrayList(Statement),
+) Checked(bool) {
+    const name: []const u8 = if const .identifier(name) = target_source.kind { name } else { "" };
+    if std.mem.eql(u8, name, "_") {
+        if op != .equal { return .err(self.fail(target_source.span, "'_' only works with '='", .{})); }
+        const value = try(.ok) self.check_expr(value_source, .none);
+        if value.type == .void { return .err(self.fail(value.span, "this has no value to ignore", .{})); }
+        if value.constant() == .none { out.append(self.gpa, .expression(try(.ok) self.with_default_type(value))); }
+        return .ok(value.type == .noreturn);
+    }
+    var target = try(.ok) self.check_expr(target_source, .none);
+    if target.type == .noreturn {
+        out.append(self.gpa, .expression(target));
+        return .ok(true);
+    }
+    switch patterns.place_of(target) {
+        .variable => if target.kind == .bits { return assign_bits(self, span, op, target, value_source, out); },
+        .none => return .err(self.fail(target.span, "this can't be assigned to", .{})),
+        .fixed => {
+            if name.len == 0 { return .err(self.fail(target.span, "this can't be changed, because it is 'const'", .{})); }
+            return .err(self.fail(target.span, "'{s}' can't be changed; only a 'var' can", .{name}));
+        },
+    }
+    const value = if const .some(plain) = compound_operator(op) {
+        const is_shift = plain == .less_less || plain == .greater_greater;
+        const right = try(.ok) self.check_expr(value_source, if is_shift { .none } else { .some(target.type) });
+        if target.kind != .local && target.kind != .global { target = try(.ok) fixed_target(self, target, out); }
+        const current = self.node(target.span, target.type, target.kind);
+        try(.ok) self.coerce(try(.ok) self.arithmetic(span, plain, current, right), target.type)
+    } else {
+        try(.ok) self.check_as(value_source, target.type)
+    };
+    if value.type == .noreturn {
+        out.append(self.gpa, .expression(value));
+        return .ok(true);
+    }
+    out.append(self.gpa, .assign(.{ .target = target, .value = value }));
+    return .ok(false);
+};
+
+// Assigning to a field of a packed struct gives all of the struct a new value.
+const assign_bits = fn(
+    self: *Checker,
+    span: Span,
+    op: Tag,
+    target: *Node,
+    value_source: *const ast.Expr,
+    out: *ArrayList(Statement),
+) Checked(bool) {
+    // The fields to go through, from the inside out.
+    var path: ArrayList(*Node) = .empty;
+    var root = target;
+    while const .bits(bits) = root.kind {
+        path.append(self.gpa, root);
+        root = bits.base;
+    }
+    if root.kind != .local && root.kind != .global { root = try(.ok) fixed_target(self, root, out); }
+    const wholes = self.gpa.alloc(*Node, path.items.len);
+    var current = root;
+    var i = path.items.len;
+    while i > 0 {
+        i -= 1;
+        wholes[i] = current;
+        const field = path.items[i];
+        const .bits(bits) = field.kind else { @panic("only these are in the path"); };
+        current = self.node(field.span, field.type, .bits(.{ .base = current, .index = bits.index }));
+    }
+
+    var value = if const .some(plain) = compound_operator(op) {
+        const is_shift = plain == .less_less || plain == .greater_greater;
+        const right = try(.ok) self.check_expr(value_source, if is_shift { .none } else { .some(target.type) });
+        try(.ok) self.coerce(try(.ok) self.arithmetic(span, plain, current, right), target.type)
+    } else {
+        try(.ok) self.check_as(value_source, target.type)
+    };
+    if value.type == .noreturn {
+        out.append(self.gpa, .expression(value));
+        return .ok(true);
+    }
+    if value.constant() == .none {
+        // It could change the rest of the struct, so it has to come first.
+        const local = self.new_local("value", value.type, false);
+        out.append(self.gpa, .declare(.{ .local = local, .value = value }));
+        value = self.node(value.span, value.type, .local(local));
+    }
+    for field, whole in path.items, wholes {
+        const .bits(bits) = field.kind else { @panic("only these are in the path"); };
+        value = self.node(field.span, whole.type, .with_bits(.{ .base = whole, .index = bits.index, .value = value }));
+    }
+    out.append(self.gpa, .assign(.{ .target = root, .value = value }));
+    return .ok(false);
+};
+
+// Works out where the target is, so that this happens only once.
+const fixed_target = fn(self: *Checker, target: *Node, out: *ArrayList(Statement)) Checked(*Node) {
+    const span = target.span;
+    // The length of a slice is part of the slice, so that is what to point to.
+    const base = if const .len(slice) = target.kind { slice } else { target };
+    const pointer = try(.ok) self.address_of(span, base);
+    const local = self.new_local("target", pointer.type, false);
+    out.append(self.gpa, .declare(.{ .local = local, .value = pointer }));
+    const place = self.node(span, base.type, .deref(self.node(span, pointer.type, .local(local))));
+    return .ok(if target.kind == .len { self.node(span, target.type, .len(place)) } else { place });
+};
+
+// `+=` to `+`. None for a plain `=`.
+const compound_operator = fn(op: Tag) ?Tag {
+    return switch op {
+        .plus_equal => .some(.plus),
+        .plus_percent_equal => .some(.plus_percent),
+        .plus_pipe_equal => .some(.plus_pipe),
+        .minus_equal => .some(.minus),
+        .minus_percent_equal => .some(.minus_percent),
+        .minus_pipe_equal => .some(.minus_pipe),
+        .star_equal => .some(.star),
+        .star_percent_equal => .some(.star_percent),
+        .star_pipe_equal => .some(.star_pipe),
+        .slash_equal => .some(.slash),
+        .percent_equal => .some(.percent),
+        .ampersand_equal => .some(.ampersand),
+        .pipe_equal => .some(.pipe),
+        .caret_equal => .some(.caret),
+        .less_less_equal => .some(.less_less),
+        .greater_greater_equal => .some(.greater_greater),
+        _ => .none,
+    };
+};
+
+// ---- Loops ----
+
+pub const check_while = fn(
+    self: *Checker,
+    span: Span,
+    label: ?[]const u8,
+    condition_source: ast.Condition,
+    body: *const ast.Block,
+) Checked(*Node) {
+    self.push_scope();
+    defer self.pop_scope();
+    const condition = try(.ok) self.check_condition(condition_source);
+    if condition.is_known(false) { return .ok(self.nothing(span)); }
+    const loop = self.create(typed.Loop.{ .id = self.new_id(), .kind = .while_(condition) });
+    try(.ok) check_body(self, label, loop, body);
+    const is_endless = condition.is_known(true) && !loop.has_break;
+    return .ok(self.node(span, if is_endless { .noreturn } else { .void }, .loop(loop)));
+};
+
+const check_body = fn(self: *Checker, label: ?[]const u8, loop: *typed.Loop, source: *const ast.Block) Checked(void) {
+    const outer = self.context.target;
+    var target: Target = .{ .parent = outer, .label = label, .kind = .loop(loop) };
+    self.context.target = .some(&target);
+    defer self.context.target = outer;
+    loop.body = .some(try(.ok) self.coerce(try(.ok) self.check_block(source, .some(.void)), .void));
+    return .ok;
+};
+
+// How often `comptime for` can repeat its body.
+const max_unrolled = 10000;
+
+// An input of a `comptime for`: items, or numbers from `first` on.
+const KnownInput = struct { type: Type, first: Number = .zero, items: ?typed.Value = .none, len: ?u128 };
+
+const known_input = fn(self: *Checker, source: ast.Input, by_pointer: bool) Checked(KnownInput) {
+    const .range(range) = source else .value(value) {
+        if by_pointer { return .err(self.fail(value.span, "these items are constants, so remove the '*'", .{})); }
+        const items = try(.ok) self.evaluate(try(.ok) self.items_of(try(.ok) self.check_expr(value, .none)));
+        const .some(known) = items.constant() else { return .err(self.fail(value.span, "this has no items", .{})); };
+        return .ok(switch items.type {
+            .array(array) => .{ .type = array.child, .items = .some(known), .len = .some(array.len) },
+            .slice(p) => .{ .type = p.child, .items = .some(known), .len = .some(typed.slice_of(known).len) },
+            _ => @panic("only these have items"),
+        });
+    };
+    const span = range.start.span;
+    if by_pointer { return .err(self.fail(span, "the numbers in a range have no address, so remove the '*'", .{})); }
+    const start = try(.ok) self.check_expr(range.start, .none);
+    var t = start.type;
+    var end: ?*Node = .none;
+    if const .some(end_source) = range.end {
+        const value = try(.ok) self.check_expr(end_source, .none);
+        end = .some(value);
+        t = try(.ok) self.common_type(value.span, start, value);
+    }
+    if t == .comptime_int { t = Type.usize_; }
+    if t != .int { return .err(self.fail(span, "a range needs whole numbers, found {s}", .{self.text_of(t)})); }
+    const first = typed.int_of(try(.ok) self.value_of(try(.ok) self.coerce(start, t)));
+    const .some(last) = end else { return .ok(.{ .type = t, .first = first, .len = .none }); };
+    const .some(len) = typed.int_of(try(.ok) self.value_of(try(.ok) self.coerce(last, t))).sub(first) else {
+        @panic("both ends have the same type");
+    };
+    if len.is_negative { return .err(self.fail(span, "this range ends before it starts", .{})); }
+    return .ok(.{ .type = t, .first = first, .len = .some(len.size) });
+};
+
+// Repeats the body once for each item, with the item as a constant. So the items can be
+// types, or have different types.
+pub const check_comptime_for = fn(
+    self: *Checker,
+    span: Span,
+    label: ?[]const u8,
+    names: []const ast.Name,
+    sources: []const ast.Input,
+    body: *const ast.Block,
+) Checked(*Node) {
+    const inputs = self.gpa.alloc(KnownInput, sources.len);
+    var length: ?u128 = .none;
+    for source, name, *input in sources, names, inputs {
+        input.* = try(.ok) known_input(self, source, name.by_pointer);
+        const .some(len) = input.len else { continue; };
+        if const .some(wanted) = length {
+            if wanted != len { return .err(self.fail(span, "the inputs of this loop have different lengths", .{})); }
+        }
+        length = .some(len);
+    }
+    const .some(count) = length else {
+        return .err(self.fail(span, "this loop has no end; give one of its ranges an end", .{}));
+    };
+    if count > max_unrolled { return .err(self.fail(span, "{d} rounds are too many to unroll", .{count})); }
+
+    const outer = self.create(typed.Block.{ .id = self.new_id() });
+    var rounds: ArrayList(Statement) = .empty;
+    for i in 0..@cast(usize, count) {
+        self.push_scope();
+        defer self.pop_scope();
+        for name, input in names, inputs {
+            if std.mem.eql(u8, name.name, "_") { continue; }
+            const value = if const .some(items) = input.items {
+                if const .slice(slice) = items { slice.item(i) } else { items.item(i) }
+            } else {
+                const .some(number) = input.first.add(.of(i)) else { @panic("this number is in the range"); };
+                try(.ok) self.int_value(span, input.type, number)
+            };
+            try(.ok) self.declare(span, name.name, .constant(.{ .type = input.type, .value = value }));
+        }
+
+        const round = self.create(typed.Block.{ .id = self.new_id() });
+        const around = self.context.target;
+        var target: Target = .{ .parent = around, .label = label, .kind = .block(outer), .round = .some(round) };
+        self.context.target = .some(&target);
+        defer self.context.target = around;
+        const checked = try(.ok) self.coerce(try(.ok) self.check_block(body, .some(.void)), .void);
+        round.statements = single(self, checked);
+        // If so, nothing after this runs.
+        const ends = checked.type == .noreturn && !round.has_break;
+        rounds.append(self.gpa, .expression(self.node(body.span, if ends { .noreturn } else { .void }, .block(round))));
+        if ends {
+            outer.statements = rounds.items;
+            return .ok(self.node(span, if outer.has_break { .void } else { .noreturn }, .block(outer)));
+        }
+    }
+    outer.statements = rounds.items;
+    return .ok(self.node(span, .void, .block(outer)));
+};
+
+const single = fn(self: *Checker, node: *Node) []const Statement {
+    const statements = self.gpa.alloc(Statement, 1);
+    statements[0] = .expression(node);
+    return statements;
+};
+
+pub const check_for = fn(
+    self: *Checker,
+    span: Span,
+    label: ?[]const u8,
+    names: []const ast.Name,
+    sources: []const ast.Input,
+    body: *const ast.Block,
+) Checked(*Node) {
+    self.push_scope();
+    defer self.pop_scope();
+    const inputs = self.gpa.alloc(typed.Loop.Input, sources.len);
+    var has_length = false;
+    for source, name, *input in sources, names, inputs {
+        const .range(range) = source else .value(value) {
+            const items = try(.ok) self.items_of(try(.ok) self.check_expr(value, .none));
+            if items.type == .noreturn { return .ok(items); }
+            const slice = try(.ok) self.as_slice(items);
+            const .slice(p) = slice.type else { @panic("expected a slice"); };
+            const t = if name.by_pointer { self.derive(.pointer(p.*)) } else { p.child };
+            has_length = true;
+            input.items = .slice(.{ .slice = slice, .by_pointer = name.by_pointer });
+            input.local = self.new_local(name.name, t, false);
+            continue;
+        };
+        const start_span = range.start.span;
+        if name.by_pointer {
+            return .err(self.fail(start_span, "the numbers in a range have no address, so remove the '*'", .{}));
+        }
+        var start = try(.ok) self.check_expr(range.start, .none);
+        var t = start.type;
+        var end: ?*Node = .none;
+        if const .some(end_source) = range.end {
+            const value = try(.ok) self.check_expr(end_source, .none);
+            end = .some(value);
+            t = try(.ok) self.common_type(value.span, start, value);
+            has_length = true;
+        }
+        if t == .comptime_int { t = Type.usize_; }
+        if t == .noreturn { return .ok(start); }
+        if t != .int { return .err(self.fail(start_span, "a range needs whole numbers, found {s}", .{self.text_of(t)})); }
+        start = try(.ok) self.coerce(start, t);
+        if const .some(value) = end { end = .some(try(.ok) self.coerce(value, t)); }
+        input.* = .{ .local = self.new_local(name.name, t, false), .items = .range(.{ .start = start, .end = end }) };
+    }
+    if !has_length { return .err(self.fail(span, "this loop has no end; give one of its ranges an end", .{})); }
+    for name, input in names, inputs {
+        if std.mem.eql(u8, name.name, "_") { continue; }
+        try(.ok) self.declare(span, name.name, .local(input.local));
+    }
+
+    const loop = self.create(typed.Loop.{ .id = self.new_id(), .kind = .for_(inputs) });
+    try(.ok) check_body(self, label, loop, body);
+    return .ok(self.node(span, .void, .loop(loop)));
+};

@@ -1,0 +1,18 @@
+// build.zig runs this with these arguments: one "two words" "" é -- -x
+const std = @import("std");
+
+const main = fn() void {
+    const gpa = std.heap.default;
+    const args = std.process.args(gpa);
+    defer gpa.free(args);
+    @print(args[0]); //== omen-out/args
+    @print(args.len); //== 7
+    for arg in args[1..] { std.io.print("[{s}]", .{arg}); }
+    std.io.print("\n", .{}); //== [one][two words][][é][--][-x]
+
+    // The strings are still there without the list.
+    const again = std.process.args(gpa);
+    const word = again[1];
+    gpa.free(again);
+    @print(word); //== one
+};

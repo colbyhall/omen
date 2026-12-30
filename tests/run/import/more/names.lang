@@ -1,9 +1,0 @@
-// Imports the file that imports this one.
-const shapes = @import("../shapes.lang");
-
-pub const of = fn(shape: shapes.Shape) []const u8 {
-    return switch shape { .circle(_) => "round", .square(_) => "square" };
-};
-
-// The path starts here too.
-pub const notes = @embedFile("../notes.txt");

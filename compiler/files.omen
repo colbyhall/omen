@@ -1,0 +1,209 @@
+// Every file of a program. Each has its own range of positions, so a position alone
+// says which file it is in.
+
+const std = @import("std");
+const Target = @import("target.omen").Target;
+const math = std.math;
+const string = std.string;
+const Allocator = std.mem.Allocator;
+const ArrayList = std.ArrayList;
+
+// The standard library is part of the compiler.
+const std_folder = "<std>";
+pub const StdFile = struct { path: []const u8, source: []const u8 };
+pub const std_files: [_]StdFile = .{
+    .{ .path = std_folder ++ "/builtin.omen", .source = @embedFile("../src/builtin.omen") },
+    .{ .path = std_folder ++ "/std.omen", .source = @embedFile("../src/std/std.omen") },
+    .{ .path = std_folder ++ "/algo.omen", .source = @embedFile("../src/std/algo.omen") },
+    .{ .path = std_folder ++ "/array_list.omen", .source = @embedFile("../src/std/array_list.omen") },
+    .{ .path = std_folder ++ "/c.omen", .source = @embedFile("../src/std/c.omen") },
+    .{ .path = std_folder ++ "/debug.omen", .source = @embedFile("../src/std/debug.omen") },
+    .{ .path = std_folder ++ "/float.omen", .source = @embedFile("../src/std/float.omen") },
+    .{ .path = std_folder ++ "/float_table.omen", .source = @embedFile("../src/std/float_table.omen") },
+    .{ .path = std_folder ++ "/fmt.omen", .source = @embedFile("../src/std/fmt.omen") },
+    .{ .path = std_folder ++ "/fs.omen", .source = @embedFile("../src/std/fs.omen") },
+    .{ .path = std_folder ++ "/hash.omen", .source = @embedFile("../src/std/hash.omen") },
+    .{ .path = std_folder ++ "/hash_map.omen", .source = @embedFile("../src/std/hash_map.omen") },
+    .{ .path = std_folder ++ "/heap.omen", .source = @embedFile("../src/std/heap.omen") },
+    .{ .path = std_folder ++ "/io.omen", .source = @embedFile("../src/std/io.omen") },
+    .{ .path = std_folder ++ "/math.omen", .source = @embedFile("../src/std/math.omen") },
+    .{ .path = std_folder ++ "/mem.omen", .source = @embedFile("../src/std/mem.omen") },
+    .{ .path = std_folder ++ "/os.omen", .source = @embedFile("../src/std/os.omen") },
+    .{ .path = std_folder ++ "/panic.omen", .source = @embedFile("../src/std/panic.omen") },
+    .{ .path = std_folder ++ "/process.omen", .source = @embedFile("../src/std/process.omen") },
+    .{ .path = std_folder ++ "/string.omen", .source = @embedFile("../src/std/string.omen") },
+    .{ .path = std_folder ++ "/testing.omen", .source = @embedFile("../src/std/testing.omen") },
+};
+
+// What `@import("std")` is.
+pub const std_path = std_folder ++ "/std.omen";
+
+const std_source = fn(path: []const u8) ?[]const u8 {
+    for file in std_files { if std.mem.eql(u8, file.path, path) { return .some(file.source); } }
+    return .none;
+};
+
+// A file of the program or the standard library.
+pub const read_file = fn(gpa: Allocator, path: []const u8) std.Result([]const u8, std.fs.Error) {
+    if const .some(source) = std_source(path) { return .ok(source); }
+    return .ok(try(.ok) std.fs.read(gpa, path));
+};
+
+// Written for each build.
+const builtin_path = "<builtin>/builtin.omen";
+
+pub const File = struct {
+    path: []const u8,
+    source: []const u8,
+    // The position of the first byte.
+    base: u32,
+
+    pub const is_std = fn(self: *const File) bool { return string.starts_with(self.path, std_folder ++ "/"); };
+
+    // `src/list.omen` is called `list`.
+    pub const name = fn(self: *const File) []const u8 {
+        const whole = base_name(self.path);
+        const .some(dot) = string.find_last(whole, ".") else { return whole; };
+        return if dot == 0 { whole } else { whole[0..dot] };
+    };
+};
+
+// Lines and columns start at 1.
+pub const Location = struct { file: *const File, index: usize, line: usize, column: usize };
+
+pub const Files = struct {
+    gpa: Allocator,
+    list: ArrayList(*const File) = .empty,
+    target: Target = .host,
+    // Whether the program is the tests instead of `main`.
+    for_tests: bool = false,
+    // Leaves out what std adds to every program: a failed check only stops the
+    // program, without a message, and there is no `@typeInfo`.
+    is_bare: bool = false,
+    // What was read, by path. None if that failed.
+    contents: std.HashMap([]const u8, ?[]const u8) = .empty,
+
+    // None if there is no room for more positions.
+    pub const add = fn(self: *Files, path: []const u8, source: []const u8) ?*const File {
+        var base: usize = 0;
+        if self.list.items.len > 0 {
+            const last = self.list.items[self.list.items.len - 1];
+            // The position after the last byte belongs to the file too.
+            base = last.base + last.source.len + 1;
+        }
+        if base + source.len >= math.max_int(u32) { return .none; }
+        const file = self.gpa.create(File);
+        file.* = .{ .path = path, .source = source, .base = @cast(u32, base) };
+        self.list.append(self.gpa, file);
+        return .some(file);
+    };
+
+    pub const load = fn(self: *Files, path: []const u8) ?*const File {
+        if std.mem.eql(u8, path, builtin_path) { return self.add(path, self.target.source(self.gpa)); }
+        return self.add(path, try(.some) self.read(path));
+    };
+
+    // The same file is only read once.
+    pub const read = fn(self: *Files, path: []const u8) ?[]const u8 {
+        if const .some(source) = std_source(path) { return .some(source); }
+        if const .some(known) = self.contents.get(path) { return known; }
+        const contents: ?[]const u8 = if const .ok(text) = std.fs.read(self.gpa, path) { .some(text) } else { .none };
+        self.contents.put(self.gpa, path, contents);
+        return contents;
+    };
+
+    // The path of `name` when imported from a file. The same file always gets the
+    // same path.
+    pub const resolve = fn(self: *Files, from: *const File, name: []const u8) []const u8 {
+        if std.mem.eql(u8, name, "std") { return std_path; }
+        if std.mem.eql(u8, name, "builtin") { return builtin_path; }
+        return self.resolve_path(from, name);
+    };
+
+    // The same, for a file that isn't necessarily a program.
+    pub const resolve_path = fn(self: *Files, from: *const File, name: []const u8) []const u8 {
+        const folder = from.path[0..from.path.len - base_name(from.path).len];
+        return join_path(self.gpa, folder, name);
+    };
+
+    pub const locate = fn(self: *const Files, position: u32) Location {
+        var index = self.list.items.len - 1;
+        while self.list.items[index].base > position { index -= 1; }
+        const file = self.list.items[index];
+        var location: Location = .{ .file = file, .index = index, .line = 1, .column = 1 };
+        for c in file.source[0..position - file.base] {
+            location.column += 1;
+            if c == '\n' {
+                location.line += 1;
+                location.column = 1;
+            }
+        }
+        return location;
+    };
+};
+
+pub const base_name = fn(path: []const u8) []const u8 {
+    return if const .some(slash) = string.find_last(path, "/") { path[slash + 1..] } else { path };
+};
+
+// `name` starting from a folder, without any `.` and as few `..` as possible.
+const join_path = fn(gpa: Allocator, folder: []const u8, name: []const u8) []const u8 {
+    const whole = if string.starts_with(name, "/") { name } else { std.fmt.alloc(gpa, "{s}/{s}", .{ folder, name }) };
+    const is_absolute = string.starts_with(name, "/") || string.starts_with(folder, "/");
+    var parts: ArrayList([]const u8) = .empty;
+    var rest = string.split(whole, "/");
+    while const .some(part) = rest.next() {
+        if part.len == 0 || std.mem.eql(u8, part, ".") { continue; }
+        if std.mem.eql(u8, part, "..") {
+            const count = parts.items.len;
+            if count > 0 && !std.mem.eql(u8, parts.items[count - 1], "..") {
+                parts.items.len -= 1;
+                continue;
+            }
+            // There is nothing above `/`.
+            if is_absolute { continue; }
+        }
+        parts.append(gpa, part);
+    }
+    if is_absolute { return std.fmt.alloc(gpa, "/{s}", .{string.join(gpa, parts.items, "/")}); }
+    return if parts.items.len == 0 { "." } else { string.join(gpa, parts.items, "/") };
+};
+
+// ---- Tests ----
+
+test "paths" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const Case = struct { folder: []const u8, name: []const u8, wanted: []const u8 };
+    const cases: [_]Case = .{
+        .{ .folder = "", .name = "a.omen", .wanted = "a.omen" },
+        .{ .folder = "src/", .name = "a.omen", .wanted = "src/a.omen" },
+        .{ .folder = "src/", .name = "./more//../a.omen", .wanted = "src/a.omen" },
+        .{ .folder = "src/", .name = "../../a.omen", .wanted = "../a.omen" },
+        .{ .folder = "../", .name = "../a.omen", .wanted = "../../a.omen" },
+        .{ .folder = "/", .name = "../a.omen", .wanted = "/a.omen" },
+        .{ .folder = "src/", .name = "/b/a.omen", .wanted = "/b/a.omen" },
+        .{ .folder = "src/", .name = "..", .wanted = "." },
+    };
+    for case in cases { @expect(std.mem.eql(u8, join_path(arena.allocator(), case.folder, case.name), case.wanted)); }
+}
+
+test "positions" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    var files: Files = .{ .gpa = arena.allocator() };
+    _ = try(.some) files.add("dir/a.omen", "a\nbc");
+    const second = try(.some) files.add("b", "x");
+    @expect(second.base == 5);
+    const check = fn(files_: *const Files, position: u32, name: []const u8, line: usize, column: usize) void {
+        const found = files_.locate(position);
+        @expect(std.mem.eql(u8, found.file.name(), name));
+        @expect(found.line == line);
+        @expect(found.column == column);
+    };
+    check(&files, 0, "a", 1, 1);
+    check(&files, 1, "a", 1, 2);
+    check(&files, 3, "a", 2, 2);
+    check(&files, 4, "a", 2, 3);
+    check(&files, 5, "b", 1, 1);
+}

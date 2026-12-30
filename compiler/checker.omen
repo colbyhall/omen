@@ -1,0 +1,774 @@
+// Resolves names, works out types, and calculates what is already known. Each
+// function is checked on its own, so one mistake doesn't hide mistakes elsewhere.
+//
+// An expression whose value is known has a `constant` node. Types are values like
+// any other, so `const Id = u32;` needs nothing special.
+//
+// This is a port of src/checker.zig. It has to give the same program and the same
+// messages. What neither of them can do yet ends in
+// `unsupported`.
+//
+// The parts that check something are in the folder checker/, by topic. They are
+// functions of `Checker` like the ones here.
+
+const std = @import("std");
+const ast = @import("ast.omen");
+const files_ = @import("files.omen");
+const parser = @import("parser.omen");
+const typed = @import("typed.omen");
+const interpreter = @import("interpreter.omen");
+const verify = @import("verify.omen");
+const conversions = @import("checker/conversions.omen");
+const data = @import("checker/data.omen");
+const expressions = @import("checker/expressions.omen");
+const functions = @import("checker/functions.omen");
+const make = @import("checker/make.omen");
+const operators = @import("checker/operators.omen");
+const patterns = @import("checker/patterns.omen");
+const statements = @import("checker/statements.omen");
+const testing = @import("checker/testing.omen");
+const types = @import("checker/types.omen");
+const mem = std.mem;
+const Allocator = mem.Allocator;
+const ArrayList = std.ArrayList;
+const HashMap = std.HashMap;
+const Diagnostic = parser.Diagnostic;
+const File = files_.File;
+const Files = files_.Files;
+const Node = typed.Node;
+const Span = ast.Span;
+const Type = typed.Type;
+const Value = typed.Value;
+
+// `failed` means that what is wrong is already in the list of messages. `jump` only
+// happens inside the interpreter, which then knows where to go on.
+pub const Failed = enum { failed, jump };
+
+// For what the compiler looks up by itself.
+const nowhere: Span = .{ .start = 0, .end = 0 };
+
+pub const Checked = fn(comptime T: type) type { return std.Result(T, Failed); };
+
+// Checks the first file and whatever it imports. If there are mistakes, this returns
+// all of them.
+pub const check = fn(gpa: Allocator, files: *Files) std.Result(typed.Program, []const Diagnostic) {
+    const root = gpa.create(Scope);
+    root.* = .{ .parent = .none };
+    var checker: Checker = .{
+        .gpa = gpa,
+        .files = files,
+        .built_in = built_in_types(gpa),
+        .root = root,
+        .context = .{ .scope = root },
+    };
+    const .ok(program) = checker.program() else .err(_) {
+        // Things are checked as they are needed, but mistakes read best in order.
+        const comes_first = fn(a: Diagnostic, b: Diagnostic) bool { return a.span.start < b.span.start; };
+        std.algo.sort_stable_by(gpa, checker.diagnostics.items, comes_first);
+        return .err(checker.diagnostics.items);
+    };
+    return .ok(program);
+};
+
+const built_in_types = fn(gpa: Allocator) HashMap([]const u8, Type) {
+    const Named = struct { name: []const u8, type: Type };
+    const all: [_]Named = .{
+        .{ .name = "i8", .type = .int(.{ .is_signed = true, .bits = 8 }) },
+        .{ .name = "i16", .type = .int(.{ .is_signed = true, .bits = 16 }) },
+        .{ .name = "i32", .type = .int(.{ .is_signed = true, .bits = 32 }) },
+        .{ .name = "i64", .type = .int(.{ .is_signed = true, .bits = 64 }) },
+        .{ .name = "i128", .type = .int(.{ .is_signed = true, .bits = 128 }) },
+        .{ .name = "isize", .type = .int(.{ .is_signed = true, .bits = 64, .is_size = true }) },
+        .{ .name = "u8", .type = .int(.{ .is_signed = false, .bits = 8 }) },
+        .{ .name = "u16", .type = .int(.{ .is_signed = false, .bits = 16 }) },
+        .{ .name = "u32", .type = Type.u32_ },
+        .{ .name = "u64", .type = Type.u64_ },
+        .{ .name = "u128", .type = .int(.{ .is_signed = false, .bits = 128 }) },
+        .{ .name = "usize", .type = Type.usize_ },
+        .{ .name = "f32", .type = .float(32) },
+        .{ .name = "f64", .type = .float(64) },
+        .{ .name = "bool", .type = .bool },
+        .{ .name = "void", .type = .void },
+        .{ .name = "noreturn", .type = .noreturn },
+        .{ .name = "type", .type = .type },
+        .{ .name = "anytype", .type = .any },
+    };
+    var map: HashMap([]const u8, Type) = .empty;
+    for one in all { map.put(gpa, one.name, one.type); }
+    return map;
+};
+
+pub const Scope = struct {
+    parent: ?*Scope,
+    // Whether what is declared in it is only checked when used.
+    is_lazy: bool = false,
+    // Set for the scope of a struct itself.
+    container: ?*typed.Container = .none,
+    // Set for the scope around a file.
+    file: ?*const File = .none,
+    names: HashMap([]const u8, Entry) = .empty,
+
+    pub const find_file = fn(self: *const Scope) *const File {
+        var scope = self;
+        while true {
+            if const .some(file) = scope.file { return file; }
+            const .some(parent) = scope.parent else { @panic("everything is in a file"); };
+            scope = parent;
+        }
+    };
+};
+
+pub const Entry = union(enum) {
+    constant: struct { type: Type, value: Value },
+    local: *typed.Local,
+    global: *Declaration,
+};
+
+// How the code being checked came to be needed, innermost first. Mistakes in generic
+// code only make sense together with who called it.
+pub const Trace = struct { parent: ?*const Trace, span: Span, depth: u32 };
+
+// Deep enough for real programs, but stops ones that never end.
+const max_depth = 1000;
+
+const State = enum { waiting, working, done, failed };
+
+// Something declared in a file or a type. Worked out when first used, so the order
+// doesn't matter.
+pub const Declaration = struct {
+    source: ast.Declaration,
+    is_pub: bool,
+    name: []const u8,
+    scope: *Scope,
+    trace: ?*const Trace,
+    state: State = .waiting,
+    type: Type = .void,
+    value: Value = .void,
+    // Set for a `var`.
+    global: ?*typed.Global = .none,
+};
+
+// What is needed to work out the fields of a struct, an enum or a union.
+pub const ContainerSource = struct {
+    container: *typed.Container,
+    source: ast.Container,
+    span: Span,
+    scope: *Scope,
+    trace: ?*const Trace,
+    state: State = .waiting,
+};
+
+// The body of a function that has to be checked at some point.
+pub const Pending = struct {
+    function: *typed.Function,
+    body: *ast.Block,
+    scope: *Scope,
+    trace: ?*const Trace,
+    state: State = .waiting,
+};
+
+// A function with parameters that are only known at each call.
+pub const Generic = struct {
+    name: []const u8,
+    params: []const ast.Param,
+    return_type: *ast.Expr,
+    body: *ast.Block,
+    scope: *Scope,
+    instances: ArrayList(Instance) = .empty,
+
+    // The version for certain types and known values, which are in `key`.
+    pub const Instance = struct { key: []const Value, function: *typed.Function };
+};
+
+// `comptime { }` in a type or a file.
+pub const ComptimeBlock = struct { source: *const ast.Block, scope: *Scope, trace: ?*const Trace };
+
+// Something a `break` or `continue` can refer to.
+pub const Target = struct {
+    parent: ?*Target,
+    label: ?[]const u8,
+    kind: typed.Target,
+    // For a labeled block or `switch`: what its value should be, once known.
+    type: ?Type = .none,
+    // Set for `comptime for`, which `kind` is the block around. This is the block for
+    // one round.
+    round: ?*typed.Block = .none,
+};
+
+// What is around the code that is being checked.
+const Context = struct {
+    scope: *Scope,
+    function: ?*typed.Function = .none,
+    target: ?*Target = .none,
+    // Whether this is the code of a `defer`, which nothing can jump out of.
+    in_defer: bool = false,
+    // Whether the code only runs while compiling.
+    in_comptime: bool = true,
+    trace: ?*const Trace = .none,
+};
+
+pub const Checker = struct {
+    gpa: Allocator,
+    files: *Files,
+    built_in: HashMap([]const u8, Type),
+    // The struct that each file is, by path. None if it has mistakes.
+    imported: HashMap([]const u8, ?Type) = .empty,
+    // Around every file.
+    root: *Scope,
+    diagnostics: ArrayList(Diagnostic) = .empty,
+    pending: ArrayList(*Pending) = .empty,
+    bodies: HashMap(*const typed.Function, *Pending) = .empty,
+    generics: HashMap(*const typed.Function, *Generic) = .empty,
+    comptime_blocks: ArrayList(ComptimeBlock) = .empty,
+    tests: ArrayList(typed.Test) = .empty,
+    // The file that each of those is in.
+    test_files: ArrayList(*const File) = .empty,
+    globals: ArrayList(*typed.Global) = .empty,
+    declarations: ArrayList(*Declaration) = .empty,
+    containers: ArrayList(*ContainerSource) = .empty,
+    // Only for types that have one: options and types of literals don't.
+    sources: HashMap(*const typed.Container, *ContainerSource) = .empty,
+    derived: HashMap(types.Derived, Type) = .empty,
+    // The types of literals like `.{ 1, 2 }`. Each is created only once.
+    anonymous: ArrayList(*typed.Container) = .empty,
+    // The types from `@Struct` and the like, which are also created only once.
+    made: ArrayList(*typed.Container) = .empty,
+    // Those that nothing has given a name yet.
+    unnamed: HashMap(*const typed.Container, bool) = .empty,
+    // What `@typeInfo` returns. None with `--bare`.
+    type_info: ?*typed.Container = .none,
+    // How each type is stored. None while that is being worked out.
+    sizes: HashMap(*const typed.Container, ?types.Size) = .empty,
+    signatures: ArrayList(*const Type.Signature) = .empty,
+    layouts: ArrayList(typed.Layout) = .empty,
+    next_id: u32 = 1,
+    context: Context,
+
+    // ---- Topics ----
+
+    pub const derive = types.derive;
+    pub const function_type = types.function_type;
+    pub const string_type = types.string_type;
+    pub const is_comptime_only = types.is_comptime_only;
+    pub const is_comptime_function = types.is_comptime_function;
+    pub const new_container = types.new_container;
+    pub const resolve_fields = types.resolve_fields;
+    const check_finite = types.check_finite;
+    pub const used_layout = types.used_layout;
+
+    pub const check_function = functions.check_function;
+    pub const check_extern = functions.check_extern;
+    pub const add_body = functions.add_body;
+    pub const need_body = functions.need_body;
+    pub const call_function = functions.call_function;
+    pub const call_with = functions.call_with;
+    pub const check_method = functions.check_method;
+
+    pub const check_block = statements.check_block;
+    pub const check_while = statements.check_while;
+    pub const check_for = statements.check_for;
+    pub const check_comptime_for = statements.check_comptime_for;
+    pub const new_local = statements.new_local;
+    pub const returning_function = statements.returning_function;
+
+    pub const check_expr = expressions.check_expr;
+    pub const check_as = expressions.check_as;
+    pub const type_value = expressions.type_value;
+    pub const item_type = expressions.item_type;
+    pub const return_type = expressions.return_type;
+    pub const known_type = expressions.known_type;
+    pub const check_comptime = expressions.check_comptime;
+
+    pub const check_literal = data.check_literal;
+    pub const check_anonymous = data.check_anonymous;
+    pub const check_variant = data.check_variant;
+    pub const field_of = data.field_of;
+    pub const deref = data.deref;
+    pub const address_of = data.address_of;
+    pub const items_of = data.items_of;
+    pub const as_slice = data.as_slice;
+    pub const check_index = data.check_index;
+    pub const check_slice = data.check_slice;
+    pub const check_concat = data.check_concat;
+    pub const concat_value = data.concat_value;
+
+    pub const check_condition = patterns.check_condition;
+    pub const check_pattern = patterns.check_pattern;
+    pub const bind_known = patterns.bind_known;
+    pub const check_switch = patterns.check_switch;
+    pub const check_try = patterns.check_try;
+    pub const switch_on = patterns.switch_on;
+    pub const tag_of = patterns.tag_of;
+    pub const tag_named = patterns.tag_named;
+
+    pub const arithmetic = operators.arithmetic;
+    pub const compare = operators.compare;
+    pub const check_unary = operators.check_unary;
+    pub const sequence = operators.sequence;
+    pub const unfinished = operators.unfinished;
+    pub const fold_int = operators.fold_int;
+
+    pub const check_builtin = conversions.check_builtin;
+    pub const common_type = conversions.common_type;
+    pub const coerce = conversions.coerce;
+    pub const int_constant = conversions.int_constant;
+    pub const int_value = conversions.int_value;
+    pub const cast_value = conversions.cast_value;
+    pub const from_bits = conversions.from_bits;
+    pub const needs_runtime_type = conversions.needs_runtime_type;
+    pub const with_default_type = conversions.with_default_type;
+    pub const unknown_type = conversions.unknown_type;
+
+    pub const check_make_type = make.check_make_type;
+    pub const make_type = make.make_type;
+    pub const name_made = make.name_made;
+    pub const type_info_of = make.type_info_of;
+
+    pub const check_expect = testing.check_expect;
+    pub const check_expect_equal = testing.check_expect_equal;
+    pub const try_failed = testing.try_failed;
+
+    // ---- Helpers ----
+
+    pub const fail = fn(self: *Checker, span: Span, comptime format: []const u8, args: anytype) Failed {
+        const message = std.fmt.alloc(self.gpa, format, args);
+        for other in self.diagnostics.items {
+            if other.span.start == span.start && other.span.end == span.end && mem.eql(u8, other.message, message) { return .failed; }
+        }
+        var trace: ArrayList(Span) = .empty;
+        var next = self.context.trace;
+        while const .some(one) = next {
+            const count = trace.items.len;
+            if count == 5 { break; }
+            next = one.parent;
+            // Recursion would only repeat the same place.
+            if count > 0 && std.hash.eql(Span, trace.items[count - 1], one.span) { continue; }
+            trace.append(self.gpa, one.span);
+        }
+        self.diagnostics.append(self.gpa, .{ .span = span, .message = message, .trace = trace.items });
+        return .failed;
+    };
+
+    // For code that is needed because of what is at `span`.
+    pub const push_trace = fn(self: *Checker, span: Span) Checked(*const Trace) {
+        const depth = if const .some(trace) = self.context.trace { trace.depth + 1 } else { 1 };
+        if depth > max_depth { return .err(self.fail(span, "this keeps calling itself while compiling", .{})); }
+        return .ok(self.create(Trace.{ .parent = self.context.trace, .span = span, .depth = depth }));
+    };
+
+    pub const unsupported = fn(self: *Checker, span: Span, comptime what: []const u8) Failed {
+        return self.fail(span, what ++ " not supported by the compiler yet", .{});
+    };
+
+    // What a type is called in messages.
+    pub const text_of = fn(self: *Checker, t: Type) []const u8 { return t.to_text(self.gpa); };
+
+    pub const new_id = fn(self: *Checker) u32 {
+        const id = self.next_id;
+        self.next_id += 1;
+        return id;
+    };
+
+    pub const create = fn(self: *Checker, value: anytype) *@TypeOf(value) {
+        const pointer = self.gpa.create(@TypeOf(value));
+        pointer.* = value;
+        return pointer;
+    };
+
+    pub const node = fn(self: *Checker, span: Span, t: Type, kind: Node.Kind) *Node {
+        return self.create(Node.{ .span = span, .type = t, .kind = kind });
+    };
+
+    pub const constant = fn(self: *Checker, span: Span, t: Type, value: Value) *Node {
+        // What is in an `anytype` is known here, so use that. `box` keeps it.
+        if const .any(any) = value { return self.constant(span, any.type, any.value); }
+        return self.node(span, t, .constant(value));
+    };
+
+    // An expression that does nothing and has no value.
+    pub const nothing = fn(self: *Checker, span: Span) *Node {
+        return self.node(span, .void, .block(self.create(typed.Block.{ .id = self.new_id() })));
+    };
+
+    // Switches to checking something outside any function. Afterwards `context` has
+    // to get back what this returns.
+    pub const enter = fn(self: *Checker, scope: *Scope, trace: ?*const Trace) Context {
+        const saved = self.context;
+        self.context = .{ .scope = scope, .trace = trace };
+        return saved;
+    };
+
+    // ---- Known values ----
+
+    // The value of an expression, which may have to run now to find out.
+    pub const value_of = fn(self: *Checker, value: *const Node) Checked(Value) {
+        if const .some(known) = value.constant() { return .ok(known); }
+        return interpreter.run(self, value);
+    };
+
+    // Replaces an expression by its value.
+    pub const evaluate = fn(self: *Checker, value: *Node) Checked(*Node) {
+        if value.constant() != .none { return .ok(value); }
+        const result = try(.ok) self.value_of(value);
+        return .ok(if value.type == .void { self.nothing(value.span) } else { self.constant(value.span, value.type, result) });
+    };
+
+    pub const string = fn(self: *Checker, bytes: []const u8) Value {
+        const array = self.derive(.array(.{ .len = bytes.len, .child = Type.byte }));
+        const contents = self.create(typed.Constant.{ .type = array, .value = .bytes(bytes) });
+        return .slice(.{ .array = contents, .start = 0, .len = bytes.len });
+    };
+
+    // The bytes of a string, once its value is known.
+    pub const string_bytes = fn(self: *Checker, value: Value) []const u8 {
+        const .slice(slice) = value else { @panic("expected a string"); };
+        if const .bytes(bytes) = slice.array.value { return bytes[slice.start..slice.start + slice.len]; }
+        const bytes = self.gpa.alloc(u8, slice.len);
+        for *byte, i in bytes, 0.. {
+            const .int(number) = slice.item(i) else { @panic("expected a byte"); };
+            byte.* = @cast(u8, number.size);
+        }
+        return bytes;
+    };
+
+    // What a string means that has to be known here.
+    pub const known_string = fn(self: *Checker, source: *const ast.Expr) Checked([]const u8) {
+        const value = try(.ok) self.value_of(try(.ok) self.check_as(source, self.string_type()));
+        return .ok(self.string_bytes(value));
+    };
+
+    // ---- Names ----
+
+    pub const push_scope = fn(self: *Checker) void {
+        self.context.scope = self.create(Scope.{ .parent = .some(self.context.scope) });
+    };
+
+    pub const pop_scope = fn(self: *Checker) void {
+        const .some(parent) = self.context.scope.parent else { @panic("there is no scope to leave"); };
+        self.context.scope = parent;
+    };
+
+    pub const declare = fn(self: *Checker, span: Span, name: []const u8, entry: Entry) Checked(void) {
+        if mem.eql(u8, name, "_") { return .err(self.fail(span, "'_' can't be used as a name", .{})); }
+        if self.built_in.contains(name) {
+            return .err(self.fail(span, "'{s}' is the name of a built-in type", .{name}));
+        }
+        const names = &self.context.scope.names;
+        if names.contains(name) { return .err(self.fail(span, "'{s}' is already declared here", .{name})); }
+        names.put(self.gpa, name, entry);
+        return .ok;
+    };
+
+    pub const check_name = fn(self: *Checker, span: Span, name: []const u8) Checked(*Node) {
+        if const .some(t) = self.built_in.get(name) { return .ok(self.constant(span, .type, .type(t))); }
+        var next: ?*Scope = .some(self.context.scope);
+        while const .some(scope) = next {
+            if const .some(entry) = scope.names.get(name) { return self.use_entry(span, name, entry); }
+            next = scope.parent;
+        }
+        if mem.eql(u8, name, "_") { return .err(self.fail(span, "'_' can only be assigned to", .{})); }
+        return .err(self.fail(span, "unknown name '{s}'", .{name}));
+    };
+
+    const use_entry = fn(self: *Checker, span: Span, name: []const u8, entry: Entry) Checked(*Node) {
+        switch entry {
+            .constant(known) => return .ok(self.constant(span, known.type, known.value)),
+            .local(local) => {
+                if !std.hash.eql(?*typed.Function, local.function, self.context.function) {
+                    return .err(self.fail(span, "'{s}' belongs to the function around this one; functions don't capture", .{name}));
+                }
+                return .ok(self.node(span, local.type, .local(local)));
+            },
+            .global(declaration) => {
+                if declaration.state != .working || declaration.global == .none { try(.ok) self.resolve(declaration, span); }
+                if const .some(global) = declaration.global { return .ok(self.node(span, global.type, .global(global))); }
+                return .ok(self.constant(span, declaration.type, declaration.value));
+            },
+        }
+    };
+
+    // Something declared inside a type, such as `Point.origin`.
+    pub const namespace_member = fn(self: *Checker, span: Span, t: Type, name: []const u8) Checked(*Node) {
+        if const .container(container) = t {
+            if const .some(source) = self.sources.get(container) {
+                if const .some(entry) = source.scope.names.get(name) {
+                    const .global(declaration) = entry else { @panic("only declarations are in a type"); };
+                    const file = source.scope.find_file();
+                    if !declaration.is_pub && self.context.scope.find_file() != file {
+                        return .err(self.fail(span, "'{s}' is private to {s}, because it isn't 'pub'", .{ name, file.path }));
+                    }
+                    return self.use_entry(span, name, entry);
+                }
+            }
+        }
+        return .err(self.fail(span, "{s} has nothing named '{s}'", .{ self.text_of(t), name }));
+    };
+
+    // ---- Outside functions ----
+
+    // Whether this is `omen test std`. Otherwise its tests don't run.
+    pub const tests_std = fn(self: *const Checker) bool {
+        return self.files.for_tests && self.files.list.items[0].is_std();
+    };
+
+    const program = fn(self: *Checker) Checked(typed.Program) {
+        const file = self.files.list.items[0];
+        var start: ?*typed.Function = .none;
+        var panics: ?typed.Panics = .none;
+        if !self.files.is_bare {
+            const builtins = try(.ok) self.std_file("<std>/builtin.omen");
+            const info = try(.ok) self.namespace_member(nowhere, builtins, "TypeInfo");
+            const .constant(.type(.container(type_info))) = info.kind else { @panic("'TypeInfo' is a union"); };
+            self.type_info = .some(type_info);
+            panics = .some(.{
+                .message = try(.ok) self.std_function("panic.omen", "message"),
+                .index = try(.ok) self.std_function("panic.omen", "index"),
+                .part = try(.ok) self.std_function("panic.omen", "part"),
+            });
+            start = .some(try(.ok) self.std_function("os.omen", "start"));
+        }
+        const runner: ?typed.Testing = if self.files.for_tests {
+            .some(.{
+                .chosen = try(.ok) self.std_function("testing.omen", "chosen"),
+                .finish = try(.ok) self.std_function("testing.omen", "finish"),
+            })
+        } else {
+            .none
+        };
+        const file_type = try(.ok) self.new_file(file);
+        // Not all of them import each other.
+        if self.tests_std() { for one in files_.std_files { _ = try(.ok) self.std_file(one.path); } }
+
+        // Checking one thing can add more to any of these lists. Mistakes are
+        // already in the list, so look for more.
+        var declarations: usize = 0;
+        var containers: usize = 0;
+        var blocks: usize = 0;
+        var bodies: usize = 0;
+        while true {
+            if declarations < self.declarations.items.len {
+                const declaration = self.declarations.items[declarations];
+                declarations += 1;
+                _ = self.resolve(declaration, declaration.source.span);
+            } else if containers < self.containers.items.len {
+                const source = self.containers.items[containers];
+                containers += 1;
+                _ = self.resolve_fields(source.container, source.span);
+            } else if blocks < self.comptime_blocks.items.len {
+                blocks += 1;
+                _ = self.run_comptime_block(self.comptime_blocks.items[blocks - 1]);
+            } else if bodies < self.pending.items.len {
+                const pending = self.pending.items[bodies];
+                bodies += 1;
+                _ = self.need_body(pending.function, pending.body.span);
+            } else {
+                break;
+            }
+        }
+        if self.diagnostics.items.len > 0 { return .err(.failed); }
+        var finite: HashMap(*const typed.Container, bool) = .empty;
+        for source in self.containers.items { try(.ok) self.check_finite(&finite, source, .container(source.container)); }
+
+        const main: ?*typed.Function = if runner == .none { .some(try(.ok) self.find_main(file_type)) } else { .none };
+        // Only what `main` ends up using is part of the program. The rest may be for
+        // use while compiling.
+        var used: verify.Functions = .{ .gpa = self.gpa };
+        if const .some(function) = main { used.add(function); }
+        if const .some(function) = start { used.add(function); }
+        if const .some(t) = runner {
+            used.add(t.chosen);
+            used.add(t.finish);
+            for one in self.tests.items { used.add(one.function); }
+        }
+        if const .some(p) = panics {
+            used.add(p.message);
+            used.add(p.index);
+            used.add(p.part);
+        }
+        for global in self.globals.items { used.add_value(global.value); }
+        var next: usize = 0;
+        while next < used.list.items.len {
+            const function = used.list.items[next];
+            next += 1;
+            if function.extern_name != .none { continue; }
+            const .some(pending) = self.bodies.get(function) else { @panic("this function has no body"); };
+            self.context.trace = pending.trace;
+            _ = verify.function(self, function, &used);
+        }
+        if self.diagnostics.items.len > 0 { return .err(.failed); }
+        return .ok(.{
+            .globals = self.globals.items,
+            .functions = used.list.items,
+            .main = main,
+            .tests = self.tests.items,
+            .testing = runner,
+            .start = start,
+            .panics = panics,
+            .layouts = self.layouts.items,
+        });
+    };
+
+    const find_main = fn(self: *Checker, file_type: Type) Checked(*typed.Function) {
+        const .container(container) = file_type else { @panic("a file is a struct"); };
+        const .some(source) = self.sources.get(container) else { @panic("a file has a scope"); };
+        const .some(.global(declaration)) = source.scope.names.get("main") else {
+            return .err(self.fail(.{ .start = 0, .end = 0 }, "the program needs a 'main' function", .{}));
+        };
+        const span = declaration.source.span;
+        const .function(function) = declaration.value else { return .err(self.fail(span, "'main' must be a function", .{})); };
+        if !declaration.type.eql(self.function_type(&.{}, .void)) {
+            return .err(self.fail(span, "'main' must be 'fn() void'", .{}));
+        }
+        if function.extern_name != .none { return .err(self.fail(span, "'main' can't be a C function", .{})); }
+        return .ok(function);
+    };
+
+    const run_comptime_block = fn(self: *Checker, block: ComptimeBlock) Checked(void) {
+        const saved = self.enter(block.scope, block.trace);
+        defer self.context = saved;
+        _ = try(.ok) self.value_of(try(.ok) self.coerce(try(.ok) self.check_block(block.source, .some(.void)), .void));
+        return .ok;
+    };
+
+    // Makes the struct that a file is.
+    const new_file = fn(self: *Checker, file: *const File) Checked(Type) {
+        const path = self.files.resolve(file, files_.base_name(file.path));
+        self.imported.put(self.gpa, path, .none);
+        const .ok(tree) = parser.parse(self.gpa, file.source, file.base) else .err(mistake) {
+            self.diagnostics.append(self.gpa, mistake);
+            return .err(.failed);
+        };
+        const scope = self.create(Scope.{ .parent = .some(self.root), .file = .some(file), .is_lazy = file.is_std() });
+        const saved = self.enter(scope, .none);
+        defer self.context = saved;
+        const t = try(.ok) self.new_container(tree, file.name(), .{ .start = file.base, .end = file.base });
+        self.imported.put(self.gpa, path, .some(t));
+        return .ok(t);
+    };
+
+    pub const import = fn(self: *Checker, span: Span, name: []const u8) Checked(Type) {
+        const path = self.files.resolve(self.context.scope.find_file(), name);
+        if const .some(known) = self.imported.get(path) {
+            return if const .some(t) = known { .ok(t) } else { .err(.failed) };
+        }
+        const .some(file) = self.files.load(path) else { return .err(self.fail(span, "can't read '{s}'", .{path})); };
+        return self.new_file(file);
+    };
+
+    // Something in the standard library that the compiler itself uses.
+    pub const std_member = fn(self: *Checker, file_name: []const u8, name: []const u8) Checked(*Node) {
+        const saved = self.enter(self.root, .none);
+        defer self.context = saved;
+        const file = try(.ok) self.std_file(std.fmt.alloc(self.gpa, "<std>/{s}", .{file_name}));
+        return self.namespace_member(nowhere, file, name);
+    };
+
+    const std_function = fn(self: *Checker, file_name: []const u8, name: []const u8) Checked(*typed.Function) {
+        const member = try(.ok) self.std_member(file_name, name);
+        const .constant(.function(function)) = member.kind else { @panic("this should be a function"); };
+        return .ok(function);
+    };
+
+    const std_file = fn(self: *Checker, path: []const u8) Checked(Type) {
+        if const .some(known) = self.imported.get(path) {
+            return if const .some(t) = known { .ok(t) } else { .err(.failed) };
+        }
+        const .some(file) = self.files.load(path) else { @panic("this file is part of the compiler"); };
+        return self.new_file(file);
+    };
+
+    const resolve = fn(self: *Checker, declaration: *Declaration, used_at: Span) Checked(void) {
+        switch declaration.state {
+            .done => return .ok,
+            // Already reported.
+            .failed => return .err(.failed),
+            .working => return .err(self.fail(used_at, "the value of '{s}' depends on itself", .{declaration.name})),
+            .waiting => {},
+        }
+        declaration.state = .working;
+        defer(.err(_)) declaration.state = .failed;
+
+        const saved = self.enter(declaration.scope, declaration.trace);
+        defer self.context = saved;
+
+        const source = declaration.source;
+        const name = declaration.name;
+        const t = try(.ok) self.declared_type(source);
+        if const .some(known) = t {
+            // Its address is known before its value is.
+            if source.is_var {
+                declaration.global = .some(self.create(typed.Global.{ .id = self.new_id(), .name = name, .type = known, .value = .void }));
+            }
+        }
+        const value = try(.ok) self.evaluate(try(.ok) self.declared_value(source, t, name, false));
+        const .some(result) = value.constant() else {
+            return .err(self.fail(source.value.span, "this has no value to give '{s}'", .{name}));
+        };
+        declaration.type = value.type;
+        declaration.value = result;
+        if source.is_var {
+            const global = if const .some(global) = declaration.global { global } else {
+                self.create(typed.Global.{ .id = self.new_id(), .name = name, .type = value.type, .value = .void })
+            };
+            global.value = result;
+            self.globals.append(self.gpa, global);
+            declaration.global = .some(global);
+        }
+        declaration.state = .done;
+        return .ok;
+    };
+
+    // The type that a declaration says it has. Fills in the length of `[_]T`.
+    pub const declared_type = fn(self: *Checker, source: ast.Declaration) Checked(?Type) {
+        const .some(t) = source.type else { return .ok(.none); };
+        if const .array_type(array) = t.kind {
+            if array.len == .none {
+                if const .literal(literal) = source.value.kind {
+                    if literal.type == .none {
+                        const child = try(.ok) self.item_type(array.child);
+                        return .ok(.some(self.derive(.array(.{ .len = literal.elements.len, .child = child }))));
+                    }
+                }
+                return .err(self.fail(t.span, "'[_]' needs a literal to count, as in '.{{ 1, 2 }}'", .{}));
+            }
+        }
+        return .ok(.some(try(.ok) self.type_value(t)));
+    };
+
+    // The value of `const name: T = value` as a `T`, if it has one.
+    pub const declared_value = fn(self: *Checker, source: ast.Declaration, t: ?Type, name: []const u8, in_function: bool) Checked(*Node) {
+        const span = source.value.span;
+        if source.is_comptime && !self.context.in_comptime {
+            if source.is_var { return .err(self.unsupported(source.span, "'comptime var' is")); }
+            // As if it was `const name = comptime value`.
+            self.context.in_comptime = true;
+            defer self.context.in_comptime = false;
+            return self.evaluate(try(.ok) self.declared_value(source, t, name, in_function));
+        }
+        const value = if const .some(known) = t { try(.ok) self.check_as(source.value, known) } else {
+            // The first ones take the name of what they are assigned to.
+            switch source.value.kind {
+                .function(_) => try(.ok) self.check_function(source.value, name),
+                .extern_(_) => try(.ok) self.check_extern(source.value, .some(name)),
+                .container(c) => self.constant(span, .type, .type(try(.ok) self.new_container(c, name, span))),
+                _ => try(.ok) self.check_expr(source.value, .none),
+            }
+        };
+
+        self.name_made(value, name);
+
+        // Outside functions, a constant always gets a known value in the end.
+        const may_vary = source.is_var || value.constant() == .none && in_function;
+        if may_vary && try(.ok) self.is_comptime_only(value.type) {
+            if value.type.is_number() {
+                const keyword = if source.is_var { "var" } else { "const" };
+                return .err(self.fail(span, "'{s}' needs a type, as in '{s} {s}: i32 = ...'", .{ name, keyword, name }));
+            }
+            if !in_function || !self.context.in_comptime {
+                return .err(self.fail(span, "a variable can't hold {s}, which only exists while compiling", .{self.text_of(value.type)}));
+            }
+        }
+        if value.type == .void { return .err(self.fail(span, "this has no value to give '{s}'", .{name})); }
+        return .ok(value);
+    };
+};

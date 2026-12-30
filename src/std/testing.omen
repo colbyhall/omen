@@ -1,0 +1,139 @@
+// For `test` blocks, which `omen test` runs. Each test runs in a process of its own.
+
+const c = @import("c.omen");
+const fmt = @import("fmt.omen");
+const hash = @import("hash.omen");
+const heap = @import("heap.omen");
+const io = @import("io.omen");
+const mem = @import("mem.omen");
+const os = @import("os.omen");
+
+// ---- Memory ----
+
+// Like `std.heap.default`, but a test that doesn't free everything fails.
+//
+// New and freed memory is filled with 0xaa, so that using it by mistake shows.
+pub const gpa: mem.Allocator = .{
+    .owner = .none,
+    .vtable = &.{ .alloc = Counting.alloc, .remap = Counting.remap, .free = Counting.free },
+};
+
+var blocks_used: usize = 0;
+var bytes_used: usize = 0;
+
+const Counting = struct {
+    const alloc = fn(owner: ?*void, size: usize, alignment: usize) [*]u8 {
+        blocks_used += 1;
+        bytes_used += size;
+        const memory = heap.default.alloc_bytes(size, alignment);
+        fill(memory[0..size]);
+        return memory;
+    };
+
+    const remap = fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8 {
+        needs_used(bytes.len);
+        const .some(memory) = heap.default.remap_bytes(bytes, alignment, size) else { return .none; };
+        bytes_used = bytes_used - bytes.len + size;
+        if size > bytes.len { fill(memory[bytes.len..size]); }
+        return .some(memory);
+    };
+
+    const free = fn(owner: ?*void, bytes: []u8, alignment: usize) void {
+        needs_used(bytes.len);
+        blocks_used -= 1;
+        bytes_used -= bytes.len;
+        fill(bytes);
+        heap.default.free_bytes(bytes, alignment);
+    };
+
+    const fill = fn(bytes: []u8) void { for *byte in bytes { byte.* = 0xaa; } };
+
+    const needs_used = fn(size: usize) void {
+        if blocks_used == 0 || size > bytes_used { @panic("this memory was freed already, or has another size"); }
+    };
+};
+
+// ---- What the compiler calls ----
+
+pub const is_equal = fn(a: anytype, b: @TypeOf(a)) bool { return hash.eql(@TypeOf(a), a, b); };
+
+pub const failed = fn(place: []const u8, text: []const u8) noreturn {
+    stop("{s}: expected {s}\n", .{ place, text });
+};
+
+// `shows` is whether the value of that side says more than its text.
+pub const compare_failed = fn(
+    place: []const u8, text: []const u8,
+    left_text: []const u8, left: anytype, shows_left: bool,
+    right_text: []const u8, right: anytype, shows_right: bool,
+) noreturn {
+    io.flush();
+    var errors: io.Errors = .{};
+    fmt.write(&errors, "{s}: expected {s}", .{ place, text });
+    if shows_left { fmt.write(&errors, ", but {s} is {any}", .{ left_text, left }); }
+    if shows_right {
+        fmt.write(&errors, "{s}{s} is {any}", .{ if shows_left { " and " } else { ", but " }, right_text, right });
+    }
+    errors.add("\n");
+    errors.flush();
+    os.exit(1);
+};
+
+pub const equal_failed = fn(place: []const u8, found: anytype, wanted: @TypeOf(found)) noreturn {
+    stop("{s}: this isn't what was expected\n    expected: {any}\n    found:    {any}\n", .{ place, wanted, found });
+};
+
+pub const try_failed = fn(place: []const u8, found: anytype) noreturn {
+    stop("{s}: this 'try' found {any}\n", .{ place, found });
+};
+
+const stop = fn(comptime format: []const u8, args: anytype) noreturn {
+    io.write(.stderr, format, args);
+    os.exit(1);
+};
+
+// ---- Running one test ----
+
+// `omen test` starts the program with the number of a test.
+pub const chosen = fn() usize {
+    const arguments = os.arguments();
+    if arguments.len == 2 {
+        if const .some(number) = fmt.parse_int(usize, c.text(arguments[1])) { return number; }
+    }
+    @panic("this program is for 'omen test'");
+};
+
+// What the exit code is if the test got to its end. Main.zig knows this number too.
+const passed = 86;
+
+pub const finish = fn() noreturn {
+    if blocks_used > 0 {
+        stop("{d} allocation(s) with {d} byte(s) weren't freed\n", .{ blocks_used, bytes_used });
+    }
+    os.exit(passed);
+};
+
+// ---- Tests ----
+
+test "gpa counts what is used" {
+    const first = gpa.alloc(u32, 10);
+    @expect(blocks_used == 1 && bytes_used == 40);
+    // New memory doesn't happen to be zeros.
+    @expect(first[9] == 0xaaaaaaaa);
+    const second = gpa.create(u8);
+    @expect(blocks_used == 2 && bytes_used == 41);
+    const more = try(.some) gpa.remap(first, 20);
+    @expect(blocks_used == 2 && bytes_used == 81);
+    @expect(more[19] == 0xaaaaaaaa);
+    gpa.free(more);
+    gpa.destroy(second);
+    @expect(blocks_used == 0 && bytes_used == 0);
+}
+
+test "is_equal" {
+    @expect(is_equal("a", "a"));
+    @expect(!is_equal(1.5, 2.5));
+    const some: ?i32 = .some(1);
+    @expect(is_equal(some, .some(1)));
+    @expect(!is_equal(some, .none));
+}

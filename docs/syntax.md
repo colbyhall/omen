@@ -1,4 +1,6 @@
-# Syntax
+# Omen's syntax
+
+The language is called Omen, its files end in `.omen`, and the command is `omen`.
 
 ## Decided
 
@@ -564,8 +566,8 @@ test "half rounds down" {
 }
 ```
 
-`lang test file.lang` runs the tests in a file and in what it imports, except for
-the standard library, which has `lang test std`. It needs no `main`. Everything else
+`omen test file.omen` runs the tests in a file and in what it imports, except for
+the standard library, which has `omen test std`. It needs no `main`. Everything else
 skips tests, without looking for mistakes in them.
 
 - A test goes next to the functions of a file, not inside a type. Everywhere else,
@@ -621,7 +623,7 @@ Chosen while writing the type checker, not yet confirmed.
 
   ```zig
   const usage =
-      "usage: lang <command> <file>\n"
+      "usage: omen <command> <file>\n"
       "\n"
       "  tokens  print the tokens\n";
   ```
@@ -660,7 +662,7 @@ Running code while compiling:
 - `++` joins arrays, slices and strings, but only ones that are known.
 - `@compileError` is reported as soon as the code around it is checked. In code
   that only runs while compiling, it has to be reached.
-- `@typeInfo(T)` returns the union in `src/builtin.lang`. Fields are in
+- `@typeInfo(T)` returns the union in `src/builtin.omen`. Fields are in
   `.@"struct"(info)` as `info.fields`, each with a `name`, a `type` and a
   `default`, which is an `?anytype`. `info.backing` is the `u32` of a
   `packed struct(u32)`. `std.TypeInfo` is the type of that union.
@@ -714,13 +716,13 @@ Calling C:
   pointer isn't checked, so use a number there and `std.enum_from`.
 - For arithmetic on a `*void`, cast it to `[*]u8`: `p[a..b].ptr`.
 - `run` and `build` pass whatever follows the file to the C compiler:
-  `lang run a.lang -lsqlite3 helper.c`. The C library is always there.
+  `omen run a.omen -lsqlite3 helper.c`. The C library is always there.
 - C functions that take any number of arguments, such as `printf`, don't work
   yet, and neither do variables from C.
 
 Files:
 
-- The path in `@import("dir/a.lang")` starts from the file it is written in.
+- The path in `@import("dir/a.omen")` starts from the file it is written in.
   Files can import each other, and a file imported twice is the same type.
 - `@import("std")` is the standard library, which is part of the compiler. Only
   the parts that a program uses are checked.
@@ -739,7 +741,7 @@ Files:
   };
   ```
 
-  `lang c --target x86_64-linux a.lang` prints the C for another system. It only
+  `omen c --target x86_64-linux a.omen` prints the C for another system. It only
   compiles on the system it was made for.
 
 Literals without a known type:
@@ -953,7 +955,7 @@ The standard library so far:
 - `std.testing.gpa` is for tests: a test that doesn't free everything it got from it
   fails. See "Tests" above.
 - `std.process.args(gpa)` is what the program was started with, as a list that you
-  free. The first one is its own name. `lang run file.lang -- one two` passes
+  free. The first one is its own name. `omen run file.omen -- one two` passes
   arguments on.
 
   ```zig
@@ -1006,7 +1008,3 @@ The standard library so far:
 
 Not in the compiler yet: `*name` in a labeled `switch`, unions without `(enum)` and
 `comptime var`.
-
-## Open
-
-- Language name and file extension. `.lang` is a placeholder.

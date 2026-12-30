@@ -11,7 +11,7 @@ comptime {
 
 pub fn build(b: *std.Build) void {
     const exe = b.addExecutable(.{
-        .name = "lang",
+        .name = "omen",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
             .target = b.standardTargetOptions(.{}),
@@ -25,8 +25,8 @@ pub fn build(b: *std.Build) void {
     b.step("run", "Run the compiler").dependOn(&run.step);
 
     const tests = b.addTest(.{ .root_module = exe.root_module });
-    tests.root_module.addAnonymousImport("calc.lang", .{
-        .root_source_file = b.path("examples/calc.lang"),
+    tests.root_module.addAnonymousImport("calc.omen", .{
+        .root_source_file = b.path("examples/calc.omen"),
     });
     const test_step = b.step("test", "Run the tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
@@ -38,7 +38,7 @@ pub fn build(b: *std.Build) void {
         program.expectStdOutEqual(expectedOutput(b, path));
         test_step.dependOn(&program.step);
     }
-    const calc = addProgram(b, exe, "examples/calc.lang");
+    const calc = addProgram(b, exe, "examples/calc.omen");
     calc.expectStdErrEqual(
         \\1 + 2 * 3 => 7
         \\2 * (3 + 4) => 14
@@ -52,7 +52,7 @@ pub fn build(b: *std.Build) void {
         \\
     );
     test_step.dependOn(&calc.step);
-    const large = addProgram(b, exe, "tests/output/large.lang");
+    const large = addProgram(b, exe, "tests/output/large.omen");
     var lines: std.ArrayList(u8) = .empty;
     for (0..5000) |i| lines.print(b.allocator, "line {d}\n", .{i}) catch @panic("OOM");
     lines.print(b.allocator, "<{0s}>\n{1s}{1s}x\n", .{ "x" ** 20000, "x" ** 8192 }) catch @panic("OOM");
@@ -60,25 +60,25 @@ pub fn build(b: *std.Build) void {
     large.expectStdOutEqual(lines.items);
     test_step.dependOn(&large.step);
     // Together with code in C.
-    const with_c = addProgram(b, exe, "tests/c/main.lang");
+    const with_c = addProgram(b, exe, "tests/c/main.omen");
     with_c.addFileArg(b.path("tests/c/helper.c"));
     with_c.expectStdErrEqual("");
-    with_c.expectStdOutEqual(expectedOutput(b, "tests/c/main.lang"));
+    with_c.expectStdOutEqual(expectedOutput(b, "tests/c/main.omen"));
     test_step.dependOn(&with_c.step);
-    const with_args = addProgram(b, exe, "tests/process/args.lang");
+    const with_args = addProgram(b, exe, "tests/process/args.omen");
     with_args.addArgs(&.{ "--", "one", "two words", "", "é", "--", "-x" });
     with_args.expectStdErrEqual("");
-    with_args.expectStdOutEqual(expectedOutput(b, "tests/process/args.lang"));
+    with_args.expectStdOutEqual(expectedOutput(b, "tests/process/args.omen"));
     test_step.dependOn(&with_args.step);
-    const with_exit = addProgram(b, exe, "tests/process/exit.lang");
+    const with_exit = addProgram(b, exe, "tests/process/exit.omen");
     // First, since the others expect 0 if nothing else is said.
     with_exit.expectExitCode(3);
     with_exit.expectStdErrEqual("");
-    with_exit.expectStdOutEqual(std.mem.trimEnd(u8, expectedOutput(b, "tests/process/exit.lang"), "\n"));
+    with_exit.expectStdOutEqual(std.mem.trimEnd(u8, expectedOutput(b, "tests/process/exit.omen"), "\n"));
     test_step.dependOn(&with_exit.step);
-    const with_run = addProgram(b, exe, "tests/process/run.lang");
+    const with_run = addProgram(b, exe, "tests/process/run.omen");
     with_run.expectStdErrEqual("");
-    with_run.expectStdOutEqual(expectedOutput(b, "tests/process/run.lang"));
+    with_run.expectStdOutEqual(expectedOutput(b, "tests/process/run.omen"));
     test_step.dependOn(&with_run.step);
     // The tests of the standard library, which are next to what they test.
     const std_tests = b.addRunArtifact(exe);
@@ -89,11 +89,11 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&std_tests.step);
 
     // `test` blocks.
-    const passing = addCommand(b, exe, "test", "tests/testing/passing.lang");
+    const passing = addCommand(b, exe, "test", "tests/testing/passing.omen");
     passing.expectStdErrEqual("");
     passing.expectStdOutEqual("8 passed\n");
     test_step.dependOn(&passing.step);
-    const failing = addCommand(b, exe, "test", "tests/testing/failing.lang");
+    const failing = addCommand(b, exe, "test", "tests/testing/failing.omen");
     failing.expectExitCode(1);
     failing.expectStdErrEqual("");
     // The program gets the whole path of the file.
@@ -103,12 +103,12 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&failing.step);
 
     // The compiler that is written in its own language.
-    const own_tests = addCommand(b, exe, "test", "compiler/lang.lang");
+    const own_tests = addCommand(b, exe, "test", "compiler/omen.omen");
     own_tests.expectStdErrEqual("");
     own_tests.expectExitCode(0);
     test_step.dependOn(&own_tests.step);
-    const own = addCommand(b, exe, "build", "compiler/lang.lang");
-    const both: Both = .{ .b = b, .exe = exe, .own_path = b.pathFromRoot("lang-out/lang"), .own = &own.step, .test_step = test_step };
+    const own = addCommand(b, exe, "build", "compiler/omen.omen");
+    const both: Both = .{ .b = b, .exe = exe, .own_path = b.pathFromRoot("omen-out/omen"), .own = &own.step, .test_step = test_step };
     // Both have to find the same tokens and make the same trees.
     _ = both.compare(&.{"tokens"}, "tests/tokens/broken.txt", 0);
     for ([_][]const u8{ "compiler", "compiler/checker", "examples", "src", "src/std", "tests/bare", "tests/run", "tests/testing", "tests/wrong" }) |place| {
@@ -126,36 +126,36 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&accepted.step);
     }
     for (sourceFiles(b, "tests/bare/wrong")) |path| _ = both.compare(&.{ "c", "--bare" }, path, 1);
-    _ = both.compare(&.{ "c", "--bare", "--target", "x86_64-linux" }, "tests/bare/functions.lang", 0);
+    _ = both.compare(&.{ "c", "--bare", "--target", "x86_64-linux" }, "tests/bare/functions.omen", 0);
     // These use the standard library.
     for ([_][]const u8{ "examples", "tests/run", "tests/panic", "tests/output", "tests/process" }) |place| {
         for (sourceFiles(b, place)) |path| _ = both.compare(&.{"c"}, path, 0);
     }
-    _ = both.compare(&.{ "c", "--target", "x86_64-linux" }, "tests/run/builtin.lang", 0);
+    _ = both.compare(&.{ "c", "--target", "x86_64-linux" }, "tests/run/builtin.omen", 0);
     for (sourceFiles(b, "tests/wrong")) |path| _ = both.compare(&.{"c"}, path, 1);
-    // What `lang test` runs. One of std's files has the tests of all of them.
+    // What `omen test` runs. One of std's files has the tests of all of them.
     for (sourceFiles(b, "tests/testing")) |path| _ = both.compare(&.{ "c", "--tests" }, path, 0);
-    _ = both.compare(&.{ "c", "--tests" }, "src/std/std.lang", 0);
+    _ = both.compare(&.{ "c", "--tests" }, "src/std/std.omen", 0);
     // The new one compiles itself. It was built from this same C, so building it from
     // what it writes gives the same compiler again.
-    _ = both.compare(&.{"c"}, "compiler/lang.lang", 0);
-    _ = both.compare(&.{ "c", "--tests" }, "compiler/lang.lang", 0);
+    _ = both.compare(&.{"c"}, "compiler/omen.omen", 0);
+    _ = both.compare(&.{ "c", "--tests" }, "compiler/omen.omen", 0);
     // Its other commands, which have to do the same as above.
-    const own_with_c = both.ownCommand("run", "tests/c/main.lang");
+    const own_with_c = both.ownCommand("run", "tests/c/main.omen");
     own_with_c.addFileArg(b.path("tests/c/helper.c"));
     own_with_c.expectStdErrEqual("");
-    own_with_c.expectStdOutEqual(expectedOutput(b, "tests/c/main.lang"));
-    const own_with_args = both.ownCommand("run", "tests/process/args.lang");
+    own_with_c.expectStdOutEqual(expectedOutput(b, "tests/c/main.omen"));
+    const own_with_args = both.ownCommand("run", "tests/process/args.omen");
     own_with_args.addArgs(&.{ "--", "one", "two words", "", "é", "--", "-x" });
     own_with_args.expectStdErrEqual("");
-    own_with_args.expectStdOutEqual(expectedOutput(b, "tests/process/args.lang"));
-    const own_with_exit = both.ownCommand("run", "tests/process/exit.lang");
+    own_with_args.expectStdOutEqual(expectedOutput(b, "tests/process/args.omen"));
+    const own_with_exit = both.ownCommand("run", "tests/process/exit.omen");
     own_with_exit.expectExitCode(3);
     own_with_exit.expectStdErrEqual("");
-    const own_passing = both.ownCommand("test", "tests/testing/passing.lang");
+    const own_passing = both.ownCommand("test", "tests/testing/passing.omen");
     own_passing.expectStdErrEqual("");
     own_passing.expectStdOutEqual("8 passed\n");
-    const own_failing = both.ownCommand("test", "tests/testing/failing.lang");
+    const own_failing = both.ownCommand("test", "tests/testing/failing.omen");
     own_failing.expectExitCode(1);
     own_failing.expectStdErrEqual("");
     own_failing.expectStdOutEqual(std.mem.replaceOwned(u8, b.allocator, wanted, "tests/testing/", directory) catch @panic("OOM"));
@@ -223,7 +223,7 @@ const Both = struct {
         }
         for (outputs[0], outputs[1]) |zig_output, own_output| {
             const difference = b.addSystemCommand(&.{ "diff", "-a" });
-            difference.setName(b.fmt("compare 'lang {s} {s}'", .{ command[0], path }));
+            difference.setName(b.fmt("compare 'omen {s} {s}'", .{ command[0], path }));
             difference.addFileArg(zig_output);
             difference.addFileArg(own_output);
             difference.expectStdOutEqual("");
@@ -266,7 +266,7 @@ fn sourceFiles(b: *std.Build, directory: []const u8) []const []const u8 {
     defer dir.close(io);
     var files = dir.iterate();
     while (files.next(io) catch @panic("can't list tests")) |file| {
-        if (!std.mem.endsWith(u8, file.name, ".lang")) continue;
+        if (!std.mem.endsWith(u8, file.name, ".omen")) continue;
         paths.append(b.allocator, b.pathJoin(&.{ directory, file.name })) catch @panic("OOM");
     }
     return paths.items;

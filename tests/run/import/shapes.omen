@@ -1,0 +1,23 @@
+const more = @import("more/names.omen");
+
+pub const Shape = union(enum) {
+    circle: f64,
+    square: f64,
+
+    pub const area = fn(self: Shape) f64 {
+        return switch self { .circle(r) => pi * r * r, .square(side) => side * side };
+    };
+
+    pub const name = fn(self: Shape) []const u8 {
+        return more.of(self);
+    };
+};
+
+const pi = 3;
+
+pub var made: u32 = 0;
+
+pub const make = fn(side: f64) Shape {
+    made += 1;
+    return .square(side);
+};

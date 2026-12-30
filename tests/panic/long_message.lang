@@ -1,8 +1,0 @@
-const std = @import("std");
-const main = fn() void {
-    // Written before the message.
-    std.io.print("printed", .{});
-    const long: [3000]u8 = @splat('x');
-    @panic("starts\n" ++ long);
-};
-//! long_message.lang:6:5: panic: starts

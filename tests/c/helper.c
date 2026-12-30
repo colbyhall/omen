@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Everything here is also declared in main.lang.
+// Everything here is also declared in main.omen.
 
 typedef struct { uint8_t kind; double x; float y; } Point;
 typedef struct { int64_t a, b, c, d; } Big;

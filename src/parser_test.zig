@@ -39,12 +39,12 @@ test "the sample program parses" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var diagnostic: parser.Diagnostic = undefined;
-    const tree = try parser.parse(arena.allocator(), @embedFile("calc.lang"), 0, &diagnostic);
+    const tree = try parser.parse(arena.allocator(), @embedFile("calc.omen"), 0, &diagnostic);
     try std.testing.expect(tree.members.len > 0);
 }
 
 test "every prefix of the sample either parses or gives an error" {
-    const source = @embedFile("calc.lang");
+    const source = @embedFile("calc.omen");
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     for (0..source.len) |end| {

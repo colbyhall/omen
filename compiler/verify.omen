@@ -1,0 +1,153 @@
+// The last look at code that ends up in the program: nothing in it may depend on
+// something that only exists while compiling, such as a type.
+
+const std = @import("std");
+const checker_ = @import("checker.omen");
+const typed = @import("typed.omen");
+const Allocator = std.mem.Allocator;
+const Checked = checker_.Checked;
+const Checker = checker_.Checker;
+const Node = typed.Node;
+
+// The functions of the program, in the order they were found.
+pub const Functions = struct {
+    gpa: Allocator,
+    list: std.ArrayList(*typed.Function) = .empty,
+    seen: std.HashMap(*typed.Function, bool) = .empty,
+
+    pub const add = fn(self: *Functions, f: *typed.Function) void {
+        if self.seen.contains(f) { return; }
+        self.seen.put(self.gpa, f, true);
+        self.list.append(self.gpa, f);
+    };
+
+    // Every function in a known value.
+    pub const add_value = fn(self: *Functions, value: typed.Value) void {
+        switch value {
+            .function(f) => self.add(f),
+            .aggregate(items) => for item in items { self.add_value(item); },
+            .repeat(repeat) => self.add_value(repeat.item.*),
+            .variant(v) => if const .some(payload) = v.payload { self.add_value(payload.*); },
+            .pointer(target) => self.add_value(target.*),
+            .slice(slice) => self.add_value(slice.array.value),
+            .any(any) => self.add_value(any.value),
+            // Globals are looked at on their own.
+            .int(_) | .float(_) | .bool(_) | .void | .type(_) | .bytes(_) | .global(_) => {},
+        }
+    };
+};
+
+// Adds every function that this one uses to `used`.
+pub const function = fn(checker: *Checker, f: *const typed.Function, used: *Functions) Checked(void) {
+    const .some(body) = f.body else { @panic("this function wasn't checked"); };
+    return check(checker, body, used);
+};
+
+const check = fn(checker: *Checker, node: *const Node, used: *Functions) Checked(void) {
+    if try(.ok) checker.is_comptime_only(node.type) {
+        if node.type.is_literal() {
+            return .err(checker.fail(node.span, "this number needs a type, since it's only known when the program runs", .{}));
+        }
+        return .err(checker.fail(node.span, "{s} only exists while compiling, so this has to be known then", .{checker.text_of(node.type)}));
+    }
+    switch node.kind {
+        .constant(value) => used.add_value(value),
+        .local(_) | .global(_) => {},
+        .field(f) => return check(checker, f.base, used),
+        .bits(b) => return check(checker, b.base, used),
+        .with_bits(b) => {
+            try(.ok) check(checker, b.base, used);
+            return check(checker, b.value, used);
+        },
+        .len(operand) | .ptr(operand) | .deref(operand) | .address(operand) | .array_to_slice(operand) |
+        .to_const(operand) | .splat(operand) | .panic(operand) | .widen(operand) | .cast(operand) | .truncate(operand) | .bit_cast(operand) |
+        .negate(operand) | .not(operand) | .bit_not(operand) | .tag(operand) | .print(operand) |
+        .unexpected(operand) => return check(checker, operand, used),
+        .arithmetic(binary) | .compare(binary) | .logical(binary) => {
+            try(.ok) check(checker, binary.left, used);
+            try(.ok) check(checker, binary.right, used);
+        },
+        .ptr_cast(c) => return check(checker, c.operand, used),
+        .index(i) => {
+            try(.ok) check(checker, i.base, used);
+            return check(checker, i.index, used);
+        },
+        .slice(s) => {
+            try(.ok) check(checker, s.base, used);
+            try(.ok) check(checker, s.start, used);
+            return check_optional(checker, s.end, used);
+        },
+        .aggregate(elements) => for element in elements { try(.ok) check(checker, element.value, used); },
+        .variant(v) => return check(checker, v.payload, used),
+        .box(_) | .make_type(_) => @panic("these have types that only exist while compiling"),
+        .concat(_) => return .err(checker.fail(node.span, "'++' only works on values that are known while compiling", .{})),
+        .compile_error(message) => return .err(checker.fail(message.span, "this text has to be known while compiling", .{})),
+        .matches(m) => return check(checker, m.operand, used),
+        .switch_(switch_) => {
+            try(.ok) check(checker, switch_.operand, used);
+            for arm in switch_.arms { try(.ok) check(checker, arm.body, used); }
+        },
+        .call(call) => {
+            used.add(call.function);
+            for arg in call.args { try(.ok) check(checker, arg, used); }
+        },
+        .call_value(call) => {
+            try(.ok) check(checker, call.callee, used);
+            for arg in call.args { try(.ok) check(checker, arg, used); }
+        },
+        .if_(branches) => {
+            try(.ok) check(checker, branches.condition, used);
+            try(.ok) check(checker, branches.then, used);
+            try(.ok) check_optional(checker, branches.else_, used);
+        },
+        .block(block) => {
+            for statement in block.statements { try(.ok) check_statement(checker, statement, used); }
+            try(.ok) check_optional(checker, block.value, used);
+        },
+        .loop(loop) => {
+            switch loop.kind {
+                .while_(condition) => try(.ok) check(checker, condition, used),
+                .for_(inputs) => for input in inputs {
+                    switch input.items {
+                        .range(range) => {
+                            try(.ok) check(checker, range.start, used);
+                            try(.ok) check_optional(checker, range.end, used);
+                        },
+                        .slice(items) => {
+                            if try(.ok) checker.is_comptime_only(items.slice.type) {
+                                const text = "these items only exist while compiling, so use 'comptime for'";
+                                return .err(checker.fail(items.slice.span, text, .{}));
+                            }
+                            try(.ok) check(checker, items.slice, used);
+                        },
+                    }
+                },
+            }
+            try(.ok) check_optional(checker, loop.body, used);
+        },
+    }
+    return .ok;
+};
+
+const check_optional = fn(checker: *Checker, node: ?*Node, used: *Functions) Checked(void) {
+    return if const .some(found) = node { check(checker, found, used) } else { .ok };
+};
+
+const check_statement = fn(checker: *Checker, statement: typed.Statement, used: *Functions) Checked(void) {
+    switch statement {
+        .declare(d) => return check(checker, d.value, used),
+        .defer_(d) => return check(checker, d.body, used),
+        .assign(a) => {
+            try(.ok) check(checker, a.target, used);
+            return check(checker, a.value, used);
+        },
+        .expression(node) => return check(checker, node, used),
+        .return_(value) => return check_optional(checker, value, used),
+        .break_(b) => return check_optional(checker, b.value, used),
+        .continue_(c) => return check_optional(checker, c.value, used),
+        .unwrap(u) => {
+            try(.ok) check(checker, u.operand, used);
+            return check(checker, u.else_, used);
+        },
+    }
+};

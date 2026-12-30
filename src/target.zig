@@ -12,8 +12,8 @@ pub const Target = struct {
 
     /// The one that the compiler runs on.
     pub const host: Target = .{
-        .os = std.meta.stringToEnum(Os, @tagName(builtin.os.tag)) orelse @compileError("lang doesn't know this system yet"),
-        .arch = std.meta.stringToEnum(Arch, @tagName(builtin.cpu.arch)) orelse @compileError("lang doesn't know this processor yet"),
+        .os = std.meta.stringToEnum(Os, @tagName(builtin.os.tag)) orelse @compileError("omen doesn't know this system yet"),
+        .arch = std.meta.stringToEnum(Arch, @tagName(builtin.cpu.arch)) orelse @compileError("omen doesn't know this processor yet"),
     };
 
     /// `x86_64-linux`

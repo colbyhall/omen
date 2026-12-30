@@ -1,9 +1,9 @@
 {
-  "name": "lang",
-  "displayName": "Lang",
-  "description": "Syntax highlighting for .lang files",
+  "name": "omen",
+  "displayName": "Omen",
+  "description": "Syntax highlighting for .omen files",
   "version": "0.1.0",
-  "publisher": "lang",
+  "publisher": "omen",
   "private": true,
   "license": "UNLICENSED",
   "engines": { "vscode": "^1.75.0" },
@@ -11,17 +11,17 @@
   "contributes": {
     "languages": [
       {
-        "id": "lang",
-        "aliases": ["Lang"],
-        "extensions": [".lang"],
+        "id": "omen",
+        "aliases": ["Omen"],
+        "extensions": [".omen"],
         "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
       {
-        "language": "lang",
-        "scopeName": "source.lang",
-        "path": "./syntaxes/lang.tmLanguage.json"
+        "language": "omen",
+        "scopeName": "source.omen",
+        "path": "./syntaxes/omen.tmLanguage.json"
       }
     ]
   }

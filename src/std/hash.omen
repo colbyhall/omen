@@ -1,0 +1,214 @@
+// Hashes and compares values of any type. Floats can only be compared.
+//
+// Slices, arrays, structs and unions go by what is in them. A pointer goes by its
+// address, so not by what it points to.
+
+const testing = @import("testing.omen");
+
+// Two values that are equal have the same hash.
+pub const of = fn(value: anytype) u64 { return add(0, value); };
+
+pub const eql = fn(comptime T: type, a: T, b: T) bool {
+    switch @typeInfo(T) {
+        .int(_) | .float(_) | .comptime_int | .comptime_float => { return a == b; },
+        .bool | .@"enum"(_) | .pointer(_) | .function(_) => { return a == b; },
+        .slice(_) => {
+            if a.len != b.len { return false; }
+            return eql_items(T, a, b);
+        },
+        .array(_) => { return eql_items(T, a, b); },
+        .optional(info) => {
+            const .some(x) = a else { return b == .none; };
+            const .some(y) = b else { return false; };
+            return eql(info.child, x, y);
+        },
+        .@"struct"(info) => {
+            if info.backing != .none { return a == b; }
+            comptime for field in info.fields {
+                if !eql(field.type, @field(a, field.name), @field(b, field.name)) { return false; }
+            }
+            return true;
+        },
+        .@"union"(info) => {
+            if @tag(a) != @tag(b) { return false; }
+            comptime for field in info.fields {
+                if field.type != void {
+                    if const .some(x) = @variant(a, field.name) {
+                        const .some(y) = @variant(b, field.name) else { return false; };
+                        return eql(field.type, x, y);
+                    }
+                }
+            }
+            // They have no payload.
+            return true;
+        },
+        _ => @compileError("'std.hash' can't compare " ++ @typeName(T)),
+    }
+};
+
+const eql_items = fn(comptime T: type, a: T, b: T) bool {
+    for x, y in a, b {
+        if !eql(@TypeOf(x), x, y) { return false; }
+    }
+    return true;
+};
+
+// Makes every bit of the result depend on every bit of `x`.
+pub const mix = fn(hash: u64, x: u64) u64 {
+    const product = (hash ^ x) *% 0x9e3779b97f4a7c15;
+    return (product ^ product >> 32) *% 0xd6e8feb86659fd93 ^ product >> 29;
+};
+
+const add = fn(hash: u64, value: anytype) u64 {
+    const T = @TypeOf(value);
+    switch @typeInfo(T) {
+        .int(info) => {
+            if info.bits > 64 { return mix(mix(hash, @truncate(u64, value)), @truncate(u64, value >> 64)); }
+            return mix(hash, if info.signed { @truncate(u64, @cast(i64, value)) } else { @cast(u64, value) });
+        },
+        .bool => { return mix(hash, if value { 1 } else { 0 }); },
+        .@"enum"(info) => { return add(hash, @cast(info.tag, value)); },
+        .pointer(_) | .function(_) => {
+            // A pointer has the size of a `usize`.
+            var copy = value;
+            return mix(hash, @ptrCast(*usize, &copy).*);
+        },
+        .slice(info) => {
+            const start = mix(hash, value.len);
+            return if info.child == u8 { add_bytes(start, value) } else { add_items(start, value) };
+        },
+        .array(_) => { return add_items(hash, &value); },
+        .optional(_) => {
+            const .some(payload) = value else { return mix(hash, 0); };
+            return add(mix(hash, 1), payload);
+        },
+        .@"struct"(info) => {
+            if const .some(Int) = info.backing { return add(hash, @bitCast(Int, value)); }
+            var result = hash;
+            comptime for field in info.fields { result = add(result, @field(value, field.name)); }
+            return result;
+        },
+        .@"union"(info) => {
+            const start = add(hash, @tag(value));
+            comptime for field in info.fields {
+                if field.type != void {
+                    if const .some(payload) = @variant(value, field.name) { return add(start, payload); }
+                }
+            }
+            return start;
+        },
+        .comptime_int => @compileError("a number needs a type to be hashed, as in '@cast(u32, 1)'"),
+        _ => @compileError("'std.hash' can't hash " ++ @typeName(T)),
+    }
+};
+
+const add_items = fn(hash: u64, items: anytype) u64 {
+    var result = hash;
+    for item in items { result = add(result, item); }
+    return result;
+};
+
+// Takes 8 bytes at a time.
+const add_bytes = fn(hash: u64, bytes: []const u8) u64 {
+    var result = hash;
+    var word: u64 = 0;
+    for byte, i in bytes, 0.. {
+        word = word << 8 | byte;
+        if i % 8 == 7 {
+            result = mix(result, word);
+            word = 0;
+        }
+    }
+    return if bytes.len % 8 == 0 { result } else { mix(result, word) };
+};
+
+// ---- Tests ----
+
+const Shape = union(enum) { circle: u32, square: u32, nothing, nothing_else };
+const Name = struct { first: []const u8, last: []const u8 };
+
+// Whether both agree that these are equal or not.
+const agree = fn(a: anytype, b: @TypeOf(a), are_equal: bool) bool {
+    return eql(@TypeOf(a), a, b) == are_equal && (of(a) == of(b)) == are_equal;
+};
+
+test "numbers and simple values" {
+    @expect(agree(@cast(i32, -1), -1, true));
+    @expect(agree(@cast(i32, -1), 1, false));
+    @expect(agree(true, false, false));
+    @expect(agree(@cast(u128, 1), 1, true));
+    @expect(agree(@cast(u128, 1), 1 | 1 << 64, false));
+    @expect(agree(@cast(u8, 0), 1, false));
+}
+
+test "text goes by what is in it" {
+    var a: [20]u8 = @splat('x');
+    var b: [20]u8 = @splat('x');
+    for len in 0..21 { @expect(agree(a[0..len], b[0..len], true)); }
+    for i in 0..20 {
+        b[i] = 'y';
+        @expect(agree(a[0..], b[0..], false));
+        b[i] = 'x';
+    }
+    @expect(agree("a", "a\0", false));
+    @expect(agree("", "\0", false));
+}
+
+test "structs, unions and optionals" {
+    const name = Name.{ .first = "ab", .last = "c" };
+    @expect(agree(name, .{ .first = "ab", .last = "c" }, true));
+    @expect(agree(name, .{ .first = "a", .last = "bc" }, false));
+
+    @expect(agree(Shape.circle(1), .circle(1), true));
+    @expect(agree(Shape.circle(1), .circle(2), false));
+    @expect(agree(Shape.circle(1), .square(1), false));
+    @expect(agree(Shape.circle(0), .nothing, false));
+    @expect(agree(Shape.nothing, .nothing, true));
+    @expect(agree(Shape.nothing, .nothing_else, false));
+
+    const zero: ?u32 = .some(0);
+    @expect(agree(zero, .some(0), true));
+    @expect(agree(zero, .none, false));
+
+    const Flags = packed struct(u8) { a: bool = false, b: bool = false };
+    @expect(agree(Flags.{ .a = true }, .{ .a = true }, true));
+    @expect(agree(Flags.{ .a = true }, .{ .b = true }, false));
+}
+
+test "pointers go by their address" {
+    var a: i32 = 1;
+    var b: i32 = 1;
+    @expect(agree(&a, &a, true));
+    @expect(agree(&a, &b, false));
+}
+
+test "floats can be compared" {
+    const zero: f64 = 0;
+    @expect(eql(f64, 0.5, 0.5));
+    @expect(eql(f64, zero, -zero));
+    @expect(!eql(f64, zero / zero, zero / zero));
+    @expect(eql([2]f32, .{ 1, 2 }, .{ 1, 2 }));
+}
+
+test "a list in a struct" {
+    const Tree = struct { value: i32, children: []const @This() };
+    const tree: Tree = .{ .value = 1, .children = &.{ .{ .value = 2, .children = &.{} }, .{ .value = 3, .children = &.{} } } };
+    var other = tree;
+    @expect(agree(tree, other, true));
+    other.children = tree.children[1..];
+    @expect(agree(tree, other, false));
+    @expect(agree(tree, tree.children[0], false));
+}
+
+test "arrays" {
+    const Color = enum { red, green };
+    const colors: [2]Color = .{ .red, .green };
+    @expect(agree(colors, .{ .red, .green }, true));
+    @expect(agree(colors, .{ .green, .red }, false));
+}
+
+test "while compiling" {
+    // The same as when the program runs.
+    var text: [5]u8 = .{ 'k', 'n', 'o', 'w', 'n' };
+    @expect(comptime of("known") == of(text[0..]));
+}

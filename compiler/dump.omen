@@ -1,0 +1,368 @@
+// Prints the syntax tree as nested lists, for debugging and tests. Anything with a
+// body goes over several lines; everything else stays on one.
+
+const std = @import("std");
+const ast = @import("ast.omen");
+const text_of = @import("tokenizer.omen").text_of;
+const Allocator = std.mem.Allocator;
+
+// One line or more for each member. Free it with `gpa`.
+pub const file = fn(gpa: Allocator, container: ast.Container) []const u8 {
+    var dumper: Dumper = .{ .gpa = gpa };
+    for member in container.members {
+        dumper.member(member);
+        dumper.add("\n");
+    }
+    return dumper.text.to_slice(gpa);
+};
+
+const Dumper = struct {
+    gpa: Allocator,
+    text: std.ArrayList(u8) = .empty,
+    depth: usize = 0,
+
+    pub const add = fn(self: *Dumper, bytes: []const u8) void { self.text.append_slice(self.gpa, bytes); };
+
+    const print = fn(self: *Dumper, comptime format: []const u8, args: anytype) void {
+        std.fmt.write(self, format, args);
+    };
+
+    const line = fn(self: *Dumper) void {
+        self.add("\n");
+        for _ in 0..self.depth { self.add("  "); }
+    };
+
+    // Something in front of an expression.
+    const labeled = fn(self: *Dumper, label: []const u8, e: *const ast.Expr) void {
+        self.add(label);
+        self.expr(e);
+    };
+
+    const member = fn(self: *Dumper, m: ast.Member) void {
+        switch m {
+            .field(f) => {
+                self.print("(field {s}", .{f.name});
+                if const .some(t) = f.type { self.labeled(" : ", t); }
+                if const .some(d) = f.default { self.labeled(" = ", d); }
+            },
+            .declaration(d) => {
+                if d.is_pub { self.add("pub "); }
+                self.declaration(d.declaration);
+                return;
+            },
+            .test_(t) => {
+                self.labeled("(test ", t.name);
+                self.add(" ");
+                self.block(t.body);
+            },
+            .comptime_(b) => {
+                self.add("(comptime ");
+                self.block(b);
+            },
+        }
+        self.add(")");
+    };
+
+    const declaration = fn(self: *Dumper, d: ast.Declaration) void {
+        self.add("(");
+        if d.is_comptime { self.add("comptime "); }
+        self.add(if d.is_var { "var " } else { "const " });
+        switch d.target {
+            .name(name) => self.add(name),
+            .pattern(p) => self.pattern(p),
+        }
+        if const .some(t) = d.type { self.labeled(" : ", t); }
+        self.labeled(" = ", d.value);
+        if const .some(e) = d.else_ {
+            self.add(" else ");
+            if const .some(p) = e.pattern {
+                self.pattern(p);
+                self.add(" ");
+            }
+            self.block(e.body);
+        }
+        self.add(")");
+    };
+
+    const block = fn(self: *Dumper, b: *const ast.Block) void {
+        self.add("(block");
+        if const .some(label) = b.label { self.print(" :{s}", .{label}); }
+        self.depth += 1;
+        defer self.depth -= 1;
+        for s in b.statements {
+            self.line();
+            self.statement(s);
+        }
+        if const .some(value) = b.value {
+            self.line();
+            self.labeled("(value ", value);
+            self.add(")");
+        }
+        self.add(")");
+    };
+
+    const statement = fn(self: *Dumper, s: ast.Statement) void {
+        switch s.kind {
+            .declaration(d) => self.declaration(d),
+            .assign(a) => {
+                self.print("({s} ", .{text_of(a.op)});
+                self.expr(a.target);
+                self.labeled(" ", a.value);
+                self.add(")");
+            },
+            .defer_(d) => {
+                self.add("(defer ");
+                if const .some(p) = d.pattern {
+                    self.add("on ");
+                    self.pattern(p);
+                    self.add(" ");
+                }
+                self.expr(d.body);
+                self.add(")");
+            },
+            .return_(value) => self.jump("return", .{ .label = .none, .value = value }),
+            .break_(j) => self.jump("break", j),
+            .continue_(j) => self.jump("continue", j),
+            .expression(e) => self.expr(e),
+        }
+    };
+
+    const jump = fn(self: *Dumper, name: []const u8, j: ast.Jump) void {
+        self.print("({s}", .{name});
+        if const .some(label) = j.label { self.print(" :{s}", .{label}); }
+        if const .some(value) = j.value { self.labeled(" ", value); }
+        self.add(")");
+    };
+
+    const condition = fn(self: *Dumper, c: ast.Condition) void {
+        switch c {
+            .value(value) => self.expr(value),
+            .binding(b) => {
+                self.add(if b.is_var { "(var " } else { "(const " });
+                self.pattern(b.pattern);
+                self.labeled(" = ", b.value);
+                self.add(")");
+            },
+        }
+    };
+
+    const pattern = fn(self: *Dumper, p: *const ast.Pattern) void {
+        switch p.kind {
+            .wildcard => self.add("_"),
+            .name(n) => {
+                self.add("new ");
+                self.name(n);
+            },
+            .variant(v) => {
+                self.print(".{s}", .{v.name});
+                if const .some(payload) = v.payload {
+                    self.add("(");
+                    self.pattern(payload);
+                    self.add(")");
+                }
+            },
+            .value(value) => self.labeled("== ", value),
+            .range(r) => {
+                self.expr(r.first);
+                self.labeled("..=", r.last);
+            },
+            .any_of(list) => for item, i in list, 0.. {
+                if i > 0 { self.add(" | "); }
+                self.pattern(item);
+            },
+        }
+    };
+
+    const name = fn(self: *Dumper, n: ast.Name) void {
+        if n.by_pointer { self.add("*"); }
+        self.add(n.name);
+    };
+
+    const pointer_type = fn(self: *Dumper, prefix: []const u8, t: ast.PointerType) void {
+        self.add(prefix);
+        self.labeled(if t.is_const { "const " } else { "" }, t.child);
+    };
+
+    const expr = fn(self: *Dumper, e: *const ast.Expr) void {
+        switch e.kind {
+            .identifier(text) | .number(text) | .char(text) => self.add(text),
+            .string(pieces) => {
+                if pieces.len == 1 { self.add(pieces[0].text); return; }
+                self.add("(string");
+                for piece in pieces { self.print(" {s}", .{piece.text}); }
+                self.add(")");
+            },
+            .builtin(text) => self.print("@{s}", .{text}),
+            .bool(value) => self.add(if value { "true" } else { "false" }),
+            .variant(text) => self.print(".{s}", .{text}),
+            .unary(u) => {
+                self.print("({s} ", .{text_of(u.op)});
+                self.expr(u.operand);
+                self.add(")");
+            },
+            .binary(b) => {
+                self.print("({s} ", .{text_of(b.op)});
+                self.expr(b.left);
+                self.labeled(" ", b.right);
+                self.add(")");
+            },
+            .try_(t) => {
+                self.add("(try ");
+                self.pattern(t.pattern);
+                self.labeled(" ", t.operand);
+                self.add(")");
+            },
+            .comptime_(operand) => {
+                self.labeled("(comptime ", operand);
+                self.add(")");
+            },
+            .field(f) => {
+                self.labeled("(field ", f.base);
+                self.print(" {s})", .{f.name});
+            },
+            .deref(base) => {
+                self.labeled("(deref ", base);
+                self.add(")");
+            },
+            .call(c) => {
+                self.labeled("(call ", c.callee);
+                for arg in c.args { self.labeled(" ", arg); }
+                self.add(")");
+            },
+            .index(i) => {
+                self.labeled("(index ", i.base);
+                self.labeled(" ", i.index);
+                self.add(")");
+            },
+            .slice(s) => {
+                self.labeled("(slice ", s.base);
+                self.labeled(" ", s.start);
+                if const .some(end) = s.end { self.labeled(" ", end); }
+                self.add(")");
+            },
+            .literal(l) => {
+                self.add("(literal");
+                if const .some(t) = l.type { self.labeled(" ", t); }
+                for element in l.elements {
+                    self.add(" ");
+                    if const .some(text) = element.name { self.print(".{s}=", .{text}); }
+                    self.expr(element.value);
+                }
+                self.add(")");
+            },
+            .pointer_type(t) => self.pointer_type("*", t),
+            .slice_type(t) => self.pointer_type("[]", t),
+            .many_type(t) => self.pointer_type("[*]", t),
+            .array_type(t) => {
+                self.add("[");
+                if const .some(len) = t.len { self.expr(len); } else { self.add("_"); }
+                self.labeled("]", t.child);
+            },
+            .optional_type(child) => self.labeled("?", child),
+            .function(f) => {
+                self.add("(fn (");
+                for param, i in f.params, 0.. {
+                    if i > 0 { self.add(", "); }
+                    if param.is_comptime { self.add("comptime "); }
+                    if const .some(text) = param.name { self.print("{s}: ", .{text}); }
+                    self.expr(param.type);
+                }
+                self.labeled(") ", f.return_type);
+                if const .some(body) = f.body {
+                    self.add(" ");
+                    self.block(body);
+                }
+                self.add(")");
+            },
+            .extern_(x) => {
+                self.add("(extern ");
+                if const .some(text) = x.name {
+                    self.expr(text);
+                    self.add(" ");
+                }
+                self.expr(x.function);
+                self.add(")");
+            },
+            .container(c) => self.container(c),
+            .block(b) => self.block(b),
+            .if_(i) => {
+                self.add("(if ");
+                self.condition(i.condition);
+                self.add(" ");
+                self.block(i.then);
+                if const .some(else_) = i.else_ { self.labeled(" else ", else_); }
+                self.add(")");
+            },
+            .while_(l) => {
+                self.start_labeled("while", l.label);
+                self.condition(l.condition);
+                self.add(" ");
+                self.block(l.body);
+                self.add(")");
+            },
+            .for_(l) => {
+                self.start_labeled("for", l.label);
+                for n, i in l.names, 0.. {
+                    if i > 0 { self.add(", "); }
+                    self.name(n);
+                }
+                self.add(" in ");
+                for input, i in l.inputs, 0.. {
+                    if i > 0 { self.add(", "); }
+                    switch input {
+                        .value(value) => self.expr(value),
+                        .range(r) => {
+                            self.expr(r.start);
+                            self.add("..");
+                            if const .some(end) = r.end { self.expr(end); }
+                        },
+                    }
+                }
+                self.add(" ");
+                self.block(l.body);
+                self.add(")");
+            },
+            .switch_(s) => {
+                self.start_labeled("switch", s.label);
+                self.expr(s.operand);
+                self.depth += 1;
+                defer self.depth -= 1;
+                for arm in s.arms {
+                    self.line();
+                    self.add("(");
+                    self.pattern(arm.pattern);
+                    self.labeled(" => ", arm.body);
+                    self.add(")");
+                }
+                self.add(")");
+            },
+        }
+    };
+
+    const container = fn(self: *Dumper, c: ast.Container) void {
+        const is_packed = c.kind == .@"struct" && c.tag_type != .none;
+        self.add(if is_packed { "(packed " } else { "(" });
+        self.add(switch c.kind {
+            .@"struct" => "struct",
+            .@"enum" => "enum",
+            .@"union" => "union",
+            .tagged_union => "union(enum)",
+        });
+        if const .some(t) = c.tag_type {
+            self.labeled("(", t);
+            self.add(")");
+        }
+        self.depth += 1;
+        defer self.depth -= 1;
+        for m in c.members {
+            self.line();
+            self.member(m);
+        }
+        self.add(")");
+    };
+
+    const start_labeled = fn(self: *Dumper, keyword: []const u8, label: ?[]const u8) void {
+        self.print("({s} ", .{keyword});
+        if const .some(text) = label { self.print(":{s} ", .{text}); }
+    };
+};

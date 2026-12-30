@@ -1,0 +1,118 @@
+// The standard library.
+
+pub const algo = @import("algo.omen");
+pub const c = @import("c.omen");
+pub const debug = @import("debug.omen");
+pub const fmt = @import("fmt.omen");
+pub const fs = @import("fs.omen");
+pub const hash = @import("hash.omen");
+pub const heap = @import("heap.omen");
+pub const io = @import("io.omen");
+pub const math = @import("math.omen");
+pub const mem = @import("mem.omen");
+pub const process = @import("process.omen");
+pub const string = @import("string.omen");
+pub const testing = @import("testing.omen");
+
+pub const ArrayList = @import("array_list.omen").ArrayList;
+pub const HashMap = @import("hash_map.omen").HashMap;
+pub const HashMapWith = @import("hash_map.omen").HashMapWith;
+
+// What `@typeInfo` returns, and the lists that `@Struct`, `@Union` and `@Enum` take.
+pub const TypeInfo = @TypeOf(@typeInfo(void));
+
+// `?T` is short for this.
+pub const Option = fn(comptime T: type) type {
+    return ?T;
+};
+
+// The variant of an enum with this number, if there is one. When there has to be
+// one, `@cast(E, number)` is shorter.
+pub const enum_from = fn(comptime E: type, number: anytype) ?E {
+    const .@"enum"(info) = @typeInfo(E) else { @compileError("'enum_from' can't make " ++ @typeName(E)); };
+    const is_u128 = comptime switch @typeInfo(@TypeOf(number)) {
+        .int(from) => from.bits == 128 && !from.signed,
+        .comptime_int => false,
+        _ => @compileError("'enum_from' takes a whole number, not " ++ @typeName(@TypeOf(number))),
+    };
+    const value: i128 = if is_u128 {
+        // Variants with larger numbers aren't in `info`.
+        if number > 0x7fffffffffffffffffffffffffffffff { return .none; }
+        @cast(i128, number)
+    } else {
+        number
+    };
+    comptime for field in info.fields {
+        if value == field.value { return .some(@field(E, field.name)); }
+    }
+    return .none;
+};
+
+// An enum with the variants of a union or an option, without what they hold.
+pub const Tag = fn(comptime T: type) type {
+    switch @typeInfo(T) {
+        .optional => return @Enum(u8, &.{ .{ .name = "some", .value = 0 }, .{ .name = "none", .value = 1 } }),
+        .@"union"(info) => {
+            var fields: []const TypeInfo.EnumField = &.{};
+            comptime for field, i in info.fields, 0.. {
+                fields = fields ++ &.{TypeInfo.EnumField.{ .name = field.name, .value = i }};
+            }
+            return @Enum(info.tag, fields);
+        },
+        _ => @compileError("'Tag' needs a union, not " ++ @typeName(T)),
+    }
+};
+
+// Which variant a union has. To only check for one, `x == .name` is shorter.
+pub const tag = fn(x: anytype) Tag(@TypeOf(x)) { return @tag(x); };
+
+pub const Result = fn(comptime T: type, comptime E: type) type {
+    return union(enum) { ok: T, err: E };
+};
+
+// ---- Tests ----
+
+test "enum_from" {
+    const Color = enum(u8) { red = 1, green = 5 };
+    @expectEqual(enum_from(Color, 5), .some(.green));
+    @expectEqual(enum_from(Color, 2), .none);
+    var number: i32 = -1;
+    @expectEqual(enum_from(Color, number), .none);
+    number = 1;
+    @expectEqual(enum_from(Color, number), .some(.red));
+    @expectEqual(enum_from(Color, @cast(u64, 0xffffffffffffffff)), .none);
+}
+
+test "enum_from with a type that not every variant fits in" {
+    const Key = enum(i16) { left = -2, right = 300 };
+    const small: i8 = -2;
+    @expectEqual(enum_from(Key, small), .some(.left));
+    // The same bits, but another number.
+    const same_bits: u8 = 254;
+    @expectEqual(enum_from(Key, same_bits), .none);
+    const large: u64 = 0xfffffffffffffffe;
+    @expectEqual(enum_from(Key, large), .none);
+}
+
+test "tag" {
+    const Shape = union(enum) { circle: f32, square: f32, empty };
+    var shape: Shape = .circle(1);
+    @expectEqual(tag(shape), .circle);
+    @expect(tag(shape) == tag(Shape.circle(2)));
+    @expect(tag(shape) != tag(Shape.square(1)));
+    shape = .empty;
+    @expect(tag(shape) == .empty);
+    var number: ?i32 = .none;
+    @expect(tag(number) == .none);
+    number = .some(3);
+    @expect(tag(number) == .some);
+    @expect(Tag(Shape) == @TypeOf(tag(shape)));
+    @expectEqual(@typeName(Tag(Shape)), "Tag(Shape)");
+}
+
+test "Option and Result" {
+    @expect(Option(i32) == ?i32);
+    // The same every time, with a name that is easy to read.
+    @expect(Result(i32, u8) == Result(i32, u8));
+    @expectEqual(@typeName(Result(i32, []const u8)), "Result(i32, []const u8)");
+}

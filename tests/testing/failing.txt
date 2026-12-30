@@ -1,23 +1,23 @@
 failed: one side
-    tests/testing/failing.lang:16:5: expected n + 1 == 5, but n + 1 is 4
+    tests/testing/failing.omen:16:5: expected n + 1 == 5, but n + 1 is 4
 failed: both sides
-    tests/testing/failing.lang:22:5: expected n < limit, but n is 3 and limit is 2
+    tests/testing/failing.omen:22:5: expected n < limit, but n is 3 and limit is 2
 failed: no sides
-    tests/testing/failing.lang:28:5: expected std.algo.contains(&list, 3)
+    tests/testing/failing.omen:28:5: expected std.algo.contains(&list, 3)
 failed: equal
-    tests/testing/failing.lang:33:5: this isn't what was expected
+    tests/testing/failing.omen:33:5: this isn't what was expected
         expected: .{ .x = 1.5, .y = 3 }
         found:    .{ .x = 1.5, .y = 2 }
 failed: equal text
-    tests/testing/failing.lang:37:5: this isn't what was expected
+    tests/testing/failing.omen:37:5: this isn't what was expected
         expected: "a b"
         found:    "a\nb"
 failed: try with a value
-    tests/testing/failing.lang:41:18: this 'try' found .err(.not_found)
+    tests/testing/failing.omen:41:18: this 'try' found .err(.not_found)
 failed: try without a value
-    tests/testing/failing.lang:46:19: this 'try' found .none
+    tests/testing/failing.omen:46:19: this 'try' found .none
 failed: panic
-    tests/testing/failing.lang:54:31: panic: there is no item 2, since the length is 2
+    tests/testing/failing.omen:54:31: panic: there is no item 2, since the length is 2
     it printed:
         before
         it
@@ -26,9 +26,9 @@ failed: crash
 failed: leak
     1 allocation(s) with 40 byte(s) weren't freed
 failed: freed twice
-    <std>/testing.lang:52:52: panic: this memory was freed already, or has another size
+    <std>/testing.omen:52:52: panic: this memory was freed already, or has another size
 failed: exit
     it ended the program with exit code 0
 failed: which variant
-    tests/testing/failing.lang:78:5: expected x == .none, but x is .some
+    tests/testing/failing.omen:78:5: expected x == .none, but x is .some
 1 passed, 13 failed

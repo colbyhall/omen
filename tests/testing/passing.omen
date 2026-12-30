@@ -1,0 +1,65 @@
+const std = @import("std");
+const more = @import("more.omen");
+
+// Outside of its own syntax, `test` is a name like any other.
+const test = 3;
+
+const Point = struct { x: f32, y: f32 };
+const Error = union(enum) { empty, too_long: usize };
+
+const length = fn(text: []const u8) std.Result(usize, Error) {
+    if text.len == 0 { return .err(.empty); }
+    if text.len > 5 { return .err(.too_long(text.len)); }
+    return .ok(text.len);
+};
+
+var shared: i32 = 0;
+
+test "conditions" {
+    var n: i32 = 4;
+    @expect(n == test + 1);
+    @expect(n > 3 && !(n < 0));
+    @expect(more.half(n) == 2);
+    shared = 1;
+}
+
+test "every test starts over" {
+    @expect(shared == 0);
+}
+
+test "equal" {
+    var point: Point = .{ .x = 1.5, .y = 2 };
+    @expectEqual(point, .{ .x = 1.5, .y = 2 });
+    @expectEqual(length("abc"), .ok(3));
+    @expectEqual(length("abcdef"), .err(.too_long(6)));
+    @expectEqual(std.string.find("abc", "d"), .none);
+    @expectEqual(1 + 1, 2);
+    var bytes: [3]u8 = .{ 'a', 'b', 'c' };
+    @expectEqual(bytes[0..], "abc");
+    @expectEqual(bytes[1..], &.{ 'b', 'c' });
+}
+
+test "each side only runs once" {
+    var n: i32 = 0;
+    const next = fn(p: *i32) i32 { p.* += 1; return p.*; };
+    @expect(next(&n) == 1);
+    @expectEqual(next(&n), 2);
+    @expect(n == 2);
+}
+
+test "try" {
+    @expectEqual(try(.ok) length("ab"), 2);
+}
+
+test "memory" {
+    const gpa = std.testing.gpa;
+    var list: std.ArrayList(usize) = .empty;
+    defer list.deinit(gpa);
+    for i in 0..1000 { list.append(gpa, i); }
+    @expectEqual(list.items[999], 999);
+}
+
+test "leaving early" {
+    if shared == 0 { return; }
+    @panic("not reached");
+}

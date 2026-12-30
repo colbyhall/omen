@@ -568,7 +568,7 @@ pub const Checker = struct {
         return self.type_info orelse self.fail(span, "a program compiled with '--bare' can't look into types", .{});
     }
 
-    /// Whether this is `lang test std`. Otherwise its tests don't run.
+    /// Whether this is `omen test std`. Otherwise its tests don't run.
     fn testsStd(self: *const Checker) bool {
         return self.files.for_tests and self.files.list.items[0].isStd();
     }
@@ -579,18 +579,18 @@ pub const Checker = struct {
         var panics: ?typed.Panics = null;
         var start: ?*typed.Function = null;
         if (!self.files.is_bare) {
-            const builtins = try self.newFile((try self.files.add("<std>/builtin.lang", @embedFile("builtin.lang"))).?);
+            const builtins = try self.newFile((try self.files.add("<std>/builtin.omen", @embedFile("builtin.omen"))).?);
             self.scope = self.sources.get(builtins.container).?.scope;
             self.type_info = (try self.namespaceMember(.{ .start = 0, .end = 0 }, builtins, "TypeInfo")).constant().?.type.container;
             panics = @as(typed.Panics, undefined);
             inline for (@typeInfo(typed.Panics).@"struct".fields) |field| {
-                @field(panics.?, field.name) = (try self.stdMember("panic.lang", field.name)).constant().?.function;
+                @field(panics.?, field.name) = (try self.stdMember("panic.omen", field.name)).constant().?.function;
             }
-            start = (try self.stdMember("os.lang", "start")).constant().?.function;
+            start = (try self.stdMember("os.omen", "start")).constant().?.function;
         }
         const testing: ?typed.Testing = if (!self.files.for_tests) null else .{
-            .chosen = (try self.stdMember("testing.lang", "chosen")).constant().?.function,
-            .finish = (try self.stdMember("testing.lang", "finish")).constant().?.function,
+            .chosen = (try self.stdMember("testing.omen", "chosen")).constant().?.function,
+            .finish = (try self.stdMember("testing.omen", "finish")).constant().?.function,
         };
 
         self.scope = &self.root;
@@ -1717,9 +1717,9 @@ pub const Checker = struct {
         return self.node(value.span, value.type, .{ .local = local });
     }
 
-    /// Calls a function in std/testing.lang with constants and locals.
+    /// Calls a function in std/testing.omen with constants and locals.
     fn callTesting(self: *Checker, span: Span, name: []const u8, values: []const *Node) Error!*Node {
-        return self.callWith(span, try self.stdMember("testing.lang", name), values);
+        return self.callWith(span, try self.stdMember("testing.omen", name), values);
     }
 
     /// Calls a function with constants and locals.
@@ -1740,7 +1740,7 @@ pub const Checker = struct {
         return self.callFunction(span, function, null, args);
     }
 
-    /// What a message starts with, like `list.lang:12:5`.
+    /// What a message starts with, like `list.omen:12:5`.
     fn placeOfFailure(self: *Checker, span: Span) Error!*Node {
         const at = self.files.locate(span.start);
         const text = try std.fmt.allocPrint(self.arena, "{s}:{d}:{d}", .{ self.files.list.items[at.index].path, at.line, at.column });
@@ -2493,7 +2493,7 @@ pub const Checker = struct {
         return self.constant(span, .type, .{ .type = try self.makeType(span, kind, tag, try self.valueOf(fields)) });
     }
 
-    /// The type that a list of fields describes, which follow builtin.lang. The
+    /// The type that a list of fields describes, which follow builtin.omen. The
     /// same list always gives the same type.
     pub fn makeType(self: *Checker, span: Span, kind: typed.ContainerKind, tag: ?Type.Int, list: Value) Error!Type {
         const fields = try self.arena.alloc(typed.Container.Field, @intCast(list.slice.len));
@@ -3160,7 +3160,7 @@ pub const Checker = struct {
         return self.node(span, if (leaves) .noreturn else .void, .{ .block = outer });
     }
 
-    /// What `@typeInfo` gives for a type. This follows builtin.lang.
+    /// What `@typeInfo` gives for a type. This follows builtin.omen.
     fn typeInfo(self: *Checker, span: Span, t: Type) Error!Value {
         const info = try self.typeInfoType(span);
         try self.resolveFields(info, span);
@@ -3353,7 +3353,7 @@ pub const Checker = struct {
         }
 
         if (builtin == .print) {
-            const call = try self.callFunction(span, try self.stdMember("io.lang", "print_value"), null, args);
+            const call = try self.callFunction(span, try self.stdMember("io.omen", "print_value"), null, args);
             return self.node(span, call.type, .{ .print = call });
         }
 
@@ -3445,7 +3445,7 @@ pub const Checker = struct {
     fn tagOf(self: *Checker, operand: *Node) Error!*Node {
         const container = operand.type.container;
         const t = container.tag_enum orelse t: {
-            const function = try self.stdMember("std.lang", "Tag");
+            const function = try self.stdMember("std.omen", "Tag");
             const argument = try self.constant(operand.span, .type, .{ .type = operand.type });
             const made = try self.callWith(operand.span, function, &.{argument});
             container.tag_enum = made.constant().?.type;
