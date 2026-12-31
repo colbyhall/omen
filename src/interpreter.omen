@@ -216,7 +216,7 @@ const Interpreter = struct {
         switch pointer {
             .pointer(target) => return .ok(target),
             .global(global) => {
-                return .err(self.fail(span, "'{s}' is a 'var', so its value isn't known while compiling", .{global.name}));
+                return .err(self.checker.fail_while_compiling(span, "'{s}' is a 'var', so its value isn't known while compiling", .{global.name}));
             },
             _ => @panic("expected a pointer"),
         }
@@ -347,7 +347,7 @@ const Interpreter = struct {
             },
             .compile_error(operand) | .panic(operand) => {
                 const message = try(.ok) self.eval(operand);
-                return .err(self.fail(span, "{s}", .{checker.string_bytes(message)}));
+                return .err(checker.fail_outside_std(span, "{s}", .{checker.string_bytes(message)}));
             },
             .call(call) => return self.call_function(span, call.function, call.args),
             .call_value(call) => {

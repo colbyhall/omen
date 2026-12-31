@@ -1,0 +1,29 @@
+// Mistakes in what the standard library is given are shown where it is used, and not
+// inside it.
+
+const std = @import("std");
+const print = std.debug.print;
+
+const a1 = fn() void { print("{q}", .{1}); };
+const a2 = fn() void { print("{d", .{1}); };
+const a3 = fn() void { print("{d:}", .{1}); };
+const a4 = fn() void { print("{d:5x}", .{1}); };
+const a5 = fn() void { print("{d:<}", .{1}); };
+const a6 = fn() void { print("{d:05}", .{1}); };
+const a7 = fn() void { print("{d:99999}", .{1}); };
+const a8 = fn() void { print("{d:.2}", .{1}); };
+const a9 = fn() void { print("{s:.2}", .{"a"}); };
+const b1 = fn() void { print("{d}", 5); };
+const b2 = fn() void { print("{d}", .{ .x = 5 }); };
+
+// Both the line with the mistake and the one it comes from.
+const log = fn(comptime format: []const u8, args: anytype) void { print(format, args); };
+const b3 = fn() void { log("{w}", .{1}); };
+
+// What needs the program to run.
+const c1 = comptime print("a", .{});
+const talks = fn() i32 { std.io.print("a", .{}); return 1; };
+const c2 = comptime talks();
+const c3 = std.string.to_upper(std.heap.default, "a");
+
+const main = fn() void { };

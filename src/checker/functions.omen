@@ -174,7 +174,7 @@ pub const add_body = fn(self: *Checker, function: *typed.Function, body: *ast.Bl
 // Checks the body of a function unless that already happened.
 pub const need_body = fn(self: *Checker, function: *typed.Function, used_at: Span) Checked(void) {
     const .some(pending) = self.bodies.get(function) else {
-        return .err(self.fail(used_at, "'{s}' is a C function, so it only works when the program runs", .{function.name}));
+        return .err(self.fail_while_compiling(used_at, "'{s}' is a C function, so it only works when the program runs", .{function.name}));
     };
     switch pending.state {
         .done => return .ok,

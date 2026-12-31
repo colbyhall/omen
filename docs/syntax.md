@@ -782,9 +782,22 @@ The standard library so far:
   `std.tag(a) == std.tag(b)`. Its type is the enum `std.Tag(@TypeOf(x))`, which can be
   a key in a `HashMap`.
 - `std.debug.print` writes to stderr and `std.io.print` to stdout. Formats are
-  checked while compiling: `{s}` text, `{d}` numbers, `{e}` decimal numbers that
-  always have an exponent, `{x}` base 16, `{c}` a character, and `{any}` anything,
-  looking like the code that would make it.
+  checked while compiling: `{}` is anything, `{s}` text, `{d}` numbers, `{e}` decimal
+  numbers that always have an exponent, `{x}` base 16, `{c}` a character, and `{any}`
+  anything, looking like the code that would make it. `{}` is the same, except that
+  text is written as it is.
+- After a `:` a format can say how much room a value gets and how it is rounded:
+
+  ```zig
+  print("{d:.2}", .{3.14159});    // 3.14
+  print("{d:8}", .{42});          // "      42"
+  print("{s:<8}", .{"ada"});      // "ada     ", and `^` is for the middle
+  print("{d:0>8.2}", .{-1.5});    // -0001.50
+  ```
+
+  Any character can be used instead of a space, right before the `<`, `^` or `>`.
+  Rounding goes by the digits that `{d}` shows, and up from a 5: 2.675 becomes 2.68.
+- Printing only works when the program runs, not while compiling.
 - What goes to stdout is collected and written in large pieces: when there is
   enough of it, when the program ends or panics, and before anything goes to
   stderr. A terminal gets all of it right away. C has a buffer of its own, so call

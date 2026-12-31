@@ -4,21 +4,45 @@ const testing = @import("testing.omen");
 
 // ---- Writing ----
 
-const Kind = enum { any, text, number, exponent, character, hex };
+const Kind = enum { usual, any, text, number, exponent, character, hex };
+
+const Side = enum { left, center, right };
+
+// How to write one value.
+const Style = struct {
+    // What the format says, for messages.
+    source: []const u8,
+    kind: Kind,
+    // The value gets at least `width` characters, with `fill` around it.
+    width: usize = 0,
+    side: Side = .right,
+    fill: []const u8 = " ",
+    // Digits after the point.
+    decimals: ?usize = .none,
+};
 
 const Piece = union(enum) {
     text: []const u8,
-    value: struct { index: usize, kind: Kind },
+    value: struct { index: usize, style: Style },
 };
 
 // Writes `format` with the values in `args`, which is a literal like `.{ a, b }`.
 //
+//   {}     anything: text as it is, and the rest like `{any}`
 //   {s}    text
 //   {d}    a number
 //   {e}    a decimal number with an exponent, such as `1.5e3`
 //   {x}    a whole number in base 16
 //   {c}    one character, from a whole number that fits in a u8
 //   {any}  anything, looking like the code that would make it
+//
+// After a `:` comes how much room it gets and how it is rounded:
+//
+//   {d:.2}     two digits after the point: `3.14`
+//   {d:8}      at least 8 characters, with spaces in front: `      42`
+//   {s:<8}     with spaces behind it, or on both sides with `^`: `ada     `
+//   {d:0>8}    with zeros instead of spaces: `00000042`
+//   {d:8.2}    both: `    3.14`
 //
 // `{{` and `}}` stand for a single brace.
 //
@@ -29,10 +53,14 @@ pub const write = fn(writer: anytype, comptime format: []const u8, args: anytype
     const .pointer(_) = @typeInfo(@TypeOf(writer)) else {
         @compileError("the writer has to be a pointer, not " ++ @typeName(@TypeOf(writer)));
     };
-    comptime for piece in parse(format, args.len) {
+    const .@"struct"(values) = @typeInfo(@TypeOf(args)) else {
+        @compileError("the values for a format go inside '.{ }', as in '.{x}'");
+    };
+    if !values.is_tuple && values.fields.len > 0 { @compileError("the values for a format have no names, as in '.{x}'"); }
+    comptime for piece in parse(format, values.fields.len) {
         switch piece {
             .text(text) => writer.add(text),
-            .value(value) => write_value(writer, value.kind, args[value.index]),
+            .value(value) => write_value(writer, value.style, args[value.index]),
         }
     }
 };
@@ -100,7 +128,7 @@ const parse = fn(comptime format: []const u8, comptime count: usize) []const Pie
             while end < format.len && format[end] != '}' { end += 1; }
             if end == format.len { @compileError("this format has a '{' without a '}'; write '{{' for a brace"); }
             if used == count { @compileError("this format needs more values than it is given"); }
-            pieces = pieces ++ &.{Piece.value(.{ .index = used, .kind = parse_kind(format[i + 1..end]) })};
+            pieces = pieces ++ &.{Piece.value(.{ .index = used, .style = parse_style(format[i + 1..end]) })};
             used += 1;
             i = end + 1;
             start = i;
@@ -111,24 +139,128 @@ const parse = fn(comptime format: []const u8, comptime count: usize) []const Pie
     };
 };
 
-const parse_kind = fn(name: []const u8) Kind {
+// All of this runs while compiling.
+const parse_style = fn(source: []const u8) Style {
+    var colon: usize = 0;
+    while colon < source.len && source[colon] != ':' { colon += 1; }
+    var style: Style = .{ .source = source, .kind = parse_kind(source[0..colon], source) };
+    if colon == source.len { return style; }
+
+    var rest = source[colon + 1..];
+    // The fill is one character, which can be more than one byte.
+    var fill: usize = if rest.len > 0 { 1 } else { 0 };
+    while fill < rest.len && is_inside_character(rest[fill]) { fill += 1; }
+    if fill < rest.len && side_of(rest[fill]) != .none {
+        style.fill = rest[0..fill];
+        rest = rest[fill..];
+    }
+    if rest.len > 0 {
+        if const .some(side) = side_of(rest[0]) {
+            style.side = side;
+            rest = rest[1..];
+            if rest.len == 0 || rest[0] < '1' || rest[0] > '9' { @compileError("'{" ++ source ++ "}' needs a width after the '<', '^' or '>'"); }
+        }
+    }
+    if rest.len > 1 && rest[0] == '0' { @compileError("'{" ++ source ++ "}' has a width that starts with 0; write '{" ++ source[0..colon] ++ ":0>" ++ rest[1..] ++ "}' to fill up with zeros"); }
+
+    const width = skip_digits(rest, 0);
+    if width > 0 { style.width = parse_size(rest[0..width], source); }
+    rest = rest[width..];
+    if rest.len > 1 && rest[0] == '.' {
+        const end = skip_digits(rest, 1);
+        if end > 1 { style.decimals = .some(parse_size(rest[1..end], source)); }
+        if end > 1 { rest = rest[end..]; }
+    }
+    if rest.len > 0 || colon + 1 == source.len {
+        @compileError("unknown format '{" ++ source ++ "}'; after the ':' comes a width, digits after the point, or both, as in '{d:8.2}'");
+    }
+    return style;
+};
+
+const parse_size = fn(digits: []const u8, source: []const u8) usize {
+    const .some(size) = parse_int(u16, digits) else { @compileError("'{" ++ source ++ "}' has a number that is too large"); };
+    return size;
+};
+
+const side_of = fn(c: u8) ?Side {
+    return switch c { '<' => .some(.left), '^' => .some(.center), '>' => .some(.right), _ => .none };
+};
+
+// Whether this byte belongs to the same character as the one before it.
+const is_inside_character = fn(c: u8) bool { return c >> 6 == 0b10; };
+
+const parse_kind = fn(name: []const u8, source: []const u8) Kind {
     const eql = mem.eql;
+    if name.len == 0 { return .usual; }
     if eql(u8, name, "any") { return .any; }
     if eql(u8, name, "s") { return .text; }
     if eql(u8, name, "d") { return .number; }
     if eql(u8, name, "e") { return .exponent; }
     if eql(u8, name, "c") { return .character; }
     if eql(u8, name, "x") { return .hex; }
-    @compileError("unknown format '{" ++ name ++ "}'");
+    @compileError("unknown format '{" ++ source ++ "}'");
 };
 
-const write_value = fn(writer: anytype, comptime kind: Kind, value: anytype) void {
+const write_value = fn(writer: anytype, comptime style: Style, value: anytype) void {
+    if style.width == 0 { write_plain(writer, style, value); return; }
+
+    var size: Size = .{};
+    write_plain(&size, style, value);
+    const missing = if size.characters < style.width { style.width - size.characters } else { 0 };
+    const before = switch style.side { .left => 0, .center => missing / 2, .right => missing };
+    // Zeros go between the minus and the digits.
+    if style.side == .right && size.has_minus && mem.eql(u8, style.fill, "0") {
+        writer.add("-");
+        for _ in 0..before { writer.add("0"); }
+        var rest: WithoutMinus(@TypeOf(writer)) = .{ .writer = writer };
+        write_plain(&rest, style, value);
+        return;
+    }
+    for _ in 0..before { writer.add(style.fill); }
+    write_plain(writer, style, value);
+    for _ in before..missing { writer.add(style.fill); }
+};
+
+// Only counts.
+const Size = struct {
+    characters: usize = 0,
+    has_minus: bool = false,
+
+    pub const add = fn(self: *Size, bytes: []const u8) void {
+        if self.characters == 0 && bytes.len > 0 { self.has_minus = bytes[0] == '-'; }
+        for c in bytes { if !is_inside_character(c) { self.characters += 1; } }
+    };
+};
+
+// Passes on everything but the first character.
+const WithoutMinus = fn(comptime Writer: type) type {
+    return struct {
+        writer: Writer,
+        is_first: bool = true,
+
+        pub const add = fn(self: *@This(), bytes: []const u8) void {
+            self.writer.add(if self.is_first { bytes[1..] } else { bytes });
+            self.is_first = false;
+        };
+    };
+};
+
+const write_plain = fn(writer: anytype, comptime style: Style, value: anytype) void {
     const T = @TypeOf(value);
     const info = @typeInfo(T);
-    switch kind {
+    if const .some(decimals) = style.decimals {
+        if info != .float || style.kind == .text || style.kind == .character || style.kind == .hex {
+            @compileError("'{" ++ style.source ++ "}' rounds a decimal number, so it can't write " ++ @typeName(T));
+        }
+        float.write_rounded(writer, value, decimals, style.kind == .exponent);
+        return;
+    }
+    const is_text = T == []const u8 || T == []u8;
+    switch style.kind {
+        .usual => { if is_text { writer.add(value); } else { write_any(writer, value); } },
         .any => write_any(writer, value),
         .text => {
-            if T == []const u8 || T == []u8 { writer.add(value); } else { mismatch("s", T); }
+            if is_text { writer.add(value); } else { mismatch("s", T); }
         },
         .number => switch info {
             .int(_) => write_int(writer, value, 10),
@@ -349,6 +481,43 @@ test "numbers" {
     expect_text("{x}", .{@cast(u128, 1) << 100}, "10000000000000000000000000");
     expect_text("{x} {x} {x}", .{ 255, 0, @cast(i8, -128) }, "ff 0 -80");
     expect_text("{c}{c}", .{ 'o', @cast(u8, 'k') }, "ok");
+}
+
+test "the usual way" {
+    expect_text("{} {} {} {}", .{ 5, "a \"b\"", Color.red, 1.5 }, "5 a \"b\" .red 1.5");
+    expect_text("{}", .{Point.{ .x = 1 }}, ".{ .x = 1, .y = 0.5 }");
+}
+
+test "width" {
+    expect_text("[{d:5}] [{d:<5}] [{d:>5}] [{d:^5}]", .{ 42, 42, 42, 42 }, "[   42] [42   ] [   42] [ 42  ]");
+    expect_text("[{s:2}] [{s:3}] [{s:<4}]", .{ "abc", "abc", "abc" }, "[abc] [abc] [abc ]");
+    expect_text("[{:4}] [{:<4}] [{any:4}] [{c:3}]", .{ 1, "a", "a", 'x' }, "[   1] [a   ] [ \"a\"] [  x]");
+    expect_text("[{:20}]", .{Point.{ .x = 1 }}, "[.{ .x = 1, .y = 0.5 }]");
+    // Any character can fill it, also those that mean something else elsewhere.
+    expect_text("[{d:*^5}] [{d:<<3}] [{d::>3}] [{s:é^4}]", .{ 1, 2, 3, "ab" }, "[**1**] [2<<] [::3] [éabé]");
+    // It counts characters and not bytes.
+    expect_text("[{s:3}]", .{"é"}, "[  é]");
+    const text: [2]u8 = .{ 'o', 'k' };
+    expect_text("[{s:>3}]", .{text[0..]}, "[ ok]");
+}
+
+test "filled up with zeros" {
+    expect_text("{d:0>5} {d:0>5} {d:0>2} {x:0>4}", .{ 42, -42, -42, 255 }, "00042 -0042 -42 00ff");
+    expect_text("{d:0>7.2} {d:0>7.2} {d:0<5}", .{ 1.5, -1.5, 1.5 }, "0001.50 -001.50 1.500");
+}
+
+test "rounding" {
+    expect_text("{d:.2} {:.2} {any:.0} {e:.1}", .{ 3.14159, 2.0, 2.5, 1250.0 }, "3.14 2.00 3 1.3e3");
+    expect_text("[{d:8.2}] [{d:<8.1}]", .{ 3.14159, @cast(f32, 0.25) }, "[    3.14] [0.3     ]");
+}
+
+test "styles while compiling" {
+    const text = comptime {
+        var buffer: [16]u8 = @splat(0);
+        const .some(used) = into(&buffer, "{d:0>5}|{d:.1}", .{ -7, 0.25 }) else { @compileError("it fits"); };
+        used.len
+    };
+    @expectEqual(text, 9);
 }
 
 test "any" {

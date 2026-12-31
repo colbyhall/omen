@@ -1,0 +1,51 @@
+tests/wrong/formats.omen:7:24: error: unknown format '{q}'
+    const a1 = fn() void { print("{q}", .{1}); };
+                           ^^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:8:24: error: this format has a '{' without a '}'; write '{{' for a brace
+    const a2 = fn() void { print("{d", .{1}); };
+                           ^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:9:24: error: unknown format '{d:}'; after the ':' comes a width, digits after the point, or both, as in '{d:8.2}'
+    const a3 = fn() void { print("{d:}", .{1}); };
+                           ^^^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:10:24: error: unknown format '{d:5x}'; after the ':' comes a width, digits after the point, or both, as in '{d:8.2}'
+    const a4 = fn() void { print("{d:5x}", .{1}); };
+                           ^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:11:24: error: '{d:<}' needs a width after the '<', '^' or '>'
+    const a5 = fn() void { print("{d:<}", .{1}); };
+                           ^^^^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:12:24: error: '{d:05}' has a width that starts with 0; write '{d:0>5}' to fill up with zeros
+    const a6 = fn() void { print("{d:05}", .{1}); };
+                           ^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:13:24: error: '{d:99999}' has a number that is too large
+    const a7 = fn() void { print("{d:99999}", .{1}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:14:24: error: '{d:.2}' rounds a decimal number, so it can't write i64
+    const a8 = fn() void { print("{d:.2}", .{1}); };
+                           ^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:15:24: error: '{s:.2}' rounds a decimal number, so it can't write []const u8
+    const a9 = fn() void { print("{s:.2}", .{"a"}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:16:24: error: the values for a format go inside '.{ }', as in '.{x}'
+    const b1 = fn() void { print("{d}", 5); };
+                           ^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:17:24: error: the values for a format have no names, as in '.{x}'
+    const b2 = fn() void { print("{d}", .{ .x = 5 }); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:20:67: error: unknown format '{w}'
+    const log = fn(comptime format: []const u8, args: anytype) void { print(format, args); };
+                                                                      ^^^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:21:24: note: needed here
+    const b3 = fn() void { log("{w}", .{1}); };
+                           ^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:24:12: error: this has no value to give 'c1'
+    const c1 = comptime print("a", .{});
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:25:26: error: this only works when the program runs, not while compiling
+    const talks = fn() i32 { std.io.print("a", .{}); return 1; };
+                             ^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:26:21: note: needed here
+    const c2 = comptime talks();
+                        ^^^^^^^
+tests/wrong/formats.omen:27:12: error: this only works when the program runs, not while compiling
+    const c3 = std.string.to_upper(std.heap.default, "a");
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

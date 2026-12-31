@@ -323,7 +323,7 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
             const message = try(.ok) self.check_as(args[0], self.string_type());
             if message.type == .noreturn { return .ok(message); }
             if !self.context.in_comptime {
-                if const .some(known) = message.constant() { return .err(self.fail(span, "{s}", .{self.string_bytes(known)})); }
+                if const .some(known) = message.constant() { return .err(self.fail_outside_std(span, "{s}", .{self.string_bytes(known)})); }
             }
             // Whether it is reached turns out when this runs.
             return .ok(self.node(span, .noreturn, .compile_error(message)));

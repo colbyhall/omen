@@ -354,6 +354,33 @@ pub const Checker = struct {
         return .failed;
     };
 
+    // For what only the code that uses the standard library can fix. It is shown there,
+    // without the way through the library.
+    pub const fail_outside_std = fn(self: *Checker, span: Span, comptime format: []const u8, args: anytype) Failed {
+        const trace = self.context.trace;
+        defer self.context.trace = trace;
+        var at = span;
+        while self.is_in_std(at) {
+            const .some(one) = self.context.trace else {
+                // The library itself is being compiled.
+                self.context.trace = trace;
+                return self.fail(span, format, args);
+            };
+            at = one.span;
+            self.context.trace = one.parent;
+        }
+        return self.fail(at, format, args);
+    };
+
+    // For what needs the program to run. Names from inside the standard library would
+    // mean nothing to whoever uses it.
+    pub const fail_while_compiling = fn(self: *Checker, span: Span, comptime format: []const u8, args: anytype) Failed {
+        if self.is_in_std(span) { return self.fail_outside_std(span, "this only works when the program runs, not while compiling", .{}); }
+        return self.fail(span, format, args);
+    };
+
+    const is_in_std = fn(self: *const Checker, span: Span) bool { return self.files.locate(span.start).file.is_std(); };
+
     // For code that is needed because of what is at `span`.
     pub const push_trace = fn(self: *Checker, span: Span) Checked(*const Trace) {
         const depth = if const .some(trace) = self.context.trace { trace.depth + 1 } else { 1 };

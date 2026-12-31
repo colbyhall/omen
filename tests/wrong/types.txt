@@ -85,12 +85,27 @@ tests/wrong/types.omen:48:39: error: '@tag' needs a union, found a whole number
 tests/wrong/types.omen:49:43: error: '.none' doesn't take a value
     const c6 = fn(u: ?i32) bool { return u == .none(5); };
                                               ^^^^^^^^
+tests/wrong/types.omen:50:21: error: 'Tag' needs a union, not i32
+    const c7 = fn(u: U) std.Tag(i32) { return u; };
+                        ^^^^^^^^^^^^
 tests/wrong/types.omen:51:12: error: this has no value to give 'c8'
     const c8 = comptime { if true { } };
                ^^^^^^^^^^^^^^^^^^^^^^^^
 tests/wrong/types.omen:52:47: error: this 'switch' doesn't handle '.b'
     const c9 = fn(u: U) bool { return switch @tag(u) { .a => true }; };
                                                   ^
+tests/wrong/types.omen:54:24: error: this format needs more values than it is given
+    const d1 = fn() void { std.io.print("{d} {d}", .{1}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:55:24: error: this format needs fewer values than it is given
+    const d2 = fn() void { std.io.print("{d}", .{ 1, 2 }); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:56:24: error: '{d}' can't write []const u8
+    const d3 = fn() void { std.io.print("{d}", .{"text"}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:57:24: error: unknown format '{q}'
+    const d4 = fn() void { std.io.print("{q}", .{1}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/wrong/types.omen:58:53: error: 'text' isn't known while compiling
     const d5 = fn(text: []const u8) void { std.io.print(text, .{}); };
                                                         ^^^^
@@ -127,12 +142,6 @@ tests/wrong/types.omen:78:90: error: expected a number, found []const u8
 tests/wrong/types.omen:84:12: error: the type of this isn't known here; use 'comptime for', or a 'comptime' parameter
         return default + 1;
                ^^^^^^^
-<std>/std.omen:62:14: error: 'Tag' needs a union, not i32
-            _ => @compileError("'Tag' needs a union, not " ++ @typeName(T)),
-                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/types.omen:50:21: note: needed here
-    const c7 = fn(u: U) std.Tag(i32) { return u; };
-                        ^^^^^^^^^^^^
 <std>/algo.omen:212:78: error: i32 has no field 'x'
             pub const less = fn(self: @This(), a: T, b: T) bool { return is_less(@field(a, name), @field(b, name)); };
                                                                                  ^^^^^^^^^^^^^^^
@@ -142,69 +151,3 @@ tests/wrong/types.omen:50:21: note: needed here
 tests/wrong/types.omen:61:35: note: needed here
     const d8 = fn(list: []i32) void { std.algo.sort_by_field(list, "x"); };
                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:102:32: error: this format needs more values than it is given
-                if used == count { @compileError("this format needs more values than it is given"); }
-                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:32:27: note: needed here
-        comptime for piece in parse(format, args.len) {
-                              ^^^^^^^^^^^^^^^^^^^^^^^
-<std>/io.omen:15:13: note: needed here
-                fmt.write(&output, format, args);
-                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/io.omen:9:5: note: needed here
-        write(.stdout, format, args);
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/types.omen:54:24: note: needed here
-    const d1 = fn() void { std.io.print("{d} {d}", .{1}); };
-                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:108:27: error: this format needs fewer values than it is given
-            if used < count { @compileError("this format needs fewer values than it is given"); }
-                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:32:27: note: needed here
-        comptime for piece in parse(format, args.len) {
-                              ^^^^^^^^^^^^^^^^^^^^^^^
-<std>/io.omen:15:13: note: needed here
-                fmt.write(&output, format, args);
-                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/io.omen:9:5: note: needed here
-        write(.stdout, format, args);
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/types.omen:55:24: note: needed here
-    const d2 = fn() void { std.io.print("{d}", .{ 1, 2 }); };
-                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:122:5: error: unknown format '{q}'
-        @compileError("unknown format '{" ++ name ++ "}'");
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:103:73: note: needed here
-                pieces = pieces ++ &.{Piece.value(.{ .index = used, .kind = parse_kind(format[i + 1..end]) })};
-                                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:32:27: note: needed here
-        comptime for piece in parse(format, args.len) {
-                              ^^^^^^^^^^^^^^^^^^^^^^^
-<std>/io.omen:15:13: note: needed here
-                fmt.write(&output, format, args);
-                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/io.omen:9:5: note: needed here
-        write(.stdout, format, args);
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/types.omen:57:24: note: needed here
-    const d4 = fn() void { std.io.print("{q}", .{1}); };
-                           ^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:155:5: error: '{d}' can't write []const u8
-        @compileError("'{" ++ kind ++ "}' can't write " ++ @typeName(T));
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:136:18: note: needed here
-                _ => mismatch("d", T),
-                     ^^^^^^^^^^^^^^^^
-<std>/fmt.omen:35:30: note: needed here
-                .value(value) => write_value(writer, value.kind, args[value.index]),
-                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/io.omen:15:13: note: needed here
-                fmt.write(&output, format, args);
-                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/io.omen:9:5: note: needed here
-        write(.stdout, format, args);
-        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/types.omen:56:24: note: needed here
-    const d3 = fn() void { std.io.print("{d}", .{"text"}); };
-                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

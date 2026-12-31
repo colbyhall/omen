@@ -39,6 +39,54 @@ const BitsOf = fn(comptime T: type) type {
 // Very large and small numbers get an exponent, such as `1.5e30`. With
 // `has_exponent` all of them do.
 pub const write = fn(buffer: *[32]u8, value: anytype, has_exponent: bool) []u8 {
+    var text: Text = .{ .buffer = buffer };
+    switch parts_of(value) {
+        .word(word) => text.add(word),
+        .number(number) => {
+            if number.is_negative { text.add("-"); }
+            text.add_digits(&number.digits, has_exponent);
+        },
+    }
+    return buffer[0..text.len];
+};
+
+// The same, but with this many digits after the point, and never an exponent that
+// wasn't asked for. It rounds the digits that `write` would use, up from a 5, so 2.675
+// becomes 2.68.
+//
+// `writer` is like the one of `fmt.write`, since this can be long.
+pub const write_rounded = fn(writer: anytype, value: anytype, decimals: usize, has_exponent: bool) void {
+    const number = switch parts_of(value) {
+        .word(word) => { writer.add(word); return; },
+        .number(number) => number,
+    };
+    var digits = number.digits;
+    digits.round(@cast(i64, decimals) + if has_exponent { 1 } else { digits.point });
+    if number.is_negative { writer.add("-"); }
+
+    // Where the digits in front of the point start and end.
+    const start = if has_exponent || digits.point > 0 { 0 } else { digits.point - 1 };
+    const point = if has_exponent { 1 } else { digits.point };
+    for i in start..point { writer.add(&.{digits.char_at(i)}); }
+    if decimals > 0 {
+        writer.add(".");
+        for i in point..point + @cast(i64, decimals) { writer.add(&.{digits.char_at(i)}); }
+    }
+    if has_exponent {
+        var buffer: [32]u8 = @splat(0);
+        var text: Text = .{ .buffer = &buffer };
+        text.add_exponent(digits.point - 1);
+        writer.add(buffer[0..text.len]);
+    }
+};
+
+const Parts = union(enum) {
+    // Not a number, or an infinite one.
+    word: []const u8,
+    number: struct { is_negative: bool, digits: Digits },
+};
+
+const parts_of = fn(value: anytype) Parts {
     const T = @TypeOf(value);
     const layout = comptime layout_of(T);
     const bits: u64 = @bitCast(BitsOf(T), value);
@@ -46,29 +94,50 @@ pub const write = fn(buffer: *[32]u8, value: anytype, has_exponent: bool) []u8 {
     const exponent = bits >> layout.fraction_bits & layout.exponent_mask;
     const is_negative = bits >> layout.fraction_bits > layout.exponent_mask;
 
-    var text: Text = .{ .buffer = buffer };
     if exponent == layout.exponent_mask {
-        text.add(if fraction != 0 { "nan" } else if is_negative { "-inf" } else { "inf" });
-        return buffer[0..text.len];
+        return .word(if fraction != 0 { "nan" } else if is_negative { "-inf" } else { "inf" });
     }
-    if is_negative { text.add("-"); }
-    if exponent == 0 && fraction == 0 {
-        text.add(if has_exponent { "0e0" } else { "0" });
-        return buffer[0..text.len];
-    }
-    const digits = if exponent == 0 {
-        shortest(fraction, layout.lowest, false)
-    } else {
+    if exponent > 0 {
         // Below a power of 2, numbers are twice as close together.
         const is_uneven = fraction == 0 && exponent > 1;
-        shortest(fraction | 1 << layout.fraction_bits, layout.lowest + @cast(i64, exponent) - 1, is_uneven)
-    };
-    text.add_digits(&digits, has_exponent);
-    return buffer[0..text.len];
+        const digits = shortest(fraction | 1 << layout.fraction_bits, layout.lowest + @cast(i64, exponent) - 1, is_uneven);
+        return .number(.{ .is_negative = is_negative, .digits = digits });
+    }
+    return .number(.{ .is_negative = is_negative, .digits = if fraction == 0 { .zero } else { shortest(fraction, layout.lowest, false) } });
 };
 
 // `0.d1 d2 d3... * 10^point`, where every digit is from 0 to 9.
-const Digits = struct { items: [17]u8 = @splat(0), len: usize = 0, point: i64 = 0 };
+const Digits = struct {
+    items: [17]u8 = @splat(0),
+    len: usize = 0,
+    point: i64 = 0,
+
+    const zero = Digits.{ .len = 1, .point = 1 };
+
+    const char_at = fn(self: *const Digits, index: i64) u8 {
+        return if index < 0 || index >= @cast(i64, self.len) { '0' } else { '0' + self.items[@cast(usize, index)] };
+    };
+
+    // Keeps this many digits, which can be none or even less.
+    const round = fn(self: *Digits, count: i64) void {
+        if count >= @cast(i64, self.len) { return; }
+        if count < 0 { self.* = .zero; return; }
+        var i = @cast(usize, count);
+        const is_up = self.items[i] >= 5;
+        self.len = i;
+        if is_up {
+            // A 9 becomes a 0, and adds one to the digit in front of it.
+            while i > 0 && self.items[i - 1] == 9 { i -= 1; }
+            self.len = i;
+            if i > 0 { self.items[i - 1] += 1; return; }
+            self.items[0] = 1;
+            self.len = 1;
+            self.point += 1;
+        } else if count == 0 {
+            self.* = .zero;
+        }
+    };
+};
 
 // The digits of `whole * 2^exponent`. See "How to Print Floating-Point Numbers
 // Accurately" by Steele and White.
@@ -166,11 +235,7 @@ const Text = struct {
             self.add_char('0' + digits.items[0]);
             if digits.len > 1 { self.add("."); }
             for digit in digits.items[1..digits.len] { self.add_char('0' + digit); }
-            self.add(if exponent < 0 { "e-" } else { "e" });
-            const size = @cast(u64, if exponent < 0 { -exponent } else { exponent });
-            if size >= 100 { self.add_char('0' + @cast(u8, size / 100)); }
-            if size >= 10 { self.add_char('0' + @cast(u8, size / 10 % 10)); }
-            self.add_char('0' + @cast(u8, size % 10));
+            self.add_exponent(exponent);
             return;
         }
         if exponent < 0 {
@@ -186,6 +251,14 @@ const Text = struct {
         }
         var i = digits.len;
         while i < point { self.add("0"); i += 1; }
+    };
+
+    const add_exponent = fn(self: *Text, exponent: i64) void {
+        self.add(if exponent < 0 { "e-" } else { "e" });
+        const size = @cast(u64, if exponent < 0 { -exponent } else { exponent });
+        if size >= 100 { self.add_char('0' + @cast(u8, size / 100)); }
+        if size >= 10 { self.add_char('0' + @cast(u8, size / 10 % 10)); }
+        self.add_char('0' + @cast(u8, size % 10));
     };
 };
 
@@ -591,6 +664,43 @@ test "as few digits as possible" {
     expect_text(@bitCast(f64, @cast(u64, 0x7ff0000000000000)), "inf");
     expect_text(@bitCast(f64, @cast(u64, 0xfff0000000000000)), "-inf");
     expect_text(@bitCast(f64, @cast(u64, 0x7ff8000000000000)), "nan");
+}
+
+test "rounded" {
+    const Rounded = struct {
+        buffer: [400]u8 = @splat(0),
+        len: usize = 0,
+
+        pub const add = fn(self: *@This(), bytes: []const u8) void {
+            for c in bytes { self.buffer[self.len] = c; self.len += 1; }
+        };
+    };
+    const expect_text = fn(value: f64, decimals: usize, wanted: []const u8, with_exponent: []const u8) void {
+        var plain: Rounded = .{};
+        write_rounded(&plain, value, decimals, false);
+        @expectEqual(plain.buffer[0..plain.len], wanted);
+        var exponent: Rounded = .{};
+        write_rounded(&exponent, value, decimals, true);
+        @expectEqual(exponent.buffer[0..exponent.len], with_exponent);
+    };
+    expect_text(0.0, 0, "0", "0e0");
+    expect_text(0.0, 2, "0.00", "0.00e0");
+    expect_text(3.14159, 2, "3.14", "3.14e0");
+    expect_text(1234.5, 1, "1234.5", "1.2e3");
+    // Up from a 5, going by the digits that are shown.
+    expect_text(2.675, 2, "2.68", "2.68e0");
+    expect_text(0.5, 0, "1", "5e-1");
+    expect_text(0.4, 0, "0", "4e-1");
+    // It can become longer, and can start before the first digit.
+    expect_text(9.996, 2, "10.00", "1.00e1");
+    expect_text(0.005, 2, "0.01", "5.00e-3");
+    expect_text(0.004, 2, "0.00", "4.00e-3");
+    expect_text(0.0004, 2, "0.00", "4.00e-4");
+    expect_text(-0.996, 2, "-1.00", "-9.96e-1");
+    // More digits than there are.
+    expect_text(0.1, 20, "0.10000000000000000000", "1.00000000000000000000e-1");
+    expect_text(1e21, 1, "1000000000000000000000.0", "1.0e21");
+    expect_text(@bitCast(f64, @cast(u64, 0xfff0000000000000)), 2, "-inf", "-inf");
 }
 
 test "exactly in the middle of two" {
