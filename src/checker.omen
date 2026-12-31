@@ -731,6 +731,7 @@ pub const Checker = struct {
             .start = start,
             .panics = panics,
             .layouts = self.layouts.items,
+            .next_id = self.next_id,
         });
     };
 

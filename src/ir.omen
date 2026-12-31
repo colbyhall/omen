@@ -1,0 +1,173 @@
+// A checked program as small steps, which every kind of output can be made from. For now,
+// `c.omen` still works from the checked program itself.
+//
+// `defer`, patterns, `for`, `try` and `&&` are gone by now, and so are packed structs,
+// which are whole numbers here.
+//
+// A step can use the values of earlier ones that are in the same body, or in one around
+// it. Those never change; what does is in a `var`, which is read with `load`.
+//
+// The steps of a function are one array, with the inside of an `if` right after it. A
+// function doesn't point to anything in another one, so each can be made and used alone.
+
+const typed = @import("typed.omen");
+const Type = typed.Type;
+
+pub const Program = struct {
+    // Everything except how the functions work.
+    source: typed.Program,
+    // Without the ones in C.
+    functions: []const Function,
+};
+
+pub const Function = struct {
+    source: *const typed.Function,
+    // It starts with a `param` for each parameter.
+    steps: []const Step,
+    // What the steps use. Each has its own part of these lists.
+    constants: []const typed.Constant,
+    refs: []const Ref,
+    arms: []const Arm,
+    cases: []const Case,
+
+    pub const type_of = fn(self: *const Function, ref: Ref) Type {
+        return if const .some(i) = ref.constant_index() { self.constants[i].type } else { self.steps[ref.number].type };
+    };
+
+    pub const list = fn(self: *const Function, part: Part) []const Ref { return self.refs[part.start..part.end]; };
+};
+
+// The value of an earlier step, or a constant.
+pub const Ref = struct {
+    // The first ones are steps.
+    number: u32,
+
+    const first_constant = 1 << 31;
+
+    // For a step without a value, or one that is never reached.
+    pub const none: Ref = .{ .number = 0xffffffff };
+
+    pub const of_step = fn(index: usize) Ref { return .{ .number = @cast(u32, index) }; };
+
+    pub const of_constant = fn(index: usize) Ref { return .{ .number = @cast(u32, index) + first_constant }; };
+
+    pub const is_none = fn(self: Ref) bool { return self.number == Ref.none.number; };
+
+    pub const constant_index = fn(self: Ref) ?u32 {
+        return if self.number >= first_constant && !self.is_none() { .some(self.number - first_constant) } else { .none };
+    };
+};
+
+// Some of a list in the function. For steps, this is a body.
+pub const Part = struct { start: u32, end: u32 };
+
+// Without cases, it is for every value that no other arm has.
+pub const Arm = struct { cases: Part, body: Part };
+
+// The values from `first` to `last`, which are constants.
+pub const Case = struct { first: Ref, last: Ref };
+
+pub const Step = struct {
+    kind: Kind,
+    // Of its value. `void` if it has none, and `noreturn` if nothing after it runs.
+    type: Type,
+    // Where the code for it is.
+    position: u32,
+
+    pub const Kind = union(enum) {
+        // Which one it is.
+        param: u32,
+
+        // Places. The value of `var` is its address, which is the same every time and
+        // good until the function returns. It has the name from the source, or none.
+        var_: []const u8,
+        load: Ref,
+        store: struct { to: Ref, value: Ref },
+        // Leaves what is there without a value.
+        undefine: Ref,
+        // From an address to one inside of it. The base of an item can also be a slice
+        // or a `[*]T`.
+        field_at: Member,
+        item_at: Item,
+        payload_at: Member,
+        // Of a slice.
+        len_at: Ref,
+
+        // Parts of a value. Only slices and `[*]T` have items like this.
+        field: Member,
+        item: Item,
+        // Of a union that has this variant.
+        payload: Member,
+        // Which variant a union has, as its `Tag`. The second is for an address.
+        tag: Ref,
+        load_tag: Ref,
+        len: Ref,
+        ptr: Ref,
+
+        // Whole values. This has every field of a struct, or every item of an array.
+        make: Part,
+        variant: struct { index: u32, payload: Ref },
+        // An array with this everywhere.
+        splat: Ref,
+        // Of a slice, a `[*]T` or the address of an array. Nothing is checked.
+        slice: struct { base: Ref, start: Ref, end: Ref },
+
+        math: struct { op: Math, left: Ref, right: Ref },
+        compare: struct { op: Compare, left: Ref, right: Ref },
+        not: Ref,
+        bit_not: Ref,
+        // Only of floats.
+        negate: Ref,
+
+        // To a type that has every value of the old one. A `bool` becomes 0 or 1.
+        widen: Ref,
+        // Stops if the value doesn't fit, or if an enum has no such variant.
+        cast: Ref,
+        // Keeps the lowest bits.
+        truncate: Ref,
+        // To a type of the same size, without changing the bits.
+        bit_cast: Ref,
+        ptr_cast: Ref,
+
+        // These stop the program if something is wrong.
+        check_index: struct { index: Ref, len: Ref },
+        check_slice: struct { start: Ref, end: Ref, len: Ref },
+        check_aligned: struct { pointer: Ref, alignment: u64 },
+        // The value is from C, which may have put anything into the enums in it.
+        check_enum: Ref,
+        // With a string.
+        panic: Ref,
+
+        // Reaching the end of any body goes on after the step that it belongs to. Only
+        // `repeat` runs a loop again.
+        block: Part,
+        loop: Part,
+        if_: struct { condition: Ref, then: Part, else_: Part },
+        // There is always an arm for the value, and never more than one.
+        switch_: struct { value: Ref, arms: Part },
+        // Goes on after a block or loop around this.
+        leave: u32,
+        repeat: u32,
+        return_: Ref,
+        // This can't be reached, whatever the program does.
+        unreachable,
+        call: struct { function: *const typed.Function, args: Part },
+        call_value: struct { callee: Ref, args: Part },
+    };
+
+    pub const Member = struct { base: Ref, index: u32 };
+    pub const Item = struct { base: Ref, index: Ref };
+
+    // The first four stop the program if the result doesn't fit, `div` and `rem` also for
+    // a 0, and shifts if the right side is too large. That one can have any integer
+    // type. `both` and `either` also work on `bool`.
+    pub const Math = enum {
+        add, sub, mul, div, rem,
+        add_wrap, sub_wrap, mul_wrap,
+        add_saturate, sub_saturate, mul_saturate,
+        shift_left, shift_right,
+        both, either, one,
+    };
+
+    pub const Compare = enum { equal, not_equal, less, less_equal, greater, greater_equal };
+};

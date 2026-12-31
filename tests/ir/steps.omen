@@ -1,0 +1,75 @@
+// What `omen ir` prints is in steps.txt.
+
+const std = @import("std");
+
+const Shape = union(enum) { circle: i32, square: struct { side: i32, is_big: bool }, empty };
+const State = enum { word, space, end };
+const Mode = packed struct(u16) { can_read: bool, is_new: bool, level: u8 };
+
+var count: u32 = 0;
+
+// `for` has a counter, and returns early.
+const first_even = fn(items: []const i32) ?i32 {
+    for item in items { if item % 2 == 0 { return .some(item); } }
+    return .none;
+};
+
+// `defer` runs at every way out, and one with a pattern only at some.
+const load = fn(size: u32) std.Result(u32, State) {
+    defer count += 1;
+    defer(.err(_)) count = 0;
+    if size > 4 { return .err(.end); }
+    const half = try(.ok) check(size);
+    return .ok(half * 2);
+};
+
+const check = fn(size: u32) std.Result(u32, State) { return if size == 3 { .err(.word) } else { .ok(size / 2) }; };
+
+// One number or variant is a `switch`.
+const area = fn(shape: Shape) i32 {
+    return switch shape {
+        .circle(r) => 3 * r * r,
+        .square(s) => s.side * s.side,
+        .empty => 0,
+    };
+};
+
+// Anything more is looked at one arm after the other.
+const is_small = fn(shape: *Shape) bool {
+    return switch shape.* {
+        .circle(1..=3) | .empty => true,
+        .circle(*r) => {
+            r.* -= 1;
+            false
+        },
+        _ => false,
+    };
+};
+
+const run = fn(start: State) void {
+    state: switch start {
+        .word => {
+            count += 1;
+            continue :state .space;
+        },
+        .space => continue :state .end,
+        .end => {},
+    }
+};
+
+// The right side of `&&` only runs sometimes, and a packed struct is a number.
+const both = fn(mode: Mode, items: [3]u8, index: usize) bool {
+    const .some(item) = find(items[0..2], index) else { return false; };
+    return mode.can_read && mode.level < item.*;
+};
+
+const find = fn(items: []const u8, index: usize) ?*const u8 { return if index < items.len { .some(&items[index]) } else { .none }; };
+
+const main = fn() void {
+    run(.word);
+    _ = first_even(&.{ 1, 4 });
+    _ = load(2);
+    var shape: Shape = .square(.{ .side = 2, .is_big = false });
+    if is_small(&shape) { count = @cast(u32, area(shape)); }
+    _ = both(.{ .can_read = true, .is_new = false, .level = 3 }, .{ 1, 2, 3 }, 1);
+};

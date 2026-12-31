@@ -91,6 +91,14 @@ const add_all = fn(self: *Tests) void {
     // Programs without the standard library, which are only compiled.
     for path in self.files("tests/bare") { self.add(.{ .arguments = self.list(&.{ "c", "--bare", path }), .prints_c = true }); }
 
+    // The steps of a program. The command also looks for mistakes in them.
+    self.add(.{ .arguments = &.{ "ir", "tests/ir/steps.omen" }, .stdout = .saved("tests/ir/steps.txt") });
+    const any_steps: Text = .contains(&.{"fn main() void\n"});
+    for path in self.files("tests/run") { self.add(.{ .arguments = self.list(&.{ "ir", path }), .stdout = any_steps }); }
+    for path in self.files("tests/bare") { self.add(.{ .arguments = self.list(&.{ "ir", "--bare", path }), .stdout = any_steps }); }
+    self.add(.{ .arguments = &.{ "ir", "src/main.omen" }, .stdout = any_steps });
+    self.add(.{ .arguments = &.{ "ir", "--tests", "std" } });
+
     // Mistakes.
     for path in self.files("tests/bare/wrong") {
         self.add(.{ .arguments = self.list(&.{ "c", "--bare", path }), .exit_code = 1, .stderr = self.saved(path) });

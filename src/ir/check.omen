@@ -1,0 +1,496 @@
+// Finds mistakes in steps, which would be mistakes in the compiler. Every kind of output
+// can count on what this looks at.
+
+const std = @import("std");
+const coverage = @import("../coverage.omen");
+const ir = @import("../ir.omen");
+const lower = @import("../lower.omen");
+const typed = @import("../typed.omen");
+const Allocator = std.mem.Allocator;
+const Part = ir.Part;
+const Ref = ir.Ref;
+const Type = typed.Type;
+
+// What is wrong with a step. `position` is where the code for it is.
+pub const Mistake = struct { function: *const typed.Function, step: u32, position: u32, text: []const u8 };
+
+// The first mistake in each function.
+pub const program = fn(gpa: Allocator, source: ir.Program) []const Mistake {
+    var mistakes: std.ArrayList(Mistake) = .empty;
+    for *function in source.functions {
+        var checker: Checker = .{ .gpa = gpa, .function = function };
+        checker.run();
+        if const .some(mistake) = checker.mistake { mistakes.append(gpa, mistake); }
+    }
+    return mistakes.items;
+};
+
+const Checker = struct {
+    gpa: Allocator,
+    function: *const ir.Function,
+    // The step that is being looked at.
+    current: u32 = 0,
+    // Which steps have a value that can be used here.
+    visible: []bool = &.{},
+    // The blocks and loops around this step.
+    around: std.ArrayList(u32) = .empty,
+    // Those of them that something has left.
+    left: std.HashMap(u32, bool) = .empty,
+    mistake: ?Mistake = .none,
+
+    const run = fn(self: *Checker) void {
+        const function = self.function;
+        self.visible = self.gpa.alloc(bool, function.steps.len);
+        for *one in self.visible { one.* = false; }
+        for param, i in function.source.params, 0.. {
+            if i >= function.steps.len { return self.fail("a parameter is missing"); }
+            const is_right = if const .param(index) = function.steps[i].kind { index == i } else { false };
+            if !is_right || !function.steps[i].type.eql(param.type) { return self.fail("a parameter is missing"); }
+        }
+        const goes_on = self.body(.{ .start = 0, .end = @cast(u32, function.steps.len) });
+        if goes_on { self.fail("the function goes on after its last step"); }
+    };
+
+    const fail = fn(self: *Checker, text: []const u8) void {
+        if self.mistake != .none { return; }
+        const steps = self.function.steps;
+        const position = if self.current < steps.len { steps[self.current].position } else { 0 };
+        self.mistake = .some(.{ .function = self.function.source, .step = self.current, .position = position, .text = text });
+    };
+
+    const expect = fn(self: *Checker, is_right: bool, text: []const u8) void { if !is_right { self.fail(text); } };
+
+    // Returns whether its end is reached.
+    const body = fn(self: *Checker, part: Part) bool {
+        var i = part.start;
+        var goes_on = true;
+        while i < part.end && self.mistake == .none {
+            self.current = i;
+            if !goes_on {
+                self.fail("nothing leads to this step");
+                break;
+            }
+            const step = &self.function.steps[i];
+            const after = self.check_step(i, step, &goes_on);
+            if self.mistake != .none { break; }
+            self.current = i;
+            self.expect(goes_on == (step.type != .noreturn), "its type doesn't say whether the next step runs");
+            self.visible[i] = step.type != .void && step.type != .noreturn;
+            i = after;
+        }
+        if self.mistake == .none && i != part.end { self.fail("a body ends inside a step"); }
+        for *one in self.visible[part.start..part.end] { one.* = false; }
+        return goes_on;
+    };
+
+    // Returns the step after this one and everything inside it.
+    const check_step = fn(self: *Checker, index: u32, step: *const ir.Step, goes_on: *bool) u32 {
+        const t = step.type;
+        switch step.kind {
+            .param(i) => self.expect(i == index && i < self.function.source.params.len, "a parameter after the start"),
+            .var_(_) => self.expect(child_of(t) != .none, "a 'var' is an address"),
+            .load(at) => self.expect(fits(self.child(at), t), "this isn't what is at the address"),
+            .store(s) => {
+                self.expect(fits(self.type_of(s.value), self.child(s.to)), "the value has another type than the place for it");
+                self.no_value(t);
+            },
+            .undefine(at) => {
+                _ = self.child(at);
+                self.no_value(t);
+            },
+            .field_at(m) => self.expect(fits(self.member(self.child(m.base), m.index, .@"struct"), child_or_void(t)), "the field has another type"),
+            .payload_at(m) => {
+                self.expect(fits(self.member(self.child(m.base), m.index, .@"union"), child_or_void(t)), "the payload has another type");
+            },
+            .field(m) => self.expect(fits(self.member(self.type_of(m.base), m.index, .@"struct"), t), "the field has another type"),
+            .payload(m) => self.expect(fits(self.member(self.type_of(m.base), m.index, .@"union"), t), "the payload has another type"),
+            .item_at(i) => {
+                self.is_usize(i.index);
+                self.expect(fits(self.item_type(i.base, true), child_or_void(t)), "the item has another type");
+            },
+            .item(i) => {
+                self.is_usize(i.index);
+                self.expect(fits(self.item_type(i.base, false), t), "the item has another type");
+            },
+            .len_at(at) => {
+                self.expect(self.child(at) == .slice, "only slices have a length");
+                self.expect(child_or_void(t).eql(Type.usize_), "a length is a 'usize'");
+            },
+            .len(whole) => {
+                self.expect(self.type_of(whole) == .slice, "only slices have a length");
+                self.expect(t.eql(Type.usize_), "a length is a 'usize'");
+            },
+            .ptr(whole) => {
+                const .slice(p) = self.type_of(whole) else {
+                    self.fail("only slices have a pointer");
+                    return index + 1;
+                };
+                self.expect(t == .many_pointer && fits(p.child, child_or_void(t)), "this points to something else");
+            },
+            .tag(whole) => self.is_tag(self.type_of(whole), t),
+            .load_tag(at) => self.is_tag(self.child(at), t),
+            .make(parts) => self.check_make(self.function.list(parts), t),
+            .variant(v) => self.expect(fits(self.type_of(v.payload), self.member(t, v.index, .@"union")), "the payload has another type"),
+            .splat(one) => {
+                const .array(array) = t else {
+                    self.fail("only arrays are filled");
+                    return index + 1;
+                };
+                self.expect(fits(self.type_of(one), array.child), "the item has another type");
+            },
+            .slice(s) => {
+                self.is_usize(s.start);
+                self.is_usize(s.end);
+                const from = self.type_of(s.base);
+                const item: Type = if const .pointer(p) = from { if const .array(array) = p.child { array.child } else { .void } } else { child_or_void(from) };
+                self.expect(t == .slice && fits(item, child_or_void(t)), "the slice has other items");
+            },
+            .math(m) => {
+                const left = self.type_of(m.left);
+                const right = self.type_of(m.right);
+                const is_shift = m.op == .shift_left || m.op == .shift_right;
+                const is_logic = m.op == .both || m.op == .either;
+                const is_plain = m.op == .add || m.op == .sub || m.op == .mul || m.op == .div || m.op == .rem;
+                self.expect(left == .int || left == .float && is_plain || left == .bool && is_logic, "this doesn't work on the left side");
+                self.expect(if is_shift { right == .int } else { left.eql(right) }, "the right side has the wrong type");
+                self.expect(left.eql(t), "the result has another type");
+            },
+            .compare(c) => {
+                const left = self.type_of(c.left);
+                self.expect(fits(left, self.type_of(c.right)) || fits(self.type_of(c.right), left), "the sides have different types");
+                self.expect(is_scalar(left), "this can't be compared in one step");
+                self.expect(t == .bool, "the result is a 'bool'");
+            },
+            .not(operand) => self.expect(self.type_of(operand) == .bool && t == .bool, "this only works on a 'bool'"),
+            .bit_not(operand) => self.expect(t == .int && self.type_of(operand).eql(t), "this only works on whole numbers"),
+            .negate(operand) => self.expect(t == .float && self.type_of(operand).eql(t), "this only works on floats"),
+            .widen(operand) => {
+                const from = self.type_of(operand);
+                const is_right = if const .int(to) = t {
+                    if const .int(int) = from { to.fits(int.min()) && to.fits(int.max()) } else { from == .bool }
+                } else if const .float(to) = t {
+                    if const .float(bits) = from { bits <= to } else { from == .int }
+                } else {
+                    false
+                };
+                self.expect(is_right, "the new type doesn't have all of the old values");
+            },
+            .cast(operand) => {
+                const is_right = is_number(self.type_of(operand)) && is_number(t);
+                self.expect(is_right, "only numbers and enums are converted like this");
+            },
+            .truncate(operand) => {
+                const from = self.type_of(operand);
+                self.expect(from == .int && t == .int && bits_of(from) >= bits_of(t), "this can't keep fewer bits");
+            },
+            .bit_cast(operand) => {
+                const from = bits_of(self.type_of(operand));
+                self.expect(from > 0 && from == bits_of(t), "the types have different sizes");
+            },
+            .ptr_cast(operand) => self.expect(is_pointer(self.type_of(operand)) && is_pointer(t), "both have to be pointers"),
+            .check_index(c) => {
+                self.is_usize(c.index);
+                self.is_usize(c.len);
+                self.no_value(t);
+            },
+            .check_slice(c) => {
+                self.is_usize(c.start);
+                self.is_usize(c.end);
+                self.is_usize(c.len);
+                self.no_value(t);
+            },
+            .check_aligned(c) => {
+                self.expect(is_pointer(self.type_of(c.pointer)), "only pointers are aligned");
+                self.no_value(t);
+            },
+            .check_enum(operand) => {
+                self.expect(lower.has_enum(self.type_of(operand)), "there is no enum in this");
+                self.no_value(t);
+            },
+            .panic(message) => {
+                const .slice(p) = self.type_of(message) else {
+                    self.fail("the message is a string");
+                    return index + 1;
+                };
+                self.expect(p.child.eql(Type.byte), "the message is a string");
+                goes_on.* = false;
+            },
+            .block(inside) => {
+                self.expect(inside.start == index + 1, "a body comes right after its step");
+                self.around.append(self.gpa, index);
+                const reaches_end = self.body(inside);
+                _ = self.around.pop();
+                goes_on.* = reaches_end || self.left.contains(index);
+                return inside.end;
+            },
+            .loop(inside) => {
+                self.expect(inside.start == index + 1, "a body comes right after its step");
+                self.around.append(self.gpa, index);
+                const reaches_end = self.body(inside);
+                _ = self.around.pop();
+                goes_on.* = reaches_end || self.left.contains(index);
+                return inside.end;
+            },
+            .if_(i) => {
+                self.expect(self.type_of(i.condition) == .bool, "a condition is a 'bool'");
+                self.expect(i.then.start == index + 1 && i.else_.start == i.then.end, "a body comes right after its step");
+                const then = self.body(i.then);
+                const otherwise = self.body(i.else_);
+                goes_on.* = then || otherwise;
+                return i.else_.end;
+            },
+            .switch_(s) => return self.check_switch(index, self.type_of(s.value), s.arms, goes_on),
+            .leave(target) => {
+                self.expect(self.is_around(target), "this isn't inside of what it leaves");
+                self.left.put(self.gpa, target, true);
+                goes_on.* = false;
+            },
+            .repeat(target) => {
+                self.expect(self.is_around(target) && self.function.steps[target].kind == .loop, "this isn't inside of what it repeats");
+                goes_on.* = false;
+            },
+            .return_(result) => {
+                const wanted = self.function.source.return_type;
+                if result.is_none() {
+                    self.expect(wanted == .void, "the function returns a value");
+                } else {
+                    self.expect(fits(self.type_of(result), wanted), "the function returns another type");
+                }
+                goes_on.* = false;
+            },
+            .unreachable => goes_on.* = false,
+            .call(call) => {
+                const callee = call.function;
+                const args = self.function.list(call.args);
+                self.expect(args.len == callee.params.len, "this function has another number of parameters");
+                if self.mistake != .none { return index + 1; }
+                for arg, param in args, callee.params { self.expect(fits(self.type_of(arg), param.type), "a value has another type than its parameter"); }
+                self.expect(callee.return_type.eql(t), "the function returns another type");
+                goes_on.* = t != .noreturn;
+            },
+            .call_value(call) => {
+                const .function(signature) = self.type_of(call.callee) else {
+                    self.fail("only functions can be called");
+                    return index + 1;
+                };
+                const args = self.function.list(call.args);
+                self.expect(args.len == signature.params.len, "this function has another number of parameters");
+                if self.mistake != .none { return index + 1; }
+                for arg, param in args, signature.params { self.expect(fits(self.type_of(arg), param), "a value has another type than its parameter"); }
+                self.expect(signature.return_type.eql(t), "the function returns another type");
+                goes_on.* = t != .noreturn;
+            },
+        }
+        return index + 1;
+    };
+
+    const check_make = fn(self: *Checker, parts: []const Ref, t: Type) void {
+        switch t {
+            .array(array) => {
+                self.expect(parts.len == array.len, "some items are missing");
+                for part in parts { self.expect(fits(self.type_of(part), array.child), "an item has another type"); }
+            },
+            .container(container) => {
+                self.expect(container.kind == .@"struct" && container.backing == .none, "only structs and arrays are made of parts");
+                self.expect(parts.len == container.fields.len, "some fields are missing");
+                if self.mistake != .none { return; }
+                for part, field in parts, container.fields { self.expect(fits(self.type_of(part), field.type), "a field has another type"); }
+            },
+            _ => self.fail("only structs and arrays are made of parts"),
+        }
+    };
+
+    const check_switch = fn(self: *Checker, index: u32, t: Type, arms: Part, goes_on: *bool) u32 {
+        var patterns: std.ArrayList(typed.Pattern) = .empty;
+        var next = index + 1;
+        var any_goes_on = false;
+        var has_default = false;
+        for arm in self.function.arms[arms.start..arms.end] {
+            self.current = index;
+            self.expect(!has_default, "nothing comes after the arm for everything else");
+            has_default = arm.cases.start == arm.cases.end;
+            for case in self.function.cases[arm.cases.start..arm.cases.end] {
+                self.expect(self.type_of(case.first).eql(t) && self.type_of(case.last).eql(t), "a case has another type");
+                const .some(i) = case.first.constant_index() else { return self.stop(next, "a case is a constant"); };
+                const .some(j) = case.last.constant_index() else { return self.stop(next, "a case is a constant"); };
+                const pattern: typed.Pattern = switch self.function.constants[i].value {
+                    .variant(v) => .variant(.{ .index = v.index, .payload = .none }),
+                    .bool(b) => .bool(b),
+                    .int(first) => .range(.{ .first = first, .last = typed.int_of(self.function.constants[j].value) }),
+                    _ => return self.stop(next, "a case can't be this"),
+                };
+                self.expect(!coverage.covered(self.gpa, t, patterns.items, pattern), "two arms are for the same value");
+                patterns.append(self.gpa, pattern);
+            }
+            self.expect(arm.body.start == next, "a body comes right after the one before");
+            if self.body(arm.body) { any_goes_on = true; }
+            next = arm.body.end;
+            if self.mistake != .none { return next; }
+        }
+        self.expect(has_default || coverage.missing(self.gpa, t, patterns.items) == .none, "a value has no arm");
+        goes_on.* = any_goes_on;
+        return next;
+    };
+
+    const stop = fn(self: *Checker, next: u32, text: []const u8) u32 {
+        self.fail(text);
+        return next;
+    };
+
+    const is_around = fn(self: *const Checker, target: u32) bool { return std.algo.contains(self.around.items, target); };
+
+    const no_value = fn(self: *Checker, t: Type) void { self.expect(t == .void, "this has no value"); };
+
+    const is_usize = fn(self: *Checker, ref: Ref) void { self.expect(self.type_of(ref).eql(Type.usize_), "this has to be a 'usize'"); };
+
+    const is_tag = fn(self: *Checker, whole: Type, t: Type) void {
+        const .container(container) = whole else { return self.fail("only a union has a tag"); };
+        const .some(tag) = t.enum_container() else { return self.fail("a tag is an enum"); };
+        self.expect(container.kind == .@"union" && tag.fields.len == container.fields.len, "this is the tag of something else");
+    };
+
+    // The type of a value that can be used here.
+    const type_of = fn(self: *Checker, ref: Ref) Type {
+        if const .some(i) = ref.constant_index() {
+            if i < self.function.constants.len { return self.function.constants[i].type; }
+            self.fail("there is no such constant");
+            return .void;
+        }
+        if ref.is_none() || ref.number >= self.visible.len || !self.visible[ref.number] {
+            self.fail("this uses a value that doesn't exist here");
+            return .void;
+        }
+        return self.function.steps[ref.number].type;
+    };
+
+    // Of what is at this address.
+    const child = fn(self: *Checker, ref: Ref) Type {
+        const .pointer(p) = self.type_of(ref) else {
+            self.fail("this isn't an address");
+            return .void;
+        };
+        return p.child;
+    };
+
+    const member = fn(self: *Checker, t: Type, index: u32, kind: typed.Container.Kind) Type {
+        const .container(container) = t else {
+            self.fail("only structs and unions have members");
+            return .void;
+        };
+        if container.kind != kind || container.backing != .none || index >= container.fields.len {
+            self.fail("there is no such member");
+            return .void;
+        }
+        return container.fields[index].type;
+    };
+
+    const item_type = fn(self: *Checker, base: Ref, allows_array: bool) Type {
+        const t = self.type_of(base);
+        if t == .slice || t == .many_pointer { return child_or_void(t); }
+        if const .pointer(p) = t { if const .array(array) = p.child { if allows_array { return array.child; } } }
+        self.fail("this has no items");
+        return .void;
+    };
+};
+
+const child_of = fn(t: Type) ?Type { return if const .pointer(p) = t { .some(p.child) } else { .none }; };
+
+const child_or_void = fn(t: Type) Type {
+    return switch t { .pointer(p) | .slice(p) | .many_pointer(p) => p.child, _ => .void };
+};
+
+// Whether a value of type `from` can be used as a `to`: they are the same, or `to` only
+// adds a `const`.
+const fits = fn(from: Type, to: Type) bool {
+    if from.eql(to) { return true; }
+    if std.tag(from) != std.tag(to) { return false; }
+    const old = switch from { .pointer(p) | .slice(p) | .many_pointer(p) => p, _ => return false };
+    const new = switch to { .pointer(p) | .slice(p) | .many_pointer(p) => p, _ => return false };
+    // Two types for the same pointer are fine, since `lower` makes its own.
+    return (new.is_const || !old.is_const) && fits(old.child, new.child) && fits(new.child, old.child);
+};
+
+const is_pointer = fn(t: Type) bool { return t == .pointer || t == .many_pointer || t == .function || t.is_nullable(); };
+
+const is_number = fn(t: Type) bool { return t == .int || t == .float || t.enum_container() != .none; };
+
+const is_scalar = fn(t: Type) bool { return t == .bool || is_number(t) || is_pointer(t) || t.backing() != .none; };
+
+const bits_of = fn(t: Type) u16 {
+    if const .float(bits) = t { return bits; }
+    return if const .some(bits) = t.bit_count() { bits } else { 0 };
+};
+
+// ---- Tests ----
+
+// What is wrong with these steps in a function that returns a `u32`, or "".
+const mistake_in = fn(steps: []const ir.Step, constants: []const typed.Constant) []const u8 {
+    var arena: std.heap.Arena = .init(std.heap.default);
+    defer arena.deinit();
+    const source: typed.Function = .{ .id = 0, .name = "f", .return_type = Type.u32_ };
+    const arms: []const ir.Arm = &.{
+        .{ .cases = .{ .start = 0, .end = 1 }, .body = .{ .start = 1, .end = 2 } },
+        .{ .cases = .{ .start = 1, .end = 2 }, .body = .{ .start = 2, .end = 3 } },
+    };
+    const cases: []const ir.Case = &.{
+        .{ .first = .of_constant(1), .last = .of_constant(1) },
+        .{ .first = .of_constant(2), .last = .of_constant(2) },
+    };
+    const function: ir.Function = .{ .source = &source, .steps = steps, .constants = constants, .refs = &.{}, .arms = arms, .cases = cases };
+    const functions: [_]ir.Function = .{function};
+    const mistakes = program(arena.allocator(), .{ .source = undefined, .functions = functions[0..1] });
+    return if mistakes.len == 0 { "" } else { mistakes[0].text };
+};
+
+const step_of = fn(kind: ir.Step.Kind, t: Type) ir.Step { return .{ .kind = kind, .type = t, .position = 0 }; };
+
+const seven: typed.Constant = .{ .type = Type.u32_, .value = .int(.of(7)) };
+const yes: typed.Constant = .{ .type = .bool, .value = .bool(true) };
+const no: typed.Constant = .{ .type = .bool, .value = .bool(false) };
+
+const return_seven = step_of(.return_(.of_constant(0)), .noreturn);
+
+test "steps without mistakes" {
+    const sum = step_of(.math(.{ .op = .add, .left = .of_constant(0), .right = .of_constant(0) }), Type.u32_);
+    @expectEqual(mistake_in(&.{ sum, step_of(.return_(.of_step(0)), .noreturn) }, &.{seven}), "");
+}
+
+test "the end of a function" {
+    @expectEqual(mistake_in(&.{}, &.{}), "the function goes on after its last step");
+    @expectEqual(mistake_in(&.{ return_seven, return_seven }, &.{seven}), "nothing leads to this step");
+    @expectEqual(mistake_in(&.{step_of(.return_(.none), .noreturn)}, &.{}), "the function returns a value");
+    @expectEqual(mistake_in(&.{step_of(.return_(.of_constant(0)), .void)}, &.{seven}), "its type doesn't say whether the next step runs");
+}
+
+test "values that don't exist" {
+    const later = step_of(.return_(.of_step(1)), .noreturn);
+    @expectEqual(mistake_in(&.{later}, &.{}), "this uses a value that doesn't exist here");
+    // A value is only for the rest of its own body.
+    const block = step_of(.block(.{ .start = 1, .end = 2 }), .void);
+    const inside = step_of(.widen(.of_constant(1)), Type.u32_);
+    @expectEqual(mistake_in(&.{ block, inside, later }, &.{ seven, yes }), "this uses a value that doesn't exist here");
+}
+
+test "types that don't fit" {
+    const mixed = step_of(.math(.{ .op = .add, .left = .of_constant(0), .right = .of_constant(1) }), Type.u32_);
+    @expectEqual(mistake_in(&.{ mixed, return_seven }, &.{ seven, yes }), "the right side has the wrong type");
+    @expectEqual(mistake_in(&.{step_of(.return_(.of_constant(1)), .noreturn)}, &.{ seven, yes }), "the function returns another type");
+}
+
+test "jumps" {
+    const loop = step_of(.loop(.{ .start = 1, .end = 2 }), .void);
+    @expectEqual(mistake_in(&.{ loop, step_of(.leave(0), .noreturn), return_seven }, &.{seven}), "");
+    @expectEqual(mistake_in(&.{step_of(.leave(0), .noreturn)}, &.{seven}), "this isn't inside of what it leaves");
+    // A loop that nothing leaves never ends.
+    const again = step_of(.repeat(0), .noreturn);
+    @expectEqual(mistake_in(&.{ loop, again, return_seven }, &.{seven}), "its type doesn't say whether the next step runs");
+    @expectEqual(mistake_in(&.{ step_of(.loop(.{ .start = 1, .end = 2 }), .noreturn), again }, &.{seven}), "");
+}
+
+test "the arms of a switch" {
+    const both = step_of(.switch_(.{ .value = .of_constant(1), .arms = .{ .start = 0, .end = 2 } }), .noreturn);
+    @expectEqual(mistake_in(&.{ both, return_seven, return_seven }, &.{ seven, yes, no }), "");
+    @expectEqual(mistake_in(&.{ both, return_seven, return_seven }, &.{ seven, yes, yes }), "two arms are for the same value");
+    const half = step_of(.switch_(.{ .value = .of_constant(1), .arms = .{ .start = 0, .end = 1 } }), .noreturn);
+    @expectEqual(mistake_in(&.{ half, return_seven }, &.{ seven, yes, no }), "a value has no arm");
+}

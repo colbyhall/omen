@@ -1,0 +1,301 @@
+// Writes steps as text, for people to read.
+//
+// A value is called `%1`, `%2` and so on, and a block or loop `@1`. Constants are written
+// as they would be in the source.
+
+const std = @import("std");
+const ir = @import("../ir.omen");
+const typed = @import("../typed.omen");
+const Files = @import("../files.omen").Files;
+const Allocator = std.mem.Allocator;
+const Ref = ir.Ref;
+const Type = typed.Type;
+const Value = typed.Value;
+
+// The functions of the program, without those from the standard library. Free it with `gpa`.
+pub const program = fn(gpa: Allocator, source: ir.Program, files: *const Files) []const u8 {
+    var arena: std.heap.Arena = .init(gpa);
+    defer arena.deinit();
+    var names: Names = .{ .gpa = arena.allocator() };
+    for function in source.source.functions { names.add_function(function); }
+    var text: std.ArrayList(u8) = .empty;
+    for *function in source.functions {
+        const .some(body) = function.source.body else { continue; };
+        if files.locate(body.span.start).file.is_std() { continue; }
+        var writer: Writer = .{ .gpa = arena.allocator(), .function = function, .names = &names };
+        writer.run();
+        if text.items.len > 0 { text.append(gpa, '\n'); }
+        text.append_slice(gpa, writer.text.items);
+    }
+    return text.to_slice(gpa);
+};
+
+// What each function is called. If several have the same name, the second is `name~2`.
+const Names = struct {
+    gpa: Allocator,
+    counts: std.HashMap([]const u8, u32) = .empty,
+    functions: std.HashMap(*const typed.Function, []const u8) = .empty,
+
+    const add_function = fn(self: *Names, function: *const typed.Function) void {
+        const count = self.counts.get_or_put(self.gpa, function.name, 0);
+        count.* += 1;
+        const plain = std.string.replace(self.gpa, function.name, "\n", "\\n");
+        const name = if count.* == 1 { plain } else { std.fmt.alloc(self.gpa, "{s}~{d}", .{ plain, count.* }) };
+        self.functions.put(self.gpa, function, name);
+    };
+
+    const of = fn(self: *const Names, function: *const typed.Function) []const u8 {
+        return if const .some(name) = self.functions.get(function) { name } else { function.name };
+    };
+};
+
+const Writer = struct {
+    gpa: Allocator,
+    function: *const ir.Function,
+    names: *const Names,
+    text: std.ArrayList(u8) = .empty,
+    depth: usize = 1,
+    // The number of each step that has a value, or that is a block or a loop.
+    numbers: []u32 = &.{},
+
+    pub const add = fn(self: *Writer, bytes: []const u8) void { self.text.append_slice(self.gpa, bytes); };
+
+    const print = fn(self: *Writer, comptime format: []const u8, args: anytype) void { std.fmt.write(self, format, args); };
+
+    const run = fn(self: *Writer) void {
+        const function = self.function;
+        self.numbers = self.gpa.alloc(u32, function.steps.len);
+        var values: u32 = 0;
+        var bodies: u32 = 0;
+        for step, *number in function.steps, self.numbers {
+            number.* = 0;
+            if step.kind == .block || step.kind == .loop {
+                bodies += 1;
+                number.* = bodies;
+            } else if step.type != .void && step.type != .noreturn {
+                number.* = values;
+                values += 1;
+            }
+        }
+        self.print("fn {s}(", .{self.names.of(function.source)});
+        const params = function.source.params.len;
+        for param, i in function.steps[0..params], 0.. {
+            if i > 0 { self.add(", "); }
+            self.print("%{d}: {s}", .{ self.numbers[i], self.type_text(param.type) });
+        }
+        self.print(") {s}\n", .{self.type_text(function.source.return_type)});
+        self.body(.{ .start = @cast(u32, params), .end = @cast(u32, function.steps.len) });
+    };
+
+    const type_text = fn(self: *const Writer, t: Type) []const u8 { return t.to_text(self.gpa); };
+
+    const line = fn(self: *Writer) void { for _ in 0..self.depth { self.add("    "); } };
+
+    const body = fn(self: *Writer, part: ir.Part) void {
+        var i = part.start;
+        while i < part.end {
+            self.line();
+            const step = self.function.steps[i];
+            if step.type != .void && step.type != .noreturn { self.print("%{d} = ", .{self.numbers[i]}); }
+            i = self.write_step(i, step);
+        }
+    };
+
+    const nested = fn(self: *Writer, part: ir.Part) void {
+        self.depth += 1;
+        defer self.depth -= 1;
+        self.body(part);
+    };
+
+    // Returns which step comes after this one and everything inside it.
+    const write_step = fn(self: *Writer, index: u32, step: ir.Step) u32 {
+        const t = self.type_text(step.type);
+        switch step.kind {
+            .param(_) => @panic("these are only at the start"),
+            .var_(name) => {
+                const .pointer(p) = step.type else { @panic("this is an address"); };
+                self.print("var {s}", .{self.type_text(p.child)});
+                if name.len > 0 { self.print("  // {s}", .{name}); }
+            },
+            .load(at) => self.with("load", &.{at}),
+            .store(s) => self.with("store", &.{ s.to, s.value }),
+            .undefine(at) => self.with("undefine", &.{at}),
+            .field_at(m) => self.member("field_at", m),
+            .payload_at(m) => self.member("payload_at", m),
+            .field(m) => self.member("field", m),
+            .payload(m) => self.member("payload", m),
+            .item_at(i) => self.with("item_at", &.{ i.base, i.index }),
+            .item(i) => self.with("item", &.{ i.base, i.index }),
+            .len_at(at) => self.with("len_at", &.{at}),
+            .tag(whole) => self.with("tag", &.{whole}),
+            .load_tag(at) => self.with("load_tag", &.{at}),
+            .len(whole) => self.with("len", &.{whole}),
+            .ptr(whole) => self.with("ptr", &.{whole}),
+            .make(parts) => self.with(std.fmt.alloc(self.gpa, "make {s}", .{t}), self.function.list(parts)),
+            .variant(v) => {
+                const .container(container) = step.type else { @panic("only enums and unions have variants"); };
+                self.with(std.fmt.alloc(self.gpa, "variant {s} .{s}", .{ t, container.fields[v.index].name }), &.{v.payload});
+            },
+            .splat(item) => self.with(std.fmt.alloc(self.gpa, "splat {s}", .{t}), &.{item}),
+            .slice(s) => self.with("slice", &.{ s.base, s.start, s.end }),
+            .math(m) => self.with(@tagName(m.op), &.{ m.left, m.right }),
+            .compare(c) => self.with(@tagName(c.op), &.{ c.left, c.right }),
+            .not(operand) => self.with("not", &.{operand}),
+            .bit_not(operand) => self.with("bit_not", &.{operand}),
+            .negate(operand) => self.with("negate", &.{operand}),
+            .widen(operand) | .cast(operand) | .truncate(operand) | .bit_cast(operand) | .ptr_cast(operand) => {
+                self.with(@tagName(step.kind), &.{operand});
+                self.print(" to {s}", .{t});
+            },
+            .check_index(c) => self.with("check_index", &.{ c.index, c.len }),
+            .check_slice(c) => self.with("check_slice", &.{ c.start, c.end, c.len }),
+            .check_aligned(c) => {
+                self.with("check_aligned", &.{c.pointer});
+                self.print(", {d}", .{c.alignment});
+            },
+            .check_enum(operand) => self.with("check_enum", &.{operand}),
+            .panic(message) => self.with("panic", &.{message}),
+            .block(inside) | .loop(inside) => {
+                self.print("{s} @{d}\n", .{ @tagName(step.kind), self.numbers[index] });
+                self.nested(inside);
+                return inside.end;
+            },
+            .if_(i) => {
+                self.with("if", &.{i.condition});
+                self.add("\n");
+                self.nested(i.then);
+                if i.else_.start < i.else_.end {
+                    self.line();
+                    self.add("else\n");
+                    self.nested(i.else_);
+                }
+                return i.else_.end;
+            },
+            .switch_(s) => {
+                self.with("switch", &.{s.value});
+                self.add("\n");
+                var end = index + 1;
+                for arm in self.function.arms[s.arms.start..s.arms.end] {
+                    self.depth += 1;
+                    self.line();
+                    self.write_cases(arm.cases);
+                    self.add(":\n");
+                    self.nested(arm.body);
+                    self.depth -= 1;
+                    end = arm.body.end;
+                }
+                return end;
+            },
+            .leave(target) => self.print("leave @{d}", .{self.numbers[target]}),
+            .repeat(target) => self.print("repeat @{d}", .{self.numbers[target]}),
+            .return_(result) => self.with("return", &.{result}),
+            .unreachable => self.add("unreachable"),
+            .call(call) => self.call_text(self.names.of(call.function), call.args),
+            .call_value(call) => self.call_text(self.ref_text(call.callee), call.args),
+        }
+        self.add("\n");
+        return index + 1;
+    };
+
+    const with = fn(self: *Writer, name: []const u8, refs: []const Ref) void {
+        self.add(name);
+        for ref, i in refs, 0.. {
+            if ref.is_none() { continue; }
+            self.print("{s}{s}", .{ if i == 0 { " " } else { ", " }, self.ref_text(ref) });
+        }
+    };
+
+    const member = fn(self: *Writer, name: []const u8, m: ir.Step.Member) void {
+        var t = self.function.type_of(m.base);
+        if const .pointer(p) = t { t = p.child; }
+        const .container(container) = t else { @panic("only these have members"); };
+        self.with(name, &.{m.base});
+        self.print(", .{s}", .{container.fields[m.index].name});
+    };
+
+    const write_cases = fn(self: *Writer, part: ir.Part) void {
+        if part.start == part.end { self.add("_"); }
+        for one, i in self.function.cases[part.start..part.end], 0.. {
+            if i > 0 { self.add(", "); }
+            const first = self.ref_text(one.first);
+            const last = self.ref_text(one.last);
+            self.add(first);
+            if !std.mem.eql(u8, first, last) { self.print("..={s}", .{last}); }
+        }
+    };
+
+    const call_text = fn(self: *Writer, callee: []const u8, args: ir.Part) void {
+        self.print("call {s}(", .{callee});
+        for ref, i in self.function.list(args), 0.. {
+            if i > 0 { self.add(", "); }
+            self.add(self.ref_text(ref));
+        }
+        self.add(")");
+    };
+
+    const ref_text = fn(self: *const Writer, ref: Ref) []const u8 {
+        const .some(i) = ref.constant_index() else { return std.fmt.alloc(self.gpa, "%{d}", .{self.numbers[ref.number]}); };
+        const constant = self.function.constants[i];
+        return self.value_text(constant.type, constant.value);
+    };
+
+    const value_text = fn(self: *const Writer, t: Type, value: Value) []const u8 {
+        const gpa = self.gpa;
+        switch value {
+            .int(int) => return int.to_text(gpa),
+            .float(float) => return std.fmt.alloc(gpa, "{d}", .{float.value}),
+            .bool(b) => return if b { "true" } else { "false" },
+            .undefined_ => return "undefined",
+            .void | .type(_) | .any(_) => @panic("this only exists while compiling"),
+            .function(function) => return self.names.of(function),
+            .global(global) => return global.name,
+            .bytes(bytes) => return std.fmt.alloc(gpa, "{any}", .{bytes}),
+            .repeat(repeat) => return std.fmt.alloc(gpa, "@splat({s})", .{self.value_text(item_type(t, 0), repeat.item.*)}),
+            .pointer(target) => {
+                const .pointer(p) = t else { @panic("expected the type of a pointer"); };
+                return std.fmt.alloc(gpa, "&{s}", .{self.value_text(p.child, target.*)});
+            },
+            .variant(v) => {
+                const .container(container) = t else { @panic("expected an enum or a union"); };
+                const field = container.fields[v.index];
+                const .some(payload) = v.payload else { return std.fmt.alloc(gpa, ".{s}", .{field.name}); };
+                return std.fmt.alloc(gpa, ".{s}({s})", .{ field.name, self.value_text(field.type, payload.*) });
+            },
+            .aggregate(items) => return self.list_text(t, items),
+            .slice(slice) => {
+                const last = slice.start + slice.len;
+                switch slice.array.value {
+                    .bytes(bytes) => return std.fmt.alloc(gpa, "{any}", .{bytes[slice.start..last]}),
+                    .aggregate(items) => return std.fmt.alloc(gpa, "&{s}", .{self.list_text(slice.array.type, items[slice.start..last])}),
+                    _ => {
+                        const whole = self.value_text(slice.array.type, slice.array.value);
+                        return std.fmt.alloc(gpa, "{s}[{d}..{d}]", .{ whole, slice.start, last });
+                    },
+                }
+            },
+        }
+    };
+
+    const list_text = fn(self: *const Writer, t: Type, items: []const Value) []const u8 {
+        if items.len == 0 { return ".{}"; }
+        var parts: std.ArrayList([]const u8) = .empty;
+        for item, i in items, 0.. {
+            const one = self.value_text(item_type(t, i), item);
+            const has_name = if const .container(container) = t { !container.is_tuple } else { false };
+            const .container(container) = t else {
+                parts.append(self.gpa, one);
+                continue;
+            };
+            parts.append(self.gpa, if has_name { std.fmt.alloc(self.gpa, ".{s} = {s}", .{ container.fields[i].name, one }) } else { one });
+        }
+        return std.fmt.alloc(self.gpa, ".{{ {s} }}", .{std.string.join(self.gpa, parts.items, ", ")});
+    };
+};
+
+const item_type = fn(t: Type, index: usize) Type {
+    return switch t {
+        .array(array) => array.child,
+        .container(container) => container.fields[index].type,
+        _ => @panic("only arrays and structs have items"),
+    };
+};

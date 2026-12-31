@@ -9,6 +9,9 @@ const deep = @import("deep.omen");
 const docs = @import("docs.omen");
 const dump = @import("dump.omen");
 const files_ = @import("files.omen");
+const ir_check = @import("ir/check.omen");
+const ir_text = @import("ir/text.omen");
+const lower = @import("lower.omen");
 const pages = @import("docs/pages.omen");
 const parser = @import("parser.omen");
 const Target = @import("target.omen").Target;
@@ -27,6 +30,7 @@ const usage =
     "  build   compile the file to omen-out/\n"
     "  docs    write pages about what is 'pub' in the file to omen-out/\n"
     "  c       print the generated C\n"
+    "  ir      print the small steps that a program is turned into\n"
     "  parse   print the syntax tree\n"
     "  tokens  print the tokens\n"
     "\n"
@@ -49,13 +53,17 @@ const Command = enum {
     build,
     docs,
     c,
+    ir,
     parse,
     tokens,
 
     // Whether this makes a program for the system it runs on.
     const needs_host = fn(self: Command) bool {
-        return switch self { .run | .@"test" | .build => true, .docs | .c | .parse | .tokens => false };
+        return switch self { .run | .@"test" | .build => true, .docs | .c | .ir | .parse | .tokens => false };
     };
+
+    // Whether this looks at a whole program, but doesn't run it.
+    const only_prints = fn(self: Command) bool { return self == .c || self == .ir; };
 };
 
 const main = fn() void {
@@ -67,12 +75,12 @@ const main = fn() void {
     var files: Files = .{ .gpa = gpa, .for_tests = command == .@"test" };
     var rest = args[2..];
     while rest.len > 1 && std.string.starts_with(rest[0], "--") {
-        if command == .c && mem.eql(u8, rest[0], "--bare") {
+        if command.only_prints() && mem.eql(u8, rest[0], "--bare") {
             files.is_bare = true;
             rest = rest[1..];
             continue;
         }
-        if command == .c && mem.eql(u8, rest[0], "--tests") {
+        if command.only_prints() && mem.eql(u8, rest[0], "--tests") {
             files.for_tests = true;
             rest = rest[1..];
             continue;
@@ -134,11 +142,11 @@ const main = fn() void {
         return;
     }
 
-    var job: Compiling = .{ .files = &files };
+    var job: Compiling = .{ .files = &files, .makes_ir = command == .ir };
     deep.run(Compiling.run, &job);
     for mistake in job.mistakes { print_diagnostic(gpa, &files, mistake); }
     if job.mistakes.len > 0 { std.process.exit(1); }
-    if command == .c {
+    if command.only_prints() {
         std.io.print("{s}", .{job.code});
         return;
     }
@@ -164,6 +172,7 @@ const write_pages = fn(gpa: mem.Allocator, files: *const Files, found: docs.Docs
 
 const Compiling = struct {
     files: *Files,
+    makes_ir: bool,
     // Set when this is done. There is only code without mistakes.
     code: []const u8 = "",
     tests: []const typed.Test = &.{},
@@ -175,12 +184,25 @@ const Compiling = struct {
         const gpa = self.files.gpa;
         switch checker.check(gpa, self.files) {
             .ok(program) => {
-                self.code = c.generate(gpa, program, self.files);
+                self.code = if self.makes_ir { self.steps(program) } else { c.generate(gpa, program, self.files) };
                 self.tests = program.tests;
             },
             .err(mistakes) => self.mistakes = mistakes,
         }
         return .none;
+    };
+
+    const steps = fn(self: *Compiling, program: typed.Program) []const u8 {
+        const gpa = self.files.gpa;
+        const lowered = lower.program(gpa, program);
+        const wrong = ir_check.program(gpa, lowered);
+        for one in wrong {
+            const at = self.files.locate(one.position);
+            const place = .{ at.file.shown, at.line, at.column, one.function.name, one.step, one.text };
+            std.debug.print("{s}:{d}:{d}: a mistake in the compiler, in '{s}' at step {d}: {s}\n", place);
+        }
+        if wrong.len > 0 { std.process.exit(1); }
+        return ir_text.program(gpa, lowered, self.files);
     };
 };
 

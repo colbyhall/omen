@@ -95,6 +95,7 @@ Then use it:
 | `omen build file.omen` | compiles the file to `omen-out/` |
 | `omen docs file.omen` | writes web pages about what is `pub` in the file to `omen-out/` |
 | `omen c file.omen` | prints the generated C |
+| `omen ir file.omen` | prints the small steps that the program is turned into |
 
 `omen test std` and `omen docs std` are about the standard library in the compiler. Use a
 path, like `omen test std/std.omen`, for the files on disk.

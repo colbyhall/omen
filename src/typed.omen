@@ -394,6 +394,8 @@ pub const Program = struct {
     panics: ?Panics,
     // What the checker thinks about the size of types, for C to confirm.
     layouts: []const Layout,
+    // The first id that nothing has yet.
+    next_id: u32,
 };
 
 // What runs one of the tests, in std/testing.omen.
