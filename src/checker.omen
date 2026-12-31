@@ -246,6 +246,9 @@ pub const Checker = struct {
     usize_type: Type,
     root: *Scope,
     diagnostics: ArrayList(Diagnostic) = .empty,
+    // The functions that C or a web page can call, and where each name was given.
+    exports: ArrayList(*typed.Function) = .empty,
+    export_names: HashMap([]const u8, Span) = .empty,
     pending: ArrayList(*Pending) = .empty,
     bodies: HashMap(*const typed.Function, *Pending) = .empty,
     // The steps of functions that ran while compiling.
@@ -292,6 +295,7 @@ pub const Checker = struct {
 
     pub const check_function = functions.check_function;
     pub const check_extern = functions.check_extern;
+    pub const check_export = functions.check_export;
     pub const add_body = functions.add_body;
     pub const need_body = functions.need_body;
     pub const call_function = functions.call_function;
@@ -554,7 +558,7 @@ pub const Checker = struct {
     };
 
     // It is the same mistake however the code came to be needed.
-    const fail_name = fn(self: *Checker, span: Span, comptime format: []const u8, name: []const u8, declared: []const Span) Failed {
+    pub const fail_name = fn(self: *Checker, span: Span, comptime format: []const u8, name: []const u8, declared: []const Span) Failed {
         const trace = self.context.trace;
         defer self.context.trace = trace;
         self.context.trace = .none;
@@ -735,6 +739,7 @@ pub const Checker = struct {
             used.add(p.index);
             used.add(p.part);
         }
+        for function in self.exports.items { used.add(function); }
         for global in self.globals.items { used.add_value(global.value); }
         var next: usize = 0;
         while next < used.list.items.len {
@@ -904,6 +909,7 @@ pub const Checker = struct {
             switch source.value.kind {
                 .function(_) => try(.ok) self.check_function(source.value, name),
                 .extern_(_) => try(.ok) self.check_extern(source.value, .some(name)),
+                .export_(_) => try(.ok) self.check_export(source.value, .some(name)),
                 .container(c) => self.constant(span, .type, .type(try(.ok) self.new_container(c, name, span))),
                 _ => try(.ok) self.check_expr(source.value, .none),
             }

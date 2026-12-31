@@ -1,0 +1,30 @@
+tests/wrong/export.omen:5:45: error: C has no slices; pass '.ptr' and '.len' instead of []const u8
+    const c1 = struct { const f1 = export fn(x: []const u8) void { }; };
+                                                ^^^^^^^^^^
+tests/wrong/export.omen:6:44: error: C doesn't know ?i32; only an optional pointer or function works
+    const c2 = struct { const f2 = export fn() ?i32 { return .none; }; };
+                                               ^^^^
+tests/wrong/export.omen:7:39: error: 'a b' can't be a name in C
+    const c3 = struct { const f3 = export("a b") fn() void { }; };
+                                          ^^^^^
+tests/wrong/export.omen:8:64: error: this needs a name for C, as in 'export("add") fn'
+    const c4 = struct { const s: struct { f: fn() void } = .{ .f = export fn() void { } }; };
+                                                                   ^^^^^^^^^^^^^^^^^^^^
+tests/wrong/export.omen:9:54: error: C can't call a function that is made while compiling, so this has to be one type
+    const c5 = struct { const f5 = export fn(comptime n: i32) void { }; };
+                                                         ^^^
+tests/wrong/export.omen:10:45: error: C can't call a function that is made while compiling, so this has to be one type
+    const c6 = struct { const f6 = export fn(x: anytype) void { }; };
+                                                ^^^^^^^
+tests/wrong/export.omen:11:42: error: every program has a 'main' already; use another name, as in 'export("start") fn'
+    const c7 = struct { const main_ = export("main") fn() void { }; };
+                                             ^^^^^^
+tests/wrong/export.omen:13:42: error: there is already an exported function named 'twice'
+    const c9 = struct { const other = export("twice") fn() void { }; };
+                                             ^^^^^^^
+tests/wrong/export.omen:12:35: note: declared here
+    const c8 = struct { const twice = export fn() void { }; };
+                                      ^^^^^^^^^^^^^^^^^^^^
+tests/wrong/export.omen:14:65: error: expected i32, found bool
+    const c10 = struct { const f10 = export fn(x: i32) i32 { return true; }; };
+                                                                    ^^^^

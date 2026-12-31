@@ -1108,7 +1108,7 @@ const Parser = struct {
                 return .ok(self.new_expr(from, .variant(name)));
             },
             .kw_fn => return self.parse_function(),
-            .kw_extern => return self.parse_extern(),
+            .kw_extern | .kw_export => return self.parse_linked(),
             .kw_struct | .kw_packed | .kw_enum | .kw_union => return self.parse_container(),
             _ => return .err(self.expected("an expression")),
         }
@@ -1140,19 +1140,28 @@ const Parser = struct {
         return .ok(self.new_expr(from, .literal(.{ .type = type_, .elements = elements.items })));
     };
 
-    const parse_extern = fn(self: *Parser) Parsed(*Expr) {
+    // `extern fn` and `export fn`, maybe with a name in between.
+    const parse_linked = fn(self: *Parser) Parsed(*Expr) {
         const from = self.start();
+        const is_export = self.peek() == .kw_export;
         _ = self.advance();
         var name: ?*Expr = .none;
         if self.eat(.l_paren) {
             name = .some(try(.ok) self.parse_expr());
             try(.ok) self.expect(.r_paren);
         }
-        if self.peek() != .kw_fn { return .err(self.expected("'fn' after 'extern'")); }
+        if self.peek() != .kw_fn {
+            return .err(if is_export { self.expected("'fn' after 'export'") } else { self.expected("'fn' after 'extern'") });
+        }
         const saved = self.takes_body;
         defer self.takes_body = saved;
-        self.takes_body = false;
+        self.takes_body = is_export;
         const function = try(.ok) self.parse_function();
+        if is_export {
+            const .function(parts) = function.kind else { @panic("it was just parsed as one"); };
+            if parts.body == .none { return .err(self.expected("a body, since this function is for others to call")); }
+            return .ok(self.new_expr(from, .export_(.{ .name = name, .function = function })));
+        }
         if saved && self.peek() == .l_brace { return .err(self.expected("no body, since that is in C")); }
         return .ok(self.new_expr(from, .extern_(.{ .name = name, .function = function })));
     };
@@ -1443,6 +1452,10 @@ test "extern functions" {
     expect_expr("extern(\"b\") fn(x: *void) void", "(extern \"b\" (fn (x: *void) void))");
     expect_error("const a = extern i32;", "i32", "expected 'fn' after 'extern', found 'i32'");
     expect_error("const a = extern fn() void { };", "{", "expected no body, since that is in C, found '{'");
+    expect_expr("export fn(x: i32) void { a(); }", "(export (fn (x: i32) void (block\n  (call a))))");
+    expect_expr("export(\"b\") fn() void { }", "(export \"b\" (fn () void (block)))");
+    expect_error("const a = export i32;", "i32", "expected 'fn' after 'export', found 'i32'");
+    expect_error("const a = export fn() void;", ";", "expected a body, since this function is for others to call, found ';'");
 }
 
 test "test blocks" {

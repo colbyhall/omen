@@ -150,6 +150,13 @@ const Lowering = struct {
             const param = self.emit(.param(@cast(u32, i)), local.type, start);
             self.values.put(self.gpa, local, param);
         }
+        // They can be from C.
+        if self.function.export_name != .none && self.purpose == .program {
+            for local in self.function.params {
+                const .some(param) = self.values.get(local) else { @panic("it was just added"); };
+                _ = self.from_c(param, local.type, start);
+            }
+        }
         for local in self.function.params {
             const .some(param) = self.values.get(local) else { @panic("it was just added"); };
             if self.needs_address(local) { self.bind(local, param, start); }

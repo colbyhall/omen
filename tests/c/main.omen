@@ -1,4 +1,4 @@
-// Calls the functions in helper.c, and some from the C library.
+// Calls the functions in helper.c, which calls some of these, and others from the C library.
 const std = @import("std");
 const print = std.io.print;
 
@@ -162,10 +162,46 @@ const output = fn() void {
     //== after
 };
 
+// ---- Functions for C ----
+
+var score: i64 = 0;
+
+const add_score = export fn(player: u8, points: i32) i64 {
+    score += points * @cast(i64, player);
+    return score;
+};
+const big_sum = export("omen_big_sum") fn(b: Big) i64 { return b.a + b.b + b.c + b.d; };
+const point_make = export fn(kind: u8, x: f64) Point { return .{ .kind = kind, .x = x, .y = 0.5 }; };
+const color_name = export fn(color: Color) [*]const u8 {
+    return switch color {
+        .red => "red\0".ptr,
+        .green => "green\0".ptr,
+        .blue => "blue\0".ptr,
+    };
+};
+
+const Deep = struct {
+    const Inside = struct {
+        // Nothing in Omen uses it.
+        const inside_a_type = export fn(value: ?*const i32) bool { return value == .none; };
+    };
+};
+
+const call_back = extern fn() i32;
+
+const exported = fn() void {
+    // Omen can call them too, also while compiling.
+    print("{d} {d}\n", .{ add_score(2, 10), comptime big_sum(.{ .a = 1, .b = 2, .c = 3, .d = 4 }) });
+    //== 20 10
+    print("{d} {d}\n", .{ call_back(), score });
+    //== 63 14
+};
+
 const main = fn() void {
     values();
     handles();
     nullable();
     library();
     output();
+    exported();
 };

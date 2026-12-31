@@ -458,6 +458,8 @@ pub const Function = struct {
     return_type: Type = .void,
     // What it is called in C, if that is where the body is.
     extern_name: ?[]const u8 = .none,
+    // What C or a web page calls it by, if they can.
+    export_name: ?[]const u8 = .none,
     // A `test` block, which a `try` that would return ends.
     is_test: bool = false,
     // Filled in once the body has been checked.

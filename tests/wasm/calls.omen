@@ -1,0 +1,47 @@
+// Functions for a page. The page is in calls.mjs, and calls these after `main`.
+
+const std = @import("std");
+const print = std.io.print;
+
+const Point = struct { x: f32, y: f32 };
+
+var clicks: u32 = 0;
+var words: std.ArrayList([]const u8) = .empty;
+
+const page_ready = extern fn(name: [*]const u8, len: usize) u8;
+
+const on_click = export fn(x: i32, y: i32) void {
+    clicks += 1;
+    print("click {d} at {d},{d}\n", .{ clicks, x, y });
+};
+
+const types = export("all_types") fn(a: u8, b: i16, c: bool, d: u64, e: f64) bool {
+    print("{d} {d} {any} {d} {d}\n", .{ a, b, c, d, e });
+    return !c;
+};
+
+const move = export fn(p: *Point, by: Point) Point {
+    p.x += by.x;
+    p.y += by.y;
+    return .{ .x = p.y, .y = p.x };
+};
+
+// Room for something from the page.
+const room = export fn(size: usize) [*]u8 { return std.heap.default.alloc(u8, size).ptr; };
+const add_word = export fn(text: [*]const u8, len: usize) usize {
+    words.append(std.heap.default, text[0..len]);
+    print("{any}\n", .{words.items});
+    return words.items.len;
+};
+
+const main = fn() void {
+    // 300 has no room in a `u8`.
+    print("{d}\n", .{page_ready("calls".ptr, 5)});
+    //== 44
+};
+//== click 1 at 3,-4
+//== click 2 at 0,2147483647
+//== 1 -1 true 18446744073709551615 0.5
+//== 255 32767 false 0 -inf
+//== &.{ "one" }
+//== &.{ "one", "two" }

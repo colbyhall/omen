@@ -1,0 +1,8 @@
+// C can pass any number, but an exported function only gets the ones that are right.
+const Color = enum(u32) { red, green = 5 };
+
+const take_color = export fn(color: Color) void { };
+const wrong_enum = extern fn() void;
+
+const main = fn() void { wrong_enum(); };
+//# no variant of Color has this number

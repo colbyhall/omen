@@ -55,17 +55,7 @@ const is_anytype = fn(source: *const ast.Expr) bool {
 // `extern fn(A, B) C`. `name` is what it is assigned to.
 pub const check_extern = fn(self: *Checker, expr: *const ast.Expr, name: ?[]const u8) Checked(*Node) {
     const .extern_(source) = expr.kind else { @panic("this isn't a function of C"); };
-    const symbol = if const .some(given) = source.name { try(.ok) self.known_string(given) } else {
-        const .some(outer) = name else {
-            return .err(self.fail(expr.span, "this needs its name in C, as in 'extern(\"puts\") fn'", .{}));
-        };
-        outer
-    };
-    if !is_c_name(symbol) {
-        const span = if const .some(given) = source.name { given.span } else { expr.span };
-        return .err(self.fail(span, "'{s}' can't be a name in C", .{symbol}));
-    }
-
+    const symbol = try(.ok) symbol_of(self, expr, source.name, name, "this needs its name in C, as in 'extern(\"puts\") fn'");
     const .function(parts) = source.function.kind else { @panic("'extern' is only for functions"); };
     const signature = try(.ok) signature_of(self, parts.params, parts.return_type);
     const function = self.create(typed.Function.{
@@ -88,6 +78,46 @@ pub const check_extern = fn(self: *Checker, expr: *const ast.Expr, name: ?[]cons
     try(.ok) needs_c_type(self, parts.return_type.span, function.return_type);
     function.params = params;
     return .ok(self.constant(expr.span, .function(signature), .function(function)));
+};
+
+// `export fn(a: A, b: B) C { }`. It is a function like any other, but it is always part of
+// the program, and C can call it by its name.
+pub const check_export = fn(self: *Checker, expr: *const ast.Expr, name: ?[]const u8) Checked(*Node) {
+    const .export_(source) = expr.kind else { @panic("this isn't exported"); };
+    const symbol = try(.ok) symbol_of(self, expr, source.name, name, "this needs a name for C, as in 'export(\"add\") fn'");
+    const span = if const .some(given) = source.name { given.span } else { expr.span };
+    if std.mem.eql(u8, symbol, "main") || self.files.target.is_web() && std.mem.eql(u8, symbol, "memory") {
+        return .err(self.fail(span, "every program has a '{s}' already; use another name, as in 'export(\"start\") fn'", .{symbol}));
+    }
+
+    const .function(parts) = source.function.kind else { @panic("'export' is only for functions"); };
+    for param in parts.params {
+        if !param.is_comptime && !is_anytype(param.type) { continue; }
+        return .err(self.fail(param.type.span, "C can't call a function that is made while compiling, so this has to be one type", .{}));
+    }
+    const node = try(.ok) check_function(self, source.function, if const .some(given) = name { given } else { symbol });
+    const .some(.function(function)) = node.constant() else { @panic("this is a function"); };
+    for param, local in parts.params, function.params { try(.ok) needs_c_type(self, param.type.span, local.type); }
+    try(.ok) needs_c_type(self, parts.return_type.span, function.return_type);
+
+    if const .some(other) = self.export_names.get(symbol) {
+        return .err(self.fail_name(span, "there is already an exported function named '{s}'", symbol, &.{other}));
+    }
+    self.export_names.put(self.gpa, symbol, span);
+    self.exports.append(self.gpa, function);
+    function.export_name = .some(symbol);
+    return .ok(node);
+};
+
+// The name of a function in C: either `given`, or that of the constant it is assigned to.
+const symbol_of = fn(self: *Checker, expr: *const ast.Expr, given: ?*ast.Expr, name: ?[]const u8, comptime missing: []const u8) Checked([]const u8) {
+    const span = if const .some(text) = given { text.span } else { expr.span };
+    const symbol = if const .some(text) = given { try(.ok) self.known_string(text) } else {
+        const .some(outer) = name else { return .err(self.fail(span, missing, .{})); };
+        outer
+    };
+    if !is_c_name(symbol) { return .err(self.fail(span, "'{s}' can't be a name in C", .{symbol})); }
+    return .ok(symbol);
 };
 
 // C compilers allow '$', and Apple uses it.

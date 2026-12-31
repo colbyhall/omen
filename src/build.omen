@@ -51,7 +51,7 @@ pub const program = fn(gpa: Allocator, path: []const u8, for_tests: bool, code: 
     if const .exited(0) = ended { return program_path; }
     // Only the linker knows whether a C function exists.
     if for_cc.len > 0 || string.contains(code, "\nextern ") {
-        const text = "can't build this with C; check the names of the 'extern fn's, and that their libraries are given\n";
+        const text = "can't build this with C; check the names of every 'extern fn' and 'export fn', and that the libraries are given\n";
         stop(1, "{s}", .{text});
     }
     stop(1, "the C compiler rejected {s}; this is a bug in omen\n", .{c_path});

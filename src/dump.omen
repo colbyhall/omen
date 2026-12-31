@@ -286,8 +286,8 @@ const Dumper = struct {
                 }
                 self.add(")");
             },
-            .extern_(x) => {
-                self.add("(extern ");
+            .extern_(x) | .export_(x) => {
+                self.add(if e.kind == .extern_ { "(extern " } else { "(export " });
                 if const .some(text) = x.name {
                     self.expr(text);
                     self.add(" ");

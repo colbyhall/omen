@@ -46,6 +46,7 @@ pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files)
     }
 
     const first = g.index_of(.run);
+    for function in g.program.functions { if function.export_name == .some { _ = g.index_of(.exported(function)); } }
     // Writing one function can bring in more of them.
     var done: usize = 0;
     while done < g.functions.items.len {
@@ -126,6 +127,8 @@ const Shape = struct { size: u32, alignment: u32, offsets: []const u32 };
 // A function in the output.
 pub const What = union(enum) {
     source: *const typed.Function,
+    // For the page to call, instead of the function itself.
+    exported: *const typed.Function,
     // Runs the program.
     run,
     // What a failed check calls. They go on to the ones in std/panic.omen.
@@ -180,7 +183,7 @@ pub const Generator = struct {
         const index = @cast(u32, self.imports.items.len + self.functions.items.len);
         self.indexes.put(self.gpa, what, index);
         const kind = switch what {
-            .source(function) => self.type_of(function),
+            .source(function) | .exported(function) => self.type_of(function),
             .run => self.type_index(&.{}, &.{}),
             .stop_text => self.type_index(&.{ Kind.i32, .i32, .i32 }, &.{}),
             .stop_index => self.type_index(&.{ Kind.i32, .i32, .i32 }, &.{}),
@@ -234,11 +237,34 @@ pub const Generator = struct {
                 const .some(steps) = self.bodies.get(function) else { @panic("this function has no steps"); };
                 return Writer.write(self, steps);
             },
+            .exported(function) => return self.write_exported(function),
             .run => return self.write_run(),
             .stop_text => return self.write_stop(if const .some(panics) = self.program.panics { .some(panics.message) } else { .none }, 2),
             .stop_index => return self.write_stop(if const .some(panics) = self.program.panics { .some(panics.index) } else { .none }, 2),
             .stop_part => return self.write_stop(if const .some(panics) = self.program.panics { .some(panics.part) } else { .none }, 3),
         }
+    };
+
+    // JavaScript can pass any number, whatever the type is.
+    const write_exported = fn(self: *Generator, function: *const typed.Function) []const u8 {
+        var code: Code = .{ .gpa = self.gpa };
+        code.number(0);
+        var count: u64 = 0;
+        const pass = fn(to: *Code, next: *u64) void {
+            to.op(.local_get);
+            to.number(next.*);
+            next.* += 1;
+        };
+        if stored(function.return_type) == .memory { pass(&code, &count); }
+        for param in function.params {
+            for _ in 0..stored(param.type).kinds().len { pass(&code, &count); }
+            make_right(&code, param.type);
+        }
+        self.call(&code, function);
+        // What it printed may be all for a while.
+        if const .some(finish) = self.program.finish { self.call(&code, finish); }
+        code.op(.end);
+        return code.bytes();
     };
 
     const write_run = fn(self: *Generator) []const u8 {
@@ -560,13 +586,21 @@ pub const Generator = struct {
         out.section(6, global);
 
         var exports = nothing;
-        exports.number(2);
+        var export_count: usize = 2;
+        for function in self.program.functions { if function.export_name == .some { export_count += 1; } }
+        exports.number(export_count);
         exports.text("memory");
         exports.byte(2);
         exports.number(0);
         exports.text("main");
         exports.byte(0);
         exports.number(first);
+        for function in self.program.functions {
+            const .some(symbol) = function.export_name else { continue; };
+            exports.text(symbol);
+            exports.byte(0);
+            exports.number(self.index_of(.exported(function)));
+        }
         out.section(7, exports);
 
         if self.pointed.items.len > 0 {
@@ -599,7 +633,7 @@ pub const Generator = struct {
         names.number(self.functions.items.len);
         for one, i in self.functions.items, 0.. {
             names.number(self.imports.items.len + i);
-            names.text(switch one.what { .source(function) => function.name, _ => @tagName(one.what) });
+            names.text(switch one.what { .source(function) | .exported(function) => function.name, _ => @tagName(one.what) });
         }
         var custom = nothing;
         custom.text("name");
@@ -607,6 +641,25 @@ pub const Generator = struct {
         out.section(0, custom);
         return out.bytes();
     };
+};
+
+// Drops the bits above a smaller number, which has to be on the stack.
+pub const narrow = fn(code: *Code, int: Type.Int) void {
+    if int.is_signed { return code.op(if int.bits == 8 { .i32_extend8_s } else { .i32_extend16_s }); }
+    code.op(.i32_const);
+    code.signed(if int.bits == 8 { 0xff } else { 0xffff });
+    code.op(.i32_and);
+};
+
+// Makes what is on the stack a value of this type, if it is a number from JavaScript.
+pub const make_right = fn(code: *Code, t: Type) void {
+    if t == .bool {
+        // Everything but 0 is true.
+        code.op(.i32_eqz);
+        code.op(.i32_eqz);
+        return;
+    }
+    if const .int(int) = stored(t) { if int.bits < 32 { narrow(code, int); } }
 };
 
 pub const Instruction = enum { memory_size, memory_grow };

@@ -1046,6 +1046,7 @@ pub const Writer = struct {
                     self.code.byte(0);
                 } else {
                     self.call(c.function);
+                    if c.function.extern_name == .some { wasm.make_right(&self.code, t); }
                 }
             },
             .call_value(c) => {
@@ -1248,10 +1249,7 @@ pub const Writer = struct {
 
     // Makes an `i32` right for a type with fewer bits.
     const narrow = fn(self: *Writer, int: Int) void {
-        if int.bits >= 32 { return; }
-        if int.is_signed { return self.op(if int.bits == 8 { .i32_extend8_s } else { .i32_extend16_s }); }
-        self.constant(if int.bits == 8 { 0xff } else { 0xffff });
-        self.op(.i32_and);
+        if int.bits < 32 { wasm.narrow(&self.code, int); }
     };
 
     // The number on the stack as another type, or its lowest bits.

@@ -94,6 +94,7 @@ pub const check_expr = fn(self: *Checker, expr: *const ast.Expr, hint: ?Type) Ch
         .call(call) => return check_call(self, span, call.callee, call.args, expected),
         .function(_) => return self.check_function(expr, "anonymous"),
         .extern_(_) => return self.check_extern(expr, .none),
+        .export_(_) => return self.check_export(expr, .none),
         .block(block) => return self.check_block(block, expected),
         .if_(source) => return check_if(self, span, source.condition, source.then, source.else_, expected),
         .while_(source) => return self.check_while(span, source.label, source.condition, source.body),

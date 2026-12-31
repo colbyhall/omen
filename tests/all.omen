@@ -75,6 +75,11 @@ const add_all = fn(self: *Tests) void {
     self.add(.{ .arguments = &.{ "run", "tests/output/large.omen" }, .stdout = .exactly(large_output(gpa)) });
     // With code in C.
     self.add(.{ .arguments = &.{ "run", "tests/c/main.omen", "tests/c/helper.c" }, .stdout = self.comments("tests/c/main.omen") });
+    self.add(.{
+        .arguments = &.{ "run", "tests/c/wrong_enum.omen", "tests/c/wrong_enum.c" },
+        .exit_code = 1,
+        .stderr = .contains(&.{"tests/c/wrong_enum.omen:4:49: panic: no variant of Color has this number"}),
+    });
     // It needs a library, so it is only compiled.
     self.add(.{ .arguments = &.{ "c", "examples/breakout/main.omen" }, .prints_c = true });
     self.add(.{
@@ -153,6 +158,7 @@ const add_all = fn(self: *Tests) void {
                 .stderr = one.stderr,
             });
         }
+        self.add(.{ .arguments = &.{"tests/wasm/calls.omen"}, .is_web = true, .stdout = self.comments("tests/wasm/calls.omen") });
         self.add(.{ .arguments = &.{ "std", "--tests" }, .is_web = true, .stdout = .contains(&.{" passed\n"}) });
     } else {
         std.io.print("there is no 'node', so nothing runs as it would on the web\n", .{});

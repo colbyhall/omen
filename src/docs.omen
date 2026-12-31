@@ -218,6 +218,13 @@ const Collector = struct {
                 }
                 if const .some(maker) = self.maker_of(d) { result.link = .made_by(maker.source.span.start); }
             },
+            .export_(x) => {
+                const .function(function) = x.function.kind else { @panic("only functions are exported"); };
+                var code = self.start_code(d, name);
+                code.value_at = code.text.items.len;
+                code.add_source(.{ .start = value.span.start, .end = function.return_type.span.end }, .some(value));
+                result.code = code.done();
+            },
             _ => result.code = self.renamed(d, name),
         }
     };
@@ -508,7 +515,7 @@ const CodeWriter = struct {
                 for param in f.params { self.look_up(param.type); }
                 self.look_up(f.return_type);
             },
-            .extern_(x) => self.look_up(x.function),
+            .extern_(x) | .export_(x) => self.look_up(x.function),
             .literal(l) => {
                 if const .some(t) = l.type { self.look_up(t); }
                 for element in l.elements { self.look_up(element.value); }
@@ -529,7 +536,7 @@ const kind_of = fn(d: ast.Declaration, name: []const u8) Item.Kind {
     switch d.value.kind {
         .container(_) | .pointer_type(_) | .slice_type(_) | .many_type(_) | .array_type(_) | .optional_type(_) => return .@"type",
         .function(f) => return if f.body == .none || ast.makes_type(d.value) { .@"type" } else { .function },
-        .extern_(_) => return .function,
+        .extern_(_) | .export_(_) => return .function,
         _ => return if d.type == .none && name.len > 0 && name[0] >= 'A' && name[0] <= 'Z' { .@"type" } else { .constant },
     }
 };

@@ -48,7 +48,9 @@ pub const Expr = struct {
         // Without a body this is a function type.
         function: struct { params: []const Param, return_type: *Expr, body: ?*Block },
         // `extern fn(A) B` or `extern("name") fn(A) B`. The function has no body.
-        extern_: struct { name: ?*Expr, function: *Expr },
+        extern_: Linked,
+        // The same with a body, which C can call.
+        export_: Linked,
         container: Container,
 
         block: *Block,
@@ -61,6 +63,9 @@ pub const Expr = struct {
 
 // With its quotes, as it is in the source.
 pub const StringPiece = struct { span: Span, text: []const u8 };
+// The name is the one in C.
+pub const Linked = struct { name: ?*Expr, function: *Expr };
+
 pub const PointerType = struct { is_const: bool, child: *Expr };
 pub const Element = struct { name: ?[]const u8, value: *Expr };
 // `name_span` means nothing without a name.

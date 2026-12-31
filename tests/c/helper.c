@@ -54,3 +54,22 @@ void say(const char *text) {
     puts(text);
     fflush(stdout);
 }
+
+// These are in main.omen.
+int64_t add_score(uint8_t player, int32_t points);
+int64_t omen_big_sum(Big b);
+Point point_make(uint8_t kind, double x);
+const char *color_name(Color color);
+bool inside_a_type(const int32_t *value);
+
+// One bit for each that is right.
+int32_t call_back(void) {
+    int32_t some = 1;
+    Point p = point_make(200, 2.5);
+    return (add_score(3, -2) == 14) << 0
+        | (omen_big_sum((Big){ 1, 2, 3, -10 }) == -4) << 1
+        | (p.kind == 200 && p.x == 2.5 && p.y == 0.5f) << 2
+        | (strcmp(color_name(BLUE), "blue") == 0) << 3
+        | inside_a_type(NULL) << 4
+        | !inside_a_type(&some) << 5;
+}

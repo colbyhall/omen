@@ -87,7 +87,7 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(const|var)\\s+((?:[a-z_][A-Za-z0-9_]*|[A-Z][A-Z0-9]*_[A-Za-z0-9_]*))\\s*(=)\\s*(?=(?:extern\\s*(?:\\(\\s*\\\"[^\\\"]*\\\"\\s*\\)\\s*)?)?fn\\b)",
+          "match": "\\b(const|var)\\s+((?:[a-z_][A-Za-z0-9_]*|[A-Z][A-Z0-9]*_[A-Za-z0-9_]*))\\s*(=)\\s*(?=(?:(?:extern|export)\\s*(?:\\(\\s*\\\"[^\\\"]*\\\"\\s*\\)\\s*)?)?fn\\b)",
           "captures": {
             "1": {
               "name": "storage.type.omen"
@@ -209,7 +209,7 @@
           "name": "storage.type.omen"
         },
         {
-          "match": "\\b(?:comptime|extern|pub)\\b",
+          "match": "\\b(?:comptime|export|extern|pub)\\b",
           "name": "storage.modifier.omen"
         },
         {

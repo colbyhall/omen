@@ -53,7 +53,8 @@ pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files)
     for function in program.functions {
         prototypes.add(g.signature(function));
         // Renaming it like this can't clash with what the C headers say.
-        if const .some(symbol) = function.extern_name { prototypes.print(" RT_SYMBOL(\"{s}\")", .{symbol}); }
+        const known: ?[]const u8 = if function.extern_name == .some { function.extern_name } else { function.export_name };
+        if const .some(symbol) = known { prototypes.print(" RT_SYMBOL(\"{s}\")", .{symbol}); }
         prototypes.add(";\n");
     }
     for *function in source.functions {
@@ -162,7 +163,8 @@ const Generator = struct {
 
     const signature = fn(self: *Generator, function: *const typed.Function) []const u8 {
         var text: Text = .{ .gpa = self.gpa };
-        const linkage = if function.extern_name == .none { "static" } else { "extern" };
+        const is_private = function.extern_name == .none && function.export_name == .none;
+        const linkage = if is_private { "static" } else { "extern" };
         text.print("{s} {s} {s}(", .{ linkage, self.c_type(function.return_type), self.name(function.name, function.id) });
         for param, i in function.params, 0.. {
             if i > 0 { text.add(", "); }

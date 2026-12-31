@@ -1,0 +1,14 @@
+// Functions for C.
+
+const main = fn() void { };
+
+const c1 = struct { const f1 = export fn(x: []const u8) void { }; };
+const c2 = struct { const f2 = export fn() ?i32 { return .none; }; };
+const c3 = struct { const f3 = export("a b") fn() void { }; };
+const c4 = struct { const s: struct { f: fn() void } = .{ .f = export fn() void { } }; };
+const c5 = struct { const f5 = export fn(comptime n: i32) void { }; };
+const c6 = struct { const f6 = export fn(x: anytype) void { }; };
+const c7 = struct { const main_ = export("main") fn() void { }; };
+const c8 = struct { const twice = export fn() void { }; };
+const c9 = struct { const other = export("twice") fn() void { }; };
+const c10 = struct { const f10 = export fn(x: i32) i32 { return true; }; };

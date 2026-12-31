@@ -624,6 +624,17 @@ const File = struct {
 
 C headers can't be imported, so there is no `@cImport`.
 
+`export fn` is the other direction: a function with a body that C can call by its
+name. It also takes another name in parentheses.
+
+```zig
+const add_score = export fn(player: i32, points: i32) void { ... };
+const add = export("game_add") fn(a: i32, b: i32) i32 { return a + b; };
+```
+
+For C these are `void add_score(int32_t player, int32_t points);` and
+`int32_t game_add(int32_t a, int32_t b);`. On the web, the page calls them.
+
 ### Unwrapping with `else`
 
 `const <pattern> = expr else <pattern> { };` unwraps one variant and handles the
@@ -851,11 +862,15 @@ Calling C:
   enum is its integer, so C's enums are `enum(u32)` or `enum(i32)`. C can't take
   slices, arrays, unions or other options.
 - An enum that a C function returns is checked, also inside a struct, and traps
-  if it has no such variant. What C passes to a callback or writes through a
-  pointer isn't checked, so use a number there and `std.enum_from`.
+  if it has no such variant. The same goes for what C passes to an `export fn`.
+  What it passes to a callback or writes through a pointer isn't checked, so use a
+  number there and `std.enum_from`.
 - For arithmetic on a `*void`, cast it to `[*]u8`: `p[a..b].ptr`.
 - `run` and `build` pass whatever follows the file to the C compiler:
   `omen run a.omen -lsqlite3 helper.c`. The C library is always there.
+- An `export fn` takes and returns what an `extern fn` can, so it can't be generic.
+  It is part of the program even if nothing uses it, and Omen calls it like any
+  other function. Its name in C can't be `main`, and only one can have each name.
 - C functions that take any number of arguments, such as `printf`, don't work
   yet, and neither do variables from C.
 
@@ -895,8 +910,12 @@ The web:
   program by throwing something. `tests/wasm/run.mjs` has both.
 - There are no files and no other programs, so using `std.fs` or `std.process` is an
   error while compiling. Everything else works, and memory grows as it is needed.
-- Not decided yet: how the page calls other functions than `main`. The plan is
-  `export fn`, which is like `extern fn` the other way around.
+- The page can call every `export fn`, also after `main` is done, and what they print
+  is shown when they return. A number loses the bits that its type has no room for, and
+  for a `bool` everything but 0 is `true`. 64-bit numbers are a `BigInt`, and unsigned
+  32-bit results need `>>> 0`.
+- A struct is passed as its address in `memory`. A function that returns one takes the
+  address for the result before its other arguments.
 
 Literals without a known type:
 
