@@ -1,5 +1,6 @@
-// The compiler with LLVM's linker inside, which is what people download. Nothing else has
-// to be installed for `--llvm`. src/llvm/lld/build.sh makes the library that this needs.
+// The compiler with LLVM's linker inside, which is what people download. LLVM is the
+// default here, since nothing else has to be installed for it. src/llvm/lld/build.sh makes
+// the library that this needs.
 
 const main_ = @import("main.omen");
 const link = @import("link.omen");

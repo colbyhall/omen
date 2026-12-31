@@ -107,6 +107,9 @@ pub const Linking = struct {
                 const folders = if one[1] == 'L' { &self.library_folders } else { &self.framework_folders };
                 folders.append(gpa, value);
                 self.arguments.append(gpa, .other(std.fmt.alloc(gpa, "{s}{s}", .{ one[0..2], value })));
+            } else if mem.eql(u8, one, "-pthread") {
+                self.for_c.append(gpa, one);
+                self.arguments.append(gpa, .library(.{ .name = "pthread", .is_framework = false }));
             } else if is_for_c(one) {
                 self.for_c.append(gpa, one);
                 if one.len == 2 && (one[1] == 'I' || one[1] == 'D' || one[1] == 'U') {
@@ -118,8 +121,10 @@ pub const Linking = struct {
                 self.arguments.append(gpa, .other(one));
             }
         }
-        if self.for_c.items.len > 0 && self.sources.items.len == 0 {
-            stop(2, "'{s}' is for code in C, and there is none\n", .{self.for_c.items[0]});
+        if self.sources.items.len > 0 { return; }
+        for one in self.for_c.items {
+            if !string.starts_with(one, "-") || is_about_library(one) { continue; }
+            stop(2, "'{s}' is for code in C, and there is none; with '--c', all of the program is\n", .{one});
         }
     };
 
@@ -157,6 +162,13 @@ pub const exists = fn(path: []const u8) bool { return if const .ok(_) = std.fs.i
 const ends_with_any = fn(text: []const u8, endings: []const u8) bool {
     var each = string.split(endings, " ");
     while const .some(ending) = each.next() { if string.ends_with(text, ending) { return true; } }
+    return false;
+};
+
+// Whether an option can come with those for linking a library, as from `pkg-config`. It
+// changes nothing if there is no code in C.
+const is_about_library = fn(option: []const u8) bool {
+    for start in &.{ "-I", "-D", "-U", "-pthread" } { if string.starts_with(option, start) { return true; } }
     return false;
 };
 

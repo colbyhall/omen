@@ -57,8 +57,8 @@ jobs:
           strip omen-out/with_lld
           mv omen-out/with_lld omen-out/omen
           ls -l omen-out/omen
-      - run: ./omen-out/omen run tests/all.omen -- --llvm "omen run" "omen test" "omen build"
-      - run: ./omen-out/omen run tests/all.omen -- --release "omen run" "omen test"
+      - run: ./omen-out/omen run tests/all.omen -- --inside "omen run" "omen test" "omen build"
+      - run: ./omen-out/omen run tests/all.omen -- --inside --release "omen run" "omen test"
       - run: tar -cJf omen-${{ matrix.system }}.tar.xz LICENSE -C omen-out omen -C lld LICENSE-LLVM.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

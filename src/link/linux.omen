@@ -28,7 +28,7 @@ pub const arguments = fn(linking: *const Linking, system: System) []const []cons
     const input = linking.input;
     const all_folders = folders(gpa, system);
     const .some(c_library) = find(gpa, all_folders, "libc.so.6") else {
-        stop(1, "can't find 'libc.so.6', the C library of the system; '--llvm' only works with glibc for now\n", .{});
+        stop(1, "can't find 'libc.so.6', the C library of the system. LLVM only works with glibc for now; '--c' uses a C compiler instead\n", .{});
     };
     const loader = if system.arch == .aarch64 { "/lib/ld-linux-aarch64.so.1" } else { "/lib64/ld-linux-x86-64.so.2" };
     var all: ArrayList([]const u8) = .empty;

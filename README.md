@@ -100,12 +100,16 @@ Then use it:
 | `omen ir file.omen` | prints the small steps that the program is turned into |
 | `omen llvm file.omen` | prints what LLVM gets, as text |
 
-With `--llvm` at the end, `run`, `test` and `build` use LLVM instead of generating C, which
-takes much less time. Add `--release` for a program that is faster itself. This needs
-LLVM's linker, but no C compiler. On Linux it only works with glibc for now.
+`run`, `test` and `build` can make a program in two ways:
 
-LLVM and its linker can also be inside `omen`, so that nothing has to be installed. The first
-command downloads LLVM's source and builds it, which takes a while:
+- **With a C compiler.** This is the default for an `omen` from `bootstrap.sh`, and `--c`
+  always does it.
+- **With LLVM**, after `--llvm`. This takes much less time, but the program is slower. With
+  `--release` it takes longer and the program is fast. It needs LLVM's linker, but no C
+  compiler. On Linux it only works with glibc for now.
+
+LLVM and its linker can also be inside `omen`. Then nothing has to be installed, and LLVM is
+the default. The first command downloads LLVM's source and builds it, which takes a while:
 
 ```sh
 ./src/llvm/lld/build.sh
@@ -114,7 +118,7 @@ command downloads LLVM's source and builds it, which takes a while:
 
 ### What else you may need
 
-None of this is needed to build the compiler or to use it without `--llvm`.
+None of this is needed to build the compiler or to use it with a C compiler.
 
 | For | You need | macOS, with Homebrew | Ubuntu |
 |---|---|---|---|

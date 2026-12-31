@@ -1,0 +1,7 @@
+// Made with a C compiler, also where LLVM is the default.
+const absolute = extern("abs") fn(value: i32) i32;
+
+const main = fn() void {
+    //= 5
+    @import("std").io.print("{d}\n", .{absolute(-5)});
+};
