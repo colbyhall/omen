@@ -9,6 +9,7 @@ const deep = @import("deep.omen");
 const docs = @import("docs.omen");
 const dump = @import("dump.omen");
 const files_ = @import("files.omen");
+const pages = @import("docs/pages.omen");
 const parser = @import("parser.omen");
 const Target = @import("target.omen").Target;
 const typed = @import("typed.omen");
@@ -24,7 +25,7 @@ const usage =
     "  run     compile the file and run it\n"
     "  test    run the 'test' blocks in the file and in what it imports\n"
     "  build   compile the file to omen-out/\n"
-    "  docs    print what is 'pub' in the file, with its descriptions\n"
+    "  docs    write pages about what is 'pub' in the file to omen-out/\n"
     "  c       print the generated C\n"
     "  parse   print the syntax tree\n"
     "  tokens  print the tokens\n"
@@ -129,7 +130,7 @@ const main = fn() void {
         const found = docs.collect(&files);
         for mistake in found.mistakes { print_diagnostic(gpa, &files, mistake); }
         if found.mistakes.len > 0 { std.process.exit(1); }
-        docs.print(found);
+        write_pages(gpa, &files, found);
         return;
     }
 
@@ -148,6 +149,17 @@ const main = fn() void {
     const program = build.program(gpa, path, files.for_tests, job.code, for_cc);
     if command == .run { std.process.exit(build.run(gpa, program, for_program)); }
     if command == .@"test" && !build.run_tests(gpa, program, job.tests) { std.process.exit(1); }
+};
+
+const write_pages = fn(gpa: mem.Allocator, files: *const Files, found: docs.Docs) void {
+    const folder = std.fmt.alloc(gpa, "{s}/{s}-docs", .{ build.folder, found.modules[0].name });
+    if const .err(problem) = std.fs.make_path(folder) { stop(1, "can't create {s}: {any}\n", .{ folder, problem }); }
+    const outputs = pages.make(gpa, files, found);
+    for output in outputs {
+        const path = std.fmt.alloc(gpa, "{s}/{s}", .{ folder, output.name });
+        if const .err(problem) = std.fs.write(path, output.text) { stop(1, "can't write {s}: {any}\n", .{ path, problem }); }
+    }
+    std.io.print("{s}/{s}\n", .{ folder, outputs[0].name });
 };
 
 const Compiling = struct {

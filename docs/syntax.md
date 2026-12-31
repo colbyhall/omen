@@ -63,11 +63,19 @@ pub const Bird = struct {
   test, or if a `//!` isn't at the top.
 - `////` and longer is an ordinary comment.
 
-`omen docs file.omen` prints everything `pub` in a file with its description, without the
-code in the functions. It goes on with the files that are `pub` in it, as in
+`omen docs file.omen` makes web pages about everything `pub` in a file, and prints where
+the first one is. It goes on with the files that are `pub` in it, as in
 `pub const fs = @import("fs.omen");`. A name that comes from another file, like
 `pub const Error = os.Error;`, gets the description from there, unless it has its own.
 `omen docs std` is about the standard library.
+
+A description can use a small part of Markdown:
+
+- An empty line starts a new paragraph, and `- ` or `1. ` a list.
+- Text in backticks is code. If it is a name, like `File.open`, it becomes a link.
+- `[text](https://...)` is a link to somewhere else.
+- Lines that start with two more spaces, or are between two lines of three backticks, are
+  code that keeps its lines.
 
 ### No closures
 

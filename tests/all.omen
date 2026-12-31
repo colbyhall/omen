@@ -11,8 +11,8 @@
 //   //== 1 2    it prints all of this on one line
 //   //# text    it stops with this message
 //
-// What the compiler should print about a file is in a .txt file with the same name.
-// `--save` writes those.
+// What the compiler should print about a file is in a .txt file with the same name, and
+// the pages of `omen docs` are in tests/docs/pages. `--save` writes those.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -43,7 +43,11 @@ const Test = struct {
     stderr: Text = .exactly(""),
     // Whether stdout is C, which only has to be fine for the C compiler.
     prints_c: bool = false,
+    // What it writes, and the file that should be the same.
+    written: []const Written = &.{},
 };
+
+const Written = struct { path: []const u8, saved: []const u8 };
 
 const add_all = fn(self: *Tests) void {
     const gpa = self.gpa;
@@ -113,10 +117,18 @@ const add_all = fn(self: *Tests) void {
 
     // The other commands.
     self.add(.{ .arguments = &.{ "tokens", "tests/tokens/broken.omen" }, .stdout = .saved("tests/tokens/broken.txt") });
-    self.add(.{ .arguments = &.{ "docs", "tests/docs/birds.omen" }, .stdout = .saved("tests/docs/birds.txt") });
+    self.add(.{
+        .arguments = &.{ "docs", "tests/docs/birds.omen" },
+        .stdout = .exactly("omen-out/birds-docs/index.html\n"),
+        .written = &.{
+            .{ .path = "omen-out/birds-docs/index.html", .saved = "tests/docs/pages/index.html" },
+            .{ .path = "omen-out/birds-docs/birds.Bird.html", .saved = "tests/docs/pages/birds.Bird.html" },
+            .{ .path = "omen-out/birds-docs/birds.FlockWith.html", .saved = "tests/docs/pages/birds.FlockWith.html" },
+            .{ .path = "omen-out/birds-docs/birds.places.html", .saved = "tests/docs/pages/birds.places.html" },
+        },
+    });
     self.add(.{ .arguments = &.{ "docs", "tests/docs/broken.omen" }, .exit_code = 1, .stderr = .saved("tests/docs/broken.txt") });
-    self.add(.{ .arguments = &.{ "docs", "tests/docs/private.omen" }, .stdout = .exactly("private\n\n    (Nothing in it is 'pub'.)\n") });
-    self.add(.{ .arguments = &.{ "docs", "std" }, .stdout = .contains(&.{ "std.fs\n", "const open = fn(path: []const u8, mode: Mode) Result(File)\n" }) });
+    self.add(.{ .arguments = &.{ "docs", "std" }, .stdout = .exactly("omen-out/std-docs/index.html\n") });
     self.add(.{ .arguments = &.{ "parse", "examples/calc.omen" }, .stdout = .saved("tests/examples/calc_tree.txt") });
 };
 
@@ -270,6 +282,13 @@ const Tests = struct {
             self.compare(one, "stdout", output.stdout, one.stdout, ended_well);
         }
         self.compare(one, "stderr", output.stderr, one.stderr, ended_well);
+        for file in one.written {
+            if const .ok(text) = std.fs.read(self.gpa, file.path) {
+                self.compare(one, file.path, text, .saved(file.saved), ended_well);
+            } else {
+                self.report(one, "it didn't write {s}", .{file.path});
+            }
+        }
         if self.has_failed { self.failed += 1; }
     };
 

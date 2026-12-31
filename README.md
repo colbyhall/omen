@@ -93,7 +93,7 @@ Then use it:
 | `omen run file.omen` | compiles the file and runs it |
 | `omen test file.omen` | runs the `test` blocks in the file and its imports |
 | `omen build file.omen` | compiles the file to `omen-out/` |
-| `omen docs file.omen` | prints what is `pub` in the file, with its descriptions |
+| `omen docs file.omen` | writes web pages about what is `pub` in the file to `omen-out/` |
 | `omen c file.omen` | prints the generated C |
 
 `omen test std` and `omen docs std` are about the standard library in the compiler. Use a

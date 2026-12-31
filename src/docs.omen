@@ -34,13 +34,16 @@ pub const Module = struct {
 pub const Item = struct {
     // Without the module. For a function in a type this is like `File.open`.
     name: []const u8,
+    kind: Kind,
     doc: []const u8,
-    // The code without what it does, such as `const open = fn(path: []const u8) File`.
-    code: []const u8,
+    code: Code = .{},
+    // Where it is defined, even if that is in another file.
     span: Span,
     // The fields and functions of a type.
     members: []const Item = &.{},
     link: Link = .none,
+
+    pub const Kind = enum { @"type", function, constant, variable, field, variant };
 
     // To the position of something else.
     pub const Link = union(enum) {
@@ -50,6 +53,21 @@ pub const Item = struct {
         // It makes a type by calling this.
         made_by: u32,
     };
+};
+
+// Code without what it does, such as `const open = fn(path: []const u8) File`.
+pub const Code = struct {
+    text: []const u8 = "",
+    // What names in it lead to, in order. Some positions have no name in `Docs.names`,
+    // because they aren't `pub`.
+    links: []const Link = &.{},
+    // Where the name is, and where the code goes on after `const open = `. That is only
+    // so without a type; both are 0 for a field.
+    name_at: usize = 0,
+    value_at: usize = 0,
+
+    // From `start` to `end` in the text.
+    pub const Link = struct { start: usize, end: usize, position: u32 };
 };
 
 // The first file has to be in `files` already. What this returns is never freed, so its
@@ -72,7 +90,7 @@ const Scope = struct {
 
 const Source = struct { file: *const File, doc: []const u8, scope: Scope };
 
-const Declaration = struct { source: ast.Declaration, doc: []const u8, scope: *const Scope };
+const Declaration = struct { source: ast.Declaration, is_pub: bool, doc: []const u8, scope: *const Scope };
 
 const Found = union(enum) { file: *const Source, declaration: Declaration };
 
@@ -105,7 +123,7 @@ const Collector = struct {
         for member in source.scope.members {
             const .declaration(d) = member else { continue; };
             if !d.is_pub { continue; }
-            const found = self.follow(.{ .source = d.declaration, .doc = d.doc, .scope = &source.scope });
+            const found = self.follow(.{ .source = d.declaration, .is_pub = d.is_pub, .doc = d.doc, .scope = &source.scope });
             if const .file(file) = found {
                 if !self.names.contains(file.file.base) {
                     const inner_name = std.fmt.alloc(self.gpa, "{s}.{s}", .{ name, name_of(d.declaration) });
@@ -114,7 +132,7 @@ const Collector = struct {
                     continue;
                 }
             }
-            items.append(self.gpa, self.item(.{ .source = d.declaration, .doc = d.doc, .scope = &source.scope }, name, ""));
+            items.append(self.gpa, self.item(.{ .source = d.declaration, .is_pub = d.is_pub, .doc = d.doc, .scope = &source.scope }, name, ""));
         }
         self.modules.append(self.gpa, .{ .name = name, .doc = source.doc, .file = source.file, .items = items.items });
         for one in inner.items { self.module(one.source, one.name); }
@@ -124,7 +142,7 @@ const Collector = struct {
     const item = fn(self: *Collector, declaration: Declaration, module_name: []const u8, around: []const u8) Item {
         const own = declaration.source;
         const name = std.fmt.alloc(self.gpa, "{s}{s}", .{ around, name_of(own) });
-        var result: Item = .{ .name = name, .doc = declaration.doc, .code = "", .span = own.span };
+        var result: Item = .{ .name = name, .kind = .constant, .doc = declaration.doc, .span = own.span };
         const target = switch self.follow(declaration) {
             .file(file) => {
                 result.code = self.whole(declaration);
@@ -134,6 +152,7 @@ const Collector = struct {
             .declaration(target) => target,
         };
         const position = target.source.span.start;
+        result.kind = kind_of(target.source, name_of(own));
         if position != own.span.start {
             // It is only described once.
             if self.names.contains(position) {
@@ -143,6 +162,7 @@ const Collector = struct {
             }
             if result.doc.len == 0 { result.doc = target.doc; }
         }
+        result.span = target.source.span;
         self.names.put(self.gpa, position, std.fmt.alloc(self.gpa, "{s}.{s}", .{ module_name, name }));
         self.fill(&result, target, name_of(own), module_name);
         return result;
@@ -152,11 +172,15 @@ const Collector = struct {
         const value = d.source.value;
         switch value.kind {
             .container(container) => {
+                // Up to the `{`.
                 const end = if const .some(tag) = container.tag_type { tag.span.end } else { value.span.start };
                 const file = d.scope.source.file;
                 const .some(brace) = std.string.find(file.source[end - file.base..], "{") else { @panic("a type has a '{'"); };
-                const head = self.text(file, .{ .start = value.span.start, .end = end + @cast(u32, brace) });
-                result.code = std.fmt.alloc(self.gpa, "const {s} = {s}", .{ name, std.string.trim_end(head) });
+                const head = std.string.trim_end(file.source[value.span.start - file.base..end - file.base + brace]);
+                var code = self.start_code(d, name);
+                code.value_at = code.text.items.len;
+                code.add_source(.{ .start = value.span.start, .end = value.span.start + @cast(u32, head.len) }, container.tag_type);
+                result.code = code.done();
                 result.members = self.members(container, d.scope, module_name, result.name);
             },
             .function(function) => {
@@ -164,24 +188,37 @@ const Collector = struct {
                     result.code = self.whole(d);
                     return;
                 };
-                const head: Span = .{ .start = value.span.start, .end = function.return_type.span.end };
-                result.code = std.fmt.alloc(self.gpa, "const {s} = {s}", .{ name, self.text(d.scope.source.file, head) });
+                var code = self.start_code(d, name);
+                code.value_at = code.text.items.len;
+                code.add_source(.{ .start = value.span.start, .end = function.return_type.span.end }, .some(value));
+                result.code = code.done();
                 // One that makes a type is described like that type.
-                const .identifier(made_type) = function.return_type.kind else { return; };
-                if !string_is(made_type, "type") { return; }
+                if !makes_type(value) { return; }
                 for statement in body.statements {
                     const .return_(.some(made)) = statement.kind else { continue; };
-                    switch made.kind {
-                        .container(container) => result.members = self.members(container, d.scope, module_name, result.name),
-                        .call(call) => if const .some(.declaration(maker)) = self.find(call.callee, d.scope) {
-                            if const .declaration(last) = self.follow(maker) { result.link = .made_by(last.source.span.start); }
-                        },
-                        _ => {},
+                    if const .container(container) = made.kind {
+                        result.members = self.members(container, d.scope, module_name, result.name);
                     }
                 }
+                if const .some(maker) = self.maker_of(d) { result.link = .made_by(maker.source.span.start); }
             },
             _ => result.code = self.renamed(d, name),
         }
+    };
+
+    // The function that is called in `fn(comptime T: type) type { return Other(T); }`.
+    const maker_of = fn(self: *Collector, d: Declaration) ?Declaration {
+        const .function(function) = d.source.value.kind else { return .none; };
+        const body = try(.some) function.body;
+        if !makes_type(d.source.value) { return .none; }
+        for statement in body.statements {
+            const .return_(.some(made)) = statement.kind else { continue; };
+            const .call(call) = made.kind else { continue; };
+            const .declaration(maker) = try(.some) self.find(call.callee, d.scope) else { return .none; };
+            const .declaration(last) = self.follow(maker) else { return .none; };
+            return .some(last);
+        }
+        return .none;
     };
 
     const members = fn(self: *Collector, container: ast.Container, around: *const Scope, module_name: []const u8, name: []const u8) []const Item {
@@ -193,12 +230,13 @@ const Collector = struct {
             switch member {
                 .field(f) => items.append(self.gpa, .{
                     .name = std.fmt.alloc(self.gpa, "{s}{s}", .{ prefix, f.name }),
+                    .kind = if container.kind == .@"struct" { .field } else { .variant },
                     .doc = f.doc,
-                    .code = self.text(scope.source.file, f.span),
+                    .code = self.field_code(scope, f.span, f.type, f.default),
                     .span = f.span,
                 }),
                 .declaration(d) => if d.is_pub {
-                    items.append(self.gpa, self.item(.{ .source = d.declaration, .doc = d.doc, .scope = scope }, module_name, prefix));
+                    items.append(self.gpa, self.item(.{ .source = d.declaration, .is_pub = d.is_pub, .doc = d.doc, .scope = scope }, module_name, prefix));
                 },
                 _ => {},
             }
@@ -208,38 +246,49 @@ const Collector = struct {
 
     // ---- Code ----
 
-    const whole = fn(self: *Collector, d: Declaration) []const u8 { return self.renamed(d, name_of(d.source)); };
-
-    // A constant or variable. The value is left out if it doesn't fit on the line.
-    const renamed = fn(self: *Collector, d: Declaration, name: []const u8) []const u8 {
-        const file = d.scope.source.file;
-        const keyword = if d.source.is_var { "var" } else { "const" };
-        const type_ = if const .some(t) = d.source.type { std.fmt.alloc(self.gpa, ": {s}", .{self.text(file, t.span)}) } else { "" };
-        const value = self.text(file, d.source.value.span);
-        const fits = !std.string.contains(value, "\n");
-        return std.fmt.alloc(self.gpa, "{s} {s}{s} = {s}", .{ keyword, name, type_, if fits { value } else { "..." } });
+    const start_code = fn(self: *Collector, d: Declaration, name: []const u8) CodeWriter {
+        var code: CodeWriter = .{ .collector = self, .scope = d.scope };
+        code.add(if d.source.is_var { "var " } else { "const " });
+        code.name_at = code.text.items.len;
+        code.value_at = code.name_at;
+        code.add(name);
+        // The value of these comes after it.
+        if d.source.type == .none { code.add(" = "); }
+        return code;
     };
 
-    // The lines after the first one are as far to the right as they are in the code,
-    // compared with the line that it starts on.
-    const text = fn(self: *Collector, file: *const File, span: Span) []const u8 {
-        const code = file.source[span.start - file.base..span.end - file.base];
-        if !std.string.contains(code, "\n") { return code; }
-        const before = file.source[0..span.start - file.base];
-        const line = if const .some(end) = std.string.find_last(before, "\n") { before[end + 1..] } else { before };
-        const spaces = line.len - std.string.trim_start(line).len;
-        var result: ArrayList(u8) = .empty;
-        var lines = std.string.lines(code);
-        while const .some(next) = lines.next() {
-            if result.items.len == 0 {
-                result.append_slice(self.gpa, next);
-                continue;
-            }
-            const extra = next.len - std.string.trim_start(next).len;
-            result.append(self.gpa, '\n');
-            result.append_slice(self.gpa, next[if extra < spaces { extra } else { spaces }..]);
-        }
-        return result.items;
+    const whole = fn(self: *Collector, d: Declaration) Code { return self.renamed(d, name_of(d.source)); };
+
+    // A constant or variable. The value is left out if it doesn't fit on the line.
+    const renamed = fn(self: *Collector, d: Declaration, name: []const u8) Code {
+        var code = self.start_code(d, name);
+        const file = d.scope.source.file;
+        const value = d.source.value;
+        const is_long = std.string.contains(file.source[value.span.start - file.base..value.span.end - file.base], "\n");
+        if const .some(t) = d.source.type {
+            code.add(": ");
+            code.add_source(t.span, .some(t));
+            code.add(" = ");
+        } else if !is_long { code.value_at = code.text.items.len; }
+        if is_long { code.add("..."); } else { code.add_source(value.span, .some(value)); }
+        return code.done();
+    };
+
+    const field_code = fn(self: *Collector, scope: *const Scope, span: Span, type_: ?*ast.Expr, default: ?*ast.Expr) Code {
+        var code: CodeWriter = .{ .collector = self, .scope = scope };
+        if const .some(t) = type_ { code.look_up(t); }
+        if const .some(value) = default { code.look_up(value); }
+        code.add_source(span, .none);
+        return code.done();
+    };
+
+    // Where a name in a signature leads to.
+    const position_of = fn(self: *Collector, expr: *const ast.Expr, scope: *const Scope) ?u32 {
+        const .declaration(first) = try(.some) self.find(expr, scope) else .file(source) { return .some(source.file.base); };
+        const .declaration(last) = self.follow(first) else .file(source) { return .some(source.file.base); };
+        // A private one that only makes something else is no help.
+        if !last.is_pub { if const .some(maker) = self.maker_of(last) { return .some(maker.source.span.start); } }
+        return .some(last.source.span.start);
     };
 
     // ---- Names ----
@@ -309,10 +358,118 @@ const Collector = struct {
     };
 };
 
+const CodeWriter = struct {
+    collector: *Collector,
+    scope: *const Scope,
+    text: ArrayList(u8) = .empty,
+    links: ArrayList(Code.Link) = .empty,
+    name_at: usize = 0,
+    value_at: usize = 0,
+    // The names in what comes next, by their place in the source.
+    names: ArrayList(Name) = .empty,
+
+    const Name = struct { span: Span, position: u32 };
+
+    const done = fn(self: *CodeWriter) Code {
+        return .{ .text = self.text.items, .links = self.links.items, .name_at = self.name_at, .value_at = self.value_at };
+    };
+
+    const add = fn(self: *CodeWriter, bytes: []const u8) void { self.text.append_slice(self.collector.gpa, bytes); };
+
+    // The names in `expr` get links. The lines after the first one are as far to the right
+    // as they are in the source, compared with the line that it starts on.
+    const add_source = fn(self: *CodeWriter, span: Span, expr: ?*ast.Expr) void {
+        if const .some(e) = expr { self.look_up(e); }
+        const file = self.scope.source.file;
+        const source = file.source;
+        const from: usize = span.start - file.base;
+        var line = from;
+        while line > 0 && source[line - 1] != '\n' { line -= 1; }
+        const spaces = from - line - std.string.trim_start(source[line..from]).len;
+
+        var i = from;
+        var next: usize = 0;
+        var start: usize = 0;
+        while true {
+            if next < self.names.items.len {
+                const name = self.names.items[next];
+                if i == name.span.start - file.base { start = self.text.items.len; }
+                if i == name.span.end - file.base {
+                    self.links.append(self.collector.gpa, .{ .start = start, .end = self.text.items.len, .position = name.position });
+                    next += 1;
+                    // Another one can start right here.
+                    continue;
+                }
+            }
+            if i == span.end - file.base { break; }
+            self.text.append(self.collector.gpa, source[i]);
+            i += 1;
+            if source[i - 1] == '\n' {
+                const end = std.algo.min(i + spaces, span.end - file.base);
+                while i < end && source[i] == ' ' { i += 1; }
+            }
+        }
+        self.names.clear();
+    };
+
+    // Finds the names in a signature, in the order that they are in.
+    const look_up = fn(self: *CodeWriter, expr: *const ast.Expr) void {
+        switch expr.kind {
+            .identifier(_) | .field(_) => {
+                if const .some(position) = self.collector.position_of(expr, self.scope) {
+                    self.names.append(self.collector.gpa, .{ .span = expr.span, .position = position });
+                } else if const .field(f) = expr.kind { self.look_up(f.base); }
+            },
+            .call(c) => {
+                self.look_up(c.callee);
+                for arg in c.args { self.look_up(arg); }
+            },
+            .pointer_type(t) | .slice_type(t) | .many_type(t) => self.look_up(t.child),
+            .array_type(t) => {
+                if const .some(len) = t.len { self.look_up(len); }
+                self.look_up(t.child);
+            },
+            .optional_type(child) => self.look_up(child),
+            .function(f) => {
+                for param in f.params { self.look_up(param.type); }
+                self.look_up(f.return_type);
+            },
+            .extern_(x) => self.look_up(x.function),
+            .literal(l) => {
+                if const .some(t) = l.type { self.look_up(t); }
+                for element in l.elements { self.look_up(element.value); }
+            },
+            .unary(u) => self.look_up(u.operand),
+            .binary(b) => {
+                self.look_up(b.left);
+                self.look_up(b.right);
+            },
+            _ => {},
+        }
+    };
+};
+
+const makes_type = fn(function: *const ast.Expr) bool {
+    const .function(f) = function.kind else { return false; };
+    const .identifier(name) = f.return_type.kind else { return false; };
+    return string_is(name, "type");
+};
+
+// Nothing is checked, so for some constants only the name says whether it is a type.
+const kind_of = fn(d: ast.Declaration, name: []const u8) Item.Kind {
+    if d.is_var { return .variable; }
+    switch d.value.kind {
+        .container(_) | .pointer_type(_) | .slice_type(_) | .many_type(_) | .array_type(_) | .optional_type(_) => return .@"type",
+        .function(f) => return if f.body == .none || makes_type(d.value) { .@"type" } else { .function },
+        .extern_(_) => return .function,
+        _ => return if d.type == .none && name.len > 0 && name[0] >= 'A' && name[0] <= 'Z' { .@"type" } else { .constant },
+    }
+};
+
 const declared = fn(scope: *const Scope, name: []const u8) ?Declaration {
     for member in scope.members {
         const .declaration(d) = member else { continue; };
-        if string_is(name_of(d.declaration), name) { return .some(.{ .source = d.declaration, .doc = d.doc, .scope = scope }); }
+        if string_is(name_of(d.declaration), name) { return .some(.{ .source = d.declaration, .is_pub = d.is_pub, .doc = d.doc, .scope = scope }); }
     }
     return .none;
 };
@@ -323,52 +480,3 @@ const name_of = fn(declaration: ast.Declaration) []const u8 {
 };
 
 const string_is = fn(a: []const u8, b: []const u8) bool { return std.mem.eql(u8, a, b); };
-
-// ---- As text ----
-
-// What is in something is further to the right.
-pub const print = fn(docs: Docs) void {
-    for module, i in docs.modules, 0.. {
-        if i > 0 { std.io.print("\n", .{}); }
-        std.io.print("{s}\n", .{module.name});
-        print_lines(module.doc, 1);
-        print_items(docs, module.items, 1, true);
-    }
-    if docs.modules.len == 1 && docs.modules[0].items.len == 0 { std.io.print("\n    (Nothing in it is 'pub'.)\n", .{}); }
-};
-
-// `is_apart` is whether an empty line comes before the first one.
-const print_items = fn(docs: Docs, items: []const Item, depth: usize, is_apart: bool) void {
-    var was_short = false;
-    for item, i in items, 0.. {
-        const is_short = item.doc.len == 0 && item.members.len == 0 && item.link == .none;
-        // Only fields and such stay together.
-        if if i == 0 { is_apart || !is_short } else { !was_short || !is_short } { std.io.print("\n", .{}); }
-        was_short = is_short;
-        print_lines(item.code, depth);
-        print_lines(item.doc, depth + 1);
-        switch item.link {
-            .none => {},
-            .same_as(position) => print_link(docs, position, "The same as", depth + 1),
-            .made_by(position) => print_link(docs, position, "It has everything that is in", depth + 1),
-        }
-        print_items(docs, item.members, depth + 1, item.doc.len > 0);
-    }
-};
-
-// Unless it leads to something that isn't `pub`.
-const print_link = fn(docs: Docs, position: u32, text: []const u8, depth: usize) void {
-    const .some(name) = docs.names.get(position) else { return; };
-    indent(depth);
-    std.io.print("({s} {s}.)\n", .{ text, name });
-};
-
-const print_lines = fn(text: []const u8, depth: usize) void {
-    var lines = std.string.lines(text);
-    while const .some(line) = lines.next() {
-        if line.len > 0 { indent(depth); }
-        std.io.print("{s}\n", .{line});
-    }
-};
-
-const indent = fn(depth: usize) void { for _ in 0..depth { std.io.print("    ", .{}); } };
