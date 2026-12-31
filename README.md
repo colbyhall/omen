@@ -111,8 +111,8 @@ The examples in the pages can run too, with the compiler as WebAssembly:
 Browsers only run them from a web server, such as `python3 -m http.server` in
 `omen-out/std-docs`.
 
-The website is the documentation of std, and a sandbox where you can write programs and
-run them. This makes all of it in `omen-out/site`:
+The website is a guide to the language, the documentation of std, and a sandbox where you
+can write programs and run them. This makes all of it in `omen-out/site`:
 
 ```sh
 ./omen-out/omen run site/build.omen
@@ -132,7 +132,7 @@ There is also a Breakout game, which needs SDL 3. With Homebrew on an Apple sili
 | `examples/` | programs to read and run |
 | `src/` | the compiler |
 | `std/` | the standard library |
-| `site/` | the website, with the sandbox |
+| `site/` | the website, with the guide and the sandbox |
 | `bootstrap/` | the compiler as C, which `bootstrap.sh` starts from |
 | `editors/vscode/` | syntax highlighting for VS Code |
 | `tests/` | programs that should work, fail or stop, with what they should print |
@@ -158,6 +158,13 @@ After changing the compiler, build it again with `./bootstrap.sh`, or with itsel
 The compiler and the standard library can only use what the compiler in `bootstrap/`
 understands. To use something newer in them, add it to the compiler first and run
 `./bootstrap.sh save`.
+
+The chapters of the guide are in `site/guide/`, and `site/guide.omen` says how to write
+one. This puts what their examples print into them:
+
+```sh
+node tests/wasm/examples.mjs --save site
+```
 
 ## License
 

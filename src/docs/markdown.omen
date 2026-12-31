@@ -1,5 +1,6 @@
-// The small part of Markdown that descriptions can use: paragraphs, lists, code in lines
-// of its own, and `code` and [links](address) inside text.
+// The small part of Markdown that descriptions and the guide can use: headings, paragraphs,
+// lists, tables, code in lines of its own, and `code`, [links](address), **bold** and
+// *italic* inside text.
 
 const std = @import("std");
 const string = std.string;
@@ -7,15 +8,22 @@ const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
 
 pub const Block = union(enum) {
+    // From 1 to 3, by how many `#` there are.
+    heading: struct { level: usize, text: []const u8 },
     paragraph: []const u8,
     code: struct { language: []const u8, text: []const u8 },
     list: struct { is_numbered: bool, items: []const []const u8 },
+    // The first row is its head.
+    table: []const []const []const u8,
 };
 
 pub const Piece = union(enum) {
     text: []const u8,
     code: []const u8,
+    // These can have other pieces in their text.
     link: struct { text: []const u8, address: []const u8 },
+    bold: []const u8,
+    italic: []const u8,
 };
 
 const Lines = struct {
@@ -44,12 +52,18 @@ pub const parse = fn(gpa: Allocator, text: []const u8) []const Block {
             blocks.append(gpa, fenced(gpa, &lines));
         } else if string.starts_with(line, "  ") {
             blocks.append(gpa, indented(gpa, &lines));
+        } else if heading_level(line) > 0 {
+            const level = heading_level(line);
+            blocks.append(gpa, .heading(.{ .level = level, .text = string.trim(line[level..]) }));
+            lines.index += 1;
+        } else if starts_table(lines.list[lines.index..]) {
+            blocks.append(gpa, table_of(gpa, &lines));
         } else if starts_list(line) {
             blocks.append(gpa, list_of(gpa, &lines));
         } else {
             var words: ArrayList(u8) = .empty;
             while const .some(next) = lines.peek() {
-                if words.items.len > 0 && (string.trim(next).len == 0 || starts_list(next) || string.starts_with(next, fence)) { break; }
+                if words.items.len > 0 && (string.trim(next).len == 0 || starts_list(next) || heading_level(next) > 0 || string.starts_with(next, fence)) { break; }
                 if words.items.len > 0 { words.append(gpa, ' '); }
                 words.append_slice(gpa, string.trim(next));
                 lines.index += 1;
@@ -93,6 +107,45 @@ const indented = fn(gpa: Allocator, lines: *Lines) Block {
     return .code(.{ .language = "", .text = string.join(gpa, kept.items[0..count], "\n") });
 };
 
+// 0 if it isn't one.
+const heading_level = fn(line: []const u8) usize {
+    for start, i in comptime heading_starts, 1.. { if string.starts_with(line, start) { return i; } }
+    return 0;
+};
+
+const heading_starts: [_][]const u8 = .{ "# ", "## ", "### " };
+
+// The second line of one is like `|---|---|`.
+const starts_table = fn(list: []const []const u8) bool {
+    return list.len > 1 && string.starts_with(list[0], "|") && string.starts_with(list[1], "|-");
+};
+
+const table_of = fn(gpa: Allocator, lines: *Lines) Block {
+    var rows: ArrayList([]const []const u8) = .empty;
+    rows.append(gpa, cells_of(gpa, lines.list[lines.index]));
+    lines.index += 2;
+    while const .some(line) = lines.peek() {
+        if !string.starts_with(line, "|") { break; }
+        rows.append(gpa, cells_of(gpa, line));
+        lines.index += 1;
+    }
+    return .table(rows.items);
+};
+
+// Code can have a `|` in it.
+const cells_of = fn(gpa: Allocator, line: []const u8) []const []const u8 {
+    var cells: ArrayList([]const u8) = .empty;
+    var start: usize = 1;
+    var is_code = false;
+    for c, i in line, 0.. {
+        if c == '`' { is_code = !is_code; }
+        if i == 0 || c != '|' || is_code { continue; }
+        cells.append(gpa, string.trim(line[start..i]));
+        start = i + 1;
+    }
+    return cells.items;
+};
+
 const starts_list = fn(line: []const u8) bool {
     return string.starts_with(line, "- ") || string.starts_with(line, "1. ");
 };
@@ -134,7 +187,10 @@ pub const pieces = fn(gpa: Allocator, text: []const u8) []const Piece {
     var start: usize = 0;
     var i: usize = 0;
     while i < text.len {
-        const .some(found) = piece_at(text[i..]) else {
+        // A `*` in the middle of something else isn't the start of anything.
+        const can_start = text[i] != '*' || i == 0 || text[i - 1] == ' ' || text[i - 1] == '(';
+        const maybe: ?Found = if can_start { piece_at(text[i..]) } else { .none };
+        const .some(found) = maybe else {
             i += 1;
             continue;
         };
@@ -147,7 +203,9 @@ pub const pieces = fn(gpa: Allocator, text: []const u8) []const Piece {
     return result.items;
 };
 
-const piece_at = fn(text: []const u8) ?struct { piece: Piece, len: usize } {
+const Found = struct { piece: Piece, len: usize };
+
+const piece_at = fn(text: []const u8) ?Found {
     if text[0] == '`' {
         // The code can have fewer of them in a row than there are around it.
         const ticks = ticks_at(text, 0);
@@ -171,8 +229,29 @@ const piece_at = fn(text: []const u8) ?struct { piece: Piece, len: usize } {
         const len = name.before.len + address.before.len + 4;
         return .some(.{ .piece = .link(.{ .text = name.before, .address = address.before }), .len = len });
     }
+    if string.starts_with(text, "**") {
+        const inside = try(.some) stars_around(text, "**");
+        return .some(.{ .piece = .bold(inside), .len = inside.len + 4 });
+    }
+    if text[0] == '*' {
+        const inside = try(.some) stars_around(text, "*");
+        return .some(.{ .piece = .italic(inside), .len = inside.len + 2 });
+    }
     return .none;
 };
+
+// What is between them, as in `*this*` but not in `*T and a * b`.
+const stars_around = fn(text: []const u8, stars: []const u8) ?[]const u8 {
+    const cut = try(.some) string.cut(text[stars.len..], stars);
+    const inside = cut.before;
+    if inside.len == 0 || inside[0] == ' ' { return .none; }
+    const last = inside[inside.len - 1];
+    if last == ' ' || last == '[' || last == '(' { return .none; }
+    if cut.after.len > 0 && (cut.after[0] == '*' || is_letter(cut.after[0])) { return .none; }
+    return .some(inside);
+};
+
+const is_letter = fn(c: u8) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'; };
 
 const ticks_at = fn(text: []const u8, start: usize) usize {
     var end = start;
@@ -183,7 +262,8 @@ const ticks_at = fn(text: []const u8, start: usize) usize {
 const is_address = fn(text: []const u8) bool {
     if string.contains(text, " ") { return false; }
     for start in comptime starts { if string.starts_with(text, start) { return true; } }
-    return false;
+    // Another chapter, or another page of the website.
+    return string.ends_with(text, ".md") || string.contains(text, ".md#") || string.starts_with(text, "../");
 };
 
 const starts: [_][]const u8 = .{ "https://", "http://", "mailto:", "#" };
@@ -227,6 +307,20 @@ test "lists" {
     expect_blocks("There were\n2. No, 3.", &.{Block.paragraph("There were 2. No, 3.")});
 }
 
+test "headings and tables" {
+    expect_blocks("# a\nb\n### c `d`\n#e\n#### f", &.{
+        Block.heading(.{ .level = 1, .text = "a" }),
+        Block.paragraph("b"),
+        Block.heading(.{ .level = 3, .text = "c `d`" }),
+        Block.paragraph("#e #### f"),
+    });
+    expect_blocks("| a | b |\n|---|---|\n| `|` | |\nc", &.{
+        Block.table(&.{ &.{ "a", "b" }, &.{ "`|`", "" } }),
+        Block.paragraph("c"),
+    });
+    expect_blocks("| a |", &.{Block.paragraph("| a |")});
+}
+
 test "pieces" {
     var arena: std.heap.Arena = .init(std.testing.gpa);
     defer arena.deinit();
@@ -239,4 +333,8 @@ test "pieces" {
     check(gpa, "a ` b``c` d", &.{ Piece.text("a "), Piece.code(" b``c"), Piece.text(" d") });
     check(gpa, "[a](https://b.c/d).", &.{ Piece.link(.{ .text = "a", .address = "https://b.c/d" }), Piece.text(".") });
     check(gpa, "[a](javascript:b)", &.{Piece.text("[a](javascript:b)")});
+    check(gpa, "[a](b.md)", &.{Piece.link(.{ .text = "a", .address = "b.md" })});
+    check(gpa, "**a `b`** (*c*)", &.{ Piece.bold("a `b`"), Piece.text(" ("), Piece.italic("c"), Piece.text(")") });
+    check(gpa, "a * b * c, *T and [*]T, 2*x*y", &.{Piece.text("a * b * c, *T and [*]T, 2*x*y")});
+    check(gpa, "a *b", &.{Piece.text("a *b")});
 }

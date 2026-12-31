@@ -73,7 +73,10 @@ A description can use a small part of Markdown:
 
 - An empty line starts a new paragraph, and `- ` or `1. ` a list.
 - Text in backticks is code. If it is a name, like `File.open`, it becomes a link.
-- `[text](https://...)` is a link to somewhere else.
+- `[text](https://...)` is a link to somewhere else, and `**this**` is bold and `*this*`
+  is italic.
+- Lines that start with `|` are a table. The first one is its head, and the second one is
+  like `|---|---|`.
 - Lines that start with two more spaces, or are between two lines of three backticks, are
   code that keeps its lines.
 

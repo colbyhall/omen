@@ -1,7 +1,7 @@
 // The sandbox page. worker.js compiles and runs the program, and the editor is the one of
 // the docs.
 const version = new URL(import.meta.url).search;
-const { find_lines, make_area, paint } = await import('../std/editor.js' + version);
+const { find_lines, make_area, pack, paint, unpack } = await import('../std/editor.js' + version);
 
 const path = 'main.omen';
 const longest_load = 60000, longest_compile = 10000;
@@ -185,19 +185,6 @@ area.oninput = () => {
 };
 
 // ---- Links ----
-
-// The program is in the part of the address that browsers don't send to the server.
-const through = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
-const pack = async code => {
-  const bytes = await through(new TextEncoder().encode(code), new CompressionStream('deflate-raw'));
-  let text = '';
-  for (const byte of bytes) text += String.fromCharCode(byte);
-  return btoa(text).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-};
-const unpack = async text => {
-  const bytes = Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
-  return new TextDecoder().decode(await through(bytes, new DecompressionStream('deflate-raw')));
-};
 
 share.onclick = async () => {
   // What it says about the code would replace what this says.

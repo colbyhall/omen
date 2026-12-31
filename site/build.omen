@@ -2,10 +2,11 @@
 //
 //   ./omen-out/omen run site/build.omen
 //
-// `std/` has the pages of `omen docs`, and `play/` is the sandbox. That one uses the
-// compiler and the editor from `std/`.
+// `guide/` has the chapters of site/guide/, `std/` the pages of `omen docs`, and `play/` is
+// the sandbox. They all use the compiler, the editor and the style from `std/`.
 
 const std = @import("std");
+const guide = @import("guide.omen");
 const fs = std.fs;
 const process = std.process;
 const string = std.string;
@@ -23,36 +24,74 @@ const main = fn() void {
     run(gpa, &.{ omen, "build", "src/web.omen", "--target", "wasm32-web", "-o", compiler });
     run(gpa, &.{ omen, "docs", "std", "--live", compiler });
 
-    write(gpa, "index.html", read(gpa, "site/index.html"));
-    // Another one if anything is different, so that browsers don't mix old and new files.
-    var version = std.hash.of(read(gpa, compiler));
+    const version = version_of(gpa, &.{ from, "examples", "site/play", "site/guide", "site" });
+    var index = read(gpa, path_in(gpa, from, "search.js"));
+    const site_: guide.Site = .{ .gpa = gpa, .chapters = read_chapters(gpa), .index = index, .version = version };
+
+    // The guide and the front page.
+    for chapter, i in site_.chapters, 0.. {
+        write(gpa, std.fmt.alloc(gpa, "guide/{s}.html", .{chapter.file}), site_.page_of(i));
+    }
+    write(gpa, "guide/guide.css", read(gpa, "site/guide/guide.css"));
+    write(gpa, "index.html", site_.front_page(read_chapter(gpa, "site/front.md", "")));
+
+    // The docs of std. The search there also finds the guide.
     for name in names_in(gpa, from) {
         const text = read(gpa, path_in(gpa, from, name));
-        if string.ends_with(name, ".js") { version = std.hash.mix(version, std.hash.of(text)); }
-        write(gpa, path_in(gpa, "std", name), if string.ends_with(name, ".html") { add_link(gpa, name, text) } else { text });
+        write(gpa, path_in(gpa, "std", name), if string.ends_with(name, ".html") { std_page(gpa, name, text, version) } else { text });
     }
+    index = string.replace(gpa, index, "const INDEX = [\n", string.join(gpa, &.{ "const INDEX = [\n", site_.search_entries() }, ""));
+    write(gpa, "std/search.js", index);
 
+    // The sandbox.
     for name in names_in(gpa, "examples") {
-        if !string.ends_with(name, ".omen") { continue; }
-        const text = read(gpa, path_in(gpa, "examples", name));
-        version = std.hash.mix(version, std.hash.of(text));
-        write(gpa, path_in(gpa, "play/programs", name), text);
+        if string.ends_with(name, ".omen") { write(gpa, path_in(gpa, "play/programs", name), read(gpa, path_in(gpa, "examples", name))); }
     }
     for name in names_in(gpa, "site/play") {
         const text = read(gpa, path_in(gpa, "site/play", name));
-        version = std.hash.mix(version, std.hash.of(text));
-        if !string.ends_with(name, ".html") { write(gpa, path_in(gpa, "play", name), text); }
+        if !string.ends_with(name, ".html") { write(gpa, path_in(gpa, "play", name), text); continue; }
+        const linked = string.replace(gpa, text, "{{links}}", guide.links(gpa, "../", .some(.sandbox)));
+        write(gpa, path_in(gpa, "play", name), string.replace(gpa, linked, "{{version}}", version));
     }
-    const shown = std.fmt.alloc(gpa, "{x}", .{version});
-    write(gpa, "play/index.html", string.replace(gpa, read(gpa, "site/play/index.html"), "{{version}}", shown));
     std.io.print("{s}/index.html\n", .{site});
 };
 
-// The docs don't know that there is a sandbox next to them.
-const add_link = fn(gpa: Allocator, name: []const u8, page: []const u8) []const u8 {
+// Another one if any file is different, so that browsers don't mix old and new ones.
+const version_of = fn(gpa: Allocator, folders: []const []const u8) []const u8 {
+    var sum: u64 = 0;
+    for folder in folders {
+        for name in names_in(gpa, folder) { sum = std.hash.mix(sum, std.hash.of(read(gpa, path_in(gpa, folder, name)))); }
+    }
+    return std.fmt.alloc(gpa, "{x}", .{sum});
+};
+
+const read_chapters = fn(gpa: Allocator) []const guide.Chapter {
+    var chapters: std.ArrayList(guide.Chapter) = .empty;
+    for part in guide.parts {
+        for file in part.chapters { chapters.append(gpa, read_chapter(gpa, std.fmt.alloc(gpa, "site/guide/{s}.md", .{file}), part.name)); }
+    }
+    return chapters.items;
+};
+
+const read_chapter = fn(gpa: Allocator, path: []const u8, part: []const u8) guide.Chapter {
+    const .some(slash) = string.find_last(path, "/") else { @panic("it is in a folder"); };
+    const file = path[slash + 1..path.len - ".md".len];
+    const .some(chapter) = guide.parse(gpa, file, part, read(gpa, path)) else {
+        fail("{s} has to start with a '# ' and a paragraph", .{path});
+    };
+    return chapter;
+};
+
+// `omen docs` doesn't know about the rest of the website.
+const std_page = fn(gpa: Allocator, name: []const u8, page: []const u8, version: []const u8) []const u8 {
+    const home = "<a class=\"name\" href=\"index.html\">";
     const search = "<div class=\"find\">";
-    if !string.contains(page, search) { fail("{s} has no place for the link to the sandbox", .{name}); }
-    return string.replace(gpa, page, search, "<a class=\"play\" href=\"../play/\">Sandbox</a>" ++ search);
+    const .some(live) = string.cut(page, "live.js?v=") else { fail("{s} doesn't run its examples", .{name}); };
+    const .some(after) = string.cut(live.after, "\"") else { fail("{s} has no end of a link", .{name}); };
+    if !string.contains(page, home) || !string.contains(page, search) { fail("{s} has no place for the links", .{name}); }
+    var result = string.join(gpa, &.{ live.before, "live.js?v=", version, "\"", after.after }, "");
+    result = string.replace(gpa, result, home, "<a class=\"name\" href=\"../\">");
+    return string.replace(gpa, result, search, string.join(gpa, &.{ guide.links(gpa, "../", .some(.library)), search }, ""));
 };
 
 // ---- Files and programs ----

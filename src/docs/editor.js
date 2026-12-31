@@ -96,3 +96,16 @@ export const make_area = ({ code, label, on_run, on_escape, has_tabs = false }) 
   };
   return area;
 };
+
+// A program as the last part of a link, which browsers don't send to the server.
+const through = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+export const pack = async code => {
+  const bytes = await through(new TextEncoder().encode(code), new CompressionStream('deflate-raw'));
+  let text = '';
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+};
+export const unpack = async text => {
+  const bytes = Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
+  return new TextDecoder().decode(await through(bytes, new DecompressionStream('deflate-raw')));
+};

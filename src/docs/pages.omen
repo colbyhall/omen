@@ -4,6 +4,7 @@
 const std = @import("std");
 const docs_ = @import("../docs.omen");
 const files_ = @import("../files.omen");
+const html_ = @import("html.omen");
 const live_ = @import("live.omen");
 const markdown = @import("markdown.omen");
 const tokenizer = @import("../tokenizer.omen");
@@ -14,9 +15,14 @@ const Code = docs_.Code;
 const Docs = docs_.Docs;
 const File = files_.File;
 const Files = files_.Files;
+const Html = html_.Html;
 const Item = docs_.Item;
+const Link = html_.Link;
 const Live = live_.Live;
 const Module = docs_.Module;
+const escape = html_.escape;
+const quoted = html_.quoted;
+const slug = html_.slug;
 
 // Something to write into the folder.
 pub const Output = struct { name: []const u8, text: []const u8 };
@@ -177,11 +183,11 @@ const Maker = struct {
         var toc: Html = .{ .gpa = self.gpa };
         toc.raw("<h2>On this page</h2><ul>");
         if const .some(item) = here.item {
-            text.signature(context, item.code);
-            text.link(self, item.link);
+            signature(&text, context, item.code);
+            link_to(&text, self, item.link);
         }
         text.blocks(context, blocks);
-        if const .some(item) = here.item { text.example(context, item); }
+        if const .some(item) = here.item { example(&text, context, item); }
         const items = if const .some(item) = here.item { item.members } else { here.module.items };
         const skip = if const .some(item) = here.item { item.name.len + 1 } else { 0 };
         if here.item == .none { self.inner_modules(&text, &toc, here.module); }
@@ -201,7 +207,7 @@ const Maker = struct {
             var is_first = true;
             for *item in items {
                 if item.kind != section.kind { continue; }
-                if is_first { text.heading(&toc, section.title); }
+                if is_first { heading(&text, &toc, section.title); }
                 is_first = false;
                 self.entry_of(&text, &toc, here, item, skip);
             }
@@ -233,13 +239,13 @@ const Maker = struct {
         for *inner in self.docs.modules {
             const .some(end) = string.find_last(inner.name, ".") else { continue; };
             if !std.mem.eql(u8, inner.name[0..end], module.name) { continue; }
-            if is_first { text.heading(toc, "Modules"); }
+            if is_first { heading(text, toc, "Modules"); }
             is_first = false;
             const address = self.address_named(inner.name);
             text.raw("<section class=\"item\"><div><h3>");
             text.anchor(address, inner.name[end + 1..]);
             text.raw("</h3></div>");
-            text.first_block(.{ .maker = self, .name = inner.name }, inner.doc);
+            first_block(text, .{ .maker = self, .name = inner.name }, inner.doc);
             text.raw("</section>");
         }
     };
@@ -257,11 +263,11 @@ const Maker = struct {
         text.raw("</h3><a class=\"src\" href=\"");
         text.raw(self.source_address(item.span.start));
         text.raw("\">Source</a></div>");
-        text.signature(context, item.code);
-        if has_own { text.first_block(context, item.doc); } else {
+        signature(text, context, item.code);
+        if has_own { first_block(text, context, item.doc); } else {
             text.blocks(context, markdown.parse(self.gpa, item.doc));
-            text.link(self, item.link);
-            text.example(context, item);
+            link_to(text, self, item.link);
+            example(text, context, item);
             self.inside(text, here, item, skip);
         }
         text.raw("</section>");
@@ -277,11 +283,11 @@ const Maker = struct {
             text.raw("<div id=\"");
             text.raw(slug(self.gpa, member.name[skip..]));
             text.raw("\"><pre class=\"sig\">");
-            text.code(context, member.code, member.code.name_at);
+            linked_code(text, context, member.code, member.code.name_at);
             text.raw("</pre>");
             text.blocks(context, markdown.parse(self.gpa, member.doc));
-            text.link(self, member.link);
-            text.example(context, member);
+            link_to(text, self, member.link);
+            example(text, context, member);
             self.inside(text, here, member, skip);
             text.raw("</div>");
         }
@@ -377,7 +383,7 @@ const Maker = struct {
         while const .some(line) = lines.next() {
             html.raw(self.format("<span id=\"L{d}\"><a href=\"#L{d}\">{d}</a>", .{ number, number, number }));
             // No token goes over several lines.
-            html.code(.{ .maker = self, .name = "" }, .{ .text = line }, 0);
+            html.code(line, 0, &.{});
             html.raw("</span>\n");
             number += 1;
         }
@@ -428,259 +434,72 @@ const Context = struct {
     name: []const u8,
     // Its signature.
     code: []const u8 = "",
+
+    pub const look_up = fn(self: Context, name: []const u8) ?[]const u8 { return self.maker.look_up(self, name); };
 };
 
-// ---- HTML ----
+// ---- Parts of a page ----
 
-const Html = struct {
-    gpa: Allocator,
-    bytes: ArrayList(u8) = .empty,
+const heading = fn(html: *Html, toc: *Html, title: []const u8) void {
+    // Names can't have a space or start with a dash.
+    html.raw("<h2 id=\"-");
+    html.raw(title);
+    html.raw("\">");
+    html.raw(title);
+    html.raw("</h2>");
+    toc.raw("<li><a href=\"#-");
+    toc.raw(title);
+    toc.raw("\">");
+    toc.raw(title);
+    toc.raw("</a></li>");
+};
 
-    const done = fn(self: *const Html) []const u8 { return self.bytes.items; };
+const signature = fn(html: *Html, context: Context, code_: Code) void {
+    html.raw("<pre class=\"sig\">");
+    linked_code(html, context, code_, code_.value_at);
+    html.raw("</pre>");
+};
 
-    // This has to be HTML already.
-    const raw = fn(self: *Html, html: []const u8) void { self.bytes.append_slice(self.gpa, html); };
+// The names that lead somewhere are links.
+const linked_code = fn(html: *Html, context: Context, code_: Code, from: usize) void {
+    var links: ArrayList(Link) = .empty;
+    for one in code_.links {
+        const .some(address) = address_of(context, one.position) else { continue; };
+        links.append(html.gpa, .{ .start = one.start, .end = one.end, .address = address });
+    }
+    html.code(code_.text, from, links.items);
+};
 
-    const text = fn(self: *Html, plain: []const u8) void {
-        for c in plain {
-            switch c {
-                '&' => self.raw("&amp;"),
-                '<' => self.raw("&lt;"),
-                '>' => self.raw("&gt;"),
-                '"' => self.raw("&quot;"),
-                _ => self.bytes.append(self.gpa, c),
-            }
-        }
+const link_to = fn(html: *Html, maker: *const Maker, link: Item.Link) void {
+    const position = switch link {
+        .none => return,
+        .same_as(position) | .made_by(position) => position,
     };
+    const .some(name) = maker.docs.names.get(position) else { return; };
+    const .some(address) = maker.addresses.get(name) else { return; };
+    html.raw(if link == .same_as { "<p>The same as <code>" } else { "<p>It has everything that is in <code>" });
+    html.anchor(address, name);
+    html.raw("</code>.</p>");
+};
 
-    const anchor = fn(self: *Html, address: []const u8, name: []const u8) void {
-        self.raw("<a href=\"");
-        self.text(address);
-        self.raw("\">");
-        self.text(name);
-        self.raw("</a>");
-    };
+const example = fn(html: *Html, context: Context, item: *const Item) void {
+    const .some(code_) = item.example else { return; };
+    html.raw("<div class=\"example\"");
+    html.raw(context.maker.live_data(item));
+    html.raw("><span>Example</span><pre class=\"look\">");
+    linked_code(html, context, code_, 0);
+    html.raw("</pre></div>");
+};
 
-    // One line of a menu.
-    const entry = fn(self: *Html, address: []const u8, name: []const u8, is_code: bool, is_here: bool) void {
-        self.raw("<li><a href=\"");
-        self.text(address);
-        self.raw("\"");
-        if is_code { self.raw(" class=\"m\""); }
-        if is_here { self.raw(" aria-current=\"page\""); }
-        self.raw(">");
-        self.text(name);
-        self.raw("</a></li>");
-    };
-
-    const heading = fn(self: *Html, toc: *Html, title: []const u8) void {
-        // Names can't have a space or start with a dash.
-        self.raw("<h2 id=\"-");
-        self.raw(title);
-        self.raw("\">");
-        self.raw(title);
-        self.raw("</h2>");
-        toc.raw("<li><a href=\"#-");
-        toc.raw(title);
-        toc.raw("\">");
-        toc.raw(title);
-        toc.raw("</a></li>");
-    };
-
-    const signature = fn(self: *Html, context: Context, code_: Code) void {
-        self.raw("<pre class=\"sig\">");
-        self.code(context, code_, code_.value_at);
-        self.raw("</pre>");
-    };
-
-    const link = fn(self: *Html, maker: *const Maker, link_: Item.Link) void {
-        const position = switch link_ {
-            .none => return,
-            .same_as(position) | .made_by(position) => position,
-        };
-        const .some(name) = maker.docs.names.get(position) else { return; };
-        const .some(address) = maker.addresses.get(name) else { return; };
-        self.raw(if link_ == .same_as { "<p>The same as <code>" } else { "<p>It has everything that is in <code>" });
-        self.anchor(address, name);
-        self.raw("</code>.</p>");
-    };
-
-    const example = fn(self: *Html, context: Context, item: *const Item) void {
-        const .some(code_) = item.example else { return; };
-        self.raw("<div class=\"example\"");
-        self.raw(context.maker.live_data(item));
-        self.raw("><span>Example</span><pre class=\"look\">");
-        self.code(context, code_, 0);
-        self.raw("</pre></div>");
-    };
-
-    // ---- Descriptions ----
-
-    const first_block = fn(self: *Html, context: Context, doc: []const u8) void {
-        const all = markdown.parse(self.gpa, doc);
-        if all.len > 0 { self.blocks(context, all[0..1]); }
-    };
-
-    const blocks = fn(self: *Html, context: Context, list: []const markdown.Block) void {
-        for block in list {
-            switch block {
-                .paragraph(plain) => {
-                    self.raw("<p>");
-                    self.pieces(context, plain);
-                    self.raw("</p>");
-                },
-                .code(c) => {
-                    self.raw("<pre class=\"look\">");
-                    if is_omen(c.language, c.text) { self.code(context, .{ .text = c.text }, 0); } else { self.text(c.text); }
-                    self.raw("</pre>");
-                },
-                .list(l) => {
-                    self.raw(if l.is_numbered { "<ol>" } else { "<ul>" });
-                    for item in l.items {
-                        self.raw("<li>");
-                        self.pieces(context, item);
-                        self.raw("</li>");
-                    }
-                    self.raw(if l.is_numbered { "</ol>" } else { "</ul>" });
-                },
-            }
-        }
-    };
-
-    const pieces = fn(self: *Html, context: Context, plain: []const u8) void {
-        for piece in markdown.pieces(self.gpa, plain) {
-            switch piece {
-                .text(part) => self.text(part),
-                .code(part) => {
-                    self.raw("<code>");
-                    if const .some(address) = context.maker.look_up(context, part) { self.anchor(address, part); } else { self.text(part); }
-                    self.raw("</code>");
-                },
-                .link(l) => self.anchor(l.address, l.text),
-            }
-        }
-    };
-
-    // ---- Code ----
-
-    // Colors it, starting at `from`. The names that lead somewhere are links.
-    const code = fn(self: *Html, context: Context, code_: Code, from: usize) void {
-        const source = code_.text;
-        var tokens: tokenizer.Tokenizer = .{ .source = source, .index = from };
-        var at = from;
-        var next: usize = 0;
-        while next < code_.links.len && code_.links[next].start < from { next += 1; }
-        var is_open = false;
-        while true {
-            const token = tokens.next();
-            self.between(source[at..token.start]);
-            at = token.end;
-            if token.tag == .eof { return; }
-            if next < code_.links.len && code_.links[next].start == token.start {
-                if const .some(address) = address_of(context, code_.links[next].position) {
-                    self.raw("<a href=\"");
-                    self.text(address);
-                    self.raw("\">");
-                    is_open = true;
-                }
-            }
-            const part = token.text(source);
-            const class = class_of(token.tag, part);
-            if class.len > 0 {
-                self.raw("<span class=\"");
-                self.raw(class);
-                self.raw("\">");
-            }
-            self.text(part);
-            if class.len > 0 { self.raw("</span>"); }
-            if next < code_.links.len && code_.links[next].end == token.end {
-                if is_open { self.raw("</a>"); }
-                is_open = false;
-                next += 1;
-            }
-        }
-    };
-
-    // Spaces, and comments that are only notes.
-    const between = fn(self: *Html, source: []const u8) void {
-        var rest = source;
-        while const .some(start) = string.find(rest, "//") {
-            const end = if const .some(line) = string.find(rest[start..], "\n") { start + line } else { rest.len };
-            self.raw(rest[0..start]);
-            self.raw("<span class=\"c\">");
-            self.text(rest[start..end]);
-            self.raw("</span>");
-            rest = rest[end..];
-        }
-        self.raw(rest);
-    };
+const first_block = fn(html: *Html, context: Context, doc: []const u8) void {
+    const all = markdown.parse(html.gpa, doc);
+    if all.len > 0 { html.blocks(context, all[0..1]); }
 };
 
 // Nothing links to itself.
 const address_of = fn(context: Context, position: u32) ?[]const u8 {
     const name = try(.some) context.maker.docs.names.get(position);
     return if std.mem.eql(u8, name, context.name) { .none } else { context.maker.addresses.get(name) };
-};
-
-// The classes are in style.css.
-const class_of = fn(tag: tokenizer.Tag, text: []const u8) []const u8 {
-    if string.starts_with(@tagName(tag), "kw_") { return "k"; }
-    return switch tag {
-        .string | .char => "s",
-        .number => "n",
-        .builtin => "b",
-        .doc_comment | .file_comment => "c",
-        .identifier => if is_type_name(text) { "t" } else { "" },
-        _ => "",
-    };
-};
-
-const is_type_name = fn(name: []const u8) bool {
-    if name[0] >= 'A' && name[0] <= 'Z' { return true; }
-    for known in comptime type_names { if std.mem.eql(u8, known, name) { return true; } }
-    if name[0] != 'i' && name[0] != 'u' && name[0] != 'f' || name.len == 1 { return false; }
-    for c in name[1..] { if c < '0' || c > '9' { return false; } }
-    return true;
-};
-
-const type_names: [_][]const u8 = .{ "bool", "void", "usize", "isize", "type", "anytype", "noreturn" };
-
-// Something can also be indented because it is a table.
-const is_omen = fn(language: []const u8, code: []const u8) bool {
-    if language.len > 0 { return std.mem.eql(u8, language, "omen") || std.mem.eql(u8, language, "zig"); }
-    return string.contains(code, ";") || string.contains(code, "fn(");
-};
-
-const escape = fn(gpa: Allocator, plain: []const u8) []const u8 {
-    var html: Html = .{ .gpa = gpa };
-    html.text(plain);
-    return html.done();
-};
-
-// A string in JavaScript or JSON.
-const quoted = fn(gpa: Allocator, plain: []const u8) []const u8 {
-    var result: ArrayList(u8) = .empty;
-    result.append(gpa, '"');
-    for c in plain {
-        if c < ' ' {
-            result.append_slice(gpa, std.fmt.alloc(gpa, "\\u00{x:0>2}", .{c}));
-            continue;
-        }
-        if c == '"' || c == '\\' { result.append(gpa, '\\'); }
-        result.append(gpa, c);
-    }
-    result.append(gpa, '"');
-    return result.items;
-};
-
-// For a file or a place in a page, which only needs to be readable.
-const slug = fn(gpa: Allocator, name: []const u8) []const u8 {
-    const result = gpa.alloc(u8, name.len);
-    for *slot, c in result, name {
-        const is_plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.';
-        slot.* = if is_plain { c } else { '-' };
-    }
-    return result;
 };
 
 // Puts each part where its name is, like `{{title}}`.

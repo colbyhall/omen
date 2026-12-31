@@ -12,7 +12,8 @@ let loaded;
 const largest_output = 100000;
 class TooMuch extends Error {}
 
-onmessage = async ({ data: { id, place, body, runs } }) => {
+// An example is a test with a place in a file, or a whole program in `files`.
+onmessage = async ({ data: { id, place, body, files, runs } }) => {
   const send = message => postMessage({ id, ...message });
   loaded ??= Promise.all([
     import('./omen.js' + version).then(async omen => ({ run: omen.run, ...await omen.load_compiler(get('compiler.wasm')) })),
@@ -27,7 +28,7 @@ onmessage = async ({ data: { id, place, body, runs } }) => {
   send({ stage: 'loaded' });
   let text = '';
   try {
-    const { program, mistakes } = await compiler.compile_example(sources, place, body);
+    const { program, mistakes } = await (files ? compiler.compile(files) : compiler.compile_example(sources, place, body));
     if (mistakes) return send({ mistakes });
     if (!program) return send({ problem: 'This page is older than its compiler. Load it again.' });
     if (!runs) return send({ is_right: true });

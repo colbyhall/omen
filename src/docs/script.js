@@ -1,4 +1,5 @@
-// The search. `search.js` has what can be found: the name, what it is, and its page.
+// The search. `search.js` has what can be found: the name, what it is, and its page. That
+// is from the folder in `data-from`, if the search has one.
 {
 const box = document.querySelector('.find input'), list = document.querySelector('.find ul');
 let on = 0;
@@ -15,7 +16,7 @@ const search = () => {
   list.replaceChildren(...found.map(([name, kind, page], i) => {
     const item = document.createElement('li'), link = document.createElement('a'), small = document.createElement('small');
     if (i == on) item.className = 'on';
-    link.href = page;
+    link.href = (box.dataset.from ?? '') + page;
     small.textContent = kind;
     link.append(name, small);
     item.append(link);

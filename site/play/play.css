@@ -2,8 +2,7 @@
 html,body{height:100%}
 body{display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh;overflow:hidden}
 .top{position:static}.top>div{max-width:none;padding:0 20px}
-.top h1{font:400 17px "Hanken Grotesk",sans-serif;color:var(--soft);margin:0}
-.top .docs{text-decoration:underline;text-decoration-color:var(--red);text-decoration-thickness:2px}
+.top h1{position:absolute;left:-99em}
 .tools{margin-left:auto;display:flex;align-items:center;gap:8px}
 select{font:16px "Hanken Grotesk",sans-serif;height:38px;padding:0 8px;color:inherit;background:var(--code);border:1px solid var(--line);border-radius:8px}
 /* Run and Stop are as wide, so nothing moves. */
@@ -29,7 +28,7 @@ body:has(.edit textarea:focus-visible) .top{border-color:var(--red)}
 @media(max-width:760px){
 main{grid-template:minmax(0,3fr) minmax(0,2fr)/minmax(0,1fr)}
 .result{border-left:0;border-top:1px solid var(--line)}
-.top>div{flex-wrap:wrap;padding:4px 14px 10px;gap:0 16px}.top .docs{margin-left:auto}
+.top>div{flex-wrap:wrap;padding:4px 14px 10px;gap:0 16px}
 .tools{flex:1 0 100%;margin:0}.tools select{flex:1;min-width:0}
 .numbers{padding-left:8px;min-width:3em}
 }

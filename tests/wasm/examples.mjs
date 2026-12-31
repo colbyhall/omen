@@ -1,14 +1,14 @@
 // Runs the examples in the pages of `omen docs file.omen --live compiler.wasm`, the way
 // that a page does it:
 //
-//   node tests/wasm/examples.mjs site tests/docs/live.omen
+//   node tests/wasm/examples.mjs [--save] site tests/docs/live.omen
 //
-// `site` is the whole website, so that is about std and the programs in the sandbox. It
-// makes the compiler for the web first. It prints how many ran for each, and what is wrong
-// with the ones that didn't pass.
+// `site` is the whole website: std, the guide and the programs in the sandbox. It makes the
+// compiler for the web first. It prints how many ran for each, and what is wrong with the
+// ones that didn't pass. `--save` puts what the examples in the guide print into its files.
 
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { load_compiler, run } from '../../src/docs/omen.js';
 
 const omen = (...options) => {
@@ -16,6 +16,8 @@ const omen = (...options) => {
     if (status !== 0) { console.error(stdout + stderr); process.exit(2); }
     return stdout.trim();
 };
+const paths = process.argv.slice(2).filter((option) => option !== '--save');
+const saves = process.argv.includes('--save');
 omen('run', 'site/build.omen');
 const site = 'omen-out/site';
 const wasm = `${site}/std/compiler.wasm`;
@@ -37,7 +39,7 @@ const result_of = async (program) => {
 };
 const messages = (mistakes) => mistakes.map((mistake) => mistake.text).join('');
 
-for (const path of process.argv.slice(2)) {
+for (const path of paths) {
     const folder = path === 'site' ? `${site}/std` : omen('docs', path, '--live', wasm).replace(/\/index\.html$/, '');
     const sources = JSON.parse(readFileSync(`${folder}/sources.json`, 'utf8'));
     let count = 0;
@@ -65,6 +67,52 @@ for (const path of process.argv.slice(2)) {
     }
     check(count > 0, path, 'it has no examples that run');
     console.log(`${path}: ${count} ran, and ${others} can't`);
+}
+
+// The guide and the front page. Each example has what it prints right after it, which is
+// also what the page shows before anyone runs it.
+const editor = readFileSync(`${site}/std/editor.js`, 'utf8');
+const { find_lines, pack, unpack } = await import('data:text/javascript,' + encodeURIComponent(editor));
+const pages = [['site/front.md', 'index.html'], ...readdirSync('site/guide').filter((name) => name.endsWith('.md'))
+    .map((name) => [`site/guide/${name}`, `guide/${name.replace('.md', '.html')}`])];
+for (const [path, page] of pages) {
+    const text = readFileSync(path, 'utf8');
+    let saved = '';
+    let at = 0;
+    const examples = [];
+    for (const found of text.matchAll(/^```omen( broken)?\n(.*?)\n```\n(\n```output\n(.*?)```$)?/gms)) {
+        const [whole, broken, code, has_output, output] = found;
+        const name = `${path} at line ${text.slice(0, found.index).split('\n').length}`;
+        const { program, mistakes } = await compiler.compile({ 'main.omen': code });
+        const result = program ? await result_of(program) : { code: 1, text: messages(mistakes) };
+        const prints = (broken ? find_lines(result.text, code, 'main.omen').text : result.text).trimEnd();
+        const is_right = (result.code === 0) === !broken;
+        check(is_right, name, `it ended with ${result.code}\n${prints}`);
+        check(has_output, name, "it doesn't say what it prints");
+        if (!saves) check(output?.trimEnd() === prints, name, `it prints something else:\n${prints}`);
+        const start = found.index + whole.lastIndexOf('```output\n');
+        if (has_output && is_right) saved += text.slice(at, start) + '```output\n' + prints + '\n```';
+        if (has_output && is_right) at = found.index + whole.length;
+        examples.push({ name, code, prints });
+    }
+    if (saves) { writeFileSync(path, saved + text.slice(at)); continue; }
+    const html = readFileSync(`${site}/${page}`, 'utf8');
+    const boxes = [...html.matchAll(/<div class="example" data-program[^>]*><pre class="look">(.*?)<\/pre><pre class="out[^>]*>(.*?)<\/pre>/gs)];
+    check(examples.length > 0 && boxes.length === examples.length, page, `it has ${boxes.length} of ${examples.length} examples`);
+    for (const [i, { name, code, prints }] of examples.entries()) {
+        check(plain(boxes[i]?.[1] ?? '') === code && plain(boxes[i]?.[2] ?? '') === prints, name, 'the page shows something else');
+        check(await unpack(await pack(code)) === code, name, 'its link to the sandbox is wrong');
+    }
+    check(!html.includes('{{'), page, 'something is missing in it');
+    // Links to other pages of the website, and to headings.
+    for (const [, address] of html.matchAll(/ (?:href|src)="([^"]+)"/g)) {
+        if (/^(https?|mailto):/.test(address)) continue;
+        const { pathname, hash } = new URL(address, `http://site/${page}`);
+        const file = `${site}${pathname}${pathname.endsWith('/') ? 'index.html' : ''}`;
+        const is_there = existsSync(file) && (!hash || readFileSync(file, 'utf8').includes(`id="${hash.slice(1)}"`));
+        check(is_there, page, `its link to '${address}' leads nowhere`);
+    }
+    console.log(`${path}: ${examples.length} ran`);
 }
 
 // The sandbox. Every program in its menu has to be there, and its files have to be parsed.
