@@ -1,0 +1,7 @@
+//! In another folder.
+
+/// The file that this one comes from.
+pub const birds = @import("../birds.omen");
+
+/// Made of twigs.
+pub const nest = "high up";

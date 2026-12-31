@@ -620,7 +620,7 @@ pub const Checker = struct {
                     const .global(declaration) = found.entry else { return .err(.failed); };
                     const file = source.scope.find_file();
                     if !declaration.is_pub && self.context.scope.find_file() != file {
-                        return .err(self.fail(span, "'{s}' is private to {s}, because it isn't 'pub'", .{ name, file.path }));
+                        return .err(self.fail(span, "'{s}' is private to {s}, because it isn't 'pub'", .{ name, file.shown }));
                     }
                     return self.use_entry(span, name, found.entry);
                 }
@@ -775,7 +775,7 @@ pub const Checker = struct {
         if const .some(known) = self.imported.get(path) {
             return if const .some(t) = known { .ok(t) } else { .err(.failed) };
         }
-        const .some(file) = self.files.load(path) else { return .err(self.fail(span, "can't read '{s}'", .{path})); };
+        const .some(file) = self.files.load(path) else { return .err(self.fail(span, "can't read '{s}'", .{self.files.shown(path)})); };
         return self.new_file(file);
     };
 
@@ -798,7 +798,7 @@ pub const Checker = struct {
             return if const .some(t) = known { .ok(t) } else { .err(.failed) };
         }
         // Only possible with `--std`.
-        const .some(file) = self.files.load(path) else { return .err(self.fail(nowhere, "can't read '{s}'", .{path})); };
+        const .some(file) = self.files.load(path) else { return .err(self.fail(nowhere, "can't read '{s}'", .{self.files.shown(path)})); };
         return self.new_file(file);
     };
 

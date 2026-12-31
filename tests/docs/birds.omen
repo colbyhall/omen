@@ -1,0 +1,86 @@
+//! Birds, and how to count them.
+//!
+//! This is a second paragraph.
+
+const std = @import("std");
+const hidden = @import("hidden.omen");
+
+/// Where they live.
+pub const places = @import("more/places.omen");
+pub const nest = places.nest;
+
+/// One kind of bird.
+pub const Bird = struct {
+    /// In English.
+    name: []const u8,
+    // Only a note.
+    seen: u32 = 0,
+    color: Color,
+
+    pub const Color = enum(u8) {
+        black = 1,
+        /// Like a dove.
+        @"white" = 2,
+    };
+
+    /// Nobody has seen it yet.
+    pub const unknown: Bird = .{ .name = "?", .color = .black };
+
+    pub const count = fn(self: *Bird) void { self.seen += 1; };
+
+    const secret = fn(self: Bird) bool { return self.seen > 3; };
+};
+
+/// One that is described here and not there.
+pub const Egg = hidden.Egg;
+pub const Shell = hidden.nested.Shell;
+/// Not called what it is called there.
+pub const EggAgain = hidden.Egg;
+pub const Crow = Bird;
+
+/// Holds things of one type.
+pub const Flock = fn(comptime T: type) type {
+    const limit = 5;
+    return FlockWith(T, limit);
+};
+
+/// Holds a few things of one type.
+pub const FlockWith = fn(comptime T: type, comptime limit: usize) type {
+    if limit == 0 { @compileError("too few"); }
+    return struct {
+        const Self = @This();
+
+        items: [limit]T,
+
+        pub const first = fn(self: Self) T { return self.items[0]; };
+    };
+};
+
+pub const Pair = fn(comptime T: type) type { return [2]T; };
+
+pub const Flags = packed struct(u8) { can_fly: bool, rest: u7 };
+pub const Sound = union(enum) { silent, song: []const u8 };
+pub const Raw = union { whole: u32, half: u16 };
+
+pub const compare = fn(
+    a: Bird,
+    b: Bird,
+) i32 {
+    return 0;
+};
+
+pub const table: [3]u8 = .{
+    1, 2, 3,
+};
+pub var total: usize = 0;
+pub const strlen = extern fn(text: [*]const u8) usize;
+pub const Callback = fn(bird: Bird) void;
+pub const List = std.ArrayList(Bird);
+pub const system = @import("builtin");
+// A mistake, but only for the checker.
+pub const one = two;
+pub const two = one;
+
+const nobody = 1;
+
+test "nothing about this" { }

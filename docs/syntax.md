@@ -63,6 +63,12 @@ pub const Bird = struct {
   test, or if a `//!` isn't at the top.
 - `////` and longer is an ordinary comment.
 
+`omen docs file.omen` prints everything `pub` in a file with its description, without the
+code in the functions. It goes on with the files that are `pub` in it, as in
+`pub const fs = @import("fs.omen");`. A name that comes from another file, like
+`pub const Error = os.Error;`, gets the description from there, unless it has its own.
+`omen docs std` is about the standard library.
+
 ### No closures
 
 Functions never capture. Using a runtime local from an enclosing function is a
@@ -682,8 +688,11 @@ test "half rounds down" {
 ```
 
 `omen test file.omen` runs the tests in a file and in what it imports, except for
-the standard library, which has `omen test std`. It needs no `main`. Everything else
-skips tests, without looking for mistakes in them.
+the standard library. It needs no `main`. Everything else skips tests, without looking
+for mistakes in them.
+
+`omen test std` runs the tests of the standard library that is in the compiler. With a
+path to one of its files, like `std/fs.omen`, it runs those of the library in that folder.
 
 - A test goes next to the functions of a file, not inside a type. Everywhere else,
   `test` is a name like any other.

@@ -103,7 +103,7 @@ pub const generate = fn(gpa: Allocator, program: typed.Program, files: *const Fi
 
     var file: Text = .{ .gpa = gpa };
     file.add("static const char *const rt_files[] = {\n");
-    for f in files.list.items { file.print("    {s},\n", .{quoted(gpa, f.path)}); }
+    for f in files.list.items { file.print("    {s},\n", .{quoted(gpa, f.shown)}); }
     file.add("};\n");
     file.add(files.target.guard(gpa));
     file.add(@embedFile("runtime.h"));

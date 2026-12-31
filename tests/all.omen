@@ -50,6 +50,8 @@ const add_all = fn(self: *Tests) void {
     // What is next to the code it is about.
     self.add(.{ .arguments = &.{ "test", "src/main.omen" }, .stdout = .contains(&.{" passed\n"}) });
     self.add(.{ .arguments = &.{ "test", "std" }, .stdout = .contains(&.{" passed\n"}) });
+    // The files in the folder, instead of the ones in the compiler.
+    self.add(.{ .arguments = &.{ "test", "std/fs.omen" }, .stdout = .contains(&.{" passed\n"}) });
 
     // Whole programs.
     for path in self.files("tests/run") { self.add(.{ .arguments = self.list(&.{ "run", path }), .stdout = self.comments(path) }); }
@@ -111,6 +113,10 @@ const add_all = fn(self: *Tests) void {
 
     // The other commands.
     self.add(.{ .arguments = &.{ "tokens", "tests/tokens/broken.omen" }, .stdout = .saved("tests/tokens/broken.txt") });
+    self.add(.{ .arguments = &.{ "docs", "tests/docs/birds.omen" }, .stdout = .saved("tests/docs/birds.txt") });
+    self.add(.{ .arguments = &.{ "docs", "tests/docs/broken.omen" }, .exit_code = 1, .stderr = .saved("tests/docs/broken.txt") });
+    self.add(.{ .arguments = &.{ "docs", "tests/docs/private.omen" }, .stdout = .exactly("private\n\n    (Nothing in it is 'pub'.)\n") });
+    self.add(.{ .arguments = &.{ "docs", "std" }, .stdout = .contains(&.{ "std.fs\n", "const open = fn(path: []const u8, mode: Mode) Result(File)\n" }) });
     self.add(.{ .arguments = &.{ "parse", "examples/calc.omen" }, .stdout = .saved("tests/examples/calc_tree.txt") });
 };
 

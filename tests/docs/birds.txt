@@ -1,0 +1,91 @@
+birds
+    Birds, and how to count them.
+
+    This is a second paragraph.
+
+    const nest = "high up"
+        Made of twigs.
+
+    const Bird = struct
+        One kind of bird.
+
+        name: []const u8
+            In English.
+
+        seen: u32 = 0
+        color: Color
+
+        const Color = enum(u8)
+            black = 1
+
+            @"white" = 2
+                Like a dove.
+
+        const unknown: Bird = .{ .name = "?", .color = .black }
+            Nobody has seen it yet.
+
+        const count = fn(self: *Bird) void
+
+    const Egg = struct
+        One that is described here and not there.
+
+        size: u32
+
+    const Shell = struct
+        Around an egg.
+
+        is_open: bool
+
+    const EggAgain = hidden.Egg
+        Not called what it is called there.
+        (The same as birds.Egg.)
+
+    const Crow = Bird
+        (The same as birds.Bird.)
+
+    const Flock = fn(comptime T: type) type
+        Holds things of one type.
+        (It has everything that is in birds.FlockWith.)
+
+    const FlockWith = fn(comptime T: type, comptime limit: usize) type
+        Holds a few things of one type.
+
+        items: [limit]T
+        const first = fn(self: Self) T
+
+    const Pair = fn(comptime T: type) type
+
+    const Flags = packed struct(u8)
+        can_fly: bool
+        rest: u7
+
+    const Sound = union(enum)
+        silent
+        song: []const u8
+
+    const Raw = union
+        whole: u32
+        half: u16
+
+    const compare = fn(
+        a: Bird,
+        b: Bird,
+    ) i32
+    const table: [3]u8 = ...
+    var total: usize = 0
+    const strlen = extern fn(text: [*]const u8) usize
+    const Callback = fn(bird: Bird) void
+    const List = std.ArrayList(Bird)
+    const system = @import("builtin")
+    const one = two
+    const two = one
+
+birds.places
+    In another folder.
+
+    const birds = @import("../birds.omen")
+        The file that this one comes from.
+        (The same as birds.)
+
+    const nest = "high up"
+        Made of twigs.

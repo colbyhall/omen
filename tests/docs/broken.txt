@@ -1,0 +1,6 @@
+tests/docs/broken.omen:1:21: error: can't read 'tests/docs/missing.omen'
+    pub const missing = @import("missing.omen");
+                        ^^^^^^^^^^^^^^^^^^^^^^^
+tests/docs/broken_too.omen:1:15: error: expected an expression, found ';'
+    pub const x = ;
+                  ^

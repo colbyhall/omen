@@ -93,7 +93,11 @@ Then use it:
 | `omen run file.omen` | compiles the file and runs it |
 | `omen test file.omen` | runs the `test` blocks in the file and its imports |
 | `omen build file.omen` | compiles the file to `omen-out/` |
+| `omen docs file.omen` | prints what is `pub` in the file, with its descriptions |
 | `omen c file.omen` | prints the generated C |
+
+`omen test std` and `omen docs std` are about the standard library in the compiler. Use a
+path, like `omen test std/std.omen`, for the files on disk.
 
 There is also a Breakout game, which needs SDL 3. With Homebrew on an Apple silicon Mac:
 

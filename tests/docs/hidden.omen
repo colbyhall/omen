@@ -1,0 +1,11 @@
+//! Nobody sees this file, since it isn't 'pub' anywhere.
+
+/// This description is replaced.
+pub const Egg = struct {
+    size: u32,
+};
+
+pub const nested = struct {
+    /// Around an egg.
+    pub const Shell = struct { is_open: bool };
+};

@@ -305,7 +305,7 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
         },
         .embedFile => {
             const path = self.files.resolve_path(self.context.scope.find_file(), try(.ok) self.known_string(args[0]));
-            const .some(text) = self.files.read(path) else { return .err(self.fail(span, "can't read '{s}'", .{path})); };
+            const .some(text) = self.files.read(path) else { return .err(self.fail(span, "can't read '{s}'", .{self.files.shown(path)})); };
             return .ok(self.constant(span, self.string_type(), self.string(text)));
         },
         .typeName => {

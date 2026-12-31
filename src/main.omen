@@ -6,6 +6,7 @@ const build = @import("build.omen");
 const c = @import("c.omen");
 const checker = @import("checker.omen");
 const deep = @import("deep.omen");
+const docs = @import("docs.omen");
 const dump = @import("dump.omen");
 const files_ = @import("files.omen");
 const parser = @import("parser.omen");
@@ -23,13 +24,16 @@ const usage =
     "  run     compile the file and run it\n"
     "  test    run the 'test' blocks in the file and in what it imports\n"
     "  build   compile the file to omen-out/\n"
+    "  docs    print what is 'pub' in the file, with its descriptions\n"
     "  c       print the generated C\n"
     "  parse   print the syntax tree\n"
     "  tokens  print the tokens\n"
     "\n"
     "'run', 'test' and 'build' pass whatever follows the file to the C compiler, such as\n"
     "'-lsqlite3' for a library or 'helper.c' for more code. With 'run', what follows\n"
-    "'--' goes to the program. 'omen test std' tests the standard library.\n"
+    "'--' goes to the program.\n"
+    "\n"
+    "'test' and 'docs' also take 'std', which is the standard library.\n"
     "\n"
     "'--target' is for 'c'. A system is like 'aarch64-macos' or 'x86_64-linux', and\n"
     "this one if it is left out. '--bare' is for 'c' too. It leaves out what the standard\n"
@@ -42,13 +46,14 @@ const Command = enum {
     run,
     @"test",
     build,
+    docs,
     c,
     parse,
     tokens,
 
     // Whether this makes a program for the system it runs on.
     const needs_host = fn(self: Command) bool {
-        return switch self { .run | .@"test" | .build => true, .c | .parse | .tokens => false };
+        return switch self { .run | .@"test" | .build => true, .docs | .c | .parse | .tokens => false };
     };
 };
 
@@ -102,10 +107,11 @@ const main = fn() void {
     }
     if for_cc.len > 0 && !command.needs_host() { fail_usage(); }
 
-    // The standard library is part of the compiler, so it has no other path.
-    const path = if files.for_tests && mem.eql(u8, rest[0], "std") { files_.std_path } else { rest[0] };
+    // It is part of the compiler, so it can't always have a path.
+    const is_std = (files.for_tests || command == .docs) && mem.eql(u8, rest[0], "std");
+    const path = if is_std { files_.std_path } else { files.first_path(rest[0]) };
     const .ok(source) = files.read_file(path) else .err(problem) {
-        stop(1, "can't read {s}: {any}\n", .{ path, problem });
+        stop(1, "can't read {s}: {any}\n", .{ rest[0], problem });
     };
     if command == .tokens {
         print_tokens(source);
@@ -117,6 +123,13 @@ const main = fn() void {
         for mistake in tree.mistakes { print_diagnostic(gpa, &files, mistake); }
         if tree.mistakes.len > 0 { std.process.exit(1); }
         std.io.print("{s}", .{dump.file(gpa, tree.file, tree.doc)});
+        return;
+    }
+    if command == .docs {
+        const found = docs.collect(&files);
+        for mistake in found.mistakes { print_diagnostic(gpa, &files, mistake); }
+        if found.mistakes.len > 0 { std.process.exit(1); }
+        docs.print(found);
         return;
     }
 
@@ -199,6 +212,6 @@ const print_message = fn(gpa: mem.Allocator, files: *const Files, span: Span, ki
         i += 1;
     }
     std.io.write(.stderr, "{s}:{d}:{d}: {s}: {s}\n    {s}\n    {s}\n", .{
-        at.file.path, at.line, at.column, kind, message, source[line_start..line_end], marker.items,
+        at.file.shown, at.line, at.column, kind, message, source[line_start..line_end], marker.items,
     });
 };

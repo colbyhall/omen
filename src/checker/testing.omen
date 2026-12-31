@@ -111,7 +111,7 @@ const call_testing = fn(self: *Checker, span: Span, name: []const u8, values: []
 // What a message starts with, like `list.omen:12:5`.
 const place_of_failure = fn(self: *Checker, span: Span) *Node {
     const at = self.files.locate(span.start);
-    const text = std.fmt.alloc(self.gpa, "{s}:{d}:{d}", .{ at.file.path, at.line, at.column });
+    const text = std.fmt.alloc(self.gpa, "{s}:{d}:{d}", .{ at.file.shown, at.line, at.column });
     return self.constant(span, self.string_type(), self.string(text));
 };
 
