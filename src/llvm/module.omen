@@ -59,7 +59,8 @@ pub const Kind = union(enum) {
     inside: struct { base: Ref, offset: Ref },
 };
 
-pub const Linkage = enum(u32) { external = 0, internal = 3, private = 9 };
+// A weak one gives way to another with the same name.
+pub const Linkage = enum(u32) { external = 0, internal = 3, private = 9, weak = 16 };
 
 pub const Global = struct {
     name: []const u8,

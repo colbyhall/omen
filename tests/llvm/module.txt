@@ -27,6 +27,7 @@ target triple = "arm64-apple-macosx11.0.0"
 @row = internal global ptr getelementptr inbounds (i8, ptr @text, i64 2)
 @elsewhere = external global i32
 @shared = dso_local global i32 5
+@replaceable = weak dso_local global i32 6
 @left = internal global ptr @right
 @right = internal global ptr @left
 

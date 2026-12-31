@@ -4,6 +4,7 @@
 // variable makes a copy, which LLVM leaves out if it can.
 
 const std = @import("std");
+const checked = @import("checked.omen");
 const function = @import("function.omen");
 const ir = @import("../ir.omen");
 const llvm = @import("../llvm.omen");
@@ -702,6 +703,9 @@ pub const Writer = struct {
                 _ => @panic("floats don't have this"),
             }, left, right);
         }
+        if op == .mul || op == .mul_wrap || op == .mul_saturate {
+            if const .int(whole) = stored(step.type) { if whole.bits == 128 { self.g.multiplies_wide = true; } }
+        }
         const always: ?function.Binary = switch op {
             .both => .some(.both),
             .either => .some(.either),
@@ -715,7 +719,7 @@ pub const Writer = struct {
         const .int(int) = stored(step.type) else { @panic("expected a whole number"); };
         switch op {
             .add | .sub | .mul => {
-                const result = self.with_overflow(op, int, left, right);
+                const result = checked.math(self.g, f, op, int, left, right);
                 self.check_text(self.is_not(result.is_wrong), "integer overflow", step.span);
                 return result.value;
             },
@@ -729,7 +733,7 @@ pub const Writer = struct {
                 return f.call(known.type, known.ref, &.{ left, right }, .none);
             },
             .mul_saturate => {
-                const result = self.with_overflow(.mul, int, left, right);
+                const result = checked.math(self.g, f, .mul, int, left, right);
                 const zero = self.number(int, .zero);
                 var limit = self.number(int, int.max());
                 if int.is_signed {
@@ -745,39 +749,6 @@ pub const Writer = struct {
     const number = fn(self: *Writer, int: Int, known: Number) Ref { return self.g.module.int(self.g.int_type(int), known.to_bits()); };
 
     const is_not = fn(self: *Writer, known: Ref) Ref { return self.f.binary(.one, known, self.g.module.int(self.g.bit, 1)); };
-
-    // `is_wrong` says whether the value doesn't fit.
-    const Checked = struct { value: Ref, is_wrong: Ref };
-
-    const with_overflow = fn(self: *Writer, op: Step.Math, int: Int, left: Ref, right: Ref) Checked {
-        if op == .mul && int.is_signed && int.bits == 128 { return self.multiply_wide(int, left, right); }
-        const what = switch op { .add => "add", .sub => "sub", _ => "mul" };
-        const name = std.fmt.alloc(self.g.gpa, "llvm.{s}{s}.with.overflow.i{d}", .{ sign_letter(int), what, int.bits });
-        const t = self.g.int_type(int);
-        const both = self.g.module.type_of(.fields(.{ .types = &.{ t, self.g.bit } }));
-        const known = self.g.intrinsic(name, both, &.{ t, t });
-        const result = self.f.call(known.type, known.ref, &.{ left, right }, .none);
-        return .{ .value = self.f.part(result, 0), .is_wrong = self.f.part(result, 1) };
-    };
-
-    // LLVM calls a function for this on Linux, which only comes with Clang. So this multiplies
-    // without the signs.
-    const multiply_wide = fn(self: *Writer, int: Int, left: Ref, right: Ref) Checked {
-        const f = self.f;
-        const zero = self.number(int, .zero);
-        const is_left_negative = f.compare(.less_signed, left, zero);
-        const is_right_negative = f.compare(.less_signed, right, zero);
-        const is_negative = f.binary(.one, is_left_negative, is_right_negative);
-        const a = f.select(is_left_negative, f.binary(.sub, zero, left), left);
-        const b = f.select(is_right_negative, f.binary(.sub, zero, right), right);
-        const size = self.with_overflow(.mul, .{ .is_signed = false, .bits = 128 }, a, b);
-        // There is one more negative number than positive ones.
-        const limit = f.binary(.add, self.number(int, int.max()), f.cast(.extend, is_negative, self.g.int_type(int)));
-        return .{
-            .value = f.select(is_negative, f.binary(.sub, zero, size.value), size.value),
-            .is_wrong = f.binary(.either, size.is_wrong, f.compare(.greater, size.value, limit)),
-        };
-    };
 
     const divide = fn(self: *Writer, step: Step, op: Step.Math, int: Int, left: Ref, right: Ref) Ref {
         const f = self.f;
