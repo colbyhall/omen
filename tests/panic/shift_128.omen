@@ -1,7 +1,9 @@
 // An amount that is only small if its upper half is ignored.
+const show = @import("../show.omen").show;
+
 const f = fn(x: u32, n: u128) u32 { return x << n; };
 pub const main = fn() void {
-    @print(f(5, 3)); //= 40
-    @print(f(5, (1 << 64) + 3));
+    show(f(5, 3)); //= 40
+    show(f(5, (1 << 64) + 3));
 };
 //! shift by too many bits

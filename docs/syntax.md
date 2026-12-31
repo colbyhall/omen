@@ -773,8 +773,6 @@ More built-in functions:
 - `@tag(x)` is the variant that a union has, as an enum. `std.tag(x)` is the same.
 - `@variant(x, "name")` is a `?T` with what that variant holds. It is for code
   that goes through `@typeInfo`; otherwise use a pattern.
-- `@print(x)` prints any value and a line end, without having to import `std`. A
-  string is printed as it is, and everything else like `{any}`.
 
 The standard library so far:
 
@@ -979,14 +977,14 @@ The standard library so far:
 
   ```zig
   const ended = try(.ok) std.process.run(&.{ "cc", "-o", "tool", "tool.c" }, .{});
-  if const .exited(0) = ended { @print("it worked"); }
+  if const .exited(0) = ended { std.io.print("it worked\n", .{}); }
 
   const output = try(.ok) std.process.capture(gpa, &.{"./tool"}, .{ .timeout_ms = .some(1000) });
   defer output.deinit(gpa);
   switch output.ended {
       .exited(code) => std.io.print("{d}: {s}", .{ code, output.stdout }),
       .signal(number) => std.io.print("stopped by signal {d}\n", .{number}),
-      .timed_out => @print("it took too long"),
+      .timed_out => std.io.print("it took too long\n", .{}),
   }
   ```
 

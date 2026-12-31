@@ -1,5 +1,7 @@
 // Programs that are fine, though they may not look like it. This prints nothing.
 
+const show = @import("../show.omen").show;
+
 const main = fn() void { };
 
 // Tests are skipped when they don't run, also if they are wrong.
@@ -13,7 +15,7 @@ const c4 = struct { const f = fn(c: bool, a: i32, b: i64) bool { return a == if 
 const c5 = struct { const f = fn(c: bool) i32 { if c { return 1; } else { return 2; } }; };
 const c6 = struct { const f = fn() i32 { while true { } }; };
 const c7 = struct { const main = fn() void { if true { return; 1 } }; };
-const c8 = struct { const main = fn() void { const x: i32 = b: { break :b 1; 2 }; @print(x); }; };
+const c8 = struct { const main = fn() void { const x: i32 = b: { break :b 1; 2 }; show(x); }; };
 const c9 = struct { const A = struct { a: ?*A, b: []B }; const B = struct { a: A }; };
 const c10 = struct { const f = fn(b: bool, n: u8) i32 { switch b { true => return 1, false => switch n { 0..=99 => return 2, 100..=255 => return 3 } } }; };
 const c11 = struct { const f = fn(n: u32) u32 { if n == 0 { return 0; } return 1 + f(n - 1); }; const x = f(900); };

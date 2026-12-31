@@ -1,7 +1,8 @@
 const std = @import("std");
+const show = @import("../show.omen").show;
 
 const finish = fn(message: []const u8) noreturn {
-    @print(message);
+    show(message);
     std.process.exit(0);
 };
 
@@ -34,16 +35,16 @@ const describe = fn(comptime T: type) []const u8 {
 };
 
 const main = fn() void {
-    @print(value_or_finish(.some(4))); //== 4
-    @print(pick(2)); //== 20
-    @print(@typeName(@TypeOf(forever))); //== fn() noreturn
-    @print(describe(@TypeOf(finish))); //== never returns
-    @print(describe(@TypeOf(pick))); //== returns
+    show(value_or_finish(.some(4))); //== 4
+    show(pick(2)); //== 20
+    show(@typeName(@TypeOf(forever))); //== fn() noreturn
+    show(describe(@TypeOf(finish))); //== never returns
+    show(describe(@TypeOf(pick))); //== returns
 
     var numbers: [2]i32 = .{ 1, 3 };
     const handler: Handler = .{ .fail = finish };
     const x = if numbers[0] == 1 { pick(numbers[0]) } else { handler.fail("handler") };
-    @print(x); //== 10
-    defer @print("this doesn't run");
+    show(x); //== 10
+    defer show("this doesn't run");
     forever(); //== first
 };

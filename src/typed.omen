@@ -485,8 +485,6 @@ pub const Node = struct {
         call_value: struct { callee: *Node, args: []const *Node },
         // `@panic`, with a string.
         panic: *Node,
-        // `@print`, which is a call to std/io.omen. Only works when the program runs.
-        print: *Node,
         // The call that says what is wrong after `@expect` or `@expectEqual`.
         unexpected: *Node,
         // `if const pattern = operand`. Only used as a condition.

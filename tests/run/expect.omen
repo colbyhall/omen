@@ -1,5 +1,7 @@
 // `@expect` and `@expectEqual`, which also work outside tests.
 
+const show = @import("../show.omen").show;
+
 const Point = struct { x: i32, y: i32 };
 const Color = enum { red, green };
 
@@ -32,7 +34,7 @@ const main = fn() void {
     @expectEqual(bytes[0..], "ab");
     const some: ?i32 = .some(calls);
     @expectEqual(some, .some(6));
-    @print(calls);
+    show(calls);
     //== 6
     if calls == 1 { @expect(false); }
 };

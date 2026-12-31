@@ -1,5 +1,7 @@
 // `defer`, `try` and `const ... else`.
 
+const show = @import("../show.omen").show;
+
 const Result = fn(comptime T: type, comptime E: type) type {
     return union(enum) { ok: T, err: E };
 };
@@ -13,7 +15,7 @@ var log: i32 = 0;
 const note = fn(n: i32) void { log = log *% 10 + n; };
 
 const flush = fn() void {
-    @print(log);
+    show(log);
     log = 0;
 };
 
@@ -244,25 +246,25 @@ const collect = fn(n: i32) Result(i32, Bad) {
 const known_ok = collect(10);
 const known_err = collect(0);
 
-const show = fn(r: Result(i32, Bad)) void {
+const show_result = fn(r: Result(i32, Bad)) void {
     switch r {
-        .ok(n) => @print(n),
-        .err(.empty) => @print("empty"),
-        .err(.too_big(n)) => { @print("too big"); @print(n); },
+        .ok(n) => show(n),
+        .err(.empty) => show("empty"),
+        .err(.too_big(n)) => { show("too big"); show(n); },
     }
 };
 
 const main = fn() void {
     order(); flush(); //= 43521
-    @print(before()); //= 1
-    @print(block_value()); //= 213
+    show(before()); //= 1
+    show(block_value()); //= 213
     loops(); //= 99299 77878
-    @print(inner_jumps(0)); flush(); //= 0 116
-    @print(inner_jumps(1)); flush(); //= 1 116
-    @print(inner_jumps(2)); flush(); //= 2 115
+    show(inner_jumps(0)); flush(); //= 0 116
+    show(inner_jumps(1)); flush(); //= 1 116
+    show(inner_jumps(2)); flush(); //= 2 115
     machine(); flush(); //= 12
     var shared = Shared.{ .depth = 0 };
-    @print(shared.visit(4)); @print(shared.depth); //= 5 0
+    show(shared.visit(4)); show(shared.depth); //= 5 0
 
     for n in 0..3 { _ = pick(@cast(i32, n)); flush(); } //= 521 5621 521
     _ = pick(7); flush(); //= 5371
@@ -273,34 +275,34 @@ const main = fn() void {
     const a = Node.{ .value = 3, .next = .some(&b) };
     _ = find(.some(&a), 4); _ = find(.some(&a), 8); flush(); //= 41
 
-    show(quarter(40)); flush(); //= 10 2
-    show(quarter(0)); flush(); //= empty 1
+    show_result(quarter(40)); flush(); //= 10 2
+    show_result(quarter(0)); flush(); //= empty 1
     //== too big
-    show(quarter(300)); flush(); //= 300 1
-    show(quarter(1)); flush(); //= empty 1
+    show_result(quarter(300)); flush(); //= 300 1
+    show_result(quarter(1)); flush(); //= empty 1
 
     for n in 0..4 {
         switch run_steps(@cast(i32, n)) {
-            .failed(.too_big(x)) => @print(x),
-            .failed(.empty) | .extra => @print("other"),
-            .total(t) => @print(t),
-            .wait(w) => @print(w),
-            .done => @print("done"),
+            .failed(.too_big(x)) => show(x),
+            .failed(.empty) | .extra => show("other"),
+            .total(t) => show(t),
+            .wait(w) => show(w),
+            .done => show("done"),
         }
     }
     //= done 3 9 7
     _ = save_all(1); _ = save_all(-1); flush(); //= 3
-    @print(if const .some(n) = next_value(&a) { n } else { 0 }); //= 9
-    @print(if const .some(n) = next_value(&b) { n } else { 0 }); //= 0
+    show(if const .some(n) = next_value(&a) { n } else { 0 }); //= 9
+    show(if const .some(n) = next_value(&b) { n } else { 0 }); //= 0
     const .ok(yes) = both(.ok(4)) else { return; };
-    @print(yes); //= true
+    show(yes); //= true
 
-    @print(unwrap(half(8))); @print(unwrap(half(0))); //= 4 -1
-    @print(unwrap_named(half(8))); @print(unwrap_named(half(0))); @print(unwrap_named(half(101))); //= 4 0 -101
-    @print(first_big(&.{ 0, 4, 60, 8 })); @print(first_big(&.{ 0, 1, 9 })); //= 2015 -2
-    @print(change()); //= 515
+    show(unwrap(half(8))); show(unwrap(half(0))); //= 4 -1
+    show(unwrap_named(half(8))); show(unwrap_named(half(0))); show(unwrap_named(half(101))); //= 4 0 -101
+    show(first_big(&.{ 0, 4, 60, 8 })); show(first_big(&.{ 0, 1, 9 })); //= 2015 -2
+    show(change()); //= 515
 
-    @print(field_count(Node)); @print(field_count(i32)); //= 2 0
-    @print(describe(true)); @print(describe(struct { x: i32 }.{ .x = 6 })); //= 1 6
-    show(known_ok); show(collect(10)); show(known_err); //= 38 38 empty
+    show(field_count(Node)); show(field_count(i32)); //= 2 0
+    show(describe(true)); show(describe(struct { x: i32 }.{ .x = 6 })); //= 1 6
+    show_result(known_ok); show_result(collect(10)); show_result(known_err); //= 38 38 empty
 };

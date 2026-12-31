@@ -1,5 +1,6 @@
 // What is printed is collected first, and nothing of it gets lost.
 const std = @import("std");
+const show = @import("../show.omen").show;
 const print = std.io.print;
 
 const exit = extern fn(code: i32) void;
@@ -7,12 +8,12 @@ const exit = extern fn(code: i32) void;
 const Id = struct { number: u32, name: []const u8 };
 
 const main = fn() void {
-    // `@print` and `std.io` share the same buffer.
-    @print("first");
+    // Both ways to print share the same buffer.
+    show("first");
     print("second\n", .{});
-    @print(3);
+    show(3);
     //= first second 3
-    @print(Id.{ .number = 4, .name = "x" });
+    show(Id.{ .number = 4, .name = "x" });
     //== .{ .number = 4, .name = "x" }
     print("no line end, ", .{});
     std.io.flush();

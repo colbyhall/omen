@@ -1,4 +1,6 @@
-const f = fn(a: []const u8, b: []const u8) void { for x, y in a, b { @print(x + y); } };
+const show = @import("../show.omen").show;
+
+const f = fn(a: []const u8, b: []const u8) void { for x, y in a, b { show(x + y); } };
 pub const main = fn() void {
     f("ab", "c");
 };

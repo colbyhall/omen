@@ -39,16 +39,16 @@ test "equal text" {
 
 test "try with a value" {
     const text = try(.ok) read("a");
-    @print(text);
+    std.debug.print("{s}\n", .{text});
 }
 
 test "try without a value" {
     const start = try(.some) std.string.find("a", "b");
-    @print(start);
+    std.debug.print("{d}\n", .{start});
 }
 
 test "panic" {
-    @print("before");
+    std.debug.print("before\n", .{});
     std.io.print("it", .{});
     const items: [_]u8 = .{ 1, 2 };
     for i in 0..3 { _ = items[i]; }

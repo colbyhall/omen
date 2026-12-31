@@ -753,7 +753,7 @@ const Generator = struct {
             .switch_(switch_) => return self.switch_expr(node, switch_),
             .matches(_) => @panic("a pattern is only used as a condition"),
             .concat(_) | .compile_error(_) | .box(_) | .make_type(_) => @panic("this only exists while compiling"),
-            .print(call) | .unexpected(call) => return self.expr(call),
+            .unexpected(call) => return self.expr(call),
             .bits(b) => {
                 const field = packed_field(b.base.type, b.index);
                 const moved = self.format("({s} >> {d})", .{ self.expr(b.base), field.bit });
@@ -1440,7 +1440,7 @@ const has_effects = fn(node: *const Node) bool {
             const otherwise = if const .some(else_) = branches.else_ { has_effects(else_) } else { false };
             has_effects(branches.condition) || has_effects(branches.then) || otherwise
         },
-        .call(_) | .call_value(_) | .print(_) | .unexpected(_) | .panic(_) | .block(_) | .loop(_) | .switch_(_) => true,
+        .call(_) | .call_value(_) | .unexpected(_) | .panic(_) | .block(_) | .loop(_) | .switch_(_) => true,
         .concat(_) | .compile_error(_) | .box(_) | .make_type(_) => @panic("this only exists while compiling"),
     };
 };

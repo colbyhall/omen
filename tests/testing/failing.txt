@@ -17,9 +17,9 @@ failed: try with a value
 failed: try without a value
     tests/testing/failing.omen:46:19: this 'try' found .none
 failed: panic
+    before
     tests/testing/failing.omen:54:31: panic: there is no item 2, since the length is 2
     it printed:
-        before
         it
 failed: crash
     it crashed with SIGABRT

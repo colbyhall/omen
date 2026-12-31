@@ -1,3 +1,5 @@
+const show = @import("../show.omen").show;
+
 const List = fn(comptime T: type) type {
     return struct {
         const Self = @This();
@@ -102,12 +104,12 @@ const dump = fn(value: anytype) void {
     if const .@"struct"(info) = @typeInfo(T) {
         comptime for field, i in info.fields, 0.. {
             if field.type == bool { continue; }
-            @print(i);
-            @print(field.name);
-            @print(@field(value, field.name));
+            show(i);
+            show(field.name);
+            show(@field(value, field.name));
         }
     } else {
-        @print(value);
+        show(value);
     }
 };
 
@@ -140,56 +142,56 @@ pub const main = fn() void {
     list.append(5);
     list.append(3);
     list.append(9);
-    @print(list.sum()); //= 17
-    if const .some(n) = list.last() { @print(n); } //= 9
+    show(list.sum()); //= 17
+    if const .some(n) = list.last() { show(n); } //= 9
     sort(i32, list.items, down);
-    for n in list.items { @print(n); } //= 9 5 3
+    for n in list.items { show(n); } //= 9 5 3
 
     var words: [2][]const u8 = .{ "", "" };
     var names = List([]const u8).init(&words);
     names.append("ada");
-    if const .some(name) = names.last() { @print(name); } //= ada
+    if const .some(name) = names.last() { show(name); } //= ada
     var none = List(bool).empty;
-    if const .none = none.last() { @print(none.items.len); } //= 0
+    if const .none = none.last() { show(none.items.len); } //= 0
 
     // The same arguments give the same type.
     const again: List(i32) = list;
-    @print(again.capacity); //= 4
-    @print(@typeName(List(i32))); //= List(i32)
-    @print(@typeName(Matrix(2, 3))); //== Matrix(2, 3)
-    @print(@typeName(?*const List(u8))); //== ?*const List(u8)
+    show(again.capacity); //= 4
+    show(@typeName(List(i32))); //= List(i32)
+    show(@typeName(Matrix(2, 3))); //== Matrix(2, 3)
+    show(@typeName(?*const List(u8))); //== ?*const List(u8)
 
     const r: Result(i32, []const u8) = .err("bad");
-    switch r { .ok(n) => @print(n), .err(e) => @print(e) } //= bad
+    switch r { .ok(n) => show(n), .err(e) => show(e) } //= bad
 
     var m = Matrix(2, 2).{ .cells = .{ 1, 2, 3, 4 } };
     m.at(1, 0).* += 0.5;
-    @print(m.cells[2]); //= 3.5
+    show(m.cells[2]); //= 3.5
 
     var i: i32 = 4;
-    @print(max(i, 9)); //= 9
-    @print(max(2.5, 1.5)); //= 2.5
+    show(max(i, 9)); //= 9
+    show(max(2.5, 1.5)); //= 2.5
     const biggest = max(7, 12);
-    @print(biggest); //= 12
-    @print(power(5, 3)); //= 243
+    show(biggest); //= 12
+    show(power(5, 3)); //= 243
 
-    @print(kind(i32)); //== 32 bits
-    @print(kind(Point)); //== a point
-    @print(kind(u8)); //= unsigned
-    @print(kind([]const u8)); //== slice of u8
-    @print(kind(?u8)); //= optional
-    @print(kind(f32)); //= other
+    show(kind(i32)); //== 32 bits
+    show(kind(Point)); //== a point
+    show(kind(u8)); //= unsigned
+    show(kind([]const u8)); //== slice of u8
+    show(kind(?u8)); //= optional
+    show(kind(f32)); //= other
 
     const p = Point.{ .x = 3 };
-    @print(p.scaled(i)); //= 12
-    @print(p.scaled(5)); //= 15
+    show(p.scaled(i)); //= 12
+    show(p.scaled(5)); //= 15
     var q = p;
     q.x = 8;
     dump(q); //= 0 x 8 2 name p
     dump(i); //= 4
-    @print(comptime has_field(Point, "big")); //= true
-    @print(comptime has_field(Point, "small")); //= false
-    @print(@typeName(Smallest(300))); //= u16
+    show(comptime has_field(Point, "big")); //= true
+    show(comptime has_field(Point, "small")); //= false
+    show(@typeName(Smallest(300))); //= u16
     const small: Smallest(300) = 299;
-    @print(small); //= 299
+    show(small); //= 299
 };

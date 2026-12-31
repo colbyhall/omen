@@ -1,3 +1,5 @@
+const show = @import("../show.omen").show;
+
 const big: u64 = 18_446_744_073_709_551_615;
 const Id = u32;
 const next = first + 1;
@@ -9,67 +11,67 @@ const float = fn(x: f64) f64 { return x; };
 const small = fn(x: f32) f32 { return x; };
 
 pub const main = fn() void {
-    @print(big); //= 18446744073709551615
-    @print(next); //= 7
-    @print(id(7) / id(-2)); //= -3
-    @print(id(7) % id(-2)); //= 1
-    @print(id(-7) % id(2)); //= -1
-    @print(1 + 2 * 3 - 4); //= 3
-    @print(id(1) + 2 * 3 - 4); //= 3
-    @print(id(-5) >> 1); //= -3
-    @print(byte(255) << 1); //= 254
-    @print(~byte(1)); //= 254
-    @print(~id(1)); //= -2
-    @print(byte(12) & 10 | 1 ^ 3); //= 10
-    @print(byte(6) & 3 == 2); //= true
+    show(big); //= 18446744073709551615
+    show(next); //= 7
+    show(id(7) / id(-2)); //= -3
+    show(id(7) % id(-2)); //= 1
+    show(id(-7) % id(2)); //= -1
+    show(1 + 2 * 3 - 4); //= 3
+    show(id(1) + 2 * 3 - 4); //= 3
+    show(id(-5) >> 1); //= -3
+    show(byte(255) << 1); //= 254
+    show(~byte(1)); //= 254
+    show(~id(1)); //= -2
+    show(byte(12) & 10 | 1 ^ 3); //= 10
+    show(byte(6) & 3 == 2); //= true
 
-    @print(byte(250) +% 10); //= 4
-    @print(byte(5) -% 10); //= 251
-    @print(byte(16) *% 17); //= 16
-    @print(byte(250) +| 10); //= 255
-    @print(byte(5) -| 10); //= 0
-    @print(byte(100) *| 3); //= 255
-    @print(id(-2_147_483_648) -| 1); //= -2147483648
-    @print(id(-2_147_483_648) *| -2); //= 2147483647
-    @print(id(-2_147_483_648) *| 2); //= -2147483648
-    @print(id(2_147_483_647) +% 1); //= -2147483648
+    show(byte(250) +% 10); //= 4
+    show(byte(5) -% 10); //= 251
+    show(byte(16) *% 17); //= 16
+    show(byte(250) +| 10); //= 255
+    show(byte(5) -| 10); //= 0
+    show(byte(100) *| 3); //= 255
+    show(id(-2_147_483_648) -| 1); //= -2147483648
+    show(id(-2_147_483_648) *| -2); //= 2147483647
+    show(id(-2_147_483_648) *| 2); //= -2147483648
+    show(id(2_147_483_647) +% 1); //= -2147483648
 
     // The same again, worked out while compiling.
     const b: u8 = 250;
     const n: i32 = -2_147_483_648;
-    @print(b +% 10); //= 4
-    @print(b +| 10); //= 255
-    @print(b << 1); //= 244
-    @print(n -% 1); //= 2147483647
-    @print(n *| -2); //= 2147483647
-    @print(~b); //= 5
-    @print(-7 / 2); //= -3
-    @print(-7 % 2); //= -1
+    show(b +% 10); //= 4
+    show(b +| 10); //= 255
+    show(b << 1); //= 244
+    show(n -% 1); //= 2147483647
+    show(n *| -2); //= 2147483647
+    show(~b); //= 5
+    show(-7 / 2); //= -3
+    show(-7 % 2); //= -1
 
-    @print(float(1) / 3); //= 0.3333333333333333
-    @print(float(0.1) + 0.2); //= 0.30000000000000004
-    @print(small(0.1)); //= 0.1
-    @print(small(0.1) + 0.2); //= 0.3
-    @print(float(-7.5) % 2); //= -1.5
-    @print(-7.5 % -2.0); //= -1.5
-    @print(-float(2)); //= -2
+    show(float(1) / 3); //= 0.3333333333333333
+    show(float(0.1) + 0.2); //= 0.30000000000000004
+    show(small(0.1)); //= 0.1
+    show(small(0.1) + 0.2); //= 0.3
+    show(float(-7.5) % 2); //= -1.5
+    show(-7.5 % -2.0); //= -1.5
+    show(-float(2)); //= -2
 
-    @print(@cast(u8, id(200))); //= 200
-    @print(@cast(i32, float(-3.99))); //= -3
-    @print(@cast(i32, 3.7)); //= 3
-    @print(@cast(f32, id(3)) / 2); //= 1.5
-    @print(@truncate(u8, id(-1))); //= 255
-    @print(@truncate(u8, id(513))); //= 1
-    @print('a'); //= 97
-    @print('\n'); //= 10
-    @print('é'); //= 233
-    @print(0xff + 0b11 + 0o7); //= 265
+    show(@cast(u8, id(200))); //= 200
+    show(@cast(i32, float(-3.99))); //= -3
+    show(@cast(i32, 3.7)); //= 3
+    show(@cast(f32, id(3)) / 2); //= 1.5
+    show(@truncate(u8, id(-1))); //= 255
+    show(@truncate(u8, id(513))); //= 1
+    show('a'); //= 97
+    show('\n'); //= 10
+    show('é'); //= 233
+    show(0xff + 0b11 + 0o7); //= 265
 
     var wide: i64 = id(-5);
     wide += byte(3);
-    @print(wide); //= -2
+    show(wide); //= -2
     const mixed = byte(3) + wide;
-    @print(mixed); //= 1
+    show(mixed); //= 1
     const half: f64 = id(5);
-    @print(half / 2); //= 2.5
+    show(half / 2); //= 2.5
 };

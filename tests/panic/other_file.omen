@@ -1,6 +1,7 @@
 const nth = @import("import/items.omen").nth;
+const show = @import("../show.omen").show;
 
 pub const main = fn() void {
-    @print(nth(&.{ 1, 2, 3 }, 3));
+    show(nth(&.{ 1, 2, 3 }, 3));
 };
 //! tests/panic/import/items.omen:2:18: panic: there is no item 3, since the length is 3

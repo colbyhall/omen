@@ -1,8 +1,10 @@
+const show = @import("../show.omen").show;
+
 const Kind = enum(u8) { a, b };
 const Flags = packed struct(u16) { kind: Kind, other: bool };
 pub const main = fn() void {
     var number: u16 = 7;
     const flags = @bitCast(Flags, number);
-    @print(flags.kind);
+    show(flags.kind);
 };
-//! packed_enum.omen:6:12: panic: no variant of Kind has this number
+//! packed_enum.omen:8:10: panic: no variant of Kind has this number

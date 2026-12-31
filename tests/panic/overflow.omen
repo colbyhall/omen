@@ -1,5 +1,7 @@
+const show = @import("../show.omen").show;
+
 const f = fn(x: u8) u8 { return x + 1; };
 pub const main = fn() void {
-    @print(f(255));
+    show(f(255));
 };
 //! integer overflow

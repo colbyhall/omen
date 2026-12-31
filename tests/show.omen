@@ -1,0 +1,7 @@
+const std = @import("std");
+
+// Prints any value on a line of its own.
+pub const show = fn(value: anytype) void {
+    const T = @TypeOf(value);
+    std.io.print(comptime if T == []const u8 || T == []u8 { "{s}\n" } else { "{any}\n" }, .{value});
+};

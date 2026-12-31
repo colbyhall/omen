@@ -86,8 +86,8 @@ tests/wrong/types.omen:49:43: error: '.none' doesn't take a value
     const c6 = fn(u: ?i32) bool { return u == .none(5); };
                                               ^^^^^^^^
 tests/wrong/types.omen:51:12: error: this has no value to give 'c8'
-    const c8 = comptime { @print(5); };
-               ^^^^^^^^^^^^^^^^^^^^^^^
+    const c8 = comptime { if true { } };
+               ^^^^^^^^^^^^^^^^^^^^^^^^
 tests/wrong/types.omen:52:47: error: this 'switch' doesn't handle '.b'
     const c9 = fn(u: U) bool { return switch @tag(u) { .a => true }; };
                                                   ^

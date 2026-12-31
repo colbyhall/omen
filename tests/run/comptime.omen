@@ -1,5 +1,7 @@
 // Code that runs while compiling.
 
+const show = @import("../show.omen").show;
+
 const fib = fn(n: u32) u64 {
     return if n < 2 { @cast(u64, n) } else { fib(n - 1) + fib(n - 2) };
 };
@@ -99,37 +101,37 @@ comptime {
 }
 
 pub const main = fn() void {
-    @print(fib_20); //= 6765
-    @print(fib(10)); //= 55
-    @print(Point.{ .x = 1 }.y); //= 9
-    @print(squares[7] + squares[2]); //= 53
-    for x in squares[5..] { @print(x); } //= 25 36 49
+    show(fib_20); //= 6765
+    show(fib(10)); //= 55
+    show(Point.{ .x = 1 }.y); //= 9
+    show(squares[7] + squares[2]); //= 53
+    for x in squares[5..] { show(x); } //= 25 36 49
     const length = comptime count_letters("banana", 'a');
     var room: [count_letters("banana", 'n')]u8 = .{ 1, 2 };
-    @print(room.len + length); //= 5
-    @print(room[1]); //= 2
+    show(room.len + length); //= 5
+    show(room[1]); //= 2
     changed += 1;
-    @print(changed); //= 27
+    show(changed); //= 27
     const at_compile_time = comptime walk(2);
-    @print(at_compile_time == walk(2)); //= true
-    @print(at_compile_time); //= 36
-    @print(comptime collatz(6)); //= 8
-    @print(collatz(6)); //= 8
-    @print(comptime stacked()); //= 145
-    @print(stacked()); //= 145
-    @print(chain.value); //= 1
-    if const .some(last) = chain.next { @print(last.value); } //= 8
-    @print(greeting.len); //= 12
-    @print(greeting[7..]); //= world
-    @print(comptime joined(3)); //= ababab
+    show(at_compile_time == walk(2)); //= true
+    show(at_compile_time); //= 36
+    show(comptime collatz(6)); //= 8
+    show(collatz(6)); //= 8
+    show(comptime stacked()); //= 145
+    show(stacked()); //= 145
+    show(chain.value); //= 1
+    if const .some(last) = chain.next { show(last.value); } //= 8
+    show(greeting.len); //= 12
+    show(greeting[7..]); //= world
+    show(comptime joined(3)); //= ababab
     comptime const twice = fast(3) * 2;
-    @print(twice); //= 18
+    show(twice); //= 18
     const day: Weekday = .wed;
-    @print(day); //= .wed
+    show(day); //= .wed
     switch day {
-        .mon | .tue => @print(0),
-        .wed => @print(16), //= 16
+        .mon | .tue => show(0),
+        .wed => show(16), //= 16
     }
     const x = comptime { var n: i32 = 1; while n < 100 { n *= 3; } n };
-    @print(x); //= 243
+    show(x); //= 243
 };

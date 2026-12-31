@@ -1,8 +1,10 @@
+const show = @import("../show.omen").show;
+
 const Answer = enum(i32) { no, yes };
 const abs = extern fn(Answer) Answer;
 const twice = extern("abs") fn(i32) Answer;
 pub const main = fn() void {
-    @print(abs(.yes)); //= .yes
-    @print(twice(-2));
+    show(abs(.yes)); //= .yes
+    show(twice(-2));
 };
-//! enum_from_c.omen:6:12: panic: no variant of Answer has this number
+//! enum_from_c.omen:8:10: panic: no variant of Answer has this number

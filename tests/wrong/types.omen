@@ -48,7 +48,7 @@ const c4 = fn(u: U) i32 { return @tag(u); };
 const c5 = fn(u: U) i32 { return @tag(5); };
 const c6 = fn(u: ?i32) bool { return u == .none(5); };
 const c7 = fn(u: U) std.Tag(i32) { return u; };
-const c8 = comptime { @print(5); };
+const c8 = comptime { if true { } };
 const c9 = fn(u: U) bool { return switch @tag(u) { .a => true }; };
 
 const d1 = fn() void { std.io.print("{d} {d}", .{1}); };

@@ -32,12 +32,6 @@ pub const write_all = fn(stream: Stream, bytes: []const u8) void { write(stream,
 // prints something too.
 pub const flush = fn() void { output.write_out(); };
 
-// What `@print` does.
-pub const print_value = fn(value: anytype) void {
-    const T = @TypeOf(value);
-    print(comptime if T == []const u8 || T == []u8 { "{s}\n" } else { "{any}\n" }, .{value});
-};
-
 // What was printed to stdout, but not written yet.
 var output: Output = .{};
 

@@ -355,7 +355,6 @@ const Interpreter = struct {
                 return self.call_function(span, typed.function_of(callee), call.args);
             },
             .unexpected(_) => return .err(self.fail(span, "this isn't what was expected", .{})),
-            .print(_) => return .err(self.fail(span, "'@print' only works when the program runs", .{})),
             .ptr_cast(c) => {
                 const value = try(.ok) self.eval(c.operand);
                 // Only the type is different.

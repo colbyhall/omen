@@ -5,7 +5,6 @@ const main = fn() void { };
 const f1 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: [a]u8 = .{}; };
 const f2 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x = comptime a + 1; return x; };
 const f3 = fn(a: i32, b: u8, c: bool, d: f64) i32 { comptime { return 1; } return a; };
-const f4 = fn(a: i32, b: u8, c: bool, d: f64) i32 { comptime @print(1); return a; };
 const c5 = struct { var g: i32 = 4; const x = g; };
 const c6 = struct { const x: *i32 = { var n: i32 = 1; &n }; };
 const f7 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const T = if c { i32 } else { u8 }; return a; };

@@ -1,26 +1,27 @@
 // A program made of several files.
 const shapes = @import("import/shapes.omen");
 const names = @import("./import/more/../more/names.omen");
+const show = @import("../show.omen").show;
 const Shape = shapes.Shape;
 
 pub const answer = 42;
 
 const main = fn() void {
-    @print(Shape.circle(2).area()); //= 12
-    @print(shapes.make(3).area()); //= 9
-    @print(shapes.make(1).name()); //= square
-    @print(names.of(.circle(1))); //= round
-    @print(shapes.made); //= 2
+    show(Shape.circle(2).area()); //= 12
+    show(shapes.make(3).area()); //= 9
+    show(shapes.make(1).name()); //= square
+    show(names.of(.circle(1))); //= round
+    show(shapes.made); //= 2
     shapes.made = 7;
-    @print(shapes.made); //= 7
+    show(shapes.made); //= 7
     // A file can import itself.
-    @print(@import("import.omen").answer); //= 42
+    show(@import("import.omen").answer); //= 42
 
     const notes = @embedFile("import/notes.txt");
-    @print(notes.len); //= 27
-    @print(comptime notes[0..10]); //== first line
+    show(notes.len); //= 27
+    show(comptime notes[0..10]); //== first line
     var i: usize = 0;
     while notes[i] != '\n' { i += 1; }
-    @print(.{ .text = notes[i + 1..] }); //== .{ .text = "\"second\" \\ \t\x01é\n" }
-    @print(names.notes.len); //= 27
+    show(.{ .text = notes[i + 1..] }); //== .{ .text = "\"second\" \\ \t\x01é\n" }
+    show(names.notes.len); //= 27
 };

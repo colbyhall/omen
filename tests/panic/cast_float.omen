@@ -1,5 +1,7 @@
+const show = @import("../show.omen").show;
+
 const f = fn(x: f64) u8 { return @cast(u8, x); };
 pub const main = fn() void {
-    @print(f(256));
+    show(f(256));
 };
 //! the number doesn't fit in u8

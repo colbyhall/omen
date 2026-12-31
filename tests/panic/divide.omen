@@ -1,5 +1,7 @@
+const show = @import("../show.omen").show;
+
 const f = fn(x: i32) i32 { return 1 / x; };
 pub const main = fn() void {
-    @print(f(0));
+    show(f(0));
 };
 //! division by zero

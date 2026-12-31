@@ -1,5 +1,7 @@
+const show = @import("../show.omen").show;
+
 const f = fn(s: []const u8, i: usize) u8 { return s[i]; };
 pub const main = fn() void {
-    @print(f("abc", 3));
+    show(f("abc", 3));
 };
 //! there is no item 3, since the length is 3

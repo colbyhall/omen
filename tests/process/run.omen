@@ -1,5 +1,6 @@
 // Starting other programs, whose lines have to come in between.
 const std = @import("std");
+const show = @import("../show.omen").show;
 const process = std.process;
 
 const main = fn() void {
@@ -14,5 +15,5 @@ const main = fn() void {
     //== kept
     //== .exited(5)
 
-    if const .err(problem) = process.run(&.{"there-is-no-such-program"}, .{}) { @print(problem); } //== .not_found
+    if const .err(problem) = process.run(&.{"there-is-no-such-program"}, .{}) { show(problem); } //== .not_found
 };

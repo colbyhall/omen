@@ -1,7 +1,9 @@
+const show = @import("../show.omen").show;
+
 const Color = enum { red, green, blue };
 const after = fn(color: Color) Color { return @cast(Color, @cast(u8, color) + 1); };
 pub const main = fn() void {
-    @print(after(.green)); //= .blue
-    @print(after(.blue));
+    show(after(.green)); //= .blue
+    show(after(.blue));
 };
 //! no variant of Color has this number

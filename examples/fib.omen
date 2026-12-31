@@ -1,6 +1,7 @@
 // Prints the first Fibonacci numbers, worked out two ways.
-//
-// @print is a stand-in until there is a standard library.
+
+const std = @import("std");
+const print = std.io.print;
 
 const count: u32 = 15;
 
@@ -26,8 +27,8 @@ pub const main = fn() void {
     while i < count {
         const n = fib_slow(i);
         if n != fib_fast(i) { return; }
-        @print(n);
+        print("{d}\n", .{n});
         i += 1;
     }
-    @print(fib_fast(90));
+    print("{d}\n", .{fib_fast(90)});
 };

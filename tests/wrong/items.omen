@@ -4,5 +4,5 @@
 const P = struct { x: i32 };
 
 const main = fn() void {
-    if const .@"struct"(info) = @typeInfo(P) { for field in info.fields { @print(field.name); } }
+    if const .@"struct"(info) = @typeInfo(P) { for field in info.fields { _ = field.name; } }
 };

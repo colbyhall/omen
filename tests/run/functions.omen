@@ -1,5 +1,6 @@
 // Functions as values, and allocators written by the program.
 const std = @import("std");
+const show = @import("../show.omen").show;
 const print = std.io.print;
 const Allocator = std.mem.Allocator;
 
@@ -23,23 +24,23 @@ const pick = fn(name: u8) ?fn(i32, i32) i32 {
 
 const values = fn() void {
     var op = add;
-    @print(op(3, 4)); //= 7
+    show(op(3, 4)); //= 7
     op = multiply;
-    @print(op(3, 4)); //= 12
-    @print(op == multiply); //= true
-    @print(op == add); //= false
-    @print(@typeName(@TypeOf(op))); //== fn(i32, i32) i32
+    show(op(3, 4)); //= 12
+    show(op == multiply); //= true
+    show(op == add); //= false
+    show(@typeName(@TypeOf(op))); //== fn(i32, i32) i32
 
-    for f in table { @print(f(5, 2)); } //= 7 10 3
-    @print(fold(&.{ 1, 2, 3, 4 }, 0, add)); //= 10
-    @print(fold(&.{ 1, 2, 3, 4 }, 1, op)); //= 24
+    for f in table { show(f(5, 2)); } //= 7 10 3
+    show(fold(&.{ 1, 2, 3, 4 }, 0, add)); //= 10
+    show(fold(&.{ 1, 2, 3, 4 }, 1, op)); //= 24
     // The same while compiling.
-    @print(comptime fold(&.{ 1, 2, 3, 4 }, 1, table[1])); //= 24
+    show(comptime fold(&.{ 1, 2, 3, 4 }, 1, table[1])); //= 24
 
     for name in "+*?" {
-        if const .some(f) = pick(name) { @print(f(6, 7)); } else { @print(0); }
+        if const .some(f) = pick(name) { show(f(6, 7)); } else { show(0); }
     } //= 13 42 0
-    @print(@sizeOf(?Op)); //= 8
+    show(@sizeOf(?Op)); //= 8
 };
 
 // ---- In fields ----
@@ -66,10 +67,10 @@ const fields = fn() void {
     //== ok 1
     button.on_press = fn(b: *Button) void { b.presses += 10; };
     button.press();
-    @print(button.presses); //= 12
+    show(button.presses); //= 12
 
     if const .some(f) = hook { f(1); }
-    hook = .some(fn(n: u32) void { @print(n * 2); });
+    hook = .some(fn(n: u32) void { show(n * 2); });
     if const .some(f) = hook { f(21); } //= 42
     print("{any}\n", .{hook});
     //== .some(fn(u32) void)
@@ -77,9 +78,9 @@ const fields = fn() void {
 
 // ---- The function is worked out before the arguments ----
 
-var current: fn(i32) void = show;
-const show = fn(n: i32) void { @print(n); };
-const show_twice = fn(n: i32) void { @print(n); @print(n); };
+var current: fn(i32) void = show_number;
+const show_number = fn(n: i32) void { show(n); };
+const show_twice = fn(n: i32) void { show(n); show(n); };
 const switch_over = fn() i32 { current = show_twice; return 5; };
 
 const order = fn() void {
@@ -118,10 +119,10 @@ const generic = fn() void {
     print("{any}\n", .{items});
     //== .{ 16, 9, 4, 1 }
 
-    if @TypeOf(less) == fn(i32, i32) bool { @print("same"); } //= same
+    if @TypeOf(less) == fn(i32, i32) bool { show("same"); } //= same
     const .function(info) = @typeInfo(Op) else { return; };
-    comptime for param in info.params { @print(@typeName(param)); } //= i32 i32
-    @print(@typeName(info.return_type)); //= i32
+    comptime for param in info.params { show(@typeName(param)); } //= i32 i32
+    show(@typeName(info.return_type)); //= i32
 };
 
 // ---- Allocators ----

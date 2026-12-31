@@ -264,7 +264,6 @@ const Builtin = enum {
     Struct,
     Union,
     Enum,
-    print,
     typeInfo,
     tag,
     expect,
@@ -343,10 +342,6 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
                 return .err(self.fail(args[0].span, "an enum is stored as an integer, not as {s}", .{self.text_of(tag)}));
             };
             return self.check_make_type(span, .@"enum", .some(int), args[1]);
-        },
-        .print => {
-            const call = try(.ok) self.call_function(span, try(.ok) self.std_member("io.omen", "print_value"), .none, args);
-            return .ok(self.node(span, call.type, .print(call)));
         },
         .tag => {
             const value = try(.ok) self.check_expr(args[0], .none);

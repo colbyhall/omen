@@ -1,3 +1,5 @@
+const show = @import("../show.omen").show;
+
 const Op = enum {
     add,
     sub,
@@ -42,10 +44,10 @@ const divide = fn(a: i32, b: i32) Result {
 
 const report = fn(r: Result) void {
     switch r {
-        .ok(n) => @print(n),
-        .err(.lex(.bad(c))) => @print(c),
-        .err(.lex(.at)) => @print("at"),
-        .err(.zero) => @print("zero"),
+        .ok(n) => show(n),
+        .err(.lex(.bad(c))) => show(c),
+        .err(.lex(.at)) => show("at"),
+        .err(.zero) => show("zero"),
     }
 };
 
@@ -129,7 +131,7 @@ const sum = fn() i32 {
 
 const count_down = fn(start: i32) Many {
     var log: i32 = 0;
-    defer @print(log);
+    defer show(log);
     // Knows which of them it was.
     defer(.a(n) | .b(n)) log = n;
     if start > 5 { return .c(false); }
@@ -137,7 +139,7 @@ const count_down = fn(start: i32) Many {
 };
 
 const alternatives = fn() void {
-    @print(sum() == comptime sum()); //= true
+    show(sum() == comptime sum()); //= true
     var total: i32 = 0;
     var many = numbers;
     var target: i32 = 5;
@@ -149,35 +151,35 @@ const alternatives = fn() void {
             _ => {},
         }
         total += number_in(item.*);
-        if var .a(n) | .b(n) = item.* { n += 1; @print(n); }
+        if var .a(n) | .b(n) = item.* { n += 1; show(n); }
         const .maybe(.some(n)) | .a(n) = item.* else { continue; };
-        @print(n);
+        show(n);
     }
     //= 104 103 105 108
-    @print(total); //= 530
+    show(total); //= 530
     _ = count_down(4); //= 4
     _ = count_down(3); //= 3
     _ = count_down(6); //= 0
     // Known, so only one arm has to make sense.
-    @print(switch comptime count(2) { .a(n) | .b(n) => n, _ => 0 }); //= 2
+    show(switch comptime count(2) { .a(n) | .b(n) => n, _ => 0 }); //= 2
 };
 
 const count = fn(n: i32) Many { return if n > 1 { .b(n) } else { .a(n) }; };
 
 pub const main = fn() void {
     alternatives();
-    @print(Op.mul.level()); //= 2
-    @print(Op.add); //= .add
-    @print(Code.gone); //= .gone
+    show(Op.mul.level()); //= 2
+    show(Op.add); //= .add
+    show(Code.gone); //= .gone
     const op: Op = .sub;
-    @print(op == .sub); //= true
-    @print(.add == op); //= false
+    show(op == .sub); //= true
+    show(.add == op); //= false
 
-    @print(Token.number(5).value()); //= 5
-    @print(Token.op(.add).value()); //= 1
-    @print(Token.op(.mul).value()); //= 20
-    @print(Token.pair(.{ .a = 6, .b = 7 }).value()); //= 42
-    @print(Token.end.value()); //= 0
+    show(Token.number(5).value()); //= 5
+    show(Token.op(.add).value()); //= 1
+    show(Token.op(.mul).value()); //= 20
+    show(Token.pair(.{ .a = 6, .b = 7 }).value()); //= 42
+    show(Token.end.value()); //= 0
 
     report(divide(12, 4)); //= 3
     report(divide(1, 0)); //= zero
@@ -187,12 +189,12 @@ pub const main = fn() void {
     const two = Expr.number(2);
     const minus = Expr.negate(&two);
     const sum = Expr.add(.{ .left = &minus, .right = &.number(5) });
-    @print(sum.eval()); //= 3
+    show(sum.eval()); //= 3
 
-    for c in "7x _?" { @print(kind(c)); } //= digit letter space letter other
-    @print(number_len("12.50.1")); //= 5
-    @print(number_len("x")); //= 0
-    @print(retry(5)); //= 4
+    for c in "7x _?" { show(kind(c)); } //= digit letter space letter other
+    show(number_len("12.50.1")); //= 5
+    show(number_len("x")); //= 0
+    show(retry(5)); //= 4
 
     // Changing what a pattern found.
     var token = Token.pair(.{ .a = 1, .b = 2 });
@@ -201,35 +203,35 @@ pub const main = fn() void {
         _ => {},
     }
     if const .pair(*p) = token { p.b += 1; }
-    @print(token.value()); //= 30
+    show(token.value()); //= 30
 
     // A copy, so changing the original doesn't matter.
     switch token {
-        .pair(p) => { token = .end; @print(p.a); }, //= 10
+        .pair(p) => { token = .end; show(p.a); }, //= 10
         _ => {},
     }
-    @print(token.value()); //= 0
+    show(token.value()); //= 0
 
     var maybe: ?i32 = .some(4);
-    if var .some(n) = maybe { n += 1; @print(n); } //= 5
+    if var .some(n) = maybe { n += 1; show(n); } //= 5
     if const .some(*n) = maybe { n.* = 9; }
-    if const .some(9) = maybe { @print("nine"); } else { @print("no"); } //= nine
+    if const .some(9) = maybe { show("nine"); } else { show("no"); } //= nine
     maybe = .none;
-    if const .none = maybe { @print("gone"); } //= gone
+    if const .none = maybe { show("gone"); } //= gone
 
     var steps: i32 = 0;
     while true {
         switch steps {
             0..=2 => { steps += 1; continue; },
             3 => break,
-            _ => @print("never"),
+            _ => show("never"),
         }
     }
-    @print(steps); //= 3
+    show(steps); //= 3
 
     const flag = steps == 3;
     const x: u8 = switch flag { true => 1, false => 2 };
-    @print(x); //= 1
+    show(x); //= 1
     const nested: ??i32 = .some(.none);
-    @print(switch nested { .some(.some(n)) => n, .some(.none) => 1, .none => 2 }); //= 1
+    show(switch nested { .some(.some(n)) => n, .some(.none) => 1, .none => 2 }); //= 1
 };
