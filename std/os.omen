@@ -43,7 +43,8 @@ const system = struct {
     const write = extern fn(handle: i32, bytes: [*]const u8, count: usize) isize;
     const isatty = extern fn(handle: i32) i32;
     const exit = extern fn(code: i32) noreturn;
-    const atexit = extern fn(run: fn() void) i32;
+    // On Linux, `atexit` itself is only in files for compiling C.
+    const atexit = extern("__cxa_atexit") fn(run: fn() void, data: ?*void, library: ?*void) i32;
     const malloc = extern fn(size: usize) ?*void;
     const posix_memalign = extern fn(memory: *?*void, alignment: usize, size: usize) i32;
     const realloc = extern fn(memory: *void, size: usize) ?*void;
@@ -614,4 +615,4 @@ pub const is_terminal = fn(handle: i32) bool { return system.isatty(handle) == 1
 pub const exit = fn(code: i32) noreturn { system.exit(code); };
 
 /// Runs a function when the program ends, also if code in C ends it.
-pub const at_exit = fn(run: fn() void) void { _ = system.atexit(run); };
+pub const at_exit = fn(run: fn() void) void { _ = system.atexit(run, .none, .none); };

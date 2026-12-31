@@ -26,7 +26,7 @@ const BlockId = enum(u32) {
 };
 
 const IdentificationCode = enum(u32) { producer = 1, epoch = 2 };
-const ModuleCode = enum(u32) { version = 1, triple = 2, layout = 3, variable = 7, function = 8, source = 16 };
+const ModuleCode = enum(u32) { version = 1, triple = 2, layout = 3, assembly = 4, variable = 7, function = 8, source = 16 };
 const TypeCode = enum(u32) {
     count = 1, void = 2, float = 3, double = 4, int = 7, half = 10, array = 11, fields = 18, function = 21, pointer = 25,
 };
@@ -67,6 +67,7 @@ pub const Writer = struct {
         self.write_attributes();
         self.out.text(ModuleCode.triple, m.triple);
         self.out.text(ModuleCode.layout, m.layout);
+        if m.assembly.len > 0 { self.out.text(ModuleCode.assembly, m.assembly); }
         self.out.text(ModuleCode.source, m.source);
         for *global in m.globals.items { self.write_global(global); }
         self.write_constants();

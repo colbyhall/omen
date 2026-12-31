@@ -196,12 +196,13 @@ const add_all = fn(self: *Tests) void {
         .stderr = .contains(&.{"'--release' only works with '--llvm'"}),
     });
     if has_linker() {
+        self.add(.{ .arguments = &.{ "run", "tests/link/zlib.omen", "--llvm", "-lz" }, .stdout = self.comments("tests/link/zlib.omen") });
         const path = "tests/link/libraries.omen";
-        self.add(.{ .arguments = &.{ "run", path, "--llvm", "-lsqlite3", "-lz", "-framework", "Cocoa" }, .stdout = self.comments(path) });
+        if builtin.os == .macos { self.add(.{ .arguments = &.{ "run", path, "--llvm", "-lsqlite3", "-lz", "-framework", "Cocoa" }, .stdout = self.comments(path) }); }
         self.add(.{
             .arguments = &.{ "run", "tests/link/missing.omen", "--llvm" },
             .exit_code = 1,
-            .stderr = .contains(&.{ "undefined symbol: _strlenn", "check the names of every 'extern fn'" }),
+            .stderr = .contains(&.{ "undefined symbol: ", "strlenn\n", "check the names of every 'extern fn'" }),
         });
         self.add(.{
             .arguments = &.{ "build", "tests/link/missing.omen", "--llvm", "-g" },
@@ -210,7 +211,7 @@ const add_all = fn(self: *Tests) void {
         });
         self.add(.{ .arguments = &.{ "test", "std/process.omen", "--llvm", "--release" }, .stdout = .contains(&.{" passed\n"}) });
     } else {
-        std.io.print("there is no linker from LLVM 21 for macOS, so nothing is linked with it\n", .{});
+        std.io.print("there is no linker from LLVM, so nothing is linked with it\n", .{});
     }
 
     // The other commands.
@@ -273,10 +274,14 @@ const has_node = fn(gpa: Allocator) bool {
     return output.ended == .exited;
 };
 
-// Whether there is LLVM's linker, which makes programs on macOS without a C compiler.
+// Whether there is LLVM's linker, which makes programs without a C compiler.
 const has_linker = fn() bool {
-    if builtin.os != .macos { return false; }
-    for folder in &.{ "/opt/homebrew/opt/lld@21/bin", "/usr/local/opt/lld@21/bin" } { if const .ok(_) = std.fs.info(folder) { return true; } }
+    const linkers = switch builtin.os {
+        .macos => "/opt/homebrew/opt/lld@21/bin/ld64.lld /usr/local/opt/lld@21/bin/ld64.lld",
+        _ => "/usr/bin/ld.lld /usr/lib/llvm-21/bin/ld.lld",
+    };
+    var each = string.split(linkers, " ");
+    while const .some(path) = each.next() { if const .ok(_) = std.fs.info(path) { return true; } }
     return false;
 };
 

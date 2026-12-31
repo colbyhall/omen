@@ -63,7 +63,46 @@ pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files)
     for *one in source.functions { Writer.write(&g, one); }
     g.write_main(program);
     g.fill_file_names();
+    if files.target.os == .linux { g.module.assembly = if files.target.arch == .aarch64 { linux_start.aarch64 } else { linux_start.x86_64 }; }
     return g.module.write();
+};
+
+// Where a program for Linux starts. Everywhere else, `main` is enough. The arguments are on
+// the stack, and glibc wants their address and that of `main`.
+const linux_start = struct {
+    const x86_64 =
+        ".globl _start\n"
+        ".type _start, @function\n"
+        "_start:\n"
+        "  xorl %ebp, %ebp\n"
+        "  movq %rdx, %r9\n"
+        "  popq %rsi\n"
+        "  movq %rsp, %rdx\n"
+        "  andq $-16, %rsp\n"
+        "  pushq %rax\n"
+        "  pushq %rsp\n"
+        "  xorl %r8d, %r8d\n"
+        "  xorl %ecx, %ecx\n"
+        "  leaq main(%rip), %rdi\n"
+        "  callq *__libc_start_main@GOTPCREL(%rip)\n"
+        "  hlt\n";
+
+    const aarch64 =
+        ".globl _start\n"
+        ".type _start, %function\n"
+        "_start:\n"
+        "  mov x29, #0\n"
+        "  mov x30, #0\n"
+        "  mov x5, x0\n"
+        "  ldr x1, [sp]\n"
+        "  add x2, sp, #8\n"
+        "  mov x6, sp\n"
+        "  adrp x0, main\n"
+        "  add x0, x0, :lo12:main\n"
+        "  mov x3, #0\n"
+        "  mov x4, #0\n"
+        "  bl __libc_start_main\n"
+        "  brk #0\n";
 };
 
 const System = struct { triple: []const u8, layout: []const u8 };

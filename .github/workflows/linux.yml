@@ -29,3 +29,7 @@ jobs:
           persist-credentials: false
       - run: ./bootstrap.sh check
       - run: ./omen-out/omen run tests/all.omen
+      # The same programs, made with LLVM and without the C compiler.
+      - run: sudo apt-get update && sudo apt-get install -y lld
+      - run: ./omen-out/omen run tests/all.omen -- --llvm "omen run" "omen test" "omen build"
+      - run: ./omen-out/omen run tests/all.omen -- --release "omen run" "omen test"

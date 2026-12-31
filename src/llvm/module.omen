@@ -125,6 +125,8 @@ pub const Module = struct {
     // How types are stored, which has to be what LLVM thinks of for this system.
     layout: []const u8,
     source: []const u8 = "",
+    // Instructions for the processor itself, as text, outside of every function.
+    assembly: []const u8 = "",
     types: ArrayList(Shape) = .empty,
     type_indexes: HashMap(Shape, Type) = .empty,
     constants: ArrayList(Constant) = .empty,
