@@ -301,7 +301,7 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
         },
         .sizeOf | .alignOf => {
             const layout = try(.ok) self.used_layout(span, try(.ok) self.type_value(args[0]));
-            return self.int_constant(span, Type.usize_, .of(if builtin == .sizeOf { layout.size } else { layout.alignment }));
+            return self.int_constant(span, self.usize_type, .of(if builtin == .sizeOf { layout.size } else { layout.alignment }));
         },
         .embedFile => {
             const path = self.files.resolve_path(self.context.scope.find_file(), try(.ok) self.known_string(args[0]));

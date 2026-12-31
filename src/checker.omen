@@ -52,10 +52,12 @@ pub const Checked = fn(comptime T: type) type { return std.Result(T, Failed); };
 pub const check = fn(gpa: Allocator, files: *Files) std.Result(typed.Program, []const Diagnostic) {
     const root = gpa.create(Scope);
     root.* = .{ .parent = .none };
+    const usize_type = Type.usize_of(files.target.pointer_size() * 8);
     var checker: Checker = .{
         .gpa = gpa,
         .files = files,
-        .built_in = built_in_types(gpa),
+        .built_in = built_in_types(gpa, usize_type),
+        .usize_type = usize_type,
         .root = root,
         .context = .{ .scope = root },
     };
@@ -68,7 +70,8 @@ pub const check = fn(gpa: Allocator, files: *Files) std.Result(typed.Program, []
     return .ok(program);
 };
 
-const built_in_types = fn(gpa: Allocator) HashMap([]const u8, Type) {
+const built_in_types = fn(gpa: Allocator, usize_type: Type) HashMap([]const u8, Type) {
+    const .int(size) = usize_type else { @panic("a size is a whole number"); };
     const Named = struct { name: []const u8, type: Type };
     const all: [_]Named = .{
         .{ .name = "i8", .type = .int(.{ .is_signed = true, .bits = 8 }) },
@@ -76,13 +79,13 @@ const built_in_types = fn(gpa: Allocator) HashMap([]const u8, Type) {
         .{ .name = "i32", .type = .int(.{ .is_signed = true, .bits = 32 }) },
         .{ .name = "i64", .type = .int(.{ .is_signed = true, .bits = 64 }) },
         .{ .name = "i128", .type = .int(.{ .is_signed = true, .bits = 128 }) },
-        .{ .name = "isize", .type = .int(.{ .is_signed = true, .bits = 64, .is_size = true }) },
+        .{ .name = "isize", .type = .int(.{ .is_signed = true, .bits = size.bits, .is_size = true }) },
         .{ .name = "u8", .type = .int(.{ .is_signed = false, .bits = 8 }) },
         .{ .name = "u16", .type = .int(.{ .is_signed = false, .bits = 16 }) },
         .{ .name = "u32", .type = Type.u32_ },
         .{ .name = "u64", .type = Type.u64_ },
         .{ .name = "u128", .type = .int(.{ .is_signed = false, .bits = 128 }) },
-        .{ .name = "usize", .type = Type.usize_ },
+        .{ .name = "usize", .type = usize_type },
         .{ .name = "f32", .type = .float(32) },
         .{ .name = "f64", .type = .float(64) },
         .{ .name = "bool", .type = .bool },
@@ -239,6 +242,8 @@ pub const Checker = struct {
     // The struct that each file is, by path. None if it has mistakes.
     imported: HashMap([]const u8, ?Type) = .empty,
     // Around every file.
+    // It has the size of an address on the target.
+    usize_type: Type,
     root: *Scope,
     diagnostics: ArrayList(Diagnostic) = .empty,
     pending: ArrayList(*Pending) = .empty,
@@ -642,7 +647,9 @@ pub const Checker = struct {
     const program = fn(self: *Checker) Checked(typed.Program) {
         const file = self.files.list.items[0];
         var start: ?*typed.Function = .none;
+        var finish: ?*typed.Function = .none;
         var panics: ?typed.Panics = .none;
+        var wide: ?typed.Wide = .none;
         if !self.files.is_bare {
             const builtins = try(.ok) self.std_file("<std>/builtin.omen");
             const info = try(.ok) self.namespace_member(nowhere, builtins, "TypeInfo");
@@ -653,7 +660,15 @@ pub const Checker = struct {
                 .index = try(.ok) self.std_function("panic.omen", "index"),
                 .part = try(.ok) self.std_function("panic.omen", "part"),
             });
-            start = .some(try(.ok) self.std_function("os.omen", "start"));
+            if self.files.target.is_web() {
+                finish = .some(try(.ok) self.std_function("web.omen", "finish"));
+                var wide_ones: typed.Wide = undefined;
+                const .@"struct"(helpers) = @typeInfo(typed.Wide) else { @panic("it is a struct"); };
+                comptime for field in helpers.fields { @field(wide_ones, field.name) = try(.ok) self.std_function("wide.omen", field.name); }
+                wide = .some(wide_ones);
+            } else {
+                start = .some(try(.ok) self.std_function("os.omen", "start"));
+            }
         }
         const runner: ?typed.Testing = if self.files.for_tests {
             .some(.{
@@ -665,7 +680,9 @@ pub const Checker = struct {
         };
         const file_type = try(.ok) self.new_file(file);
         // Not all of them import each other.
-        if self.tests_std() { for one in files_.std_files { _ = try(.ok) self.std_file(one.path); } }
+        if self.tests_std() {
+            for one in files_.std_files { if one.works_on(self.files.target) { _ = try(.ok) self.std_file(one.path); } }
+        }
 
         // Checking one thing can add more to any of these lists. Mistakes are
         // already in the list, so look for more.
@@ -703,10 +720,15 @@ pub const Checker = struct {
         var used: verify.Functions = .{ .gpa = self.gpa };
         if const .some(function) = main { used.add(function); }
         if const .some(function) = start { used.add(function); }
+        if const .some(function) = finish { used.add(function); }
         if const .some(t) = runner {
             used.add(t.chosen);
             used.add(t.finish);
             for one in self.tests.items { used.add(one.function); }
+        }
+        if const .some(wide_ones) = wide {
+            const .@"struct"(helpers) = @typeInfo(typed.Wide) else { @panic("it is a struct"); };
+            comptime for field in helpers.fields { used.add(@field(wide_ones, field.name)); }
         }
         if const .some(p) = panics {
             used.add(p.message);
@@ -731,7 +753,10 @@ pub const Checker = struct {
             .tests = self.tests.items,
             .testing = runner,
             .start = start,
+            .finish = finish,
             .panics = panics,
+            .wide = wide,
+            .usize_type = self.usize_type,
             .layouts = self.layouts.items,
             .next_id = self.next_id,
         });
@@ -816,7 +841,10 @@ pub const Checker = struct {
         declaration.state = .working;
         defer(.err(_)) declaration.state = .failed;
 
-        const saved = self.enter(declaration.scope, declaration.trace);
+        // In the standard library, what is wrong can be that this is used at all.
+        const is_needed = declaration.trace == .none && declaration.scope.find_file().is_std() && used_at.end > 0;
+        const trace: ?*const Trace = if is_needed { .some(try(.ok) self.push_trace(used_at)) } else { declaration.trace };
+        const saved = self.enter(declaration.scope, trace);
         defer self.context = saved;
 
         const source = declaration.source;

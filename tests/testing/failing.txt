@@ -26,7 +26,7 @@ failed: crash
 failed: leak
     1 allocation(s) with 40 byte(s) weren't freed
 failed: freed twice
-    <std>/testing.omen:52:52: panic: this memory was freed already, or has another size
+    <std>/testing.omen:53:52: panic: this memory was freed already, or has another size
 failed: exit
     it ended the program with exit code 0
 failed: which variant

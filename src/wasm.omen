@@ -1,0 +1,622 @@
+// Writes a program as WebAssembly, straight from its steps.
+//
+// The two are alike: both have blocks, loops and `if`s inside of each other. Numbers and
+// pointers are in the variables of a function, and so are slices and numbers with 128
+// bits, as two of them. Everything else is in memory.
+//
+// Memory starts with the stack, so using too much of it runs into address 0 and stops. After
+// it are the constants and globals, and then whatever the program allocates.
+
+const std = @import("std");
+const code_ = @import("wasm/code.omen");
+const Files = @import("files.omen").Files;
+const ir = @import("ir.omen");
+const Number = @import("number.omen").Number;
+const typed = @import("typed.omen");
+const Writer = @import("wasm/function.omen").Writer;
+const Allocator = std.mem.Allocator;
+const ArrayList = std.ArrayList;
+const HashMap = std.HashMap;
+const Code = code_.Code;
+const Container = typed.Container;
+const Kind = code_.Kind;
+const Type = typed.Type;
+const Value = typed.Value;
+
+const stack_size = 1 << 20;
+const page_size = 65536;
+
+// Where the page's functions are.
+const page_name = "env";
+
+// Nothing is freed, so `gpa` should be an arena.
+pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files) []const u8 {
+    var g: Generator = .{ .gpa = gpa, .files = files, .program = source.source };
+    for *function in source.functions { g.bodies.put(gpa, function.source, function); }
+    for layout in source.source.layouts {
+        const known = g.layout(layout.type);
+        if known.size != layout.size || known.alignment != layout.alignment { @panic("the checker has another layout"); }
+    }
+    g.add_imports();
+    // Constants can have the address of a global.
+    for global in g.program.globals { g.globals.put(gpa, global, g.reserve(g.layout(global.type))); }
+    for global in g.program.globals {
+        const .some(address) = g.globals.get(global) else { @panic("each has one"); };
+        g.fill(address, g.stored_bytes(global.type, global.value));
+    }
+
+    const first = g.index_of(.run);
+    // Writing one function can bring in more of them.
+    var done: usize = 0;
+    while done < g.functions.items.len {
+        const what = g.functions.items[done].what;
+        const written = g.write_function(what);
+        g.functions.items[done].body = written;
+        done += 1;
+    }
+    return g.file(first);
+};
+
+// What a type is while it is used.
+pub const Stored = union(enum) {
+    nothing,
+    // Up to 32 bits are in an `i32`, with nothing wrong above a smaller number. A `bool` is
+    // 0 or 1, and a pointer an address.
+    int: Type.Int,
+    float: u16,
+    // The lower half comes first.
+    wide: Type.Int,
+    // The address and the length.
+    slice,
+    // An address, where it is.
+    memory,
+
+    pub const kinds = fn(self: Stored) []const Kind {
+        return switch self {
+            .nothing => &.{},
+            .int(int) => if int.bits > 32 { &.{Kind.i64} } else { &.{Kind.i32} },
+            .float(bits) => if bits > 32 { &.{Kind.f64} } else { &.{Kind.f32} },
+            .wide(_) => &.{ Kind.i64, .i64 },
+            .slice => &.{ Kind.i32, .i32 },
+            .memory => &.{Kind.i32},
+        };
+    };
+};
+
+pub const address_int: Type.Int = .{ .is_signed = false, .bits = 32 };
+pub const bool_int: Type.Int = .{ .is_signed = false, .bits = 8 };
+
+pub const stored = fn(t: Type) Stored {
+    return switch t {
+        .int(int) => if int.bits == 128 { .wide(int) } else { .int(int) },
+        .float(bits) => .float(bits),
+        .bool => .int(bool_int),
+        .pointer(_) | .many_pointer(_) | .function(_) => .int(address_int),
+        .slice(_) => .slice,
+        .array(_) => .memory,
+        .container(container) => {
+            if container.kind == .@"enum" { return stored(.int(container.tag)); }
+            if const .some(int) = container.backing { return stored(.int(int)); }
+            if t.is_nullable() { .int(address_int) } else { .memory }
+        },
+        .void | .noreturn => .nothing,
+        .comptime_int | .comptime_float | .type | .any | .generic_function => @panic("this type only exists while compiling"),
+    };
+};
+
+// The number of a constant that is stored as a whole number, but isn't an address.
+pub const number_of = fn(t: Type, value: Value) Number {
+    return switch value {
+        .int(int) => int,
+        .bool(b) => if b { .of(1) } else { .zero },
+        .variant(variant) => {
+            const .container(container) = t else { @panic("expected an enum"); };
+            if container.kind == .@"enum" { container.fields[variant.index].tag_value } else { .zero }
+        },
+        .undefined_ => .zero,
+        _ => @panic("this isn't a number"),
+    };
+};
+
+pub const Layout = struct { size: u32, alignment: u32 };
+
+// How a struct or a union is stored. For a union, the value is always at the same place.
+const Shape = struct { size: u32, alignment: u32, offsets: []const u32 };
+
+// A function in the output.
+pub const What = union(enum) {
+    source: *const typed.Function,
+    // Runs the program.
+    run,
+    // What a failed check calls. They go on to the ones in std/panic.omen.
+    stop_text,
+    stop_index,
+    stop_part,
+};
+
+const Known = struct { what: What, type: u32, body: []const u8 = "" };
+
+// Some bytes at an address.
+const Data = struct { address: u32, bytes: []const u8 };
+
+pub const Generator = struct {
+    gpa: Allocator,
+    files: *const Files,
+    program: typed.Program,
+    bodies: HashMap(*const typed.Function, *const ir.Function) = .empty,
+
+    types: Code = undefined,
+    type_indexes: HashMap([]const u8, u32) = .empty,
+    imports: ArrayList(struct { name: []const u8, type: u32 }) = .empty,
+    // These come after the imports.
+    functions: ArrayList(Known) = .empty,
+    indexes: HashMap(What, u32) = .empty,
+    // The functions that a pointer can be for. None of them is 0.
+    pointed: ArrayList(u32) = .empty,
+    pointers: HashMap(u32, u32) = .empty,
+
+    data: ArrayList(Data) = .empty,
+    next_address: u32 = stack_size,
+    globals: HashMap(*const typed.Global, u32) = .empty,
+    // Where constants are, by their bytes.
+    statics: HashMap([]const u8, u32) = .empty,
+    shapes: HashMap(*const Container, Shape) = .empty,
+    file_names: HashMap(usize, u32) = .empty,
+
+    // ---- Functions ----
+
+    const add_imports = fn(self: *Generator) void {
+        self.types = .{ .gpa = self.gpa };
+        for function in self.program.functions {
+            const .some(name) = function.extern_name else { continue; };
+            if instruction(name) != .none { continue; }
+            self.indexes.put(self.gpa, .source(function), @cast(u32, self.imports.items.len));
+            self.imports.append(self.gpa, .{ .name = name, .type = self.type_of(function) });
+        }
+    };
+
+    pub const index_of = fn(self: *Generator, what: What) u32 {
+        if const .some(known) = self.indexes.get(what) { return known; }
+        const index = @cast(u32, self.imports.items.len + self.functions.items.len);
+        self.indexes.put(self.gpa, what, index);
+        const kind = switch what {
+            .source(function) => self.type_of(function),
+            .run => self.type_index(&.{}, &.{}),
+            .stop_text => self.type_index(&.{ Kind.i32, .i32, .i32 }, &.{}),
+            .stop_index => self.type_index(&.{ Kind.i32, .i32, .i32 }, &.{}),
+            .stop_part => self.type_index(&.{ Kind.i32, .i32, .i32, .i32 }, &.{}),
+        };
+        self.functions.append(self.gpa, .{ .what = what, .type = kind });
+        return index;
+    };
+
+    const pointer_to = fn(self: *Generator, function: *const typed.Function) u32 {
+        const index = self.index_of(.source(function));
+        if const .some(known) = self.pointers.get(index) { return known; }
+        self.pointed.append(self.gpa, index);
+        const number = @cast(u32, self.pointed.items.len);
+        self.pointers.put(self.gpa, index, number);
+        return number;
+    };
+
+    const type_of = fn(self: *Generator, function: *const typed.Function) u32 {
+        const params = self.gpa.alloc(Type, function.params.len);
+        for *param, from in params, function.params { param.* = from.type; }
+        return self.signature(params, function.return_type);
+    };
+
+    // What is in memory is passed as its address. A result in memory goes where the first
+    // parameter says.
+    pub const signature = fn(self: *Generator, params: []const Type, result: Type) u32 {
+        var kinds: ArrayList(Kind) = .empty;
+        if stored(result) == .memory { kinds.append(self.gpa, .i32); }
+        for param in params { kinds.append_slice(self.gpa, stored(param).kinds()); }
+        return self.type_index(kinds.items, if stored(result) == .memory { &.{} } else { stored(result).kinds() });
+    };
+
+    const type_index = fn(self: *Generator, params: []const Kind, results: []const Kind) u32 {
+        var one: Code = .{ .gpa = self.gpa };
+        one.byte(0x60);
+        one.number(params.len);
+        for kind in params { one.byte(@cast(u8, kind)); }
+        one.number(results.len);
+        for kind in results { one.byte(@cast(u8, kind)); }
+        if const .some(known) = self.type_indexes.get(one.bytes()) { return known; }
+        const index = @cast(u32, self.type_indexes.count);
+        self.type_indexes.put(self.gpa, one.bytes(), index);
+        self.types.add(one.bytes());
+        return index;
+    };
+
+    const write_function = fn(self: *Generator, what: What) []const u8 {
+        switch what {
+            .source(function) => {
+                const .some(steps) = self.bodies.get(function) else { @panic("this function has no steps"); };
+                return Writer.write(self, steps);
+            },
+            .run => return self.write_run(),
+            .stop_text => return self.write_stop(if const .some(panics) = self.program.panics { .some(panics.message) } else { .none }, 2),
+            .stop_index => return self.write_stop(if const .some(panics) = self.program.panics { .some(panics.index) } else { .none }, 2),
+            .stop_part => return self.write_stop(if const .some(panics) = self.program.panics { .some(panics.part) } else { .none }, 3),
+        }
+    };
+
+    const write_run = fn(self: *Generator) []const u8 {
+        var code: Code = .{ .gpa = self.gpa };
+        if const .some(main) = self.program.main { self.call(&code, main); }
+        if const .some(testing) = self.program.testing {
+            // One variable, for which test it is.
+            code.number(1);
+            code.number(1);
+            code.byte(@cast(u8, Kind.i32));
+            self.call(&code, testing.chosen);
+            code.op(.local_set);
+            code.number(0);
+            for one, i in self.program.tests, 0.. {
+                code.op(.local_get);
+                code.number(0);
+                code.op(.i32_const);
+                code.signed(@cast(i64, i));
+                code.op(.i32_eq);
+                code.op(.if_);
+                code.byte(0x40);
+                self.call(&code, one.function);
+                self.call(&code, testing.finish);
+                code.op(.end);
+            }
+            // There is no test with this number.
+        } else {
+            // There are no variables.
+            var with_count: Code = .{ .gpa = self.gpa };
+            with_count.number(0);
+            with_count.add(code.bytes());
+            code = with_count;
+        }
+        if const .some(finish) = self.program.finish { self.call(&code, finish); }
+        code.op(.end);
+        return code.bytes();
+    };
+
+    const call = fn(self: *Generator, code: *Code, function: *const typed.Function) void {
+        code.op(.call);
+        code.number(self.index_of(.source(function)));
+    };
+
+    // The last parameter is where to find the place in the source.
+    const write_stop = fn(self: *Generator, function: ?*const typed.Function, count: u32) []const u8 {
+        var code: Code = .{ .gpa = self.gpa };
+        code.number(0);
+        if const .some(panics) = function {
+            for i in 0..count {
+                code.op(.local_get);
+                code.number(i);
+            }
+            for i in 0..3 {
+                code.op(.local_get);
+                code.number(count);
+                code.op(.i32_load);
+                code.number(2);
+                code.number(@cast(u64, i * 4));
+            }
+            self.call(&code, panics);
+        }
+        code.op(.unreachable_);
+        code.op(.end);
+        return code.bytes();
+    };
+
+    // ---- Layout ----
+
+    pub const layout = fn(self: *Generator, t: Type) Layout {
+        const same = fn(size: u32) Layout { return .{ .size = size, .alignment = size }; };
+        switch stored(t) {
+            .nothing => return .{ .size = 0, .alignment = 1 },
+            .int(int) | .wide(int) => return same(int.bits / 8),
+            .float(bits) => return same(bits / 8),
+            .slice => return .{ .size = 8, .alignment = 4 },
+            .memory => {},
+        }
+        switch t {
+            .array(array) => {
+                const child = self.layout(array.child);
+                // It is the same as in C, which has no arrays of length 0.
+                const count = if array.len == 0 { 1 } else { array.len };
+                return .{ .size = child.size * @cast(u32, count), .alignment = child.alignment };
+            },
+            .container(container) => {
+                const shape = self.shape_of(container);
+                return .{ .size = shape.size, .alignment = shape.alignment };
+            },
+            _ => @panic("nothing else is in memory"),
+        }
+    };
+
+    const shape_of = fn(self: *Generator, container: *const Container) Shape {
+        if const .some(known) = self.shapes.get(container) { return known; }
+        const offsets = self.gpa.alloc(u32, container.fields.len);
+        var size: u32 = 0;
+        var alignment: u32 = 1;
+        const is_union = container.kind == .@"union";
+        for field, *offset in container.fields, offsets {
+            offset.* = 0;
+            if field.type == .void { continue; }
+            const one = self.layout(field.type);
+            alignment = std.algo.max(alignment, one.alignment);
+            if is_union {
+                size = std.algo.max(size, one.size);
+            } else {
+                offset.* = align(size, one.alignment);
+                size = offset.* + one.size;
+            }
+        }
+        size = align(std.algo.max(size, 1), alignment);
+        if is_union {
+            const tag_size: u32 = container.tag.bits / 8;
+            const start = align(tag_size, alignment);
+            for *offset in offsets { offset.* = start; }
+            alignment = std.algo.max(alignment, tag_size);
+            size = align(start + size, alignment);
+        }
+        const shape: Shape = .{ .size = size, .alignment = alignment, .offsets = offsets };
+        self.shapes.put(self.gpa, container, shape);
+        return shape;
+    };
+
+    // Of a field in a struct, or the value of a union.
+    pub const offset_of = fn(self: *Generator, t: Type, index: u32) u32 {
+        const .container(container) = t else { @panic("only structs and unions have fields"); };
+        return self.shape_of(container).offsets[index];
+    };
+
+    // ---- What is in memory from the start ----
+
+    const reserve = fn(self: *Generator, needed: Layout) u32 {
+        const address = align(self.next_address, needed.alignment);
+        self.next_address = address + needed.size;
+        return address;
+    };
+
+    // Memory is full of zeros already.
+    const fill = fn(self: *Generator, address: u32, bytes: []const u8) void {
+        for byte in bytes {
+            if byte == 0 { continue; }
+            self.data.append(self.gpa, .{ .address = address, .bytes = bytes });
+            return;
+        }
+    };
+
+    // The address of this value, which never changes.
+    pub const static = fn(self: *Generator, t: Type, value: Value) u32 { return self.static_bytes(self.stored_bytes(t, value), self.layout(t).alignment); };
+
+    pub const static_bytes = fn(self: *Generator, bytes: []const u8, alignment: u32) u32 {
+        const key = std.fmt.alloc(self.gpa, "{d} {s}", .{ alignment, bytes });
+        if const .some(known) = self.statics.get(key) { return known; }
+        const address = self.reserve(.{ .size = @cast(u32, bytes.len), .alignment = alignment });
+        self.fill(address, bytes);
+        self.statics.put(self.gpa, key, address);
+        return address;
+    };
+
+    // The place in the source, for a check that fails: the name of the file, the line and
+    // the column.
+    pub const place = fn(self: *Generator, position: u32) u32 {
+        const at = self.files.locate(position);
+        const name = if const .some(known) = self.file_names.get(at.index) { known } else {
+            const address = self.static_bytes(std.fmt.alloc(self.gpa, "{s}\0", .{at.file.shown}), 1);
+            self.file_names.put(self.gpa, at.index, address);
+            address
+        };
+        var record: Code = .{ .gpa = self.gpa };
+        const numbers: [_]u64 = .{ name, at.line, at.column };
+        for number in numbers { record.fixed(number, 4); }
+        return self.static_bytes(record.bytes(), 4);
+    };
+
+    const stored_bytes = fn(self: *Generator, t: Type, value: Value) []const u8 {
+        const bytes = self.gpa.alloc(u8, self.layout(t).size);
+        for *byte in bytes { byte.* = 0; }
+        self.store(bytes, t, value);
+        return bytes;
+    };
+
+    const put = fn(bytes: []u8, number: u128) void {
+        var rest = number;
+        for *byte in bytes {
+            byte.* = @truncate(u8, rest);
+            rest >>= 8;
+        }
+    };
+
+    const store = fn(self: *Generator, bytes: []u8, t: Type, value: Value) void {
+        // Any value will do.
+        if value == .undefined_ { return; }
+        const size = self.layout(t).size;
+        switch stored(t) {
+            .nothing => {},
+            .int(_) | .wide(_) => put(bytes[0..size], self.bits_of(t, value)),
+            .float(bits) => {
+                const .float(float) = value else { @panic("expected a float"); };
+                put(bytes[0..size], if bits == 32 { @bitCast(u32, float.narrow) } else { @bitCast(u64, float.value) });
+            },
+            .slice => {
+                const parts = self.slice_parts(value);
+                put(bytes[0..4], parts[0]);
+                put(bytes[4..8], parts[1]);
+            },
+            .memory => self.store_whole(bytes, t, value),
+        }
+    };
+
+    // Of something with up to 128 bits, which can be an address.
+    pub const bits_of = fn(self: *Generator, t: Type, value: Value) u128 {
+        switch value {
+            .pointer(target) => {
+                const .pointer(p) = t else { @panic("expected a pointer type"); };
+                return self.static(p.child, target.*);
+            },
+            .global(global) => {
+                const .some(address) = self.globals.get(global) else { @panic("this global isn't in the program"); };
+                return address;
+            },
+            .function(function) => return self.pointer_to(function),
+            .slice(slice) => return self.slice_start(slice),
+            .variant(variant) => {
+                if !t.is_nullable() { return number_of(t, value).to_bits(); }
+                const .some(payload) = variant.payload else { return 0; };
+                const .container(container) = t else { @panic("only an option can be null"); };
+                return self.bits_of(container.fields[variant.index].type, payload.*);
+            },
+            _ => return number_of(t, value).to_bits(),
+        }
+    };
+
+    const slice_start = fn(self: *Generator, slice: Value.Slice) u32 {
+        const .array(array) = slice.array.type else { @panic("a slice is of an array"); };
+        return self.static(slice.array.type, slice.array.value) + @cast(u32, slice.start) * self.layout(array.child).size;
+    };
+
+    // The address and the length.
+    pub const slice_parts = fn(self: *Generator, value: Value) [2]u32 {
+        const .slice(slice) = value else { return .{ 0, 0 }; };
+        return if slice.len == 0 { .{ 0, 0 } } else { .{ self.slice_start(slice), @cast(u32, slice.len) } };
+    };
+
+    const store_whole = fn(self: *Generator, bytes: []u8, t: Type, value: Value) void {
+        switch value {
+            .bytes(from) => std.mem.copy(u8, bytes[0..from.len], from),
+            .repeat(repeat) => {
+                const .array(array) = t else { @panic("expected an array type"); };
+                const size: usize = self.layout(array.child).size;
+                if repeat.count == 0 { return; }
+                self.store(bytes[0..size], array.child, repeat.item.*);
+                for i in 1..@cast(usize, repeat.count) { std.mem.copy(u8, bytes[i * size..i * size + size], bytes[0..size]); }
+            },
+            .aggregate(items) => {
+                for item, i in items, 0.. {
+                    const child = switch t {
+                        .array(array) => array.child,
+                        .container(container) => container.fields[i].type,
+                        _ => @panic("only arrays and structs have parts"),
+                    };
+                    const start = if t == .array { i * self.layout(child).size } else { self.offset_of(t, @cast(u32, i)) };
+                    self.store(bytes[start..bytes.len], child, item);
+                }
+            },
+            .variant(variant) => {
+                const .container(container) = t else { @panic("expected a union"); };
+                put(bytes[0..container.tag.bits / 8], container.fields[variant.index].tag_value.to_bits());
+                const .some(payload) = variant.payload else { return; };
+                self.store(bytes[self.offset_of(t, variant.index)..bytes.len], container.fields[variant.index].type, payload.*);
+            },
+            _ => @panic("this value isn't in memory"),
+        }
+    };
+
+    // ---- The file ----
+
+    const file = fn(self: *Generator, first: u32) []const u8 {
+        const gpa = self.gpa;
+        var out: Code = .{ .gpa = gpa };
+        out.add(&.{ 0, 'a', 's', 'm', 1, 0, 0, 0 });
+        const nothing: Code = .{ .gpa = gpa };
+
+        var types = nothing;
+        types.number(self.type_indexes.count);
+        types.add(self.types.bytes());
+        out.section(1, types);
+
+        var imports = nothing;
+        imports.number(self.imports.items.len);
+        for one in self.imports.items {
+            imports.text(page_name);
+            imports.text(one.name);
+            imports.byte(0);
+            imports.number(one.type);
+        }
+        out.section(2, imports);
+
+        var functions = nothing;
+        functions.number(self.functions.items.len);
+        for one in self.functions.items { functions.number(one.type); }
+        out.section(3, functions);
+
+        // The first one is for no function at all.
+        const pointer_count = self.pointed.items.len + 1;
+        var table = nothing;
+        table.add(&.{ 1, 0x70, 0 });
+        table.number(pointer_count);
+        out.section(4, table);
+
+        var memory = nothing;
+        memory.add(&.{ 1, 0 });
+        memory.number((self.next_address + page_size - 1) / page_size);
+        out.section(5, memory);
+
+        // Where the stack ends right now. It grows down.
+        var global = nothing;
+        global.add(&.{ 1, @cast(u8, Kind.i32), 1, @cast(u8, code_.Op.i32_const) });
+        global.signed(stack_size);
+        global.op(.end);
+        out.section(6, global);
+
+        var exports = nothing;
+        exports.number(2);
+        exports.text("memory");
+        exports.byte(2);
+        exports.number(0);
+        exports.text("main");
+        exports.byte(0);
+        exports.number(first);
+        out.section(7, exports);
+
+        if self.pointed.items.len > 0 {
+            var elements = nothing;
+            elements.add(&.{ 1, 0, @cast(u8, code_.Op.i32_const), 1 });
+            elements.op(.end);
+            elements.number(self.pointed.items.len);
+            for index in self.pointed.items { elements.number(index); }
+            out.section(9, elements);
+        }
+
+        var bodies = nothing;
+        bodies.number(self.functions.items.len);
+        for one in self.functions.items { bodies.text(one.body); }
+        out.section(10, bodies);
+
+        var data = nothing;
+        data.number(self.data.items.len);
+        for one in self.data.items {
+            data.byte(0);
+            data.op(.i32_const);
+            data.signed(one.address);
+            data.op(.end);
+            data.text(one.bytes);
+        }
+        out.section(11, data);
+
+        // Browsers show these when something goes wrong.
+        var names = nothing;
+        names.number(self.functions.items.len);
+        for one, i in self.functions.items, 0.. {
+            names.number(self.imports.items.len + i);
+            names.text(switch one.what { .source(function) => function.name, _ => @tagName(one.what) });
+        }
+        var custom = nothing;
+        custom.text("name");
+        custom.section(1, names);
+        out.section(0, custom);
+        return out.bytes();
+    };
+};
+
+pub const Instruction = enum { memory_size, memory_grow };
+
+// For what std/web.omen gets from WebAssembly itself.
+pub const instruction = fn(name: []const u8) ?Instruction {
+    if std.mem.eql(u8, name, "wasm_memory_size") { return .some(.memory_size); }
+    if std.mem.eql(u8, name, "wasm_memory_grow") { return .some(.memory_grow); }
+    return .none;
+};
+
+// The next multiple of `alignment`, which is a power of two.
+pub const align = fn(size: u32, alignment: u32) u32 { return (size + (alignment - 1)) & ~(alignment - 1); };

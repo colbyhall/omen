@@ -1,5 +1,5 @@
 // The compiler, written in its own language. It turns a program into C, and hands that
-// to a C compiler.
+// to a C compiler. For the web it writes WebAssembly by itself.
 
 const std = @import("std");
 const build = @import("build.omen");
@@ -16,6 +16,7 @@ const pages = @import("docs/pages.omen");
 const parser = @import("parser.omen");
 const Target = @import("target.omen").Target;
 const typed = @import("typed.omen");
+const wasm = @import("wasm.omen");
 const Tokenizer = @import("tokenizer.omen").Tokenizer;
 const mem = std.mem;
 const Files = files_.Files;
@@ -41,9 +42,10 @@ const usage =
     "'test' and 'docs' also take 'std', which is the standard library.\n"
     "\n"
     "'--target' is for 'c'. A system is like 'aarch64-macos' or 'x86_64-linux', and\n"
-    "this one if it is left out. '--bare' is for 'c' too. It leaves out what the standard\n"
-    "library adds to every program, such as the messages when a check fails. '--tests'\n"
-    "makes the program that 'omen test' runs.\n"
+    "this one if it is left out. With 'wasm32-web', 'build' makes WebAssembly for a web\n"
+    "page, without any C. '--bare' is for 'c' too. It leaves out what the standard library\n"
+    "adds to every program, such as the messages when a check fails. '--tests' makes the\n"
+    "program that 'omen test' runs.\n"
     "\n"
     "'--std' reads the standard library from a folder, instead of the one in the compiler.\n";
 
@@ -57,7 +59,7 @@ const Command = enum {
     parse,
     tokens,
 
-    // Whether this makes a program for the system it runs on.
+    // Whether this makes a program for the system it runs on, or for the web.
     const needs_host = fn(self: Command) bool {
         return switch self { .run | .@"test" | .build => true, .docs | .c | .ir | .parse | .tokens => false };
     };
@@ -80,7 +82,7 @@ const main = fn() void {
             rest = rest[1..];
             continue;
         }
-        if command.only_prints() && mem.eql(u8, rest[0], "--tests") {
+        if (command.only_prints() || command == .build) && mem.eql(u8, rest[0], "--tests") {
             files.for_tests = true;
             rest = rest[1..];
             continue;
@@ -96,9 +98,12 @@ const main = fn() void {
         }
         if !mem.eql(u8, rest[0], "--target") { fail_usage(); }
         const .some(target) = Target.parse(rest[1]) else {
-            stop(2, "'{s}' isn't a system that omen knows, like 'aarch64-macos' or 'x86_64-linux'\n", .{rest[1]});
+            stop(2, "'{s}' isn't a system that omen knows, like 'aarch64-macos', 'x86_64-linux' or 'wasm32-web'\n", .{rest[1]});
         };
-        if command.needs_host() && !target.is_host() {
+        if target.is_web() && command != .build && command != .ir {
+            stop(2, "'{s}' doesn't work for the web; 'omen build' makes a '.wasm' file\n", .{@tagName(command)});
+        }
+        if command.needs_host() && !target.is_host() && !target.is_web() {
             const names = .{ @tagName(command), Target.host.to_text(gpa), target.to_text(gpa) };
             stop(2, "'{s}' only works for this system, {s}; 'omen c' prints the C for {s}\n", names);
         }
@@ -114,7 +119,7 @@ const main = fn() void {
         for_cc = for_cc[0..i];
         break;
     }
-    if for_cc.len > 0 && !command.needs_host() { fail_usage(); }
+    if for_cc.len > 0 && (!command.needs_host() || files.target.is_web()) { fail_usage(); }
 
     // It is part of the compiler, so it can't always have a path.
     const is_std = (files.for_tests || command == .docs) && mem.eql(u8, rest[0], "std");
@@ -148,6 +153,10 @@ const main = fn() void {
     if job.mistakes.len > 0 { std.process.exit(1); }
     if command.only_prints() {
         std.io.print("{s}", .{job.code});
+        return;
+    }
+    if files.target.is_web() {
+        std.io.print("{s}\n", .{build.save(gpa, build.path_of(gpa, path, files.for_tests), ".wasm", job.code)});
         return;
     }
     if command == .@"test" && job.tests.len == 0 {
@@ -184,7 +193,13 @@ const Compiling = struct {
         const gpa = self.files.gpa;
         switch checker.check(gpa, self.files) {
             .ok(program) => {
-                self.code = if self.makes_ir { self.steps(program) } else { c.generate(gpa, lower.program(gpa, program), self.files) };
+                self.code = if self.makes_ir {
+                    self.steps(program)
+                } else if self.files.target.is_web() {
+                    wasm.generate(gpa, lower.program(gpa, program), self.files)
+                } else {
+                    c.generate(gpa, lower.program(gpa, program), self.files)
+                };
                 self.tests = program.tests;
             },
             .err(mistakes) => self.mistakes = mistakes,

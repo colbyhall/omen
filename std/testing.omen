@@ -1,12 +1,13 @@
 //! For `test` blocks, which `omen test` runs. Each test runs in a process of its own.
 
+const builtin = @import("builtin");
 const c = @import("c.omen");
 const fmt = @import("fmt.omen");
 const hash = @import("hash.omen");
 const heap = @import("heap.omen");
 const io = @import("io.omen");
 const mem = @import("mem.omen");
-const os = @import("os.omen");
+const os = if builtin.os == .web { @import("web.omen") } else { @import("os.omen") };
 
 // ---- Memory ----
 
@@ -101,6 +102,7 @@ const stop = fn(comptime format: []const u8, args: anytype) noreturn {
 
 /// The number of the test to run, which `omen test` starts the program with.
 pub const chosen = fn() usize {
+    if builtin.os == .web { return os.chosen_test(); }
     const arguments = os.arguments();
     if arguments.len == 2 {
         if const .some(number) = fmt.parse_int(usize, c.text(arguments[1])) { return number; }

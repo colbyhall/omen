@@ -10,6 +10,7 @@ const access = extern fn(path: [*]const u8, mode: i32) i32;
 const errno_pointer = switch builtin.os {
     .macos => extern("__error") fn() *i32,
     .linux => extern("__errno_location") fn() *i32,
+    .web => @compileError("the web has no numbers for errors"),
 };
 
 const long_size = if builtin.arch == .x86_64 || builtin.arch == .aarch64 { 8 } else { 4 };

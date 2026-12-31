@@ -168,7 +168,7 @@ pub const HashMapWith = fn(comptime K: type, comptime V: type, comptime Context:
         const find = fn(self: Self, key: K, key_hash: u64) ?usize {
             if self.capacity == 0 { return .none; }
             const mask = self.capacity - 1;
-            var i = key_hash & mask;
+            var i = @truncate(usize, key_hash) & mask;
             while self.first[i].hash != 0 {
                 if self.first[i].hash == key_hash && Context.eql(self.first[i].key, key) { return .some(i); }
                 i = (i + 1) & mask;
@@ -178,7 +178,7 @@ pub const HashMapWith = fn(comptime K: type, comptime V: type, comptime Context:
 
         const find_unused = fn(self: Self, key_hash: u64) usize {
             const mask = self.capacity - 1;
-            var i = key_hash & mask;
+            var i = @truncate(usize, key_hash) & mask;
             while self.first[i].hash != 0 { i = (i + 1) & mask; }
             return i;
         };

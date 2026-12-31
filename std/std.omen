@@ -4,19 +4,25 @@ pub const algo = @import("algo.omen");
 pub const c = @import("c.omen");
 pub const debug = @import("debug.omen");
 pub const fmt = @import("fmt.omen");
-pub const fs = @import("fs.omen");
+pub const fs = if has_system { @import("fs.omen") } else { @compileError("the web has no files, so 'std.fs' doesn't work there") };
 pub const hash = @import("hash.omen");
 pub const heap = @import("heap.omen");
 pub const io = @import("io.omen");
 pub const math = @import("math.omen");
 pub const mem = @import("mem.omen");
-pub const process = @import("process.omen");
+pub const process = if has_system {
+    @import("process.omen")
+} else {
+    @compileError("the web has no other programs, so 'std.process' doesn't work there")
+};
 pub const string = @import("string.omen");
 pub const testing = @import("testing.omen");
 
 pub const ArrayList = @import("array_list.omen").ArrayList;
 pub const HashMap = @import("hash_map.omen").HashMap;
 pub const HashMapWith = @import("hash_map.omen").HashMapWith;
+
+const has_system = @import("builtin").os != .web;
 
 /// What `@typeInfo` returns, and the lists that `@Struct`, `@Union` and `@Enum` take.
 pub const TypeInfo = @TypeOf(@typeInfo(void));

@@ -1,0 +1,106 @@
+// Every operation on every type of number, with values where something can go wrong. Each
+// line has one number for all of the results of a type.
+
+const std = @import("std");
+const print = std.io.print;
+
+const mixed: u128 = 0x9e3779b97f4a7c15f39cc0605cedc835;
+
+// Those near 0, near the ends and in between.
+const values = fn(comptime T: type) [24]T {
+    const bits = @sizeOf(T) * 8;
+    var all: [24]T = @splat(0);
+    for i in 0..4 {
+        const near = @truncate(T, @cast(u128, i));
+        all[i * 5] = near -% 2;
+        all[i * 5 + 1] = std.math.max_int(T) -% near;
+        all[i * 5 + 2] = std.math.min_int(T) +% near;
+        all[i * 5 + 3] = @truncate(T, @cast(u128, 1) << @cast(u32, bits / 2)) +% near -% 1;
+        all[i * 5 + 4] = @truncate(T, mixed >> @cast(u32, i * 17));
+        all[i + 20] = @truncate(T, mixed >> @cast(u32, i * 31 + 5)) >> @cast(u32, bits / 3);
+    }
+    return all;
+};
+
+const Sum = struct {
+    total: u64 = 0,
+
+    const add = fn(self: *Sum, value: anytype) void { self.total = std.hash.mix(self.total, std.hash.of(value)); };
+};
+
+const calculate = fn(comptime T: type) u64 {
+    var sum: Sum = .{};
+    const bits = @cast(u32, @sizeOf(T) * 8);
+    const all = values(T);
+    for a in all {
+        for b in all {
+            sum.add(.{ a +% b, a -% b, a *% b, a +| b, a -| b, a *| b });
+            sum.add(.{ a & b, a | b, a ^ b, ~a });
+            sum.add(.{ a < b, a <= b, a > b, a >= b, a == b, a != b });
+            sum.add(.{ std.math.add(a, b), std.math.sub(a, b), std.math.mul(a, b) });
+            const is_special = a == std.math.min_int(T) && b +% 1 == 0;
+            if b != 0 && !is_special { sum.add(.{ a / b, a % b }); }
+        }
+        for count in 0..bits { sum.add(.{ a << count, a >> count }); }
+    }
+    return sum.total;
+};
+
+const convert = fn(comptime T: type, comptime To: type) u64 {
+    var sum: Sum = .{};
+    for a in values(T) {
+        sum.add(@truncate(To, @cast(i128, a >> 1)));
+        const fits = if To == u128 { a >> 1 >= 0 } else { a >> 1 == @cast(i128, @truncate(To, @cast(i128, a >> 1))) };
+        if fits { sum.add(@cast(To, a >> 1)); }
+    }
+    return sum.total;
+};
+
+const floats = fn(comptime T: type) u64 {
+    var sum: Sum = .{};
+    for a in values(T) {
+        const long = @cast(f64, a);
+        const short = @cast(f32, a);
+        sum.add(@bitCast(u64, long));
+        sum.add(@bitCast(u32, short));
+        // Half of it fits in the same type again.
+        sum.add(@cast(T, long / 4.0));
+        if short < 3e38 { sum.add(@cast(T, short / 4.0)); }
+        for b in values(T) {
+            const other = @cast(f64, b);
+            const small = @cast(f32, b);
+            sum.add(.{ long < other, long <= other, long > other, long >= other, long == other, long != other });
+            sum.add(.{ @bitCast(u64, long + other), @bitCast(u64, long - other), @bitCast(u64, long * other) });
+            sum.add(.{ @bitCast(u32, short + small), @bitCast(u32, short - small), @bitCast(u32, short * small) });
+            if b == 0 { continue; }
+            sum.add(.{ @bitCast(u64, long / other), @bitCast(u64, long % other) });
+            sum.add(.{ @bitCast(u32, short / small), @bitCast(u32, short % small) });
+        }
+    }
+    return sum.total;
+};
+
+const Numbers = struct { a: u8, b: i8, c: u16, d: i16, e: u32, f: i32, g: u64, h: i64, i: u128, j: i128 };
+
+const main = fn() void {
+    const .@"struct"(info) = @typeInfo(Numbers) else { return; };
+    comptime for field in info.fields {
+        const T = field.type;
+        print("{s} {d}", .{ @typeName(T), calculate(T) });
+        print(" {d}", .{floats(T)});
+        var sum: Sum = .{};
+        // Some of these have no room in an `i128`.
+        if T != u128 { comptime for to in info.fields { sum.add(convert(T, to.type)); } }
+        print(" {d}\n", .{sum.total});
+    }
+    //== u8 7085071402093151299 13828449165788326841 11419821690695472355
+    //== i8 18330155111333236678 11737181250238932603 16852212286502054733
+    //== u16 1394212178778616377 12551367406058714190 12481414812588813946
+    //== i16 9428115233363966570 13112757870940146236 7961399954856243712
+    //== u32 16111454449010727695 7499784323097940367 11783777807054204561
+    //== i32 11334882574055072125 18198256333613753376 9563338906478545372
+    //== u64 1237760936499879214 3405239618570964705 15468255102519872163
+    //== i64 6636296515418584023 6548551699686473049 2103583200495768475
+    //== u128 6857044023471288804 14865059578050243386 0
+    //== i128 3264795833128301343 5885603350318762220 9374569331086555355
+};

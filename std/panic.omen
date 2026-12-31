@@ -1,10 +1,11 @@
 //! What the compiler calls when something goes wrong that can't be handled. The
 //! place in the source comes last, and text from C ends with a zero.
 
+const builtin = @import("builtin");
 const c = @import("c.omen");
 const fmt = @import("fmt.omen");
 const io = @import("io.omen");
-const os = @import("os.omen");
+const os = if builtin.os == .web { @import("web.omen") } else { @import("os.omen") };
 
 /// For `@panic`, and for mistakes that always have the same message.
 pub const message = fn(text: [*]const u8, len: usize, file: [*]const u8, line: u32, column: u32) noreturn {

@@ -1,0 +1,292 @@
+//! Arithmetic that a target may have no instructions for. The compiler calls these when
+//! it writes WebAssembly, which has no numbers with 128 bits.
+//!
+//! They can't use what they are for: only adding and subtracting that wraps, comparing,
+//! and moving by 64 bits work on 128 bits without them.
+
+const testing = @import("testing.omen");
+
+const half = 0xffffffff;
+
+const join = fn(high: u64, low: u64) u128 { return @cast(u128, high) << 64 | low; };
+const low_of = fn(a: u128) u64 { return @truncate(u64, a); };
+const high_of = fn(a: u128) u64 { return @truncate(u64, a >> 64); };
+
+// Without the sign, which also works for the smallest number.
+const size_of = fn(a: i128) u128 { return if a < 0 { 0 -% @bitCast(u128, a) } else { @bitCast(u128, a) }; };
+const with_sign = fn(size: u128, is_negative: bool) i128 { return @bitCast(i128, if is_negative { 0 -% size } else { size }); };
+
+// ---- Multiplying ----
+
+const mul_64 = fn(a: u64, b: u64) u128 {
+    const first = (a & half) *% (b & half);
+    const second = (a >> 32) *% (b & half) +% (first >> 32);
+    const third = (a & half) *% (b >> 32) +% (second & half);
+    const high = (a >> 32) *% (b >> 32) +% (second >> 32) +% (third >> 32);
+    return join(high, third << 32 | first & half);
+};
+
+/// The lowest 128 bits, which are the same with and without a sign.
+pub const mul = fn(a: u128, b: u128) u128 {
+    return mul_64(low_of(a), low_of(b)) +% join(high_of(a) *% low_of(b) +% low_of(a) *% high_of(b), 0);
+};
+
+pub const mul_overflows = fn(a: u128, b: u128) bool {
+    if high_of(a) == 0 && high_of(b) == 0 { return false; }
+    if high_of(a) != 0 && high_of(b) != 0 { return true; }
+    const crossed = if high_of(a) != 0 { mul_64(high_of(a), low_of(b)) } else { mul_64(low_of(a), high_of(b)) };
+    if high_of(crossed) != 0 { return true; }
+    return high_of(mul_64(low_of(a), low_of(b))) +% low_of(crossed) < low_of(crossed);
+};
+
+pub const mul_overflows_signed = fn(a: i128, b: i128) bool {
+    if mul_overflows(size_of(a), size_of(b)) { return true; }
+    const size = mul(size_of(a), size_of(b));
+    const limit = @cast(u128, 1 << 63) << 64;
+    return if (a < 0) != (b < 0) { size > limit } else { size >= limit };
+};
+
+pub const mul_overflows_64 = fn(a: u64, b: u64) bool {
+    return (a | b) >> 32 != 0 && high_of(mul_64(a, b)) != 0;
+};
+
+pub const mul_overflows_signed_64 = fn(a: i64, b: i64) bool {
+    // Both have room in 32 bits.
+    if (@bitCast(u64, a) +% (1 << 31) | @bitCast(u64, b) +% (1 << 31)) >> 32 == 0 { return false; }
+    const left = @bitCast(u64, if a < 0 { 0 -% a } else { a });
+    const right = @bitCast(u64, if b < 0 { 0 -% b } else { b });
+    const size = mul_64(left, right);
+    return if (a < 0) != (b < 0) { size > 1 << 63 } else { size >= 1 << 63 };
+};
+
+// ---- Dividing ----
+
+const Divided = struct { result: u128, rest: u128 };
+
+const divide = fn(a: u128, b: u128) Divided {
+    if high_of(a) == 0 && high_of(b) == 0 {
+        return .{ .result = low_of(a) / low_of(b), .rest = low_of(a) % low_of(b) };
+    }
+    if b <= half {
+        // As on paper, with digits of 32 bits.
+        const by = low_of(b);
+        var rest: u64 = 0;
+        var parts: [2]u64 = .{ high_of(a), low_of(a) };
+        for *part in parts {
+            const upper = rest << 32 | part.* >> 32;
+            const lower = (upper % by) << 32 | part.* & half;
+            part.* = (upper / by) << 32 | lower / by;
+            rest = lower % by;
+        }
+        return .{ .result = join(parts[0], parts[1]), .rest = rest };
+    }
+    // One bit at a time.
+    var result: u128 = 0;
+    var rest: u128 = 0;
+    var left = a;
+    for _ in 0..128 {
+        const has_carry = high_of(rest) >> 63 == 1;
+        rest = rest +% rest;
+        if high_of(left) >> 63 == 1 { rest = rest +% 1; }
+        left = left +% left;
+        result = result +% result;
+        if has_carry || rest >= b {
+            rest = rest -% b;
+            result = result +% 1;
+        }
+    }
+    return .{ .result = result, .rest = rest };
+};
+
+/// `b` is never 0 in any of these.
+pub const div = fn(a: u128, b: u128) u128 { return divide(a, b).result; };
+
+pub const rem = fn(a: u128, b: u128) u128 { return divide(a, b).rest; };
+
+pub const div_signed = fn(a: i128, b: i128) i128 {
+    return with_sign(divide(size_of(a), size_of(b)).result, (a < 0) != (b < 0));
+};
+
+/// It has the sign of `a`.
+pub const rem_signed = fn(a: i128, b: i128) i128 { return with_sign(divide(size_of(a), size_of(b)).rest, a < 0); };
+
+/// Exact for any two numbers.
+pub const rem_float = fn(a: f64, b: f64) f64 {
+    const sign = @bitCast(u64, a) & 1 << 63;
+    const a_bits = @bitCast(u64, a) ^ sign;
+    const b_bits = @bitCast(u64, b) & (1 << 63) - 1;
+    const infinite = 0x7ff << 52;
+    // Whatever makes no sense, such as dividing by 0.
+    if a_bits >= infinite || b_bits > infinite || b_bits == 0 { return (a * b) / (a * b); }
+    if a_bits < b_bits { return a; }
+    const from = Parts.of(a_bits);
+    const by = Parts.of(b_bits);
+    var rest = from.digits;
+    var power = from.power;
+    while power > by.power {
+        if rest >= by.digits { rest -= by.digits; }
+        rest <<= 1;
+        power -= 1;
+    }
+    if rest >= by.digits { rest -= by.digits; }
+    if rest == 0 { return @bitCast(f64, sign); }
+    while rest >> 52 == 0 {
+        rest <<= 1;
+        power -= 1;
+    }
+    // Tiny ones have fewer digits.
+    const bits = if power > 0 { rest & (1 << 52) - 1 | @cast(u64, power) << 52 } else { rest >> (1 - power) };
+    return @bitCast(f64, bits | sign);
+};
+
+// A float is `digits` times a power of two. There are always 53 digits.
+const Parts = struct {
+    digits: u64,
+    power: i32,
+
+    const of = fn(bits: u64) Parts {
+        var digits = bits & (1 << 52) - 1;
+        var power = @cast(i32, bits >> 52);
+        if power > 0 { return .{ .digits = digits | 1 << 52, .power = power }; }
+        power = 1;
+        while digits >> 52 == 0 {
+            digits <<= 1;
+            power -= 1;
+        }
+        return .{ .digits = digits, .power = power };
+    };
+};
+
+// ---- Moving bits ----
+
+/// `count` is always less than 128.
+pub const shift_left = fn(a: u128, count: u32) u128 {
+    if count == 0 { return a; }
+    if count >= 64 { return join(low_of(a) << (count - 64), 0); }
+    return join(high_of(a) << count | low_of(a) >> (64 - count), low_of(a) << count);
+};
+
+pub const shift_right = fn(a: u128, count: u32) u128 {
+    if count == 0 { return a; }
+    if count >= 64 { return high_of(a) >> (count - 64); }
+    return join(high_of(a) >> count, high_of(a) << (64 - count) | low_of(a) >> count);
+};
+
+pub const shift_right_signed = fn(a: i128, count: u32) i128 {
+    const bits = @bitCast(u128, a);
+    if a >= 0 { return @bitCast(i128, shift_right(bits, count)); }
+    // Fills up with ones.
+    return @bitCast(i128, ~shift_right(~bits, count));
+};
+
+// ---- Floats ----
+
+// The first 64 bits that matter. The last of them is set if anything after it is, so that
+// rounding goes the right way.
+const Top = struct { bits: u64, moved: u32 };
+
+const top_of = fn(a: u128) Top {
+    var high = a;
+    var moved: u32 = 64;
+    while high_of(high) >> 63 == 0 {
+        high = high +% high;
+        moved -= 1;
+    }
+    return .{ .bits = high_of(high) | if low_of(high) != 0 { 1 } else { 0 }, .moved = moved };
+};
+
+pub const to_f64 = fn(a: u128) f64 {
+    if high_of(a) == 0 { return @cast(f64, low_of(a)); }
+    const top = top_of(a);
+    return @cast(f64, top.bits) * @bitCast(f64, @cast(u64, top.moved + 1023) << 52);
+};
+
+pub const to_f32 = fn(a: u128) f32 {
+    if high_of(a) == 0 { return @cast(f32, low_of(a)); }
+    const top = top_of(a);
+    return @cast(f32, top.bits) * @bitCast(f32, (top.moved + 127) << 23);
+};
+
+pub const to_f64_signed = fn(a: i128) f64 { return if a < 0 { -to_f64(size_of(a)) } else { to_f64(size_of(a)) }; };
+
+pub const to_f32_signed = fn(a: i128) f32 { return if a < 0 { -to_f32(size_of(a)) } else { to_f32(size_of(a)) }; };
+
+/// `a` is a whole number that fits.
+pub const from_float = fn(a: f64) u128 {
+    if a < 18446744073709551616.0 { return @cast(u64, a); }
+    const parts: Parts = .of(@bitCast(u64, a));
+    return shift_left(parts.digits, @cast(u32, parts.power - 1075));
+};
+
+pub const from_float_signed = fn(a: f64) i128 { return with_sign(from_float(if a < 0 { -a } else { a }), a < 0); };
+
+// ---- Tests ----
+
+// Numbers where something can go wrong.
+const numbers = fn() [40]u128 {
+    var all: [40]u128 = @splat(0);
+    const near: [_]u128 = .{ 0, 1, 1 << 31, 1 << 32, 1 << 63, 1 << 64, 1 << 96, 1 << 127 };
+    for one, i in near, 0.. {
+        for distance in 0..4 { all[i * 4 + distance] = one +% @cast(u128, distance) -% 2; }
+    }
+    const mixed: u128 = 0x9e3779b97f4a7c15f39cc0605cedc835;
+    for i in 32..40 { all[i] = mixed >> @cast(u32, (i - 32) * 15); }
+    return all;
+};
+
+test "the same as with instructions for it" {
+    const all = numbers();
+    for a in all {
+        const signed_a = @bitCast(i128, a);
+        for b in all {
+            const signed_b = @bitCast(i128, b);
+            @expectEqual(mul(a, b), a *% b);
+            const short_a = @truncate(u64, a);
+            const short_b = @truncate(u64, b);
+            @expectEqual(mul_overflows_64(short_a, short_b), short_a *% short_b != @cast(u128, short_a) * short_b);
+            const small_a = @bitCast(i64, short_a);
+            const small_b = @bitCast(i64, short_b);
+            @expectEqual(mul_overflows_signed_64(small_a, small_b), small_a *% small_b != @cast(i128, small_a) * small_b);
+            if b == 0 { continue; }
+            @expectEqual(mul_overflows(a, b), a *% b / b != a);
+            @expectEqual(div(a, b), a / b);
+            @expectEqual(rem(a, b), a % b);
+            if b != ~@cast(u128, 0) || a != 1 << 127 {
+                const is_smallest = signed_a == @bitCast(i128, @cast(u128, 1 << 127)) && signed_b == -1;
+                const wrapped = signed_a *% signed_b;
+                const is_wrong = is_smallest || signed_b != -1 && wrapped / signed_b != signed_a;
+                @expectEqual(mul_overflows_signed(signed_a, signed_b), is_wrong);
+                @expectEqual(div_signed(signed_a, signed_b), signed_a / signed_b);
+                @expectEqual(rem_signed(signed_a, signed_b), signed_a % signed_b);
+            }
+        }
+        for i in 0..128 {
+            const count = @cast(u32, i);
+            @expectEqual(shift_left(a, count), a << count);
+            @expectEqual(shift_right(a, count), a >> count);
+            @expectEqual(shift_right_signed(signed_a, count), signed_a >> count);
+        }
+        @expectEqual(to_f64(a), @cast(f64, a));
+        @expectEqual(to_f32(a), @cast(f32, a));
+        @expectEqual(to_f64_signed(signed_a), @cast(f64, signed_a));
+        @expectEqual(to_f32_signed(signed_a), @cast(f32, signed_a));
+        const float = @cast(f64, a >> 1);
+        @expectEqual(from_float(float), @cast(u128, float));
+        if a >> 1 < 1 << 126 { @expectEqual(from_float_signed(-float), @cast(i128, -float)); }
+    }
+}
+
+test "what is left of a float" {
+    const floats: [_]f64 = .{ 0.0, 1.0, 5.5, 3.0, 0.1, 1e300, 7e-310, 5e-324, 2.2250738585072014e-308, 1e16, 123456789.125 };
+    for a in floats {
+        for b in floats {
+            if b == 0 { continue; }
+            @expectEqual(rem_float(a, b), a % b);
+            @expectEqual(@bitCast(u64, rem_float(-a, b)), @bitCast(u64, -a % b));
+        }
+        const nothing = rem_float(a, 0.0);
+        @expect(nothing != nothing);
+        const endless = @bitCast(f64, @cast(u64, 0x7ff << 52));
+        @expectEqual(rem_float(a, endless), a);
+    }
+}

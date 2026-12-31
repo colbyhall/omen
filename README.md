@@ -68,7 +68,7 @@ test "ports" {
 ## Status
 
 Omen is young, and anything can change. The compiler is written in Omen and compiles
-itself. It generates C.
+itself. It generates C, or WebAssembly for web pages.
 
 Omen is developed on macOS. Every change is also tested on Linux, on x86-64 and ARM.
 
@@ -93,6 +93,7 @@ Then use it:
 | `omen run file.omen` | compiles the file and runs it |
 | `omen test file.omen` | runs the `test` blocks in the file and its imports |
 | `omen build file.omen` | compiles the file to `omen-out/` |
+| `omen build --target wasm32-web file.omen` | compiles the file to WebAssembly in `omen-out/` |
 | `omen docs file.omen` | writes web pages about what is `pub` in the file to `omen-out/` |
 | `omen c file.omen` | prints the generated C |
 | `omen ir file.omen` | prints the small steps that the program is turned into |
@@ -127,7 +128,8 @@ Run every test, or only those with a word in their name:
 
 What a program should print is in its comments, and what the compiler should say about
 one with mistakes is in a `.txt` file next to it. The top of `tests/all.omen` has more
-about that. `./bootstrap.sh check` checks that the compiler still builds itself.
+about that. If Node is installed, the programs run as WebAssembly too.
+`./bootstrap.sh check` checks that the compiler still builds itself.
 
 After changing the compiler, build it again with `./bootstrap.sh`, or with itself:
 

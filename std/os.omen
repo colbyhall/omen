@@ -1,5 +1,6 @@
 //! The calls to the system that the rest of the standard library is made of. What
-//! is different on another system belongs here.
+//! is different on another system belongs here, except for the web, which has none of
+//! this. See web.omen for that.
 
 const builtin = @import("builtin");
 const std = @import("std.omen");
@@ -12,9 +13,16 @@ pub const stdin: i32 = 0;
 pub const stdout: i32 = 1;
 pub const stderr: i32 = 2;
 
+const Unix = enum { macos, linux };
+const unix: Unix = switch builtin.os {
+    .macos => .macos,
+    .linux => .linux,
+    .web => @compileError("the web has no files and no other programs"),
+};
+
 // Apple's older processors have these under a second name, for numbers of files
 // that need 64 bits. The first name is a different function.
-const wide = if builtin.os == .macos && builtin.arch == .x86_64 { "$INODE64" } else { "" };
+const wide = if unix == .macos && builtin.arch == .x86_64 { "$INODE64" } else { "" };
 
 const system = struct {
     const read = extern fn(handle: i32, bytes: [*]u8, count: usize) isize;
@@ -62,7 +70,7 @@ const system = struct {
     const attributes_destroy = extern("posix_spawnattr_destroy") fn(attributes: *Attributes) i32;
     const attributes_signals = extern("posix_spawnattr_setsigdefault") fn(attributes: *Attributes, signals: *const Signals) i32;
     const attributes_flags = extern("posix_spawnattr_setflags") fn(attributes: *Attributes, bits: i16) i32;
-    const errno = switch builtin.os {
+    const errno = switch unix {
         .macos => extern("__error") fn() *i32,
         .linux => extern("__errno_location") fn() *i32,
     };
@@ -119,9 +127,9 @@ pub const Error = union(enum) {
 
 const input_output = 5;
 pub const invalid = 22;
-const name_too_long = switch builtin.os { .macos => 63, .linux => 36 };
-const not_empty = switch builtin.os { .macos => 66, .linux => 39 };
-const over_quota = switch builtin.os { .macos => 69, .linux => 122 };
+const name_too_long = switch unix { .macos => 63, .linux => 36 };
+const not_empty = switch unix { .macos => 66, .linux => 39 };
+const over_quota = switch unix { .macos => 69, .linux => 122 };
 
 // Why the last call didn't work.
 const last_error = fn() Error { return error_of(system.errno().*); };
@@ -153,7 +161,7 @@ pub const Mode = struct { read: bool, write: bool, append: bool, create: bool, t
 
 const Flags = struct { append: i32, create: i32, truncate: i32, exclusive: i32, close_in_child: i32 };
 
-const flags: Flags = switch builtin.os {
+const flags: Flags = switch unix {
     .macos => .{ .append = 0x8, .create = 0x200, .truncate = 0x400, .exclusive = 0x800, .close_in_child = 0x1000000 },
     .linux => .{ .append = 0x400, .create = 0x40, .truncate = 0x200, .exclusive = 0x80, .close_in_child = 0x80000 },
 };
@@ -181,7 +189,7 @@ const everyone_can_enter = 0x1ff;
 // In C, `open` takes any number of arguments. On Apple's own processors, those
 // that aren't always there go on the stack, which here is after the first eight.
 // Everywhere else they are passed like the others.
-const open_with = if builtin.os == .macos && builtin.arch == .aarch64 {
+const open_with = if unix == .macos && builtin.arch == .aarch64 {
     struct {
         const c_open = extern("open") fn(
             path: [*]const u8, bits: i32,
@@ -209,7 +217,7 @@ pub const seek = fn(handle: i32, position: u64) Result(void) {
 pub const sync = fn(handle: i32) Result(void) {
     // On macOS, `fsync` doesn't wait for the disk itself. Not every disk can do
     // this.
-    if builtin.os == .macos {
+    if unix == .macos {
         const full_sync = 51;
         if system.fcntl(handle, full_sync) == 0 { return .ok; }
     }
@@ -271,23 +279,24 @@ pub const Info = struct {
 const Time = struct { seconds: i64, nanoseconds: i64 };
 
 // `struct stat`, field by field.
-const Stat = switch builtin.os {
+const Stat = switch unix {
     .macos => struct {
         device: i32, mode: u16, links: u16, number: u64, user: u32, group: u32, special: i32,
         accessed: Time, modified: Time, changed: Time, born: Time,
         size: i64, blocks: i64, block_size: i32, flags: u32, generation: u32, spare: [5]u32,
     },
-    .linux => switch builtin.arch {
-        .x86_64 => struct {
+    .linux => if builtin.arch == .x86_64 {
+        struct {
             device: u64, number: u64, links: u64, mode: u32, user: u32, group: u32, special: u64,
             size: i64, block_size: i64, blocks: i64,
             accessed: Time, modified: Time, changed: Time, spare: [3]i64,
-        },
-        .aarch64 => struct {
+        }
+    } else {
+        struct {
             device: u64, number: u64, mode: u32, links: u32, user: u32, group: u32, special: u64, unused: u64,
             size: i64, block_size: i32, also_unused: i32, blocks: i64,
             accessed: Time, modified: Time, changed: Time, spare: [2]u32,
-        },
+        }
     },
 };
 
@@ -339,7 +348,7 @@ pub const Entry = struct {
 };
 
 // `struct dirent`. Only as much of the name is there as it needs.
-const Listed = switch builtin.os {
+const Listed = switch unix {
     .macos => struct { number: u64, position: u64, size: u16, name_len: u16, kind: u8, name: [1024]u8 },
     .linux => struct { number: u64, position: i64, size: u16, kind: u8, name: [256]u8 },
 };
@@ -379,7 +388,7 @@ pub const Directory = struct {
     };
 
     const kind_by_name = fn(self: Directory, name: [*]const u8) Kind {
-        const do_not_follow = switch builtin.os { .macos => 0x20, .linux => 0x100 };
+        const do_not_follow = switch unix { .macos => 0x20, .linux => 0x100 };
         var buffer: StatBuffer = @splat(0);
         const stat = @ptrCast(*Stat, &buffer);
         if system.fstatat(system.dirfd(self.handle), name, stat, do_not_follow) != 0 { return .other; }
@@ -474,7 +483,7 @@ const make_pipe = fn() Result([2]i32) {
     const reading = move_up(ends[0]);
     const writing = move_up(ends[1]);
     // Another program would keep it open, so that it never ends.
-    const close_in_child: u64 = switch builtin.os { .macos => 0x20006601, .linux => 0x5451 };
+    const close_in_child: u64 = switch unix { .macos => 0x20006601, .linux => 0x5451 };
     const both: [_]Result(i32) = .{ reading, writing };
     for end in both { if const .ok(handle) = end { _ = system.ioctl(handle, close_in_child); } }
     const .ok(first) = reading else .err(problem) {
@@ -499,7 +508,7 @@ const move_up = fn(handle: i32) Result(i32) {
 };
 
 const environment = fn() Texts {
-    if builtin.os == .macos {
+    if unix == .macos {
         const get = extern("_NSGetEnviron") fn() *Texts;
         return get().*;
     }
@@ -551,7 +560,7 @@ pub const sleep = fn(milliseconds: u64) void { _ = wait_for(&.{}, .some(millisec
 /// Milliseconds since some moment. Setting the clock doesn't change it.
 pub const now = fn() u64 {
     var time: Time = .{ .seconds = 0, .nanoseconds = 0 };
-    _ = system.clock_gettime(switch builtin.os { .macos => 6, .linux => 1 }, &time);
+    _ = system.clock_gettime(switch unix { .macos => 6, .linux => 1 }, &time);
     return @cast(u64, time.seconds * 1000 + time.nanoseconds / 1000000);
 };
 

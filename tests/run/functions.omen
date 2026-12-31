@@ -40,7 +40,7 @@ const values = fn() void {
     for name in "+*?" {
         if const .some(f) = pick(name) { show(f(6, 7)); } else { show(0); }
     } //= 13 42 0
-    show(@sizeOf(?Op)); //= 8
+    show(@sizeOf(?Op) == @sizeOf(usize)); //= true
 };
 
 // ---- In fields ----

@@ -18,7 +18,7 @@ pub const Mistake = struct { function: *const typed.Function, step: u32, positio
 pub const program = fn(gpa: Allocator, source: ir.Program) []const Mistake {
     var mistakes: std.ArrayList(Mistake) = .empty;
     for *function in source.functions {
-        var checker: Checker = .{ .gpa = gpa, .function = function };
+        var checker: Checker = .{ .gpa = gpa, .usize_type = source.source.usize_type, .function = function };
         checker.run();
         if const .some(mistake) = checker.mistake { mistakes.append(gpa, mistake); }
     }
@@ -27,6 +27,7 @@ pub const program = fn(gpa: Allocator, source: ir.Program) []const Mistake {
 
 const Checker = struct {
     gpa: Allocator,
+    usize_type: Type,
     function: *const ir.Function,
     // The step that is being looked at.
     current: u32 = 0,
@@ -115,11 +116,11 @@ const Checker = struct {
             },
             .len_at(at) => {
                 self.expect(self.child(at) == .slice, "only slices have a length");
-                self.expect(child_or_void(t).eql(Type.usize_), "a length is a 'usize'");
+                self.expect(child_or_void(t).eql(self.usize_type), "a length is a 'usize'");
             },
             .len(whole) => {
                 self.expect(self.type_of(whole) == .slice, "only slices have a length");
-                self.expect(t.eql(Type.usize_), "a length is a 'usize'");
+                self.expect(t.eql(self.usize_type), "a length is a 'usize'");
             },
             .ptr(whole) => {
                 const .slice(p) = self.type_of(whole) else {
@@ -344,7 +345,7 @@ const Checker = struct {
 
     const no_value = fn(self: *Checker, t: Type) void { self.expect(t == .void, "this has no value"); };
 
-    const is_usize = fn(self: *Checker, ref: Ref) void { self.expect(self.type_of(ref).eql(Type.usize_), "this has to be a 'usize'"); };
+    const is_usize = fn(self: *Checker, ref: Ref) void { self.expect(self.type_of(ref).eql(self.usize_type), "this has to be a 'usize'"); };
 
     const is_tag = fn(self: *Checker, whole: Type, t: Type) void {
         const .container(container) = whole else { return self.fail("only a union has a tag"); };

@@ -1,0 +1,8 @@
+const std = @import("std");
+
+const main = fn() void {
+    const text = std.fs.read(std.heap.default, "notes.txt");
+    stop();
+};
+
+const stop = fn() void { std.process.exit(1); };

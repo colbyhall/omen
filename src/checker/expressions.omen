@@ -141,7 +141,7 @@ const check_derived_type = fn(self: *Checker, expr: *const ast.Expr) Checked(Typ
             const .some(source) = array.len else {
                 return .err(self.fail(expr.span, "'[_]' only works as the type of a declaration", .{}));
             };
-            const .int(len) = try(.ok) self.value_of(try(.ok) self.check_as(source, Type.usize_)) else {
+            const .int(len) = try(.ok) self.value_of(try(.ok) self.check_as(source, self.usize_type)) else {
                 @panic("expected a whole number");
             };
             return .ok(self.derive(.array(.{ .len = @cast(u64, len.size), .child = try(.ok) self.item_type(array.child) })));

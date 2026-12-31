@@ -35,7 +35,7 @@ const max_rounds = 2000000;
 // The value of an expression. It is a mistake if that depends on something that is
 // only known once the program runs.
 pub const run = fn(checker: *Checker, node: *typed.Node) Checked(Value) {
-    const steps = checker.create(lower.expression(checker.gpa, node, &checker.next_id));
+    const steps = checker.create(lower.expression(checker.gpa, node, checker.usize_type, &checker.next_id));
     const trace = checker.context.trace;
     defer checker.context.trace = trace;
     var interpreter: Interpreter = .{ .checker = checker, .frame = undefined };
@@ -206,7 +206,7 @@ const Interpreter = struct {
     const steps_of = fn(self: *Interpreter, function: *typed.Function) *const ir.Function {
         const checker = self.checker;
         if const .some(found) = checker.steps.get(function) { return found; }
-        const made = checker.create(lower.known_function(checker.gpa, function, &checker.next_id));
+        const made = checker.create(lower.known_function(checker.gpa, function, checker.usize_type, &checker.next_id));
         checker.steps.put(checker.gpa, function, made);
         return made;
     };

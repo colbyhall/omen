@@ -371,6 +371,8 @@ const Collector = struct {
                 const quoted = pieces[0].text;
                 return .some(.file(try(.some) self.import(expr.span, quoted[1..quoted.len - 1], scope.source.file)));
             },
+            // A file that only some systems have, which comes first.
+            .if_(i) => return self.find(try(.some) i.then.value, scope),
             _ => return .none,
         }
     };

@@ -257,7 +257,7 @@ pub const field_of = fn(self: *Checker, span: Span, base_: *Node, name: []const 
         .array(array) => if is_len { return .ok(size_constant(self, span, array.len)); },
         .slice(p) => if is_len {
             if const .constant(.slice(known)) = base.kind { return .ok(size_constant(self, span, known.len)); }
-            return .ok(self.node(span, Type.usize_, .len(base)));
+            return .ok(self.node(span, self.usize_type, .len(base)));
         } else if mem.eql(u8, name, "ptr") {
             const t = self.derive(.many_pointer(p.*));
             if const .some(known) = base.constant() { return .ok(self.constant(span, t, known)); }
@@ -269,7 +269,7 @@ pub const field_of = fn(self: *Checker, span: Span, base_: *Node, name: []const 
 };
 
 const size_constant = fn(self: *Checker, span: Span, value: u64) *Node {
-    return self.constant(span, Type.usize_, .int(.of(value)));
+    return self.constant(span, self.usize_type, .int(.of(value)));
 };
 
 // ---- Pointers ----
@@ -310,7 +310,7 @@ pub const check_index = fn(self: *Checker, span: Span, base_source: *const ast.E
     const through = if const .pointer(p) = base.type { p.child } else { base.type };
     if const .container(tuple) = through { if tuple.is_tuple { return check_tuple_index(self, span, base, tuple, index_source); } }
     if base.type != .many_pointer { base = try(.ok) self.items_of(base); }
-    const index = try(.ok) self.check_as(index_source, Type.usize_);
+    const index = try(.ok) self.check_as(index_source, self.usize_type);
     if base.type == .noreturn || index.type == .noreturn { return .ok(self.sequence(span, base, index)); }
     const child = switch base.type {
         .many_pointer(p) => return .ok(self.node(span, p.child, .index(.{ .base = base, .index = index }))),
@@ -341,7 +341,7 @@ const no_item = fn(self: *Checker, span: Span, index: Number, len: u64) checker.
 };
 
 const check_tuple_index = fn(self: *Checker, span: Span, base: *Node, tuple: *Container, source: *const ast.Expr) Checked(*Node) {
-    const .int(i) = try(.ok) self.value_of(try(.ok) self.check_as(source, Type.usize_)) else { @panic("expected a whole number"); };
+    const .int(i) = try(.ok) self.value_of(try(.ok) self.check_as(source, self.usize_type)) else { @panic("expected a whole number"); };
     if i.compare(.of(tuple.fields.len)) != .less { return .err(no_item(self, source.span, i, tuple.fields.len)); }
     return self.field_of(span, base, tuple.fields[@cast(usize, i.size)].name);
 };
@@ -359,9 +359,9 @@ pub const check_slice = fn(
         return .err(self.fail(span, "{s} has no length, so this needs an end", .{self.text_of(source.type)}));
     }
     const items = if is_many { source } else { try(.ok) self.items_of(source) };
-    const start = try(.ok) self.check_as(start_source, Type.usize_);
+    const start = try(.ok) self.check_as(start_source, self.usize_type);
     var end: ?*Node = .none;
-    if const .some(expr) = end_source { end = .some(try(.ok) self.check_as(expr, Type.usize_)); }
+    if const .some(expr) = end_source { end = .some(try(.ok) self.check_as(expr, self.usize_type)); }
     if items.type == .noreturn || start.type == .noreturn { return .ok(self.sequence(span, items, start)); }
     if const .some(last) = end { if last.type == .noreturn { return .ok(self.sequence(span, start, last)); } }
     if const .many_pointer(p) = items.type {

@@ -461,7 +461,7 @@ const known_input = fn(self: *Checker, source: ast.Input, by_pointer: bool) Chec
         end = .some(value);
         t = try(.ok) self.common_type(value.span, start, value);
     }
-    if t == .comptime_int { t = Type.usize_; }
+    if t == .comptime_int { t = self.usize_type; }
     if t != .int { return .err(self.fail(span, "a range needs whole numbers, found {s}", .{self.text_of(t)})); }
     const first = typed.int_of(try(.ok) self.value_of(try(.ok) self.coerce(start, t)));
     const .some(last) = end else { return .ok(.{ .type = t, .first = first, .len = .none }); };
@@ -575,7 +575,7 @@ pub const check_for = fn(
             t = try(.ok) self.common_type(value.span, start, value);
             has_length = true;
         }
-        if t == .comptime_int { t = Type.usize_; }
+        if t == .comptime_int { t = self.usize_type; }
         if t == .noreturn { return .ok(start); }
         if t != .int { return .err(self.fail(start_span, "a range needs whole numbers, found {s}", .{self.text_of(t)})); }
         start = try(.ok) self.coerce(start, t);

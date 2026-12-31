@@ -380,8 +380,8 @@ pub const check_finite = fn(self: *Checker, seen: *HashMap(*const Container, boo
 // In bytes.
 pub const Size = struct { size: u64, alignment: u64 };
 
-// C compilers have no types of this size.
-const too_big = 1 << 61;
+// Neither C compilers nor the memory of a web page have types of this size.
+const too_big = fn(self: *const Checker) u64 { return if self.files.target.pointer_size() == 4 { 1 << 31 } else { 1 << 61 }; };
 
 const layout_of = fn(self: *Checker, span: Span, t: Type) Checked(Size) {
     const same = fn(size: u64) Checked(Size) { return .ok(.{ .size = size, .alignment = size }); };
@@ -389,14 +389,17 @@ const layout_of = fn(self: *Checker, span: Span, t: Type) Checked(Size) {
         .int(int) => return same(int.bits / 8),
         .float(bits) => return same(bits / 8),
         .bool => return same(1),
-        .pointer(_) | .many_pointer(_) | .function(_) => return same(8),
-        .slice(_) => return .ok(.{ .size = 16, .alignment = 8 }),
+        .pointer(_) | .many_pointer(_) | .function(_) => return same(self.files.target.pointer_size()),
+        .slice(_) => {
+            const pointer_size = self.files.target.pointer_size();
+            return .ok(.{ .size = pointer_size * 2, .alignment = pointer_size });
+        },
         .array(array) => {
             const child = try(.ok) layout_of(self, span, array.child);
             // C has no arrays of length 0.
             const count = if array.len == 0 { 1 } else { array.len };
-            const size = if const .some(size) = std.math.mul(child.size, count) { size } else { too_big };
-            if size >= too_big { return .err(self.fail(span, "{s} is too big", .{self.text_of(t)})); }
+            const size = if const .some(size) = std.math.mul(child.size, count) { size } else { too_big(self) };
+            if size >= too_big(self) { return .err(self.fail(span, "{s} is too big", .{self.text_of(t)})); }
             return .ok(.{ .size = size, .alignment = child.alignment });
         },
         .container(container) => return container_layout(self, span, t, container),
@@ -407,7 +410,10 @@ const layout_of = fn(self: *Checker, span: Span, t: Type) Checked(Size) {
 };
 
 const container_layout = fn(self: *Checker, span: Span, t: Type, container: *Container) Checked(Size) {
-    if t.is_nullable() { return .ok(.{ .size = 8, .alignment = 8 }); }
+    if t.is_nullable() {
+        const pointer_size = self.files.target.pointer_size();
+        return .ok(.{ .size = pointer_size, .alignment = pointer_size });
+    }
     try(.ok) self.resolve_fields(container, span);
     if container.kind == .@"enum" { return layout_of(self, span, .int(container.tag)); }
     if const .some(int) = container.backing { return layout_of(self, span, .int(int)); }
@@ -426,7 +432,7 @@ const container_layout = fn(self: *Checker, span: Span, t: Type, container: *Con
         const one = try(.ok) layout_of(self, span, field.type);
         alignment = std.algo.max(alignment, one.alignment);
         size = if is_union { std.algo.max(size, one.size) } else { align(size, one.alignment) + one.size };
-        if size >= too_big { return .err(self.fail(span, "{s} is too big", .{self.text_of(t)})); }
+        if size >= too_big(self) { return .err(self.fail(span, "{s} is too big", .{self.text_of(t)})); }
     }
     size = align(std.algo.max(size, 1), alignment);
     if is_union {

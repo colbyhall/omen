@@ -1,0 +1,6 @@
+tests/wasm/no_system.omen:4:18: error: the web has no files, so 'std.fs' doesn't work there
+        const text = std.fs.read(std.heap.default, "notes.txt");
+                     ^^^^^^
+tests/wasm/no_system.omen:8:26: error: the web has no other programs, so 'std.process' doesn't work there
+    const stop = fn() void { std.process.exit(1); };
+                             ^^^^^^^^^^^

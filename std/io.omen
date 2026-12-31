@@ -1,8 +1,9 @@
 //! What the program prints.
 
+const builtin = @import("builtin");
 const fmt = @import("fmt.omen");
 const mem = @import("mem.omen");
-const os = @import("os.omen");
+const os = if builtin.os == .web { @import("web.omen") } else { @import("os.omen") };
 
 /// Where `write` writes to.
 pub const Stream = enum { stdout, stderr };

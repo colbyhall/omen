@@ -5,20 +5,28 @@ const builtin = @import("builtin");
 const string = std.string;
 const Allocator = std.mem.Allocator;
 
+// The compiler can know more of these than the one that it was compiled with.
+pub const Os = enum { macos, linux, web };
+pub const Arch = enum { aarch64, x86_64, wasm32 };
+
 pub const Target = struct {
-    os: builtin.Os,
-    arch: builtin.Arch,
+    os: Os,
+    arch: Arch,
 
     // The one that the compiler runs on.
-    pub const host: Target = .{ .os = builtin.os, .arch = builtin.arch };
+    pub const host: Target = .{ .os = @field(Os, @tagName(builtin.os)), .arch = @field(Arch, @tagName(builtin.arch)) };
+
+    // In bytes. A `usize` has the same size.
+    pub const pointer_size = fn(self: Target) u16 { return switch self.arch { .wasm32 => 4, .aarch64 | .x86_64 => 8 }; };
+
+    pub const is_web = fn(self: Target) bool { return self.os == .web; };
 
     // `x86_64-linux`
     pub const parse = fn(text: []const u8) ?Target {
         const cut = try(.some) string.cut(text, "-");
-        return .some(.{
-            .os = try(.some) variant_of(builtin.Os, cut.after),
-            .arch = try(.some) variant_of(builtin.Arch, cut.before),
-        });
+        const target: Target = .{ .os = try(.some) variant_of(Os, cut.after), .arch = try(.some) variant_of(Arch, cut.before) };
+        // Each of these two only goes with the other.
+        return if (target.os == .web) == (target.arch == .wasm32) { .some(target) } else { .none };
     };
 
     // The variant of an enum with this name.
@@ -46,7 +54,7 @@ pub const Target = struct {
             "\n"
             "pub const os: Os = .{s};\n"
             "pub const arch: Arch = .{s};\n",
-            .{ comptime names(builtin.Os), comptime names(builtin.Arch), @tagName(self.os), @tagName(self.arch) },
+            .{ comptime names(Os), comptime names(Arch), @tagName(self.os), @tagName(self.arch) },
         );
     };
 
@@ -59,8 +67,8 @@ pub const Target = struct {
 
     // Makes C refuse to compile the program for another system.
     pub const guard = fn(self: Target, gpa: Allocator) []const u8 {
-        const os = switch self.os { .macos => "__APPLE__", .linux => "__linux__" };
-        const arch = switch self.arch { .aarch64 => "__aarch64__", .x86_64 => "__x86_64__" };
+        const os = switch self.os { .macos => "__APPLE__", .linux => "__linux__", .web => "__wasm__" };
+        const arch = switch self.arch { .aarch64 => "__aarch64__", .x86_64 => "__x86_64__", .wasm32 => "__wasm32__" };
         return std.fmt.alloc(gpa,
             "#if !defined({s}) || !defined({s})\n"
             "#error \"this program was compiled for {s}; use '--target' for another system\"\n"
@@ -75,6 +83,9 @@ pub const Target = struct {
 test "names of systems" {
     @expectEqual(Target.parse("x86_64-linux"), .some(.{ .os = .linux, .arch = .x86_64 }));
     @expectEqual(Target.parse("aarch64-macos"), .some(.{ .os = .macos, .arch = .aarch64 }));
+    @expectEqual(Target.parse("wasm32-web"), .some(.{ .os = .web, .arch = .wasm32 }));
+    @expectEqual(Target.parse("wasm32-linux"), .none);
+    @expectEqual(Target.parse("aarch64-web"), .none);
     @expectEqual(Target.parse("linux"), .none);
     @expectEqual(Target.parse("aarch64-windows"), .none);
 }

@@ -11,7 +11,17 @@ const ArrayList = std.ArrayList;
 // The standard library is part of the compiler. With `--std` it is read from a folder
 // instead, but its files keep these paths.
 const std_folder = "<std>";
-pub const StdFile = struct { path: []const u8, source: []const u8 };
+pub const StdFile = struct {
+    path: []const u8,
+    source: []const u8,
+    needs: Needs = .nothing,
+
+    pub const Needs = enum { nothing, system, web };
+
+    pub const works_on = fn(self: StdFile, target: Target) bool {
+        return switch self.needs { .nothing => true, .system => !target.is_web(), .web => target.is_web() };
+    };
+};
 pub const std_files: [_]StdFile = .{
     .{ .path = std_folder ++ "/builtin.omen", .source = @embedFile("builtin.omen") },
     .{ .path = std_folder ++ "/std.omen", .source = @embedFile("../std/std.omen") },
@@ -22,18 +32,20 @@ pub const std_files: [_]StdFile = .{
     .{ .path = std_folder ++ "/float.omen", .source = @embedFile("../std/float.omen") },
     .{ .path = std_folder ++ "/float_table.omen", .source = @embedFile("../std/float_table.omen") },
     .{ .path = std_folder ++ "/fmt.omen", .source = @embedFile("../std/fmt.omen") },
-    .{ .path = std_folder ++ "/fs.omen", .source = @embedFile("../std/fs.omen") },
+    .{ .path = std_folder ++ "/fs.omen", .source = @embedFile("../std/fs.omen"), .needs = .system },
     .{ .path = std_folder ++ "/hash.omen", .source = @embedFile("../std/hash.omen") },
     .{ .path = std_folder ++ "/hash_map.omen", .source = @embedFile("../std/hash_map.omen") },
     .{ .path = std_folder ++ "/heap.omen", .source = @embedFile("../std/heap.omen") },
     .{ .path = std_folder ++ "/io.omen", .source = @embedFile("../std/io.omen") },
     .{ .path = std_folder ++ "/math.omen", .source = @embedFile("../std/math.omen") },
     .{ .path = std_folder ++ "/mem.omen", .source = @embedFile("../std/mem.omen") },
-    .{ .path = std_folder ++ "/os.omen", .source = @embedFile("../std/os.omen") },
+    .{ .path = std_folder ++ "/os.omen", .source = @embedFile("../std/os.omen"), .needs = .system },
     .{ .path = std_folder ++ "/panic.omen", .source = @embedFile("../std/panic.omen") },
-    .{ .path = std_folder ++ "/process.omen", .source = @embedFile("../std/process.omen") },
+    .{ .path = std_folder ++ "/process.omen", .source = @embedFile("../std/process.omen"), .needs = .system },
     .{ .path = std_folder ++ "/string.omen", .source = @embedFile("../std/string.omen") },
     .{ .path = std_folder ++ "/testing.omen", .source = @embedFile("../std/testing.omen") },
+    .{ .path = std_folder ++ "/web.omen", .source = @embedFile("../std/web.omen"), .needs = .web },
+    .{ .path = std_folder ++ "/wide.omen", .source = @embedFile("../std/wide.omen") },
 };
 
 // What `@import("std")` is.

@@ -1,4 +1,4 @@
-// What `omen build`, `omen run` and `omen test` do with the generated C.
+// What `omen build`, `omen run` and `omen test` do with the generated code.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -17,13 +17,24 @@ pub const stop = fn(code: u8, comptime format: []const u8, args: anytype) noretu
     process.exit(code);
 };
 
+// Where the program made from a file goes.
+pub const path_of = fn(gpa: Allocator, path: []const u8, for_tests: bool) []const u8 {
+    return std.fmt.alloc(gpa, "{s}/{s}{s}", .{ folder, stem(path), if for_tests { "-test" } else { "" } });
+};
+
+// Writes code next to where the program goes, and returns its path.
+pub const save = fn(gpa: Allocator, program_path: []const u8, ending: []const u8, code: []const u8) []const u8 {
+    const code_path = std.fmt.alloc(gpa, "{s}{s}", .{ program_path, ending });
+    if const .err(problem) = std.fs.make_path(folder) { stop(1, "can't create {s}: {any}\n", .{ folder, problem }); }
+    if const .err(problem) = std.fs.write(code_path, code) { stop(1, "can't write {s}: {any}\n", .{ code_path, problem }); }
+    return code_path;
+};
+
 // Compiles C to a program named after the file, and returns the path of that.
 // `for_cc` is passed to the C compiler.
 pub const program = fn(gpa: Allocator, path: []const u8, for_tests: bool, code: []const u8, for_cc: []const []const u8) []const u8 {
-    const program_path = std.fmt.alloc(gpa, "{s}/{s}{s}", .{ folder, stem(path), if for_tests { "-test" } else { "" } });
-    const c_path = std.fmt.alloc(gpa, "{s}.c", .{program_path});
-    if const .err(problem) = std.fs.make_path(folder) { stop(1, "can't create {s}: {any}\n", .{ folder, problem }); }
-    if const .err(problem) = std.fs.write(c_path, code) { stop(1, "can't write {s}: {any}\n", .{ c_path, problem }); }
+    const program_path = path_of(gpa, path, for_tests);
+    const c_path = save(gpa, program_path, ".c", code);
 
     // `-ffp-contract=off` stops C from changing how decimals are rounded, and
     // `-fno-strict-aliasing` lets memory be used as another type.
@@ -126,6 +137,7 @@ const signals = switch builtin.os {
         "STOP TSTP CONT CHLD TTIN TTOU IO XCPU XFSZ VTALRM PROF WINCH INFO USR1 USR2",
     .linux => "HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM STKFLT "
         "CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH IO PWR SYS",
+    .web => @compileError("the web has no other programs"),
 };
 
 // `SIGSEGV` for 11.

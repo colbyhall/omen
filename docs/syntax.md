@@ -291,7 +291,7 @@ largest value. The same goes for `-` and `*`. `std.math.add(a, b)`, `sub` and `m
 are a `?T` that is `.none` if the result doesn't fit.
 
 Integers have 8, 16, 32, 64 or 128 bits, or the size of a pointer (`usize` and
-`isize`). A number that is only known while compiling can be as large as the
+`isize`), which is 64 bits, or 32 for the web. A number that is only known while compiling can be as large as the
 largest `u128`, in either direction.
 
 A literal takes the type of what is around it, if it fits. For an `f32` or `f64`, a
@@ -868,8 +868,8 @@ Files:
 - `@embedFile("notes.txt")` is what a file holds, as a `[]const u8`. It becomes a
   part of the program, and the path works as in `@import`.
 - `@import("builtin")` is what the compiler knows about this build: `os`, which is
-  `.macos` or `.linux`, and `arch`, which is `.aarch64` or `.x86_64`. Code for
-  another system doesn't end up in the program:
+  `.macos`, `.linux` or `.web`, and `arch`, which is `.aarch64`, `.x86_64` or
+  `.wasm32`. Code for another system doesn't end up in the program:
 
   ```zig
   const builtin = @import("builtin");
@@ -877,11 +877,26 @@ Files:
   const errno_pointer = switch builtin.os {
       .macos => extern("__error") fn() *i32,
       .linux => extern("__errno_location") fn() *i32,
+      .web => @compileError("the web has no numbers for errors"),
   };
   ```
 
   `omen c --target x86_64-linux a.omen` prints the C for another system. It only
   compiles on the system it was made for.
+
+The web:
+
+- `omen build --target wasm32-web a.omen` writes `omen-out/a.wasm`, without a C
+  compiler. The page runs it by calling `main`, which the file exports together with
+  its `memory`.
+- An `extern fn` is a function that the page provides, in the module `env`. The
+  standard library needs two: `write(stream, bytes, count)` shows some text, which is
+  for stdout if `stream` is 1 and for stderr if it is 2, and `exit(code)` ends the
+  program by throwing something. `tests/wasm/run.mjs` has both.
+- There are no files and no other programs, so using `std.fs` or `std.process` is an
+  error while compiling. Everything else works, and memory grows as it is needed.
+- Not decided yet: how the page calls other functions than `main`. The plan is
+  `export fn`, which is like `extern fn` the other way around.
 
 Literals without a known type:
 

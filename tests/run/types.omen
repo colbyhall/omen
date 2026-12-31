@@ -68,8 +68,8 @@ const structs = fn() void {
 
     // The same list gives the same type, which keeps its first name.
     const Again = @Struct(info.fields);
-    print("{any} {s} {d}\n", .{ Again == Copy, @typeName(Again), @sizeOf(Copy) });
-    //== true Copy 40
+    print("{any} {s} {d}\n", .{ Again == Copy, @typeName(Again), @sizeOf(Copy) - @sizeOf(Player) });
+    //== true Copy 0
 
     // Functions go in a struct around it.
     const Named = struct {

@@ -49,7 +49,7 @@ pub const Type = union(enum) {
     pub const Int = struct {
         is_signed: bool,
         bits: u16,
-        // `usize` and `isize`. Only 64-bit targets are supported.
+        // `usize` and `isize`, which have as many bits as an address.
         is_size: bool = false,
 
         pub const min = fn(self: Int) Number {
@@ -68,7 +68,8 @@ pub const Type = union(enum) {
         pub const wrap = fn(self: Int, bits: u128) Number { return .from_bits(bits, self.bits, self.is_signed); };
     };
 
-    pub const usize_: Type = .int(.{ .is_signed = false, .bits = 64, .is_size = true });
+    // It is different for each target.
+    pub const usize_of = fn(bits: u16) Type { return .int(.{ .is_signed = false, .bits = bits, .is_size = true }); };
     pub const byte: Type = .int(.{ .is_signed = false, .bits = 8 });
     pub const u32_: Type = .int(.{ .is_signed = false, .bits = 32 });
     pub const u64_: Type = .int(.{ .is_signed = false, .bits = 64 });
@@ -391,8 +392,14 @@ pub const Program = struct {
     testing: ?Testing,
     // Gets the arguments of the program. None with `--bare`, like `panics`.
     start: ?*Function,
+    // Only on the web, for when `main` is done.
+    finish: ?*Function,
     panics: ?Panics,
-    // What the checker thinks about the size of types, for C to confirm.
+    // Only for WebAssembly.
+    wide: ?Wide,
+    // `usize` on the target.
+    usize_type: Type,
+    // What the checker thinks about the size of types, for the output to confirm.
     layouts: []const Layout,
     // The first id that nothing has yet.
     next_id: u32,
@@ -405,6 +412,29 @@ pub const Test = struct { name: []const u8, function: *Function };
 
 // The functions in std/panic.omen that a program ends with.
 pub const Panics = struct { message: *Function, index: *Function, part: *Function };
+
+// The functions in std/wide.omen, for targets without instructions for this.
+pub const Wide = struct {
+    mul: *Function,
+    mul_overflows: *Function,
+    mul_overflows_signed: *Function,
+    mul_overflows_64: *Function,
+    mul_overflows_signed_64: *Function,
+    div: *Function,
+    rem: *Function,
+    div_signed: *Function,
+    rem_signed: *Function,
+    rem_float: *Function,
+    shift_left: *Function,
+    shift_right: *Function,
+    shift_right_signed: *Function,
+    to_f64: *Function,
+    to_f32: *Function,
+    to_f64_signed: *Function,
+    to_f32_signed: *Function,
+    from_float: *Function,
+    from_float_signed: *Function,
+};
 
 // How a type is stored, in bytes.
 pub const Layout = struct { type: Type, size: u64, alignment: u64 };

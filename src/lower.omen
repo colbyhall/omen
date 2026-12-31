@@ -28,31 +28,38 @@ pub const program = fn(gpa: Allocator, source: typed.Program) ir.Program {
     var functions: ArrayList(ir.Function) = .empty;
     var next_id = source.next_id;
     for function in source.functions {
-        if function.extern_name == .none { functions.append(gpa, lower(gpa, function, .program, &next_id)); }
+        if function.extern_name == .none { functions.append(gpa, lower(gpa, function, .program, source.usize_type, &next_id)); }
     }
     return .{ .source = source, .functions = functions.items };
 };
 
 // For running a function while compiling. `next_id` is the first id that nothing has yet.
-pub const known_function = fn(gpa: Allocator, source: *const typed.Function, next_id: *u32) ir.Function {
-    return lower(gpa, source, .function, next_id);
+pub const known_function = fn(gpa: Allocator, source: *const typed.Function, usize_type: Type, next_id: *u32) ir.Function {
+    return lower(gpa, source, .function, usize_type, next_id);
 };
 
 // A function that returns the value of `node`.
-pub const expression = fn(gpa: Allocator, node: *typed.Node, next_id: *u32) ir.Function {
+pub const expression = fn(gpa: Allocator, node: *typed.Node, usize_type: Type, next_id: *u32) ir.Function {
     const source = gpa.create(typed.Function);
     source.* = .{ .id = 0, .name = "", .return_type = node.type, .body = .some(node) };
-    return lower(gpa, source, .expression, next_id);
+    return lower(gpa, source, .expression, usize_type, next_id);
 };
 
 // What the steps are for: the program, or running something while compiling.
 const Purpose = enum { program, function, expression };
 
-const lower = fn(gpa: Allocator, function: *const typed.Function, purpose: Purpose, next_id: *u32) ir.Function {
+const lower = fn(gpa: Allocator, function: *const typed.Function, purpose: Purpose, usize_type: Type, next_id: *u32) ir.Function {
     var addressed: HashMap(*Local, bool) = .empty;
     while true {
         const known = addressed.count;
-        var lowering: Lowering = .{ .gpa = gpa, .function = function, .purpose = purpose, .addressed = addressed, .next_id = next_id };
+        var lowering: Lowering = .{
+            .gpa = gpa,
+            .function = function,
+            .purpose = purpose,
+            .usize_type = usize_type,
+            .addressed = addressed,
+            .next_id = next_id,
+        };
         lowering.run();
         addressed = lowering.addressed;
         // This found a constant that needs an address, so it has to be in a `var` from
@@ -105,6 +112,7 @@ const Lowering = struct {
     gpa: Allocator,
     function: *const typed.Function,
     purpose: Purpose,
+    usize_type: Type,
     // What is being turned into steps.
     at: ast.Span = .{ .start = 0, .end = 0 },
     steps: ArrayList(ir.Step) = .empty,
@@ -177,7 +185,7 @@ const Lowering = struct {
         return .of_constant(self.constants.items.len - 1);
     };
 
-    const size = fn(self: *Lowering, number: u64) Ref { return self.constant(Type.usize_, .int(.of(number))); };
+    const size = fn(self: *Lowering, number: u64) Ref { return self.constant(self.usize_type, .int(.of(number))); };
 
     const known = fn(self: *const Lowering, ref: Ref) ?Value {
         return if const .some(i) = ref.constant_index() { .some(self.constants.items[i].value) } else { .none };
@@ -385,7 +393,7 @@ const Lowering = struct {
             // The checker has already looked at this one.
             if const .some(.int(number)) = self.known(index) { if number.compare(.of(array.len)) == .less { return; } }
         }
-        const count = if const .array(array) = t { self.size(array.len) } else { self.emit(.len(base), Type.usize_, span) };
+        const count = if const .array(array) = t { self.size(array.len) } else { self.emit(.len(base), self.usize_type, span) };
         self.add(.check_index(.{ .index = index, .len = count }), span);
     };
 
@@ -632,8 +640,8 @@ const Lowering = struct {
             .slice(s) => {
                 const base = self.eval(s.base);
                 const start = self.eval(s.start);
-                const end = if const .some(last) = s.end { self.eval(last) } else { self.emit(.len(base), Type.usize_, span) };
-                const len = if s.end == .none || s.base.type == .many_pointer { end } else { self.emit(.len(base), Type.usize_, span) };
+                const end = if const .some(last) = s.end { self.eval(last) } else { self.emit(.len(base), self.usize_type, span) };
+                const len = if s.end == .none || s.base.type == .many_pointer { end } else { self.emit(.len(base), self.usize_type, span) };
                 self.add(.check_slice(.{ .start = start, .end = end, .len = len }), span);
                 return self.emit(.slice(.{ .base = base, .start = start, .end = end }), t, span);
             },
@@ -1014,7 +1022,7 @@ const Lowering = struct {
             const this_length = switch input.items {
                 .slice(items) => {
                     start.* = self.eval(items.slice);
-                    self.emit(.len(start.*), Type.usize_, span)
+                    self.emit(.len(start.*), self.usize_type, span)
                 },
                 .range(range) => {
                     start.* = self.eval(range.start);
@@ -1031,14 +1039,14 @@ const Lowering = struct {
         }
         const .some(count) = length else { @panic("one of the inputs has an end"); };
 
-        const counter = self.new_var("", Type.usize_, span);
+        const counter = self.new_var("", self.usize_type, span);
         self.store(counter, self.size(0), span);
         const step = self.open(.loop(Lowering.nothing), span);
         self.targets.put(self.gpa, id, .{ .step = step, .first_defer = self.defers.items.len });
-        const index = self.emit(.load(counter), Type.usize_, span);
+        const index = self.emit(.load(counter), self.usize_type, span);
         var branches = self.begin_if(self.compare(.less, index, count, span), span);
         // This comes first, so that `continue` only has to go back to the start.
-        self.store(counter, self.math(.add_wrap, index, self.size(1), Type.usize_, span), span);
+        self.store(counter, self.math(.add_wrap, index, self.size(1), self.usize_type, span), span);
         for input, start in inputs, starts {
             const t = input.local.type;
             const item = switch input.items {
@@ -1072,11 +1080,12 @@ const Lowering = struct {
         // Of numbers with a sign, this can be too large for their type.
         const first = self.emit(.bit_cast(start), own, span);
         const distance = self.math(.sub_wrap, self.emit(.bit_cast(end), own, span), first, own, span);
-        if bit_count(t) == 128 {
-            const most = self.constant(own, .int(.of(std.math.max_int(u64))));
+        const .int(index) = self.usize_type else { @panic("a size is a whole number"); };
+        if bit_count(t) > index.bits {
+            const most = self.constant(own, .int(index.max()));
             self.panic_if(self.compare(.greater, distance, most, span), "this range is too long", span);
         }
-        return self.resize(distance, Type.usize_, span);
+        return self.resize(distance, self.usize_type, span);
     };
 
     // The same number as another integer type, or its lowest bits.

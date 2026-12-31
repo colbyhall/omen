@@ -1,15 +1,19 @@
 //! Where memory comes from: the allocators to pass as a `std.mem.Allocator`.
 
+const builtin = @import("builtin");
 const mem = @import("mem.omen");
 const os = @import("os.omen");
 const testing = @import("testing.omen");
+const web = @import("web.omen");
 const Allocator = mem.Allocator;
 
 /// The usual allocator, which gets its memory from the system.
 pub const default: Allocator = .{
     .owner = .none,
-    .vtable = &.{ .alloc = System.alloc, .remap = System.remap, .free = System.free },
+    .vtable = &.{ .alloc = Source.alloc, .remap = Source.remap, .free = Source.free },
 };
+
+const Source = if builtin.os == .web { web.Memory } else { System };
 
 const System = struct {
     const alloc = fn(owner: ?*void, size: usize, alignment: usize) [*]u8 {
