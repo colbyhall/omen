@@ -325,7 +325,7 @@ const Dumper = struct {
                         .value(value) => self.expr(value),
                         .range(r) => {
                             self.expr(r.start);
-                            self.add("..");
+                            self.add(if r.is_inclusive { "..=" } else { ".." });
                             if const .some(end) = r.end { self.expr(end); }
                         },
                     }

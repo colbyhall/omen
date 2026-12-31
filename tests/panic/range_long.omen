@@ -1,0 +1,8 @@
+const show = @import("../show.omen").show;
+
+const f = fn(last: u64) void { for x in 0..=last { if x > 0 { show(x); } break; } };
+pub const main = fn() void {
+    f(0xffff_ffff_ffff_fffe);
+    f(0xffff_ffff_ffff_ffff);
+};
+//# this range is too long

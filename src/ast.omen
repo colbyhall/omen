@@ -76,7 +76,8 @@ pub const Arm = struct { pattern: *Pattern, body: *Expr };
 // One input of a `for`: a value to loop over, or a range.
 pub const Input = union(enum) {
     value: *Expr,
-    range: struct { start: *Expr, end: ?*Expr },
+    // `a..b`, or `a..=b` if `b` is part of it.
+    range: struct { start: *Expr, end: ?*Expr, is_inclusive: bool },
 };
 
 pub const Condition = union(enum) {

@@ -1,0 +1,9 @@
+const show = @import("../show.omen").show;
+
+const f = fn(a: u32) void { for x in a..=2 { show(x); } };
+pub const main = fn() void {
+    // There is nothing to do.
+    f(3);
+    f(4);
+};
+//# this range ends before it starts

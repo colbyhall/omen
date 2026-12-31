@@ -25,3 +25,18 @@ tests/wrong/arrays.omen:22:93: error: expected *i32, found *const i32
 tests/wrong/arrays.omen:23:59: error: this loop has no end; give one of its ranges an end
     const f9 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for n in 0.. { } };
                                                               ^^^^^^^^^^^^^^^^
+tests/wrong/arrays.omen:24:76: error: a whole number and []const u8 don't mix
+    const f10 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for x in &.{ 1, "a" } { } };
+                                                                               ^^^
+tests/wrong/arrays.omen:25:73: error: the type of '.first' isn't known here
+    const f11 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for x in &.{ .first } { } };
+                                                                            ^^^^^^
+tests/wrong/arrays.omen:26:76: error: -1 doesn't fit in usize
+    const f12 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for x in &.{ i, -1 } { } };
+                                                                               ^^
+tests/wrong/arrays.omen:27:69: error: '..=' needs a last number; '..' can go on without one
+    const f13 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for n in 0..= { } };
+                                                                        ^^^^
+tests/wrong/arrays.omen:28:78: error: this range ends before it starts
+    const f14 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { comptime for n in 5..=3 { } };
+                                                                                 ^

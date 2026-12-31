@@ -327,6 +327,7 @@ pub const Checker = struct {
     pub const deref = data.deref;
     pub const address_of = data.address_of;
     pub const items_of = data.items_of;
+    pub const check_items = data.check_items;
     pub const as_slice = data.as_slice;
     pub const check_index = data.check_index;
     pub const check_slice = data.check_slice;

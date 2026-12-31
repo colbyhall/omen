@@ -305,6 +305,36 @@ pub const items_of = fn(self: *Checker, base: *Node) Checked(*Node) {
     return .err(self.fail(base.span, "expected an array or a slice, found {s}", .{self.text_of(base.type)}));
 };
 
+// What a loop goes over. A list can be written right there, as in `&.{ 1, 2 }`, and then
+// its items say which type it has.
+pub const check_items = fn(self: *Checker, source: *const ast.Expr) Checked(*Node) {
+    var list = source;
+    if const .unary(unary) = source.kind { if unary.op == .ampersand { list = unary.operand; } }
+    const .some(elements) = listed(list) else { return self.items_of(try(.ok) self.check_expr(source, .none)); };
+    const nodes = self.gpa.alloc(Node.Element, elements.len);
+    var child: Type = .noreturn;
+    for element, *node, i in elements, nodes, 0.. {
+        const value = try(.ok) self.check_expr(element.value, .none);
+        if value.type == .void { return .err(self.fail(value.span, "this has no value", .{})); }
+        const before: Node = .{ .span = value.span, .type = child, .kind = value.kind };
+        child = try(.ok) self.common_type(value.span, &before, value);
+        node.* = .{ .index = @cast(u32, i), .value = value };
+    }
+    // The same as for a number in `.{ 1, 2 }`.
+    if child == .comptime_int { child = .int(.{ .is_signed = true, .bits = 64 }); }
+    if child == .comptime_float { child = .float(64); }
+    for *node in nodes { node.value = try(.ok) self.coerce(node.value, child); }
+    const t = self.derive(.array(.{ .len = elements.len, .child = child }));
+    return .ok(aggregate(self, list.span, t, nodes));
+};
+
+// The items of a literal that has only items, and no type.
+const listed = fn(source: *const ast.Expr) ?[]const ast.Element {
+    const .literal(literal) = source.kind else { return .none; };
+    if literal.type != .none || literal.elements.len == 0 || literal.elements[0].name != .none { return .none; }
+    return .some(literal.elements);
+};
+
 pub const check_index = fn(self: *Checker, span: Span, base_source: *const ast.Expr, index_source: *const ast.Expr) Checked(*Node) {
     var base = try(.ok) self.check_expr(base_source, .none);
     const through = if const .pointer(p) = base.type { p.child } else { base.type };

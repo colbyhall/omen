@@ -774,6 +774,11 @@ Chosen while writing the type checker, not yet confirmed.
 - `for x in list` takes an array or a slice directly. With several inputs, the
   lengths have to be equal, which is checked when the loop starts. `0..` has no
   length, so it needs another input next to it. `a..b` traps if `b` is below `a`.
+- `a..=b` goes up to and including `b`, like in a pattern. `1..=0` has nothing in it, so
+  `1..=count` works when the count is 0, and anything lower than that traps.
+- `for x in &.{ 3, 5, 7 }` goes over a list that is written right there. The items have
+  one type together, which is `i64` for plain numbers and `f64` for those with a fraction.
+  For another type, declare the list first, as in `const list: [_]u8 = .{ 3, 5, 7 };`.
 - A string is a `[]const u8`. The escapes are `\n`, `\r`, `\t`, `\0`, `\\`, `\'`,
   `\"` and `\x41`.
 - Strings that are next to each other are one, as in C. This is how to write text

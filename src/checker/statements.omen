@@ -443,7 +443,7 @@ const KnownInput = struct { type: Type, first: Number = .zero, items: ?typed.Val
 const known_input = fn(self: *Checker, source: ast.Input, by_pointer: bool) Checked(KnownInput) {
     const .range(range) = source else .value(value) {
         if by_pointer { return .err(self.fail(value.span, "these items are constants, so remove the '*'", .{})); }
-        const items = try(.ok) self.evaluate(try(.ok) self.items_of(try(.ok) self.check_expr(value, .none)));
+        const items = try(.ok) self.evaluate(try(.ok) self.check_items(value));
         const .some(known) = items.constant() else { return .err(self.fail(value.span, "this has no items", .{})); };
         return .ok(switch items.type {
             .array(array) => .{ .type = array.child, .items = .some(known), .len = .some(array.len) },
@@ -465,11 +465,11 @@ const known_input = fn(self: *Checker, source: ast.Input, by_pointer: bool) Chec
     if t != .int { return .err(self.fail(span, "a range needs whole numbers, found {s}", .{self.text_of(t)})); }
     const first = typed.int_of(try(.ok) self.value_of(try(.ok) self.coerce(start, t)));
     const .some(last) = end else { return .ok(.{ .type = t, .first = first, .len = .none }); };
-    const .some(len) = typed.int_of(try(.ok) self.value_of(try(.ok) self.coerce(last, t))).sub(first) else {
-        @panic("both ends have the same type");
-    };
-    if len.is_negative { return .err(self.fail(span, "this range ends before it starts", .{})); }
-    return .ok(.{ .type = t, .first = first, .len = .some(len.size) });
+    var len = typed.int_of(try(.ok) self.value_of(try(.ok) self.coerce(last, t))).sub(first);
+    if range.is_inclusive { if const .some(before_last) = len { len = before_last.add(.of(1)); } }
+    const .some(count) = len else { return .err(self.fail(span, "this range is too long", .{})); };
+    if count.is_negative { return .err(self.fail(span, "this range ends before it starts", .{})); }
+    return .ok(.{ .type = t, .first = first, .len = .some(count.size) });
 };
 
 // Repeats the body once for each item, with the item as a constant. So the items can be
@@ -552,7 +552,7 @@ pub const check_for = fn(
     var has_length = false;
     for source, name, *input in sources, names, inputs {
         const .range(range) = source else .value(value) {
-            const items = try(.ok) self.items_of(try(.ok) self.check_expr(value, .none));
+            const items = try(.ok) self.check_items(value);
             if items.type == .noreturn { return .ok(items); }
             const slice = try(.ok) self.as_slice(items);
             const .slice(p) = slice.type else { @panic("expected a slice"); };
@@ -580,7 +580,8 @@ pub const check_for = fn(
         if t != .int { return .err(self.fail(start_span, "a range needs whole numbers, found {s}", .{self.text_of(t)})); }
         start = try(.ok) self.coerce(start, t);
         if const .some(value) = end { end = .some(try(.ok) self.coerce(value, t)); }
-        input.* = .{ .local = self.new_local(name.name, t, false), .items = .range(.{ .start = start, .end = end }) };
+        input.local = self.new_local(name.name, t, false);
+        input.items = .range(.{ .start = start, .end = end, .is_inclusive = range.is_inclusive });
     }
     if !has_length { return .err(self.fail(span, "this loop has no end; give one of its ranges an end", .{})); }
     for name, input in names, inputs {

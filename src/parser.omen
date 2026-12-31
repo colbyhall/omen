@@ -781,7 +781,13 @@ const Parser = struct {
             if self.eat(.dot_dot) {
                 const is_open = self.peek() == .comma || self.peek() == .l_brace;
                 const end: ?*Expr = if is_open { .none } else { .some(try(.ok) self.parse_head()) };
-                inputs.append(self.gpa, .range(.{ .start = first, .end = end }));
+                inputs.append(self.gpa, .range(.{ .start = first, .end = end, .is_inclusive = false }));
+            } else if self.eat(.dot_dot_equal) {
+                if self.peek() == .comma || self.peek() == .l_brace {
+                    return .err(.{ .span = self.span_from(inputs_start), .message = "'..=' needs a last number; '..' can go on without one" });
+                }
+                const last = try(.ok) self.parse_head();
+                inputs.append(self.gpa, .range(.{ .start = first, .end = .some(last), .is_inclusive = true }));
             } else {
                 inputs.append(self.gpa, .value(first));
             }

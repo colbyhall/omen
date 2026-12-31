@@ -1034,7 +1034,8 @@ const Lowering = struct {
                 .range(range) => {
                     start.* = self.eval(range.start);
                     const .some(end_node) = range.end else { continue; };
-                    self.range_length(start.*, self.eval(end_node), range.start.type, range.start.span)
+                    const end = self.eval(end_node);
+                    if range.is_inclusive { self.inclusive_length(start.*, end, range.start.span) } else { self.range_length(start.*, end, range.start.type, range.start.span) }
                 },
             };
             const .some(wanted) = length else {
@@ -1093,6 +1094,29 @@ const Lowering = struct {
             self.panic_if(self.compare(.greater, distance, most, span), "this range is too long", span);
         }
         return self.resize(distance, self.usize_type, span);
+    };
+
+    // The same for `start..=last`. It has none if `last` is right before `start`, as in
+    // `1..=count` where the count is 0.
+    const inclusive_length = fn(self: *Lowering, start: Ref, last: Ref, span: ast.Span) Ref {
+        const t = self.type_of(start);
+        const length = self.new_var("", self.usize_type, span);
+        self.store(length, self.size(0), span);
+        var branches = self.begin_if(self.compare(.greater, start, last, span), span);
+        const one = self.constant(t, .int(.of(1)));
+        const before = self.math(.sub_wrap, start, one, t, span);
+        self.panic_if(self.compare(.not_equal, before, last, span), "this range ends before it starts", span);
+        self.begin_else(&branches, span);
+        const all_but_one = self.range_length(start, last, t, span);
+        // All the numbers of a 64-bit type are one too many to count.
+        const .int(index) = self.usize_type else { @panic("a size is a whole number"); };
+        if bit_count(t) >= index.bits {
+            const most = self.constant(self.usize_type, .int(index.max()));
+            self.panic_if(self.compare(.equal, all_but_one, most, span), "this range is too long", span);
+        }
+        self.store(length, self.math(.add_wrap, all_but_one, self.size(1), self.usize_type, span), span);
+        self.end_if(branches);
+        return self.emit(.load(length), self.usize_type, span);
     };
 
     // The same number as another integer type, or its lowest bits.

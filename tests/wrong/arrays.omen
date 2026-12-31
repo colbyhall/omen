@@ -21,3 +21,8 @@ const f6 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const s: []u8 = "abc";
 const f7 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { _ = "abc"[1..9]; };
 const f8 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { const x: i32 = 1; const q: *i32 = &x; };
 const f9 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for n in 0.. { } };
+const f10 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for x in &.{ 1, "a" } { } };
+const f11 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for x in &.{ .first } { } };
+const f12 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for x in &.{ i, -1 } { } };
+const f13 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { for n in 0..= { } };
+const f14 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { comptime for n in 5..=3 { } };

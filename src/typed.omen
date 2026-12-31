@@ -636,7 +636,7 @@ pub const Loop = struct {
         items: Items,
     };
     pub const Items = union(enum) {
-        range: struct { start: *Node, end: ?*Node },
+        range: struct { start: *Node, end: ?*Node, is_inclusive: bool },
         // The local is a pointer if `by_pointer`.
         slice: struct { slice: *Node, by_pointer: bool },
     };
