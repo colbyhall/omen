@@ -1,0 +1,8 @@
+const show = @import("../show.omen").show;
+
+// The sum is still a `u8`, wherever it goes.
+const f = fn(a: u8, b: u8) u32 { return a + b; };
+pub const main = fn() void {
+    show(f(200, 100));
+};
+//# integer overflow

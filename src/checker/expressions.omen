@@ -3,6 +3,7 @@
 const std = @import("std");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
+const operators = @import("operators.omen");
 const typed = @import("../typed.omen");
 const Number = @import("../number.omen").Number;
 const string = std.string;
@@ -210,8 +211,7 @@ const check_binary = fn(self: *Checker, expr: *const ast.Expr, expected: ?Type) 
             const number: ?Type = if is_number { expected } else { .none };
             const left = try(.ok) self.check_expr(binary.left, number);
             // How far to shift has nothing to do with the result.
-            const is_shift = op == .less_less || op == .greater_greater;
-            const right = try(.ok) self.check_expr(binary.right, if is_shift { .none } else { number });
+            const right = try(.ok) self.check_expr(binary.right, if operators.is_shift(op) { .none } else { number });
             return self.arithmetic(span, op, left, right);
         },
     }

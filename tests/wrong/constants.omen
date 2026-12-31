@@ -21,4 +21,4 @@ const f16 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: u128 = 34028236692
 const f17 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x = 340282366920938463463374607431768211455 + 1; };
 const f18 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return 1 << 128; };
 const f19 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return b << 8; };
-const f20 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return 1 << a; };
+const f20 = fn(a: i32, b: u8, c: bool, d: f64) f64 { return 1 << a; };

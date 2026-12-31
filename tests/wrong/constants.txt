@@ -55,6 +55,6 @@ tests/wrong/constants.omen:22:66: error: can't shift a whole number by 128 bits
 tests/wrong/constants.omen:23:66: error: can't shift u8 by 8 bits
     const f19 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return b << 8; };
                                                                      ^
-tests/wrong/constants.omen:24:61: error: this number needs a type, as in '@cast(u32, 1)'
-    const f20 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return 1 << a; };
-                                                                ^
+tests/wrong/constants.omen:24:61: error: this number needs a type, since it's only known when the program runs
+    const f20 = fn(a: i32, b: u8, c: bool, d: f64) f64 { return 1 << a; };
+                                                                ^^^^^^

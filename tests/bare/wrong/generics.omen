@@ -36,7 +36,7 @@ const calls4 = fn(a: i32, b: u8, c: bool) void { _ = max(bool, c, c); };
 const calls5 = fn(a: i32, b: u8, c: bool) void { _ = max(bool, c, c); };
 const calls6 = fn(a: i32, b: u8, c: bool) void { _ = twice(c); };
 const calls7 = fn(a: i32, b: u8, c: bool) void { _ = twice(nothing()); };
-const calls8 = fn(a: i32, b: u8, c: bool) void { _ = twice(@panic("stops")) + 1; };
+const calls8 = fn(a: i32, b: u8, c: bool) void { const x = twice(@panic("stops")) + 1; };
 const calls9 = fn(a: i32, b: u8, c: bool) void { _ = twice(5); };
 const calls10 = fn(a: i32, b: u8, c: bool) void { _ = max(a, a, a); };
 const calls11 = fn(a: i32, b: u8, c: bool) void { generic_value(a, .{}); };

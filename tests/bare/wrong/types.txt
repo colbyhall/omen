@@ -208,9 +208,9 @@ tests/bare/wrong/types.omen:76:53: error: expected a whole number of bits, found
 tests/bare/wrong/types.omen:77:49: error: can't shift u32 by 32 bits
     const shifts_far = fn(x: u32) u32 { return x << 32; };
                                                     ^^
-tests/bare/wrong/types.omen:78:48: error: this number needs a type, as in '@cast(u32, 1)'
-    const shifts_literal = fn(x: u32) u32 { return 1 << x; };
-                                                   ^
+tests/bare/wrong/types.omen:78:52: error: 'y' needs a type, as in 'const y: i32 = ...'
+    const shifts_literal = fn(x: u32) void { const y = 1 << x; };
+                                                       ^^^^^^
 tests/bare/wrong/types.omen:79:45: error: division by zero
     const divides = fn(x: u32) u32 { return x / 0; };
                                                 ^
@@ -223,9 +223,9 @@ tests/bare/wrong/types.omen:83:53: error: 'y' needs a type, as in 'var y: i32 = 
 tests/bare/wrong/types.omen:84:54: error: this number needs a type, since it's only known when the program runs
     const needs_type_compare = fn(x: bool) bool { return if x { 1 } else { 2 } == 5; };
                                                          ^^^^^^^^^^^^^^^^^^^^^
-tests/bare/wrong/types.omen:85:56: error: this number needs a type, since it's only known when the program runs
+tests/bare/wrong/types.omen:85:55: error: this number needs a type, since it's only known when the program runs
     const needs_type_negative = fn(x: bool) bool { return -if x { 1 } else { 2 } == 5; };
-                                                           ^^^^^^^^^^^^^^^^^^^^^
+                                                          ^^^^^^^^^^^^^^^^^^^^^^
 tests/bare/wrong/types.omen:86:61: error: expected i32, found bool
     const branches = fn(x: bool) i32 { return if x { 1 } else { true }; };
                                                                 ^^^^

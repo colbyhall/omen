@@ -85,9 +85,9 @@ tests/bare/wrong/generics.omen:34:66: error: expected i32, found bool
 tests/bare/wrong/generics.omen:38:60: error: this has no value to pass
     const calls7 = fn(a: i32, b: u8, c: bool) void { _ = twice(nothing()); };
                                                                ^^^^^^^^^
-tests/bare/wrong/generics.omen:39:79: error: this number needs a type, since it's only known when the program runs
-    const calls8 = fn(a: i32, b: u8, c: bool) void { _ = twice(@panic("stops")) + 1; };
-                                                                                  ^
+tests/bare/wrong/generics.omen:39:60: error: 'x' needs a type, as in 'const x: i32 = ...'
+    const calls8 = fn(a: i32, b: u8, c: bool) void { const x = twice(@panic("stops")) + 1; };
+                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/bare/wrong/generics.omen:41:59: error: expected a type, found i32
     const calls10 = fn(a: i32, b: u8, c: bool) void { _ = max(a, a, a); };
                                                               ^

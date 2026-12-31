@@ -3,6 +3,7 @@
 const std = @import("std");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
+const operators = @import("operators.omen");
 const patterns = @import("patterns.omen");
 const typed = @import("../typed.omen");
 const Number = @import("../number.omen").Number;
@@ -301,8 +302,7 @@ const check_assign = fn(
     }
     const value = if const .some(plain) = compound_operator(op) {
         try(.ok) self.needs_value(value_source);
-        const is_shift = plain == .less_less || plain == .greater_greater;
-        const right = try(.ok) self.check_expr(value_source, if is_shift { .none } else { .some(target.type) });
+        const right = try(.ok) self.check_expr(value_source, if operators.is_shift(plain) { .none } else { .some(target.type) });
         if target.kind != .local && target.kind != .global { target = try(.ok) fixed_target(self, target, out); }
         const current = self.node(target.span, target.type, target.kind);
         try(.ok) self.coerce(try(.ok) self.arithmetic(span, plain, current, right), target.type)
@@ -347,8 +347,7 @@ const assign_bits = fn(
 
     var value = if const .some(plain) = compound_operator(op) {
         try(.ok) self.needs_value(value_source);
-        const is_shift = plain == .less_less || plain == .greater_greater;
-        const right = try(.ok) self.check_expr(value_source, if is_shift { .none } else { .some(target.type) });
+        const right = try(.ok) self.check_expr(value_source, if operators.is_shift(plain) { .none } else { .some(target.type) });
         try(.ok) self.coerce(try(.ok) self.arithmetic(span, plain, current, right), target.type)
     } else {
         try(.ok) self.check_as(value_source, target.type)

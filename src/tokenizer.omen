@@ -125,7 +125,7 @@ pub const Token = struct {
 const Word = struct { text: []const u8, tag: Tag };
 
 // Longer symbols come first, so the first match is the right one.
-const symbols: [_]Word = .{
+pub const symbols: [_]Word = .{
     .{ .text = "<<=", .tag = .less_less_equal },
     .{ .text = ">>=", .tag = .greater_greater_equal },
     .{ .text = "+%=", .tag = .plus_percent_equal },

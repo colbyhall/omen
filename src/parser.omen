@@ -645,7 +645,10 @@ const Parser = struct {
             _ => {},
         }
 
-        const expr = if self.starts_block() { try(.ok) self.parse_block_like() } else { try(.ok) self.parse_expr() };
+        const from = self.start();
+        var expr = if self.starts_block() { try(.ok) self.parse_block_like() } else { try(.ok) self.parse_expr() };
+        // Without a value, a `-` after it starts the next statement.
+        if gives_value(expr) { expr = try(.ok) self.parse_operators(from, expr, 1); }
         if is_assignment(self.peek()) {
             const assign = try(.ok) self.parse_assign(expr);
             try(.ok) self.expect(.semicolon);
@@ -924,7 +927,12 @@ const Parser = struct {
     // Precedence climbing: takes operators at `min` or tighter.
     const parse_binary = fn(self: *Parser, min: u8) Parsed(*Expr) {
         const from = self.start();
-        var left = try(.ok) self.parse_prefix();
+        return self.parse_operators(from, try(.ok) self.parse_prefix(), min);
+    };
+
+    // What comes after `first`, which starts at `from`.
+    const parse_operators = fn(self: *Parser, from: u32, first: *Expr, min: u8) Parsed(*Expr) {
+        var left = first;
         while true {
             const op = self.peek();
             const level = precedence(op);
@@ -1228,7 +1236,7 @@ const Parser = struct {
 const comparison_level = 3;
 
 // Higher binds tighter. 0 means the token is not a binary operator.
-const precedence = fn(tag: Tag) u8 {
+pub const precedence = fn(tag: Tag) u8 {
     return switch tag {
         .pipe_pipe => 1,
         .ampersand_ampersand => 2,
@@ -1243,7 +1251,7 @@ const precedence = fn(tag: Tag) u8 {
     };
 };
 
-const is_assignment = fn(tag: Tag) bool {
+pub const is_assignment = fn(tag: Tag) bool {
     return switch tag {
         .equal
         | .plus_equal | .plus_percent_equal | .plus_pipe_equal
@@ -1292,6 +1300,20 @@ const has_value = fn(expr: *const Expr) bool {
         .if_(x) => x.else_ != .none,
         .comptime_(operand) => has_value(operand),
         _ => true,
+    };
+};
+
+// Whether this ends in a block that says what its value is.
+const gives_value = fn(expr: *const Expr) bool {
+    return switch expr.kind {
+        .block(block) => block.value != .none,
+        .if_(x) => if const .some(otherwise) = x.else_ { x.then.value != .none || gives_value(otherwise) } else { false },
+        .switch_(x) => {
+            for arm in x.arms { if arm.body.kind != .block || gives_value(arm.body) { return true; } }
+            false
+        },
+        .comptime_(operand) => gives_value(operand),
+        _ => false,
     };
 };
 
@@ -1362,6 +1384,17 @@ test "block values" {
 test "statements that end in a brace need no semicolon" {
     expect_body("if a { } -b;", "  (if a (block))\n  (- b)");
     expect_body("switch a { _ => b } c();", "  (switch a\n    (_ => b))\n  (call c)");
+}
+
+test "an operator after a block with a value" {
+    expect_expr("{ if a { 1 } else { 2 } - 3 }",
+        "(block\n"
+        "  (value (- (if a (block\n"
+        "    (value 1)) else (block\n"
+        "    (value 2))) 3)))"
+    );
+    expect_expr("{ switch a { _ => b } * 2 == c }", "(block\n  (value (== (* (switch a\n    (_ => b)) 2) c)))");
+    expect_body("if a { b(); } else { c(); } -d;", "  (if a (block\n    (call b)) else (block\n    (call c)))\n  (- d)");
 }
 
 test "patterns" {

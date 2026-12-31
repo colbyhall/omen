@@ -293,6 +293,9 @@ As in Zig. `+` traps on overflow in safe builds, `+%` wraps, and `+|` stops at t
 largest value. The same goes for `-` and `*`. `std.math.add(a, b)`, `sub` and `mul`
 are a `?T` that is `.none` if the result doesn't fit.
 
+The types of the two sides decide, and not where the result goes: with two `u8`,
+`const sum: u32 = a + b;` traps if the sum doesn't fit in a `u8`.
+
 Integers have 8, 16, 32, 64 or 128 bits, or the size of a pointer (`usize` and
 `isize`), which is 64 bits, or 32 for the web. A number that is only known while compiling can be as large as the
 largest `u128`, in either direction.
@@ -301,6 +304,9 @@ A literal takes the type of what is around it, if it fits. For an `f32` or `f64`
 whole number has to be exact: `const x: f32 = 16777217;` is an error, since the
 closest `f32` is 16777216. A decimal number such as `0.1` is rounded to the closest
 one, and is only an error if it's too large.
+
+It also gets one through operators: in `flags & ~(1 << n)`, the `1` has the type of
+`flags`.
 
 ### Casting
 
@@ -359,6 +365,10 @@ A block that always leaves, through `return`, `break`, `continue` or
 `@compileError`, is allowed wherever a value of any type is expected.
 
 ### Semicolons after blocks
+
+An operator can come right after the `}` of a block that has a value, as in
+`if big { 10 } else { 1 } * count`. After one without a value, a `-`, `&` or `*` starts the
+next statement.
 
 `if`, `while`, `for`, `switch` and blocks need no semicolon when they stand alone
 as statements. As part of a larger statement, that statement still needs one.

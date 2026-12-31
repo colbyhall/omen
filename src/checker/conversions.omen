@@ -3,6 +3,7 @@
 const std = @import("std");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
+const operators = @import("operators.omen");
 const typed = @import("../typed.omen");
 const Number = @import("../number.omen").Number;
 const Checked = checker.Checked;
@@ -140,8 +141,25 @@ const coerce_literal = fn(self: *Checker, value: *Node, to: Type, is_cast: bool)
                 value.type = to;
                 return .ok(value);
             },
+            .arithmetic(*math) => if to == .int && !self.context.in_comptime {
+                math.left = try(.ok) coerce_literal(self, math.left, to, is_cast);
+                // How far to shift has a type of its own.
+                if !operators.is_shift(math.op) { math.right = try(.ok) coerce_literal(self, math.right, to, is_cast); }
+                value.type = to;
+                return .ok(value);
+            },
+            .negate(operand) => if to == .int && !self.context.in_comptime {
+                return operators.negate(self, span, try(.ok) coerce_literal(self, operand, to, is_cast));
+            },
+            .bit_not(operand) => {
+                if to != .int { return .err(operators.needs_int(self, value)); }
+                return operators.bit_not(self, span, try(.ok) coerce_literal(self, operand, to, is_cast));
+            },
             _ => {},
         }
+        // It would have to be a decimal number, and `/` means something else for those.
+        const is_calculation = value.kind == .arithmetic || value.kind == .negate;
+        if is_calculation && (to == .float || to == .comptime_float) { try(.ok) self.needs_runtime_type(value); }
         // Only allowed in code that runs while compiling, which can check that the
         // number fits.
         if is_cast { return .ok(self.node(span, to, .cast(value))); }

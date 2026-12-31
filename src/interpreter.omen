@@ -523,7 +523,9 @@ const Interpreter = struct {
             },
             .not(operand) => self.set(.bool(!try(.ok) self.is_true(operand))),
             .bit_not(operand) => {
-                const .int(int) = t else { @panic("only whole numbers have bits"); };
+                const .int(int) = t else {
+                    return .err(self.fail(self.span_of(operand), "'~' needs an integer with a type, found {s}", .{checker.text_of(t)}));
+                };
                 self.set(.int(int.wrap(~(try(.ok) self.number(operand)).to_bits())));
             },
             .negate(operand) => {
