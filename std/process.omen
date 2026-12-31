@@ -326,7 +326,13 @@ test "capture a lot from both at once" {
 test "folder" {
     expect_output(&.{ "pwd" }, .{ .folder = .some("/") }, .exited(0), "/\n", "");
     // The program is found from there too.
-    expect_output(&.{ "./sh", "-c", "echo $0" }, .{ .folder = .some("/bin") }, .exited(0), "./sh\n", "");
+    const folders: [_][]const u8 = .{ "/bin", "/usr/../bin/", "../../../../../../../../../../../../../../../../bin" };
+    for folder in folders {
+        expect_output(&.{ "./sh", "-c", "echo $0; test -e sh && echo here" }, .{ .folder = .some(folder) }, .exited(0), "./sh\nhere\n", "");
+        expect_output(&.{ "../bin/sh", "-c", "echo $0" }, .{ .folder = .some(folder) }, .exited(0), "../bin/sh\n", "");
+        @expectEqual(run(&.{"./there-is-no-such-program"}, .{ .folder = .some(folder) }), .err(.not_found));
+    }
+    @expectEqual(run(&.{"./sh"}, .{ .folder = .some("/there-is-no-such-folder") }), .err(.not_found));
 }
 
 test "programs that don't start" {
