@@ -547,6 +547,20 @@ var buffer: [16]u8 = @splat(0);
 var bricks: [rows][columns]bool = @splat(@splat(true));
 ```
 
+A function can't return a pointer or slice to its own variables, since they are gone
+by then. What is known while compiling is a constant of the program, so a pointer to
+that can be returned.
+
+```zig
+const vtable = fn() *const VTable { return &.{ .go = go }; };                 // fine
+const wrong = fn(go: fn() void) *const VTable { return &.{ .go = go }; };     // error
+```
+
+This looks at what is written in the `return`, also inside structs and variants like
+`.some(&x)`. It doesn't follow variables, so `const p = &x; return p;` isn't noticed.
+While compiling, variables stay for as long as something leads to them, so functions
+that only run then may do it.
+
 ### `undefined`
 
 `undefined` makes room for a value that comes later, as in Zig. The type has to be known

@@ -1,0 +1,48 @@
+// Pointers that a function may return, since what they lead to stays.
+
+const std = @import("std");
+const print = std.io.print;
+
+const VTable = struct { go: fn(u32) u32, n: u32 = 1 };
+const Box = struct { owner: *const VTable, items: []const u32 = &.{} };
+const Grid = struct {
+    cells: [4]u32,
+    const all = fn(self: *Grid) []u32 { return &self.cells; };
+    const one = fn(self: *Grid, i: usize) *u32 { return &self.cells[i]; };
+};
+const double = fn(n: u32) u32 { return n * 2; };
+var total: u32 = 7;
+
+// Known while compiling, so these are constants of the program.
+const vtable = fn() *const VTable { return &.{ .go = double }; };
+const box = fn() Box { return .{ .owner = &.{ .go = double, .n = 3 }, .items = &.{ 1, 2 } }; };
+const five = fn() *const u32 { const n: u32 = 5; return &n; };
+const global = fn() *u32 { return &total; };
+
+// The caller has these.
+const item = fn(b: *const Box, i: usize) *const u32 { return &b.items[i]; };
+const first = fn(b: Box) *const u32 { return &b.items[0]; };
+const part = fn(b: Box) []const u32 { return b.items[1..]; };
+const inside = fn(b: Box) *const u32 { return &b.owner.n; };
+
+// While compiling, variables stay for as long as something leads to them.
+const threes = fn() []const u32 {
+    var list: [3]u32 = @splat(0);
+    for *x, i in &list, 0.. { x.* = @cast(u32, i) * 3; }
+    return &list;
+};
+const table = threes();
+
+const main = fn() void {
+    var grid: Grid = .{ .cells = @splat(1) };
+    grid.one(2).* = 9;
+    //== &.{ 1, 1, 9, 1 }
+    print("{any}\n", .{grid.all()});
+    const b = box();
+    //== 8 10 5 7
+    print("{d} {d} {d} {d}\n", .{ vtable().go(4), b.owner.go(5), five().*, global().* });
+    //== 2 1 &.{ 2 } 3
+    print("{d} {d} {any} {d}\n", .{ item(&b, 1).*, first(b).*, part(b), inside(b).* });
+    //== &.{ 0, 3, 6 }
+    print("{any}\n", .{table});
+};

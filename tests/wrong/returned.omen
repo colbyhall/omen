@@ -1,0 +1,44 @@
+// Returned pointers to something that is gone once the function returns.
+
+const std = @import("std");
+
+const VTable = struct { go: fn(u32) u32, n: u32 = 1 };
+const Box = struct { owner: *const VTable, items: []const u32 = &.{} };
+const Grid = struct {
+    cells: [4]u32,
+    const all = fn(self: Grid) []const u32 { return &self.cells; };
+    const one = fn(self: Grid, i: usize) ?*const u32 { return .some(&self.cells[i]); };
+};
+const double = fn(n: u32) u32 { return n * 2; };
+var total: u32 = 0;
+
+const bad1 = fn() *u32 { var score: u32 = 10; return &score; };
+const bad2 = fn(f: fn(u32) u32) *const VTable { return &.{ .go = f }; };
+const bad3 = fn(n: u32) []const u32 { return &.{ n, n }; };
+const bad4 = fn(n: u32) std.Result([]const u32, u32) { return .ok(&.{ n, n + 1 }); };
+const bad5 = fn(f: fn(u32) u32) Box { return .{ .owner = &.{ .go = f } }; };
+const bad6 = fn(n: u32) []const u32 { var a: [4]u32 = @splat(n); a[0] = 1; return a[1..]; };
+const bad7 = fn(n: u32) []const u32 { const a: [4]u32 = @splat(n); return if n > 2 { a[1..n] } else { &.{} }; };
+const bad8 = fn(n: u32) *const u32 { return switch n { 1 => &total, _ => { const m = n + 1; &m } }; };
+const bad9 = fn(n: u32) *const void { return &n; };
+const bad10 = fn(n: u32) [*]const u32 { const a: [2]u32 = @splat(n); return a[0..].ptr; };
+const bad11 = fn(n: u32) *const u32 { return &double(n); };
+const bad12 = fn(n: u32) []const u8 { const text: [3]u8 = @splat(@truncate(u8, n)); return text[0..2]; };
+
+const main = fn() void {
+    const g: Grid = .{ .cells = @splat(1) };
+    _ = g.all();
+    _ = g.one(2);
+    _ = bad1();
+    _ = bad2(double);
+    _ = bad3(1);
+    _ = bad4(1);
+    _ = bad5(double);
+    _ = bad6(1);
+    _ = bad7(1);
+    _ = bad8(1);
+    _ = bad9(1);
+    _ = bad10(1);
+    _ = bad11(1);
+    _ = bad12(1);
+};

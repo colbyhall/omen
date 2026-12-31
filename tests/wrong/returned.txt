@@ -1,0 +1,42 @@
+tests/wrong/returned.omen:9:53: error: 'self' is gone once this function returns, so a pointer to it can't be returned
+        const all = fn(self: Grid) []const u32 { return &self.cells; };
+                                                        ^^^^^^^^^^^
+tests/wrong/returned.omen:10:69: error: 'self' is gone once this function returns, so a pointer to it can't be returned
+        const one = fn(self: Grid, i: usize) ?*const u32 { return .some(&self.cells[i]); };
+                                                                        ^^^^^^^^^^^^^^
+tests/wrong/returned.omen:15:54: error: 'score' is gone once this function returns, so a pointer to it can't be returned
+    const bad1 = fn() *u32 { var score: u32 = 10; return &score; };
+                                                         ^^^^^^
+tests/wrong/returned.omen:16:56: error: this value is gone once this function returns, so a pointer to it can't be returned; it would stay if 'f' were known while compiling
+    const bad2 = fn(f: fn(u32) u32) *const VTable { return &.{ .go = f }; };
+                                                           ^^^^^^^^^^^^^
+tests/wrong/returned.omen:17:46: error: this value is gone once this function returns, so a pointer to it can't be returned; it would stay if 'n' were known while compiling
+    const bad3 = fn(n: u32) []const u32 { return &.{ n, n }; };
+                                                 ^^^^^^^^^^
+tests/wrong/returned.omen:18:67: error: this value is gone once this function returns, so a pointer to it can't be returned
+    const bad4 = fn(n: u32) std.Result([]const u32, u32) { return .ok(&.{ n, n + 1 }); };
+                                                                      ^^^^^^^^^^^^^^
+tests/wrong/returned.omen:19:58: error: this value is gone once this function returns, so a pointer to it can't be returned; it would stay if 'f' were known while compiling
+    const bad5 = fn(f: fn(u32) u32) Box { return .{ .owner = &.{ .go = f } }; };
+                                                             ^^^^^^^^^^^^^
+tests/wrong/returned.omen:20:83: error: 'a' is gone once this function returns, so a pointer to it can't be returned
+    const bad6 = fn(n: u32) []const u32 { var a: [4]u32 = @splat(n); a[0] = 1; return a[1..]; };
+                                                                                      ^
+tests/wrong/returned.omen:21:86: error: 'a' is gone once this function returns, so a pointer to it can't be returned
+    const bad7 = fn(n: u32) []const u32 { const a: [4]u32 = @splat(n); return if n > 2 { a[1..n] } else { &.{} }; };
+                                                                                         ^
+tests/wrong/returned.omen:22:93: error: 'm' is gone once this function returns, so a pointer to it can't be returned
+    const bad8 = fn(n: u32) *const u32 { return switch n { 1 => &total, _ => { const m = n + 1; &m } }; };
+                                                                                                ^^
+tests/wrong/returned.omen:23:46: error: 'n' is gone once this function returns, so a pointer to it can't be returned
+    const bad9 = fn(n: u32) *const void { return &n; };
+                                                 ^^
+tests/wrong/returned.omen:24:77: error: 'a' is gone once this function returns, so a pointer to it can't be returned
+    const bad10 = fn(n: u32) [*]const u32 { const a: [2]u32 = @splat(n); return a[0..].ptr; };
+                                                                                ^
+tests/wrong/returned.omen:25:46: error: this value is gone once this function returns, so a pointer to it can't be returned
+    const bad11 = fn(n: u32) *const u32 { return &double(n); };
+                                                 ^^^^^^^^^^
+tests/wrong/returned.omen:26:92: error: 'text' is gone once this function returns, so a pointer to it can't be returned
+    const bad12 = fn(n: u32) []const u8 { const text: [3]u8 = @splat(@truncate(u8, n)); return text[0..2]; };
+                                                                                               ^^^^
