@@ -1,0 +1,90 @@
+tests/wrong/undefined.omen:6:37: error: 'undefined' needs a type, as in 'var x: i32 = undefined'
+    const no_type = fn() void { var x = undefined; };
+                                        ^^^^^^^^^
+tests/wrong/undefined.omen:7:46: error: 'x' is a 'const', so it could never get a value; use 'var'
+    const never_set = fn() void { const x: i32 = undefined; };
+                                                 ^^^^^^^^^
+tests/wrong/undefined.omen:8:31: error: 'never_set_global' is a 'const', so it could never get a value; use 'var'
+    const never_set_global: i32 = undefined;
+                                  ^^^^^^^^^
+tests/wrong/undefined.omen:9:43: error: 'undefined' has no value to use here; it only makes room for one that comes later
+    const added = fn(x: i32) i32 { return x + undefined; };
+                                              ^^^^^^^^^
+tests/wrong/undefined.omen:10:48: error: 'undefined' has no value to use here; it only makes room for one that comes later
+    const compared = fn(x: i32) bool { return x == undefined; };
+                                                   ^^^^^^^^^
+tests/wrong/undefined.omen:11:45: error: 'undefined' has no value to use here; it only makes room for one that comes later
+    const both = fn(x: bool) bool { return x && undefined; };
+                                                ^^^^^^^^^
+tests/wrong/undefined.omen:12:36: error: 'undefined' has no value to use here; it only makes room for one that comes later
+    const negated = fn() i32 { return -undefined; };
+                                       ^^^^^^^^^
+tests/wrong/undefined.omen:13:34: error: 'undefined' has no value to use here; it only makes room for one that comes later
+    const condition = fn() void { if undefined { } };
+                                     ^^^^^^^^^
+tests/wrong/undefined.omen:14:51: error: 'undefined' has no value to use here; it only makes room for one that comes later
+    const compound = fn() void { var x: i32 = 1; x += undefined; };
+                                                      ^^^^^^^^^
+tests/wrong/undefined.omen:15:33: error: 'undefined' needs a type, as in 'var x: i32 = undefined'
+    const ignored = fn() void { _ = undefined; };
+                                    ^^^^^^^^^
+tests/wrong/undefined.omen:16:49: error: 'undefined' needs a type, as in 'var x: i32 = undefined'
+    const matched = fn() void { if const .some(x) = undefined { } };
+                                                    ^^^^^^^^^
+tests/wrong/undefined.omen:17:29: error: expected ','
+    const as_name = fn(undefined: i32) void { };
+                                ^
+tests/wrong/undefined.omen:18:35: error: 'no_return' is 'noreturn', so it can't return
+    const no_return = fn() noreturn { return undefined; };
+                                      ^^^^^^^^^^^^^^^^^
+tests/wrong/undefined.omen:19:36: error: this is used before it has a value
+    const as_type = fn() void { var x: undefined = 1; };
+                                       ^^^^^^^^^
+tests/wrong/undefined.omen:20:46: error: a variable can't hold a type, which only exists while compiling
+    const type_later = fn() void { var T: type = undefined; };
+                                                 ^^^^^^^^^
+tests/wrong/undefined.omen:23:53: error: 'x' is used before it has a value
+    const read_int = comptime { var x: i32 = undefined; x + 1 };
+                                                        ^
+tests/wrong/undefined.omen:24:49: error: this is used before it has a value
+    const read_field = comptime { const s: S = .{}; s.a * 2 };
+                                                    ^^^
+tests/wrong/undefined.omen:25:47: error: this is used before it has a value
+    const read_len = comptime { const s: S = .{}; s.b.len };
+                                                  ^^^
+tests/wrong/undefined.omen:26:73: error: this is used before it has a value
+    const read_item = comptime { var x: [3]u8 = undefined; x[0] = 1; x[0] + x[1] };
+                                                                            ^^^^
+tests/wrong/undefined.omen:27:70: error: this is used before it has a value
+    const read_optional = comptime { var s: S = .{}; if const .some(x) = s.c { x } else { 0 } };
+                                                                         ^^^
+tests/wrong/undefined.omen:28:62: error: this is used before it has a value
+    const read_switch = comptime { var x: u8 = undefined; switch x { 1 => 2, _ => 3 } };
+                                                                 ^
+tests/wrong/undefined.omen:29:64: error: 'x' is used before it has a value
+    const read_pointer = comptime { var x: *const i32 = undefined; x.* };
+                                                                   ^
+tests/wrong/undefined.omen:30:58: error: 'x' is used before it has a value
+    const read_bool = comptime { var x: bool = undefined; if x { 1 } else { 2 } };
+                                                             ^
+tests/wrong/undefined.omen:31:28: error: part of this has no value yet
+    const read_text = comptime { var x: [2]u8 = undefined; x[0] = 'a'; const text: []const u8 = &x; text };
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/undefined.omen:32:27: error: this is used before it has a value
+    const returned = comptime { var x: i32 = undefined; x };
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/undefined.omen:33:25: error: part of this has no value yet
+    const inside = comptime { const x: ?i32 = .some(undefined); x };
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/undefined.omen:34:76: error: this is used before it has a value
+    const from_function = comptime { const f = fn() i32 { return undefined; }; f() + 1 };
+                                                                               ^^^
+tests/wrong/undefined.omen:36:25: error: this is used before it has a value
+    const uses_len = as_len(undefined);
+                            ^^^^^^^^^
+tests/wrong/undefined.omen:37:17: error: part of this has no value yet
+    const no_name = @Struct(comptime { var x: [1]std.TypeInfo.Field = undefined; &x });
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/undefined.omen:39:68: error: part of this has no value yet
+    const message = comptime { var x: [2]u8 = undefined; @compileError(&x) };
+                                                                       ^^

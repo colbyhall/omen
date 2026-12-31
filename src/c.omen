@@ -399,6 +399,8 @@ const Generator = struct {
     // The value as C wants it after `=`.
     const initializer = fn(self: *Generator, t: Type, value: Value) []const u8 {
         switch value {
+            // Any value will do, and C needs no room in the program for zeros.
+            .undefined_ => return if self.is_scalar(t) { "0" } else { "{ 0 }" },
             .bool(b) => return if b { "true" } else { "false" },
             .int(int) => return self.int_literal(t, int),
             .float(known) => {
@@ -482,6 +484,24 @@ const Generator = struct {
             _ => @panic("only arrays and structs have parts"),
         }
         return text.bytes();
+    };
+
+    // C can hold it without braces.
+    const is_scalar = fn(self: *const Generator, t: Type) bool {
+        return switch t {
+            .slice(_) | .array(_) => false,
+            .container(container) => container.kind == .@"enum" || t.is_nullable() || t.backing() != .none,
+            _ => true,
+        };
+    };
+
+    const undefined_value = fn(self: *Generator, t: Type) []const u8 {
+        // C may do anything with a `bool` that is neither 0 nor 1.
+        if t == .bool { return "true"; }
+        const room = self.temporary();
+        self.line("{s} {s};", .{ self.c_type(t), room });
+        self.line("RT_UNDEFINED({s});", .{room});
+        return room;
     };
 
     // The value as an expression.
@@ -701,7 +721,8 @@ const Generator = struct {
     const expr_inner = fn(self: *Generator, node: *const Node) []const u8 {
         const t = self.c_type(node.type);
         switch node.kind {
-            .constant(value) => return self.literal(node.type, value),
+            .undefined_ => return self.undefined_value(node.type),
+            .constant(value) => return if value == .undefined_ { self.undefined_value(node.type) } else { self.literal(node.type, value) },
             .local(_) | .global(_) | .field(_) | .len(_) | .index(_) | .deref(_) => return self.place(node),
             .address(operand) => {
                 if has_address(operand) { return self.format("(&{s})", .{self.place(operand)}); }
@@ -1270,6 +1291,12 @@ const Generator = struct {
     const statement = fn(self: *Generator, s: typed.Statement) void {
         switch s {
             .declare(d) => {
+                if d.value.kind == .undefined_ && d.value.type != .bool {
+                    const name_ = self.name(d.local.name, d.local.id);
+                    self.line("{s} {s};", .{ self.c_type(d.local.type), name_ });
+                    self.line("RT_UNDEFINED({s});", .{name_});
+                    return;
+                }
                 const value = self.expr(d.value);
                 self.line("{s} {s} = {s};", .{ self.c_type(d.local.type), self.name(d.local.name, d.local.id), value });
             },
@@ -1292,6 +1319,10 @@ const Generator = struct {
             .assign(a) => {
                 // The target is worked out first, like the left side of any other
                 // operator.
+                if a.value.kind == .undefined_ && a.value.type != .bool {
+                    self.line("RT_UNDEFINED({s});", .{self.place(a.target)});
+                    return;
+                }
                 const is_simple = a.target.kind == .local || a.target.kind == .global;
                 const target = if !is_simple && has_effects(a.value) { self.subject(a.target) } else { self.place(a.target) };
                 const value = self.expr(a.value);
@@ -1388,6 +1419,7 @@ const is_zero = fn(value: Value) bool {
         .int(int) => return int.eql(.zero),
         .float(float) => return @bitCast(u64, float.value) == 0,
         .bool(b) => return !b,
+        .undefined_ => return true,
         .repeat(repeat) => return repeat.count == 0 || is_zero(repeat.item.*),
         .aggregate(items) => {
             for item in items { if !is_zero(item) { return false; } }
@@ -1416,7 +1448,7 @@ const has_enum = fn(t: Type) bool {
 // Whether running this can change something, or stop.
 const has_effects = fn(node: *const Node) bool {
     return switch node.kind {
-        .constant(_) | .local(_) | .global(_) => false,
+        .constant(_) | .undefined_ | .local(_) | .global(_) => false,
         .widen(operand) | .cast(operand) | .truncate(operand) | .bit_cast(operand) |
         .negate(operand) | .not(operand) | .bit_not(operand) | .tag(operand) | .splat(operand) | .len(operand) | .ptr(operand) |
         .deref(operand) | .address(operand) | .to_const(operand) | .array_to_slice(operand) => has_effects(operand),

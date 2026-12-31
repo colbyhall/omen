@@ -300,6 +300,7 @@ pub const Checker = struct {
 
     pub const check_expr = expressions.check_expr;
     pub const check_as = expressions.check_as;
+    pub const needs_value = expressions.needs_value;
     pub const type_value = expressions.type_value;
     pub const item_type = expressions.item_type;
     pub const return_type = expressions.return_type;
@@ -461,6 +462,12 @@ pub const Checker = struct {
         return interpreter.run(self, value);
     };
 
+    // What something starts with, which can be nothing yet.
+    pub const first_value = fn(self: *Checker, value: *const Node) Checked(Value) {
+        if value.kind == .undefined_ { return interpreter.undefined_of(self, value.span, value.type); }
+        return self.value_of(value);
+    };
+
     // Replaces an expression by its value.
     pub const evaluate = fn(self: *Checker, value: *Node) Checked(*Node) {
         if value.constant() != .none { return .ok(value); }
@@ -480,8 +487,7 @@ pub const Checker = struct {
         if const .bytes(bytes) = slice.array.value { return bytes[slice.start..slice.start + slice.len]; }
         const bytes = self.gpa.alloc(u8, slice.len);
         for *byte, i in bytes, 0.. {
-            const .int(number) = slice.item(i) else { @panic("expected a byte"); };
-            byte.* = @cast(u8, number.size);
+            byte.* = if const .int(number) = slice.item(i) { @cast(u8, number.size) } else { 0xaa };
         }
         return bytes;
     };
@@ -798,10 +804,8 @@ pub const Checker = struct {
                 declaration.global = .some(self.create(typed.Global.{ .id = self.new_id(), .name = name, .type = known, .value = .void }));
             }
         }
-        const value = try(.ok) self.evaluate(try(.ok) self.declared_value(source, t, name, false));
-        const .some(result) = value.constant() else {
-            return .err(self.fail(source.value.span, "this has no value to give '{s}'", .{name}));
-        };
+        const value = try(.ok) self.declared_value(source, t, name, false);
+        const result = try(.ok) self.first_value(value);
         declaration.type = value.type;
         declaration.value = result;
         if source.is_var {
@@ -852,6 +856,9 @@ pub const Checker = struct {
                 _ => try(.ok) self.check_expr(source.value, .none),
             }
         };
+        if value.kind == .undefined_ && !source.is_var {
+            return .err(self.fail(span, "'{s}' is a 'const', so it could never get a value; use 'var'", .{name}));
+        }
 
         self.name_made(value, name);
 

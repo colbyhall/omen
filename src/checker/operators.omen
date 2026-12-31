@@ -130,6 +130,7 @@ pub const check_unary = fn(self: *Checker, span: Span, op: Tag, source: *const a
         }
         return self.address_of(span, try(.ok) self.check_expr(source, inner));
     }
+    try(.ok) self.needs_value(source);
     if op == .bang {
         const operand = try(.ok) self.check_as(source, .bool);
         if operand.constant() != .none { return .ok(self.constant(span, .bool, .bool(operand.is_known(false)))); }

@@ -1,0 +1,134 @@
+// `undefined`: room for a value that comes later.
+
+const std = @import("std");
+const show = @import("../show.omen").show;
+const Field = std.TypeInfo.Field;
+const Allocator = std.mem.Allocator;
+
+const Color = enum { red, green };
+const Shape = union(enum) { circle: f64, dot };
+const Flags = packed struct(u32) { a: u8, b: Color, c: u16 };
+const User = struct { name: []const u8, age: i32, color: Color, ratio: f64, shape: Shape, tags: [2]u8, on: bool, next: ?*const User };
+
+// Nothing has to be given for the bytes.
+const Text = struct {
+    bytes: [16]u8 = undefined,
+    len: usize = 0,
+
+    const add = fn(self: *Text, byte: u8) void {
+        self.bytes[self.len] = byte;
+        self.len += 1;
+    };
+    const slice = fn(self: *const Text) []const u8 { return self.bytes[0..self.len]; };
+};
+
+var global: [4096]u8 = undefined;
+var global_text: Text = .{};
+var global_number: i32 = undefined;
+
+// A struct from one of another type with the same fields.
+const convert = fn(comptime T: type, from: anytype) T {
+    var out: T = undefined;
+    const .@"struct"(info) = @typeInfo(T) else { @compileError("needs a struct"); };
+    comptime for field in info.fields { @field(out, field.name) = @field(from, field.name); }
+    return out;
+};
+
+// Every field of `T`, but optional.
+const Partial = fn(comptime T: type) type {
+    const .@"struct"(info) = @typeInfo(T) else { @compileError("needs a struct"); };
+    return @Struct(comptime {
+        var fields: [info.fields.len]Field = undefined;
+        comptime for field, i in info.fields, 0.. { fields[i] = .{ .name = field.name, .type = ?field.type }; }
+        &fields
+    });
+};
+
+const squares = comptime {
+    var list: [5]u32 = undefined;
+    for *slot, i in list, 0.. { slot.* = @cast(u32, i * i); }
+    list
+};
+
+// Only the first part of what a function worked out while compiling.
+const digits = fn(comptime number: u32) []const u8 {
+    return comptime {
+        var bytes: [10]u8 = undefined;
+        var at = bytes.len;
+        var rest = number;
+        while rest > 0 {
+            at -= 1;
+            bytes[at] = '0' + @cast(u8, rest % 10);
+            rest /= 10;
+        }
+        const text: []const u8 = bytes[at..];
+        text
+    };
+};
+
+const first_or = fn(items: []const i32, fallback: i32) i32 {
+    var found: i32 = undefined;
+    if items.len > 0 { found = items[0]; } else { found = fallback; }
+    return found;
+};
+
+const all_kinds = fn() void {
+    var user: User = undefined;
+    user.name = "ada";
+    user.age = 36;
+    user.color = .green;
+    user.ratio = 0.5;
+    user.shape = .circle(2);
+    user.tags = .{ 1, 2 };
+    user.on = true;
+    user.next = .none;
+    show(user); //== .{ .name = "ada", .age = 36, .color = .green, .ratio = 0.5, .shape = .circle(2), .tags = .{ 1, 2 }, .on = true, .next = .none }
+
+    var flags: Flags = undefined;
+    flags.a = 5;
+    flags.b = .green;
+    flags.c = 9;
+    show(flags); //== .{ .a = 5, .b = .green, .c = 9 }
+
+    var color: Color = undefined;
+    color = .red;
+    var shape: Shape = undefined;
+    shape = .dot;
+    var on: bool = undefined;
+    on = false;
+    var pointer: *const Color = undefined;
+    pointer = &color;
+    show(.{ pointer.*, shape, on }); //== .{ .red, .dot, false }
+
+    // It can come from a branch, and go back into something that had a value.
+    var maybe: ?i32 = if user.on { undefined } else { .none };
+    maybe = .some(4);
+    show(maybe); //= .some(4)
+    user.tags = undefined;
+    for *tag in user.tags { tag.* = 7; }
+    show(user.tags); //== .{ 7, 7 }
+
+    // What has no value can be copied, as long as nothing looks at it.
+    const text: Text = .{};
+    var copy = text;
+    copy.add('o');
+    copy.add('k');
+    show(copy.slice()); //= ok
+};
+
+const main = fn() void {
+    all_kinds();
+
+    show(convert(struct { y: i32, x: i32 }, .{ .x = @cast(i32, 1), .y = @cast(i32, 2) })); //== .{ .y = 2, .x = 1 }
+    show(comptime convert(struct { y: i32 }, .{ .y = @cast(i32, 3) }).y); //= 3
+    show(Partial(struct { a: u8, b: bool }).{ .a = .some(1), .b = .none }); //== .{ .a = .some(1), .b = .none }
+    show(squares); //== .{ 0, 1, 4, 9, 16 }
+    show(digits(4096)); //= 4096
+    show(first_or(&.{ 5, 6 }, 1) + first_or(&.{}, 1)); //= 6
+
+    for *byte, i in global, 0.. { byte.* = @truncate(u8, i); }
+    global_number = global[4095];
+    show(global_number); //= 255
+    global_text.add('a');
+    show(global_text.slice()); //= a
+};

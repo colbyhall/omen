@@ -20,6 +20,7 @@ pub const Expr = struct {
         string: []const StringPiece,
         char: []const u8,
         bool: bool,
+        undefined_,
         // `.name`. With a payload it is a `call` of one of these.
         variant: []const u8,
 

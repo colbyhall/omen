@@ -195,6 +195,7 @@ const Dumper = struct {
             },
             .builtin(text) => self.print("@{s}", .{text}),
             .bool(value) => self.add(if value { "true" } else { "false" }),
+            .undefined_ => self.add("undefined"),
             .variant(text) => self.print(".{s}", .{text}),
             .unary(u) => {
                 self.print("({s} ", .{text_of(u.op)});

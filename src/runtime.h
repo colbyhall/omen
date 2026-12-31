@@ -144,6 +144,9 @@ RT_INT(uint64_t, usize, 64, 0, UINT64_MAX, RT_MUL)
 RT_INT(rt_i128, i128, 128, RT_I128_MIN, RT_I128_MAX, rt_mul_overflow_i128)
 RT_INT(rt_u128, u128, 128, 0, RT_U128_MAX, RT_MUL)
 
+// Fills something that has no value yet, so that using it by mistake is easier to notice.
+#define RT_UNDEFINED(place) __builtin_memset(&(place), 0xaa, sizeof(place))
+
 // The same bits as another type, for '@bitCast'.
 static inline uint32_t rt_bits_f32(float x) { uint32_t y; memcpy(&y, &x, 4); return y; }
 static inline uint64_t rt_bits_f64(double x) { uint64_t y; memcpy(&y, &x, 8); return y; }

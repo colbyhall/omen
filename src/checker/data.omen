@@ -72,7 +72,12 @@ const check_fields = fn(
     for field, was_given, i in container.fields, given, 0.. {
         if was_given { continue; }
         const .some(default) = field.default else { return .err(self.fail(span, "the field '{s}' is missing", .{field.name})); };
-        elements.append(self.gpa, .{ .index = @cast(u32, i), .value = self.constant(span, field.type, default) });
+        const value = if default.is_undefined() {
+            self.node(span, field.type, .undefined_)
+        } else {
+            self.constant(span, field.type, default)
+        };
+        elements.append(self.gpa, .{ .index = @cast(u32, i), .value = value });
     }
     return .ok;
 };

@@ -249,7 +249,7 @@ pub const resolve_fields = fn(self: *Checker, container: *Container, used_at: Sp
         }
         if const .some(default) = source.default {
             switch container.kind {
-                .@"struct" => field.default = .some(try(.ok) self.value_of(try(.ok) self.check_as(default, field.type))),
+                .@"struct" => field.default = .some(try(.ok) self.first_value(try(.ok) self.check_as(default, field.type))),
                 .@"union" => return .err(self.fail(default.span, "a union's field can't have a value", .{})),
                 .@"enum" => {
                     const value = try(.ok) self.check_expr(default, .none);

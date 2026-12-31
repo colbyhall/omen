@@ -992,6 +992,10 @@ const Parser = struct {
                 _ = self.advance();
                 return .ok(self.new_expr(from, .char(text)));
             },
+            .kw_undefined => {
+                _ = self.advance();
+                return .ok(self.new_expr(from, .undefined_));
+            },
             .kw_true | .kw_false => {
                 _ = self.advance();
                 return .ok(self.new_expr(from, .bool(token.tag == .kw_true)));

@@ -46,7 +46,10 @@ const Context = struct {
 };
 
 pub const check_condition = fn(self: *Checker, source: ast.Condition) Checked(*Node) {
-    const .binding(binding) = source else .value(value) { return self.check_as(value, .bool); };
+    const .binding(binding) = source else .value(value) {
+        try(.ok) self.needs_value(value);
+        return self.check_as(value, .bool);
+    };
     const operand = try(.ok) self.check_expr(binding.value, .none);
     if operand.type == .noreturn { return .ok(operand); }
     const context: Context = .{ .place = place_of(operand), .is_var = binding.is_var };

@@ -4,6 +4,7 @@
 const std = @import("std");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
+const interpreter = @import("../interpreter.omen");
 const typed = @import("../typed.omen");
 const Number = @import("../number.omen").Number;
 const mem = std.mem;
@@ -118,6 +119,7 @@ const default_value = fn(self: *Checker, span: Span, field: Container.Field, giv
     const before = self.diagnostics.items.len;
     // The code that made it may still change its copy.
     const value = self.constant(span, given.type, given.value.clone(self.gpa));
+    if given.value.is_undefined() && given.type.eql(field.type) { return interpreter.undefined_of(self, span, field.type); }
     const result = self.coerce(value, field.type);
     if self.diagnostics.items.len > before {
         const diagnostic = &self.diagnostics.items[before];

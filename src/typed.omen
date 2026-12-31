@@ -221,6 +221,9 @@ pub const Value = union(enum) {
     slice: Slice,
     // In an `anytype`.
     any: *const Constant,
+    // Something that got no value yet. Arrays and structs are never this themselves, only
+    // what is in them.
+    undefined_,
 
     pub const Float = struct {
         value: f64,
@@ -313,8 +316,21 @@ pub const Value = union(enum) {
                 true
             },
             .any(x) => if const .any(y) = b { x.type.eql(y.type) && x.value.same(y.value) } else { false },
-            .void | .aggregate(_) | .bytes(_) | .repeat(_) => true,
+            .void | .undefined_ | .aggregate(_) | .bytes(_) | .repeat(_) => true,
         };
+    };
+
+    // Whether no part of it has a value.
+    pub const is_undefined = fn(self: Value) bool {
+        switch self {
+            .undefined_ => return true,
+            .aggregate(items) => {
+                for item_ in items { if !item_.is_undefined() { return false; } }
+                return items.len > 0;
+            },
+            .repeat(repeat) => return repeat.item.is_undefined(),
+            _ => return false,
+        }
     };
 
     pub const is_same_pointer = fn(a: Value, b: Value) bool {
@@ -423,6 +439,8 @@ pub const Node = struct {
 
     pub const Kind = union(enum) {
         constant: Value,
+        // `undefined`: anything could be there.
+        undefined_,
 
         // Places: these have an address.
         local: *Local,
@@ -501,7 +519,8 @@ pub const Node = struct {
     pub const If = struct { condition: *Node, then: *Node, else_: ?*Node };
 
     pub const constant = fn(self: *const Node) ?Value {
-        return if const .constant(value) = self.kind { .some(value) } else { .none };
+        const .constant(value) = self.kind else { return .none; };
+        return if value == .undefined_ { .none } else { .some(value) };
     };
 
     // For conditions.

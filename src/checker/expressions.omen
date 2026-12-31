@@ -58,6 +58,15 @@ pub const check_expr = fn(self: *Checker, expr: *const ast.Expr, hint: ?Type) Ch
             return .ok(self.constant(span, .comptime_int, .int(.of(value))));
         },
         .bool(value) => return .ok(self.constant(span, .bool, .bool(value))),
+        .undefined_ => {
+            const .some(t) = expected else {
+                return .err(self.fail(span, "'undefined' needs a type, as in 'var x: i32 = undefined'", .{}));
+            };
+            if t == .noreturn { return .err(self.fail(span, "expected {s}, found 'undefined'", .{self.text_of(t)})); }
+            if t == .void { return .ok(self.nothing(span)); }
+            if !try(.ok) self.is_comptime_only(t) { _ = try(.ok) self.used_layout(span, t); }
+            return .ok(self.node(span, t, .undefined_));
+        },
         .string(pieces) => return check_string(self, span, pieces),
         .variant(name) => return check_variant(self, span, span, expected, name, .none),
         .literal(literal) => {
@@ -100,6 +109,12 @@ pub const check_expr = fn(self: *Checker, expr: *const ast.Expr, hint: ?Type) Ch
             return self.check_comptime(operand, expected);
         },
     }
+};
+
+// For what is worked with right away.
+pub const needs_value = fn(self: *Checker, expr: *const ast.Expr) Checked(void) {
+    if expr.kind != .undefined_ { return .ok; }
+    return .err(self.fail(expr.span, "'undefined' has no value to use here; it only makes room for one that comes later", .{}));
 };
 
 // `comptime expr`, in code that otherwise runs later.
@@ -153,6 +168,8 @@ const check_binary = fn(self: *Checker, expr: *const ast.Expr, expected: ?Type) 
     const .binary(binary) = expr.kind else { @panic("this isn't an operator"); };
     const span = expr.span;
     const op = binary.op;
+    try(.ok) self.needs_value(binary.left);
+    try(.ok) self.needs_value(binary.right);
     switch op {
         .ampersand_ampersand | .pipe_pipe => {
             const left = try(.ok) self.check_as(binary.left, .bool);

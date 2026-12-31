@@ -32,7 +32,7 @@ pub const Functions = struct {
             .slice(slice) => self.add_value(slice.array.value),
             .any(any) => self.add_value(any.value),
             // Globals are looked at on their own.
-            .int(_) | .float(_) | .bool(_) | .void | .type(_) | .bytes(_) | .global(_) => {},
+            .int(_) | .float(_) | .bool(_) | .void | .type(_) | .bytes(_) | .global(_) | .undefined_ => {},
         }
     };
 };
@@ -52,7 +52,7 @@ const check = fn(checker: *Checker, node: *const Node, used: *Functions) Checked
     }
     switch node.kind {
         .constant(value) => used.add_value(value),
-        .local(_) | .global(_) => {},
+        .local(_) | .global(_) | .undefined_ => {},
         .field(f) => return check(checker, f.base, used),
         .bits(b) => return check(checker, b.base, used),
         .with_bits(b) => {

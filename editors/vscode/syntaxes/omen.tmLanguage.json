@@ -209,7 +209,7 @@
           "name": "storage.modifier.omen"
         },
         {
-          "match": "\\b(?:true|false)\\b",
+          "match": "\\b(?:true|false|undefined)\\b",
           "name": "constant.language.omen"
         }
       ]

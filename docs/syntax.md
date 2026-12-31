@@ -460,12 +460,42 @@ const inputs: [_][]const u8 = .{ "1 + 2", "3 * 4" };
 ```
 
 `@splat(x)` fills an array with one value, which is worked out once. The type has
-to be known from where it goes. There is no `undefined`.
+to be known from where it goes.
 
 ```zig
 var buffer: [16]u8 = @splat(0);
 var bricks: [rows][columns]bool = @splat(@splat(true));
 ```
+
+### `undefined`
+
+`undefined` makes room for a value that comes later, as in Zig. The type has to be known
+from where it goes, and it works for any type.
+
+```zig
+var buffer: [4096]u8 = undefined;
+
+const Text = struct { bytes: [64]u8 = undefined, len: usize = 0 };
+```
+
+This is how code that works with any struct can make one, field by field:
+
+```zig
+const convert = fn(comptime T: type, from: anytype) T {
+    var out: T = undefined;
+    const .@"struct"(info) = @typeInfo(T) else { @compileError("needs a struct"); };
+    comptime for field in info.fields { @field(out, field.name) = @field(from, field.name); }
+    return out;
+};
+```
+
+- Nothing checks that every part gets a value before it is used. When the program runs, the
+  room is filled with `0xaa` bytes first, so that a mistake is easier to notice. In a `var`
+  outside any function it's zeros instead, which take no room in the program.
+- While compiling, using something before it has a value is an error. So is a string or
+  slice made while compiling that still has a part like that.
+- `const x: i32 = undefined` is an error, since `x` could never get a value.
+- It can't be used in a calculation or a condition: `x + undefined` is an error.
 
 ### Binding by pointer
 

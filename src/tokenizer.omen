@@ -103,6 +103,7 @@ pub const Tag = enum {
     kw_switch,
     kw_true,
     kw_try,
+    kw_undefined,
     kw_union,
     kw_var,
     kw_while,
@@ -381,7 +382,7 @@ const expect_tags = fn(source: []const u8, expected: []const Tag) void {
 test "every symbol and keyword" {
     for word in symbols { expect_tags(word.text, &.{word.tag}); }
     for word in keywords { expect_tags(word.text, &.{word.tag}); }
-    @expect(keywords.len == 23);
+    @expect(keywords.len == 24);
 }
 
 test "the longest symbol wins" {

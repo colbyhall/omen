@@ -1,0 +1,41 @@
+// `undefined` where there has to be a value.
+
+const std = @import("std");
+const S = struct { a: i32 = undefined, b: []const u8 = undefined, c: ?i32 = undefined };
+
+const no_type = fn() void { var x = undefined; };
+const never_set = fn() void { const x: i32 = undefined; };
+const never_set_global: i32 = undefined;
+const added = fn(x: i32) i32 { return x + undefined; };
+const compared = fn(x: i32) bool { return x == undefined; };
+const both = fn(x: bool) bool { return x && undefined; };
+const negated = fn() i32 { return -undefined; };
+const condition = fn() void { if undefined { } };
+const compound = fn() void { var x: i32 = 1; x += undefined; };
+const ignored = fn() void { _ = undefined; };
+const matched = fn() void { if const .some(x) = undefined { } };
+const as_name = fn(undefined: i32) void { };
+const no_return = fn() noreturn { return undefined; };
+const as_type = fn() void { var x: undefined = 1; };
+const type_later = fn() void { var T: type = undefined; };
+
+// While compiling, using one too early is noticed.
+const read_int = comptime { var x: i32 = undefined; x + 1 };
+const read_field = comptime { const s: S = .{}; s.a * 2 };
+const read_len = comptime { const s: S = .{}; s.b.len };
+const read_item = comptime { var x: [3]u8 = undefined; x[0] = 1; x[0] + x[1] };
+const read_optional = comptime { var s: S = .{}; if const .some(x) = s.c { x } else { 0 } };
+const read_switch = comptime { var x: u8 = undefined; switch x { 1 => 2, _ => 3 } };
+const read_pointer = comptime { var x: *const i32 = undefined; x.* };
+const read_bool = comptime { var x: bool = undefined; if x { 1 } else { 2 } };
+const read_text = comptime { var x: [2]u8 = undefined; x[0] = 'a'; const text: []const u8 = &x; text };
+const returned = comptime { var x: i32 = undefined; x };
+const inside = comptime { const x: ?i32 = .some(undefined); x };
+const from_function = comptime { const f = fn() i32 { return undefined; }; f() + 1 };
+const as_len = fn(comptime n: usize) type { return [n]u8; };
+const uses_len = as_len(undefined);
+const no_name = @Struct(comptime { var x: [1]std.TypeInfo.Field = undefined; &x });
+
+const message = comptime { var x: [2]u8 = undefined; @compileError(&x) };
+
+const main = fn() void { };
