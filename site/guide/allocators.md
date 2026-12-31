@@ -1,0 +1,159 @@
+# Allocators
+
+The variables of a function are gone when it returns, and an array needs a length that is known early. For everything else you ask an allocator for memory, and give it back when you're done.
+
+```omen
+const std = @import("std");
+
+const main = fn() void {
+    const gpa = std.heap.default;
+
+    const count: usize = 5;
+    const squares = gpa.alloc(u32, count);
+    defer gpa.free(squares);
+
+    for *square, n in squares, 1..=5 { square.* = n * n; }
+    std.io.print("{any}\n", .{squares});
+};
+```
+
+```output
+&.{ 1, 4, 9, 16, 25 }
+```
+
+`gpa.alloc(u32, count)` returns a slice with room for that many. What is in it at first can be anything, so give every item a value before you read it. `gpa.free` gives the memory back. [`defer`](defer.md) runs that at the end of the block, so the two lines can stand next to each other.
+
+`std.heap.default` gets its memory from the system. The name `gpa` is short for "general purpose allocator", and it's what everything in the library calls it.
+
+## Say who allocates
+
+There is no memory behind your back. A function that needs some takes an allocator as a parameter, so you can see at the call that it does.
+
+```omen
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+// The caller frees the result.
+const repeat = fn(gpa: Allocator, text: []const u8, count: usize) []u8 {
+    const result = gpa.alloc(u8, text.len * count);
+    for i in 0..count {
+        const start = i * text.len;
+        std.mem.copy(u8, result[start..start + text.len], text);
+    }
+    return result;
+};
+
+const main = fn() void {
+    const gpa = std.heap.default;
+    const call = repeat(gpa, "caw ", 3);
+    defer gpa.free(call);
+    std.io.print("{s}\n", .{call});
+};
+```
+
+```output
+caw caw caw
+```
+
+This is the pattern to follow: if a function returns new memory, whoever called it has to free it. The comment says so, since the type can't. The whole library works like this, for example `std.fmt.alloc` or `std.fs.read`. If a function takes no allocator, there is nothing to free afterwards.
+
+Asking for memory never fails. If there's none left, the program stops.
+
+## One value
+
+`create` makes room for a single value and returns a pointer, and `destroy` gives that back. It's for values that have to outlive the function that makes them, and stay where they are.
+
+```omen
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+const Plate = struct { number: u32, below: ?*Plate };
+
+const Stack = struct {
+    top: ?*Plate = .none,
+
+    const push = fn(self: *Stack, gpa: Allocator, number: u32) void {
+        const plate = gpa.create(Plate);
+        plate.* = .{ .number = number, .below = self.top };
+        self.top = .some(plate);
+    };
+
+    const pop = fn(self: *Stack, gpa: Allocator) ?u32 {
+        const plate = try(.some) self.top;
+        defer gpa.destroy(plate);
+        self.top = plate.below;
+        return .some(plate.number);
+    };
+};
+
+const main = fn() void {
+    const gpa = std.heap.default;
+    var stack: Stack = .{};
+    for number in 1..=3 { stack.push(gpa, number); }
+    while const .some(number) = stack.pop(gpa) { std.io.print("{d}\n", .{number}); }
+};
+```
+
+```output
+3
+2
+1
+```
+
+In a real program, a `std.ArrayList` does the same with less work. It has one block of memory for all its items, and asks for a larger one when that is full.
+
+## All at once
+
+Often many small pieces are needed for the same time: while a file is read, or while one frame of a game is drawn. An arena hands them out, and frees all of them together. Then you don't have to think about each of them.
+
+```omen
+const std = @import("std");
+
+const main = fn() void {
+    var arena: std.heap.Arena = .init(std.heap.default);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+
+    var lines: std.ArrayList([]const u8) = .empty;
+    for n in 1..=3 {
+        lines.append(gpa, std.fmt.alloc(gpa, "{d} times 7 is {d}", .{ n, n * 7 }));
+    }
+    std.io.print("{s}\n", .{std.string.join(gpa, lines.items, "\n")});
+};
+```
+
+```output
+1 times 7 is 7
+2 times 7 is 14
+3 times 7 is 21
+```
+
+Nothing in here is freed by itself, and yet nothing is left at the end. The functions that you call don't know the difference, because an arena is used through the same `std.mem.Allocator`. You can write an allocator of your own in the same way.
+
+The price is that the memory is in use until the end. For something that runs for a long time and always needs more, use an arena for each round, or free the pieces.
+
+## What can go wrong
+
+You decide when memory is freed, so you can also get it wrong:
+
+- **You forget it.** The program keeps on using more memory. For one that is done after a second, that may not even matter.
+- **You free it twice**, or something that didn't come from this allocator.
+- **You use it after that.** This is the worst one, since it may seem to work for a long time.
+
+Tests find most of these. In a `test`, use `std.testing.gpa`. It counts what it hands out, and fills what is freed with nonsense, so that using it is easier to notice.
+
+```omen part
+test "repeat" {
+    const gpa = std.testing.gpa;
+    const call = repeat(gpa, "ab", 2);
+    @expectEqual(call, "abab");
+}
+```
+
+This one forgets to free `call`, and `omen test` says so:
+
+```
+failed: repeat
+    1 allocation(s) with 4 byte(s) weren't freed
+0 passed, 1 failed
+```

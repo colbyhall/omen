@@ -109,7 +109,7 @@ const main = fn() void {
 crow: that isn't a number
 ```
 
-With a pattern after the `else`, you also get what went wrong. The same works for `?T`, which is a value that may be missing: it's `.some(value)` or `.none`. Use that when there is nothing to say about why, as `std.fmt.parse_int` does.
+With a pattern after the `else`, you also get what went wrong. The same works for `?T`, a value that [may be missing](optionals.md): it's `.some(value)` or `.none`. Use that when there is nothing to say about why, as `std.fmt.parse_int` does.
 
 An error can be anything. Here it's only a text, which is enough if all you do is show it.
 
@@ -158,7 +158,7 @@ It works with every union, so `try(.some)` does this for a `?T`. The function ha
 
 ## Clean up after a failure
 
-`defer` runs something when the block it's in ends, however that happens. With a pattern, it only does when the function returns something that fits. So `defer(.err)` is for undoing half of the work, when the rest of it didn't go well.
+`defer` runs something when the block it's in ends, however that happens. With a pattern, it only does when the function returns something that fits. So `defer(.err)` is for undoing half of the work, when the rest of it didn't go well. There is more about it in [Defer](defer.md).
 
 ```omen
 const std = @import("std");

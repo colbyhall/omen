@@ -22,7 +22,8 @@ const Html = html_.Html;
 pub const parts: [_]Part = .{
     .{ .name = "Start", .chapters = &.{"first-program"} },
     .{ .name = "Basics", .chapters = &.{ "values", "functions", "loops", "structs", "unions", "patterns", "state-machines" } },
-    .{ .name = "Optionals and errors", .chapters = &.{"errors"} },
+    .{ .name = "Optionals and errors", .chapters = &.{ "optionals", "errors" } },
+    .{ .name = "Memory", .chapters = &.{ "pointers", "allocators", "defer" } },
     .{ .name = "Compile time", .chapters = &.{"comptime"} },
 };
 

@@ -125,4 +125,4 @@ const Result = fn(comptime T: type, comptime E: type) type {
 };
 ```
 
-`std.Option` is for something that may be missing. It's needed so often that `?u32` is short for `std.Option(u32)`. There is no null: a pointer always leads somewhere, unless its type has a `?` in front. `std.Result` is for what can fail, and the chapter about [errors](errors.md) is about that one.
+`std.Option` is for something that may be missing. It's needed so often that `?u32` is short for `std.Option(u32)`. [Optionals](optionals.md) has more about it. There is no null: a pointer always leads somewhere, unless its type has a `?` in front. `std.Result` is for what can fail, and the chapter about [errors](errors.md) is about that one.
