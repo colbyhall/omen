@@ -1,0 +1,22 @@
+// Tests that are named after nothing in this file.
+
+const std = @import("std");
+const half = fn(x: i32) i32 { return x / 2; };
+const List = fn(comptime T: type) type { return struct { items: []T, pub const add = fn(self: @This()) void { }; }; };
+const ArrayList = std.ArrayList;
+
+test hafl { }
+test List.ad { }
+// A field is described where it is.
+test List.items { }
+test half.x { }
+test ArrayList.append { }
+test ArrayList { }
+test half { }
+test "half" { }
+test Made.add { }
+const Made = fn(comptime T: type) type { return List(T); };
+test std.fs { }
+// One mistake is enough.
+const broken = ;
+test broken { }

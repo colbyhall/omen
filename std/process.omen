@@ -249,6 +249,34 @@ const ended_of = fn(status: os.Status) Ended {
     return switch status { .exited(code) => .exited(code), .signal(number) => .signal(number) };
 };
 
+// ---- Examples ----
+
+test run {
+    // It writes to the same place as this program.
+    const ended = try(.ok) run(&.{ "echo", "hello" }, .{});
+    @expectEqual(ended, .exited(0));
+}
+
+test capture {
+    const gpa = testing.gpa;
+    const output = try(.ok) capture(gpa, &.{ "echo", "two words" }, .{});
+    defer output.deinit(gpa);
+    @expectEqual(output.ended, .exited(0));
+    @expectEqual(output.stdout, "two words\n");
+}
+
+test spawn {
+    const gpa = testing.gpa;
+    var child = try(.ok) spawn(&.{ "tr", "a-z", "A-Z" }, .{ .stdin = .pipe, .stdout = .pipe }, .{});
+    const input = try(.some) child.stdin;
+    try(.ok) input.write("quiet");
+
+    // Closes its input, and waits until it ends.
+    const output = try(.ok) child.collect(gpa);
+    defer output.deinit(gpa);
+    @expectEqual(output.stdout, "QUIET");
+}
+
 // ---- Tests ----
 
 test "args" {
@@ -270,13 +298,13 @@ const expect_output = fn(arguments: []const []const u8, options: Options, ended:
     @expectEqual(output.stderr, stderr);
 };
 
-test "run" {
+test "ways to end" {
     @expectEqual(try(.ok) run(&.{"true"}, .{}), .exited(0));
     @expectEqual(try(.ok) run(&shell("exit 255"), .{}), .exited(255));
     @expectEqual(try(.ok) run(&shell("kill -9 $$"), .{}), .signal(9));
 }
 
-test "capture" {
+test "capture all of it" {
     expect_output(&shell("echo out; echo err >&2; exit 3"), .{}, .exited(3), "out\n", "err\n");
     expect_output(&.{"true"}, .{}, .exited(0), "", "");
     // Nothing looks inside the arguments.
@@ -328,7 +356,7 @@ test "timeout" {
     @expectEqual(try(.ok) run(&shell("sleep 0.05; kill -9 $$"), long), .signal(9));
 }
 
-test "spawn" {
+test "write and read while it runs" {
     var child = try(.ok) spawn(&.{"cat"}, .{ .stdin = .pipe, .stdout = .pipe }, .{});
     const input = try(.some) child.stdin;
     const output = try(.some) child.stdout;

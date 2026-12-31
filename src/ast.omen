@@ -1,6 +1,7 @@
 // The syntax tree. Its nodes stay in memory until the compiler ends. Types are
 // expressions, so there is no tree of their own for them.
 
+const std = @import("std");
 const Tag = @import("tokenizer.omen").Tag;
 
 // Positions in the source, counted in bytes.
@@ -95,7 +96,8 @@ pub const Member = union(enum) {
     field: struct { span: Span, doc: []const u8, name: []const u8, type: ?*Expr, default: ?*Expr },
     declaration: struct { is_pub: bool, doc: []const u8, declaration: Declaration },
     comptime_: *Block,
-    // `test "name" { ... }`. The name keeps its quotes.
+    // `test "name" { ... }`, or `test List.insert { ... }` for an example of that. The
+    // name is a string, an identifier or a field.
     test_: struct { name: *Expr, body: *Block },
     // A declaration that couldn't be read.
     broken: struct { span: Span, name: []const u8 },
@@ -159,4 +161,69 @@ pub const Pattern = struct {
         range: struct { first: *Expr, last: *Expr },
         any_of: []const *Pattern,
     };
+};
+
+// ---- What a name means ----
+
+// What this declares, without looking into other files.
+pub const declared_in = fn(members: []const Member, name: []const u8) ?Declaration {
+    for member in members {
+        const .declaration(d) = member else { continue; };
+        const .name(own) = d.declaration.target else { continue; };
+        if std.mem.eql(u8, own, name) { return .some(d.declaration); }
+    }
+    return .none;
+};
+
+// The type that this value is. For a generic type, that is what the function returns.
+pub const type_in = fn(value: *const Expr) ?Container {
+    switch value.kind {
+        .container(container) => return .some(container),
+        .function(function) => {
+            const body = try(.some) function.body;
+            if !makes_type(value) { return .none; }
+            for statement in body.statements {
+                const .return_(.some(made)) = statement.kind else { continue; };
+                if const .container(container) = made.kind { return .some(container); }
+            }
+            return .none;
+        },
+        _ => return .none,
+    }
+};
+
+pub const makes_type = fn(function: *const Expr) bool {
+    const .function(f) = function.kind else { return false; };
+    const .identifier(name) = f.return_type.kind else { return false; };
+    return std.mem.eql(u8, name, "type");
+};
+
+pub const Example = union(enum) {
+    // What a test named like this is about.
+    of: Declaration,
+    // The name that doesn't exist, and what it isn't in. That is none for the file.
+    missing: struct { name: []const u8, span: Span, type: ?[]const u8 },
+    // It would have to be in this, which isn't written out as a type in this file.
+    no_type: struct { name: []const u8, span: Span },
+};
+
+// `members` are those of the file.
+pub const example_of = fn(members: []const Member, name: *const Expr) Example {
+    switch name.kind {
+        .identifier(text) => {
+            const .some(d) = declared_in(members, text) else { return .missing(.{ .name = text, .span = name.span, .type = .none }); };
+            return .of(d);
+        },
+        .field(f) => {
+            const base = example_of(members, f.base);
+            const .of(around) = base else { return base; };
+            const .name(type_name) = around.target else { @panic("only names are declared outside functions"); };
+            const .some(inside) = type_in(around.value) else { return .no_type(.{ .name = type_name, .span = f.base.span }); };
+            const .some(d) = declared_in(inside.members, f.name) else {
+                return .missing(.{ .name = f.name, .span = name.span, .type = .some(type_name) });
+            };
+            return .of(d);
+        },
+        _ => @panic("a test is named with names or a string"),
+    }
 };

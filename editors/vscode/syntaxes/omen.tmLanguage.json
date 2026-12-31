@@ -197,7 +197,7 @@
     "keywords": {
       "patterns": [
         {
-          "match": "\\btest\\b(?=\\s*\")",
+          "match": "\\btest\\b(?=\\s*\"|\\s+(?:[A-Za-z_][A-Za-z0-9_]*|@\"[^\"]*\")(?:\\.(?:[A-Za-z_][A-Za-z0-9_]*|@\"[^\"]*\"))*\\s*\\{)",
           "name": "storage.type.test.omen"
         },
         {

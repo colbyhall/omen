@@ -115,6 +115,55 @@ pub const ArrayList = fn(comptime T: type) type {
     };
 };
 
+// ---- Examples ----
+
+test ArrayList {
+    const gpa = testing.gpa;
+    var birds: ArrayList([]const u8) = .empty;
+    defer birds.deinit(gpa);
+
+    birds.append(gpa, "owl");
+    birds.append(gpa, "crow");
+    birds.append_slice(gpa, &.{ "heron", "wren" });
+    @expectEqual(birds.items.len, 4);
+    @expectEqual(birds.items[1], "crow");
+
+    // The last one.
+    @expectEqual(birds.pop(), .some("wren"));
+}
+
+test ArrayList.insert {
+    const gpa = testing.gpa;
+    var numbers: ArrayList(i32) = .empty;
+    defer numbers.deinit(gpa);
+
+    numbers.append_slice(gpa, &.{ 1, 3 });
+    numbers.insert(gpa, 1, 2);
+    @expectEqual(numbers.items, &.{ 1, 2, 3 });
+}
+
+test ArrayList.swap_remove {
+    const gpa = testing.gpa;
+    var numbers: ArrayList(i32) = .empty;
+    defer numbers.deinit(gpa);
+
+    numbers.append_slice(gpa, &.{ 1, 2, 3, 4 });
+    @expectEqual(numbers.swap_remove(0), 1);
+    // The last one is in its place now.
+    @expectEqual(numbers.items, &.{ 4, 2, 3 });
+}
+
+test ArrayList.to_slice {
+    const gpa = testing.gpa;
+    var squares: ArrayList(usize) = .empty;
+    for i in 0..4 { squares.append(gpa, i * i); }
+
+    // This takes the place of `deinit`.
+    const slice = squares.to_slice(gpa);
+    defer gpa.free(slice);
+    @expectEqual(slice, &.{ 0, 1, 4, 9 });
+}
+
 // ---- Tests ----
 
 test "append" {
@@ -174,7 +223,7 @@ test "clear and reserve" {
     @expect(&list.items.ptr[0] == memory);
 }
 
-test "to_slice" {
+test "to_slice empties the list" {
     const gpa = testing.gpa;
     var list: ArrayList(i32) = .empty;
     for i in 0..9 { list.append(gpa, @cast(i32, i)); }

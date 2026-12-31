@@ -1,0 +1,36 @@
+// Tests that are named after what they show.
+
+const std = @import("std");
+
+const half = fn(x: i32) i32 { return x / 2; };
+
+test half { @expectEqual(half(9), 4); }
+
+const Pair = fn(comptime T: type) type {
+    return struct {
+        a: T,
+        b: T,
+
+        pub const swapped = fn(self: @This()) @This() { return .{ .a = self.b, .b = self.a }; };
+        pub const Kind = struct { pub const first = 0; };
+    };
+};
+
+test Pair {
+    const pair: Pair(i32) = .{ .a = 1, .b = 2 };
+    @expectEqual(pair.a, 1);
+}
+
+test Pair.swapped { @expectEqual(Pair(u8).{ .a = 1, .b = 2 }.swapped().a, 2); }
+
+// The name is shown if it fails.
+test Pair.Kind.first { @expect(false); }
+
+const @"two words" = 1;
+test @"two words" { @expect(@"two words" == 2); }
+
+// Still a name like any other.
+const test = 5;
+const Fields = struct { test: i32, half: i32 };
+const Names = enum { half, test };
+test "names" { @expectEqual(Fields.{ .test = test, .half = 1 }.test, 5); }

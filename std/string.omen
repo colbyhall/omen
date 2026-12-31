@@ -204,9 +204,6 @@ pub const cut = fn(text: []const u8, separator: []const u8) ?Cut {
 
 /// The parts between the separators, which can be empty. There is always one more of
 /// them than there are separators.
-///
-///   var parts = string.split("a,b", ",");
-///   while const .some(part) = parts.next() { ... }
 pub const split = fn(text: []const u8, separator: []const u8) Split {
     if separator.len == 0 { @panic("'split' needs a separator"); }
     return .{ .rest = .some(text), .separator = separator };
@@ -339,6 +336,61 @@ const upper = fn(char: u8) u8 { return if char >= 'a' && char <= 'z' { char - 32
 
 const lower = fn(char: u8) u8 { return if char >= 'A' && char <= 'Z' { char + 32 } else { char }; };
 
+// ---- Examples ----
+
+test find {
+    @expectEqual(find("src/std/std.omen", "std"), .some(4));
+    @expectEqual(find("src/std/std.omen", "zig"), .none);
+}
+
+test cut {
+    const .some(setting) = cut("name = ada", " = ") else { @panic("there is no '='"); };
+    @expectEqual(setting.before, "name");
+    @expectEqual(setting.after, "ada");
+    @expectEqual(cut("name", " = "), .none);
+}
+
+test split {
+    var parts = split("owl,crow,,wren", ",");
+    @expectEqual(parts.next(), .some("owl"));
+    @expectEqual(parts.next(), .some("crow"));
+    // Nothing between two separators is a part too.
+    @expectEqual(parts.next(), .some(""));
+    @expectEqual(parts.next(), .some("wren"));
+    @expectEqual(parts.next(), .none);
+}
+
+test lines {
+    var count: usize = 0;
+    var all = lines("one\ntwo\nthree\n");
+    while const .some(line) = all.next() {
+        @expect(line.len >= 3);
+        count += 1;
+    }
+    @expectEqual(count, 3);
+}
+
+test words {
+    var all = words("  two   words\n");
+    @expectEqual(all.next(), .some("two"));
+    @expectEqual(all.next(), .some("words"));
+    @expectEqual(all.next(), .none);
+}
+
+test join {
+    const gpa = testing.gpa;
+    const text = join(gpa, &.{ "owl", "crow", "wren" }, ", ");
+    defer gpa.free(text);
+    @expectEqual(text, "owl, crow, wren");
+}
+
+test replace {
+    const gpa = testing.gpa;
+    const text = replace(gpa, "one fish, two fish", "fish", "birds");
+    defer gpa.free(text);
+    @expectEqual(text, "one birds, two birds");
+}
+
 // ---- Tests ----
 
 // The first `len` bits of `bits`, as an `a` or a `b` each.
@@ -386,7 +438,7 @@ test "every short text of two letters" {
     }
 }
 
-test "find" {
+test "find at the ends" {
     @expectEqual(find("src/std/std.omen", "std"), .some(4));
     @expectEqual(find_last("src/std/std.omen", "std"), .some(8));
     @expectEqual(find("ab", "abc"), .none);
@@ -451,7 +503,7 @@ test "trim" {
     @expectEqual(trim(""), "");
 }
 
-test "cut" {
+test "cut at the first one" {
     const found = try(.some) cut("name = a = b", " = ");
     @expectEqual(found.before, "name");
     @expectEqual(found.after, "a = b");
@@ -466,7 +518,7 @@ const expect_parts = fn(parts: anytype, wanted: []const []const u8) void {
     @expectEqual(parts.next(), .none);
 };
 
-test "split" {
+test "split at the ends" {
     var parts = split("a,,b,", ",");
     expect_parts(&parts, &.{ "a", "", "b", "" });
     parts = split("", ",");
@@ -475,7 +527,7 @@ test "split" {
     expect_parts(&parts, &.{ "", "a" });
 }
 
-test "lines" {
+test "ways to end a line" {
     var all = lines("one\r\ntwo\n\nthree\n");
     expect_parts(&all, &.{ "one", "two", "", "three" });
     all = lines("no end");
@@ -489,14 +541,14 @@ test "lines" {
     expect_parts(&all, &.{ "a\r", "b\rc" });
 }
 
-test "words" {
+test "words and spaces" {
     var all = words("  const x\t=\n 1; ");
     expect_parts(&all, &.{ "const", "x", "=", "1;" });
     all = words(" ");
     expect_parts(&all, &.{});
 }
 
-test "join" {
+test "join a few or none" {
     const gpa = testing.gpa;
     const names = join(gpa, &.{ "ada", "", "cy" }, ", ");
     defer gpa.free(names);
@@ -509,7 +561,7 @@ test "join" {
     @expectEqual(none, "");
 }
 
-test "replace" {
+test "replace with longer and shorter" {
     const gpa = testing.gpa;
     const longer = replace(gpa, "\ta\tb", "\t", "    ");
     defer gpa.free(longer);

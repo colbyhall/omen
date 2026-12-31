@@ -118,6 +118,21 @@ pub const Arena = struct {
     };
 };
 
+// ---- Examples ----
+
+test Arena {
+    var arena: Arena = .init(testing.gpa);
+    // Frees everything at once.
+    defer arena.deinit();
+    const gpa = arena.allocator();
+
+    const numbers = gpa.alloc(u32, 100);
+    numbers[0] = 5;
+    const one = gpa.create(u32);
+    one.* = numbers[0];
+    @expectEqual(one.*, 5);
+}
+
 // ---- Tests ----
 
 const address_of = fn(pointer: [*]u8) usize {

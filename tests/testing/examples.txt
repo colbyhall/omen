@@ -1,0 +1,5 @@
+failed: Pair.Kind.first
+    tests/testing/examples.omen:27:24: expected false
+failed: @"two words"
+    tests/testing/examples.omen:30:21: expected @"two words" == 2
+4 passed, 2 failed

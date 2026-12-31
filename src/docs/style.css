@@ -64,6 +64,7 @@ pre.sig{margin:0;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .item .src{font-size:14px;color:var(--soft);flex:none}
 .item .sig{margin-top:8px}.item p,.item ul,.item ol{margin:8px 0 0;max-width:42em}.item ul,.item ol{padding-left:22px}
 .item:target{box-shadow:-18px 0 var(--bg),-22px 0 var(--red)}
+.example{margin-top:14px}.example>span{font-size:14px;font-weight:600;color:var(--soft)}.example .look{margin-top:4px}
 .in{margin-top:14px;padding-left:18px;border-left:2px solid var(--line)}.in>div{padding:5px 0}.in p{margin-top:2px}
 .in>div:target{background:var(--pick);box-shadow:0 0 0 6px var(--pick);border-radius:2px}
 .look{margin:14px 0;padding:14px 18px;background:var(--code);border:1px solid var(--line);border-radius:10px;overflow-x:auto}

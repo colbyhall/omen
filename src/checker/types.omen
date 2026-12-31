@@ -165,7 +165,7 @@ pub const new_container = fn(self: *Checker, source: ast.Container, name: []cons
             .field(_) => {},
             .test_(t) => {
                 const is_wanted = self.files.for_tests && (self.tests_std() || !scope.find_file().is_std());
-                if is_wanted { try(.ok) add_test(self, t.name, t.body, scope); }
+                if is_wanted { try(.ok) add_test(self, t.name, t.body, source, scope); }
             },
             .broken(broken) => _ = self.declare(broken.span, broken.name, .broken),
             .comptime_(block) => self.comptime_blocks.append(self.gpa, .{ .source = block, .scope = scope, .trace = trace }),
@@ -177,9 +177,16 @@ pub const new_container = fn(self: *Checker, source: ast.Container, name: []cons
     return .ok(.container(container));
 };
 
-const add_test = fn(self: *Checker, name: *const ast.Expr, body: *ast.Block, scope: *Scope) Checked(void) {
-    const text = try(.ok) self.known_string(name);
+// `around` is the file that it is in.
+const add_test = fn(self: *Checker, name: *const ast.Expr, body: *ast.Block, around: ast.Container, scope: *Scope) Checked(void) {
     const file = scope.find_file();
+    var text: []const u8 = "";
+    if name.kind == .string {
+        text = try(.ok) self.known_string(name);
+    } else {
+        text = file.source[name.span.start - file.base..name.span.end - file.base];
+        check_example(self, around, name);
+    }
     for other, other_file in self.tests.items, self.test_files.items {
         if other_file == file && mem.eql(u8, other.name, text) {
             // The rest of the file is still worth checking.
@@ -191,6 +198,29 @@ const add_test = fn(self: *Checker, name: *const ast.Expr, body: *ast.Block, sco
     self.tests.append(self.gpa, .{ .name = text, .function = function });
     self.test_files.append(self.gpa, file);
     return .ok;
+};
+
+// An example is about something in the same file. The test itself is fine without it.
+const check_example = fn(self: *Checker, around: ast.Container, name: *const ast.Expr) void {
+    if around.is_broken { return; }
+    const other = "a name in quotes can be anything";
+    switch ast.example_of(around.members, name) {
+        .of(_) => {},
+        .missing(m) => {
+            // Already reported.
+            for member in around.members {
+                if const .broken(broken) = member { if mem.eql(u8, broken.name, m.name) { return; } }
+            }
+            _ = if const .some(t) = m.type {
+                self.fail(m.span, "this test is about '{s}', but {s} declares nothing with that name; {s}", .{ m.name, t, other })
+            } else {
+                self.fail(m.span, "this test is about '{s}', but this file declares nothing with that name; {s}", .{ m.name, other })
+            };
+        },
+        .no_type(n) => {
+            _ = self.fail(n.span, "'{s}' isn't written out as a type in this file, so a test can't be about something in it", .{n.name});
+        },
+    }
 };
 
 pub const resolve_fields = fn(self: *Checker, container: *Container, used_at: Span) Checked(void) {

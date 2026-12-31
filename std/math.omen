@@ -50,6 +50,15 @@ const int_info = fn(comptime T: type) @TypeOf(@typeInfo(T)).Int {
     return info;
 };
 
+// ---- Examples ----
+
+test add {
+    const almost: u8 = 250;
+    @expectEqual(add(almost, 5), .some(255));
+    // This doesn't fit in a u8.
+    @expectEqual(add(almost, 6), .none);
+}
+
 // ---- Tests ----
 
 test "every pair of small numbers" {

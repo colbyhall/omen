@@ -251,6 +251,51 @@ pub const Writer = struct {
     };
 };
 
+// ---- Examples ----
+
+test read {
+    const gpa = testing.gpa;
+    const text = try(.ok) read(gpa, "/etc/hosts");
+    defer gpa.free(text);
+    @expect(text.len > 0);
+
+    @expectEqual(read(gpa, "/not/there"), .err(.not_found));
+}
+
+test list {
+    const gpa = testing.gpa;
+    const entries = try(.ok) list(gpa, "/");
+    defer free_list(gpa, entries);
+
+    var has_usr = false;
+    for entry in entries {
+        if mem.eql(u8, entry.name, "usr") { has_usr = entry.kind == .directory; }
+    }
+    @expect(has_usr);
+}
+
+test File {
+    const file = try(.ok) File.open("/etc/hosts", .reading);
+    defer file.close();
+
+    // A piece at a time, so it can be larger than what fits in memory.
+    var buffer: [64]u8 = @splat(0);
+    var size: u64 = 0;
+    while true {
+        const part = try(.ok) file.read(&buffer);
+        if part.len == 0 { break; }
+        size += part.len;
+    }
+    @expectEqual(size, (try(.ok) file.info()).size);
+}
+
+test Writer {
+    var out = File.stdout.writer();
+    for i in 1..4 { out.print("{d} squared is {d}\n", .{ i, i * i }); }
+    // Only now, everything is written and any error is known.
+    try(.ok) out.flush();
+}
+
 // ---- Tests ----
 
 const mkdtemp = extern fn(template: [*]u8) ?[*]u8;

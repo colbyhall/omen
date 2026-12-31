@@ -1,0 +1,27 @@
+tests/testing/examples_wrong.omen:8:6: error: this test is about 'hafl', but this file declares nothing with that name; a name in quotes can be anything
+    test hafl { }
+         ^^^^
+tests/testing/examples_wrong.omen:9:6: error: this test is about 'ad', but List declares nothing with that name; a name in quotes can be anything
+    test List.ad { }
+         ^^^^^^^
+tests/testing/examples_wrong.omen:11:6: error: this test is about 'items', but List declares nothing with that name; a name in quotes can be anything
+    test List.items { }
+         ^^^^^^^^^^
+tests/testing/examples_wrong.omen:12:6: error: 'half' isn't written out as a type in this file, so a test can't be about something in it
+    test half.x { }
+         ^^^^
+tests/testing/examples_wrong.omen:13:6: error: 'ArrayList' isn't written out as a type in this file, so a test can't be about something in it
+    test ArrayList.append { }
+         ^^^^^^^^^
+tests/testing/examples_wrong.omen:16:6: error: this file already has a test with this name
+    test "half" { }
+         ^^^^^^
+tests/testing/examples_wrong.omen:17:6: error: 'Made' isn't written out as a type in this file, so a test can't be about something in it
+    test Made.add { }
+         ^^^^
+tests/testing/examples_wrong.omen:19:6: error: 'std' isn't written out as a type in this file, so a test can't be about something in it
+    test std.fs { }
+         ^^^
+tests/testing/examples_wrong.omen:21:16: error: expected an expression, found ';'
+    const broken = ;
+                   ^

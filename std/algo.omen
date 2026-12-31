@@ -422,6 +422,68 @@ const merge_sort = fn(items: anytype, room: @TypeOf(items), order: anytype) void
     }
 };
 
+// ---- Examples ----
+
+test sort {
+    var numbers: [_]i32 = .{ 3, 1, 2 };
+    sort(&numbers);
+    @expectEqual(numbers[0..], &.{ 1, 2, 3 });
+
+    var names: [_][]const u8 = .{ "owl", "crow", "heron" };
+    sort(&names);
+    @expectEqual(names[0..], &.{ "crow", "heron", "owl" });
+}
+
+test sort_by_field {
+    const Bird = struct { name: []const u8, weight: u32 };
+    var birds: [_]Bird = .{
+        .{ .name = "owl", .weight = 2000 },
+        .{ .name = "wren", .weight = 10 },
+    };
+    sort_by_field(&birds, "weight");
+    @expectEqual(birds[0].name, "wren");
+}
+
+test sort_by {
+    // From the largest to the smallest.
+    const is_larger = fn(a: i32, b: i32) bool { return a > b; };
+    var numbers: [_]i32 = .{ 3, 1, 2 };
+    sort_by(&numbers, is_larger);
+    @expectEqual(numbers[0..], &.{ 3, 2, 1 });
+}
+
+test sort_with {
+    // By how far they are from a number that is only known when the program runs.
+    const Closest = struct {
+        to: i32,
+
+        pub const less = fn(self: @This(), a: i32, b: i32) bool { return self.distance(a) < self.distance(b); };
+        const distance = fn(self: @This(), x: i32) i32 { return if x < self.to { self.to - x } else { x - self.to }; };
+    };
+    var numbers: [_]i32 = .{ 1, 5, 9, 12 };
+    sort_with(&numbers, Closest.{ .to = 10 });
+    @expectEqual(numbers[0..], &.{ 9, 12, 5, 1 });
+}
+
+test search {
+    const primes: [_]u32 = .{ 2, 3, 5, 7, 11 };
+    @expectEqual(search(&primes, 7), .some(3));
+    @expectEqual(search(&primes, 8), .none);
+}
+
+test min_of {
+    const numbers: [_]i32 = .{ 3, -1, 7 };
+    @expectEqual(min_of(&numbers), .some(-1));
+    // There is no smallest one of nothing.
+    @expectEqual(min_of(numbers[0..0]), .none);
+}
+
+test clamp {
+    const volume: i32 = 130;
+    @expectEqual(clamp(volume, 0, 100), 100);
+    @expectEqual(clamp(volume, 0, 200), 130);
+}
+
 // ---- Tests ----
 
 const Item = struct { key: u32, place: usize };

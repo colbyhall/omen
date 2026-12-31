@@ -473,6 +473,35 @@ const skip_digits = fn(text: []const u8, start: usize) usize {
     return i;
 };
 
+// ---- Examples ----
+
+test into {
+    var buffer: [8]u8 = @splat(0);
+    const text = try(.some) into(&buffer, "{d}x{d}", .{ 16, 9 });
+    @expectEqual(text, "16x9");
+    // This doesn't fit.
+    @expectEqual(into(&buffer, "{d}x{d}", .{ 10000, 10000 }), .none);
+}
+
+test alloc {
+    const gpa = testing.gpa;
+    const text = alloc(gpa, "{s} is {d:.1} years old", .{ "ada", 36.5 });
+    defer gpa.free(text);
+    @expectEqual(text, "ada is 36.5 years old");
+}
+
+test parse_int {
+    @expectEqual(parse_int(i32, "-12"), .some(-12));
+    @expectEqual(parse_int(i32, "twelve"), .none);
+    // Too large for its type.
+    @expectEqual(parse_int(u8, "256"), .none);
+}
+
+test parse_float {
+    @expectEqual(parse_float(f64, "1.5e3"), .some(1500.0));
+    @expectEqual(parse_float(f64, "1.5 "), .none);
+}
+
 // ---- Tests ----
 
 const Color = enum { red, green };
@@ -590,7 +619,7 @@ test "a format of its own" {
     expect_text("{any} {any} {any}", .{ today, Suit.hearts, maybe }, ".{ .degrees = 21.46 } .hearts .some(.spades)");
 }
 
-test "into" {
+test "into a small buffer" {
     var buffer: [4]u8 = @splat('-');
     @expectEqual(try(.some) into(&buffer, "{d}", .{12}), "12");
     @expectEqual(buffer[0..], "12--");
@@ -601,7 +630,7 @@ test "into" {
     @expectEqual(into(&buffer, "{s}{c}", .{ "12345", '0' }), .none);
 }
 
-test "parse_int" {
+test "parse_int at the ends of every type" {
     @expectEqual(parse_int(u8, "255"), .some(255));
     @expectEqual(parse_int(u8, "256"), .none);
     @expectEqual(parse_int(u8, "-0"), .some(0));
@@ -631,7 +660,7 @@ test "every small number reads back" {
     }
 }
 
-test "parse_float" {
+test "parse_float and what isn't a number" {
     @expectEqual(parse_float(f64, "1.5"), .some(1.5));
     @expectEqual(parse_float(f64, "-2e3"), .some(-2000.0));
     @expectEqual(parse_float(f64, "+25E-1"), .some(2.5));

@@ -9,3 +9,5 @@ pub const nested = struct {
     /// Around an egg.
     pub const Shell = struct { is_open: bool };
 };
+
+test Egg { @expectEqual(Egg.{ .size = 3 }.size, 3); }

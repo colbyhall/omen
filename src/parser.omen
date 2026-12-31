@@ -445,12 +445,18 @@ const Parser = struct {
         return if is_name(token.tag) { .some(self.name_of(token)) } else { .none };
     };
 
-    // Whether a test starts here. Everywhere else, `test` is a name like any other.
+    // Whether a test starts here: `test "name"`, `test List.insert {`, or `test {` with a
+    // name missing. Everywhere else, `test` is a name like any other.
     const is_test = fn(self: *const Parser, index: usize) bool {
         const token = self.tokens[index];
         if token.tag != .identifier || !std.mem.eql(u8, token.text(self.source), "test") { return false; }
-        const next = self.tokens[index + 1].tag;
-        return next == .string || next == .l_brace;
+        var next = index + 1;
+        if self.tokens[next].tag == .string { return true; }
+        if is_name(self.tokens[next].tag) {
+            next += 1;
+            while self.tokens[next].tag == .dot && is_name(self.tokens[next + 1].tag) { next += 2; }
+        }
+        return self.tokens[next].tag == .l_brace;
     };
 
     const parse_test = fn(self: *Parser, end: Tag) Parsed(ast.Member) {
@@ -462,14 +468,26 @@ const Parser = struct {
                 .message = "a 'test' can't be inside a type; put it next to the functions of the file",
             });
         }
-        if self.peek() != .string {
+        if self.peek() == .l_brace {
             return .err(.{
                 .span = self.span_from(from),
                 .message = "a test needs a name, as in 'test \"adds numbers\" { ... }'",
             });
         }
-        const name = try(.ok) self.parse_primary();
+        const name = if self.peek() == .string { try(.ok) self.parse_primary() } else { try(.ok) self.parse_example_name() };
         return .ok(.test_(.{ .name = name, .body = try(.ok) self.parse_block(.none, .plain) }));
+    };
+
+    // `split`, or `List.insert` for something inside a type.
+    const parse_example_name = fn(self: *Parser) Parsed(*Expr) {
+        const from = self.start();
+        const first = try(.ok) self.expect_name();
+        var name = self.new_expr(from, .identifier(first));
+        while self.eat(.dot) {
+            const next = try(.ok) self.expect_name();
+            name = self.new_expr(from, .field(.{ .base = name, .name = next }));
+        }
+        return .ok(name);
     };
 
     const parse_field = fn(self: *Parser, kind: ast.Container.Kind) Parsed(ast.Member) {

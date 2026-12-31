@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const ast = @import("ast.omen");
+const tokenizer = @import("tokenizer.omen");
 const files_ = @import("files.omen");
 const parser = @import("parser.omen");
 const Allocator = std.mem.Allocator;
@@ -42,6 +43,8 @@ pub const Item = struct {
     // The fields and functions of a type.
     members: []const Item = &.{},
     link: Link = .none,
+    // What is in the test with this name, if there is one.
+    example: ?Code = .none,
 
     pub const Kind = enum { @"type", function, constant, variable, field, variant };
 
@@ -103,6 +106,10 @@ const Collector = struct {
     modules: ArrayList(Module) = .empty,
     names: std.HashMap(u32, []const u8) = .empty,
     mistakes: ArrayList(parser.Diagnostic) = .empty,
+    // By the position of what they are about.
+    examples: std.HashMap(u32, Example) = .empty,
+
+    const Example = struct { body: *const ast.Block, scope: *const Scope };
 
     const source_of = fn(self: *Collector, file: *const File, path: []const u8) *const Source {
         const tree = parser.parse(self.gpa, file.source, file.base);
@@ -110,6 +117,14 @@ const Collector = struct {
         const source = self.gpa.create(Source);
         source.* = .{ .file = file, .doc = tree.doc, .scope = .{ .parent = .none, .members = tree.file.members, .source = source } };
         self.sources.put(self.gpa, path, .some(source));
+        if tree.mistakes.len > 0 { return source; }
+        for member in tree.file.members {
+            const .test_(t) = member else { continue; };
+            if t.name.kind == .string { continue; }
+            // `omen test` says what is wrong with a name that doesn't exist.
+            const .of(d) = ast.example_of(tree.file.members, t.name) else { continue; };
+            self.examples.put(self.gpa, d.span.start, .{ .body = t.body, .scope = &source.scope });
+        }
         return source;
     };
 
@@ -165,6 +180,10 @@ const Collector = struct {
         result.span = target.source.span;
         self.names.put(self.gpa, position, std.fmt.alloc(self.gpa, "{s}.{s}", .{ module_name, name }));
         self.fill(&result, target, name_of(own), module_name);
+        // One of its own comes first.
+        const own_example = self.examples.get(own.span.start);
+        const example = if own_example == .none { self.examples.get(position) } else { own_example };
+        if const .some(one) = example { result.example = self.example_code(one); }
         return result;
     };
 
@@ -184,21 +203,18 @@ const Collector = struct {
                 result.members = self.members(container, d.scope, module_name, result.name);
             },
             .function(function) => {
-                const .some(body) = function.body else {
+                if function.body == .none {
                     result.code = self.whole(d);
                     return;
-                };
+                }
                 var code = self.start_code(d, name);
                 code.value_at = code.text.items.len;
                 code.add_source(.{ .start = value.span.start, .end = function.return_type.span.end }, .some(value));
                 result.code = code.done();
                 // One that makes a type is described like that type.
-                if !makes_type(value) { return; }
-                for statement in body.statements {
-                    const .return_(.some(made)) = statement.kind else { continue; };
-                    if const .container(container) = made.kind {
-                        result.members = self.members(container, d.scope, module_name, result.name);
-                    }
+                if !ast.makes_type(value) { return; }
+                if const .some(container) = ast.type_in(value) {
+                    result.members = self.members(container, d.scope, module_name, result.name);
                 }
                 if const .some(maker) = self.maker_of(d) { result.link = .made_by(maker.source.span.start); }
             },
@@ -210,7 +226,7 @@ const Collector = struct {
     const maker_of = fn(self: *Collector, d: Declaration) ?Declaration {
         const .function(function) = d.source.value.kind else { return .none; };
         const body = try(.some) function.body;
-        if !makes_type(d.source.value) { return .none; }
+        if !ast.makes_type(d.source.value) { return .none; }
         for statement in body.statements {
             const .return_(.some(made)) = statement.kind else { continue; };
             const .call(call) = made.kind else { continue; };
@@ -280,6 +296,21 @@ const Collector = struct {
         if const .some(value) = default { code.look_up(value); }
         code.add_source(span, .none);
         return code.done();
+    };
+
+    // Everything between the braces, if there is something.
+    const example_code = fn(self: *Collector, example: Example) ?Code {
+        const file = example.scope.source.file;
+        var start: usize = example.body.span.start - file.base + 1;
+        const inside = file.source[start..example.body.span.end - file.base - 1];
+        start += inside.len - std.string.trim_start(inside).len;
+        const len = std.string.trim(inside).len;
+        if len == 0 { return .none; }
+        const span: Span = .{ .start = file.base + @cast(u32, start), .end = file.base + @cast(u32, start + len) };
+        var code: CodeWriter = .{ .collector = self, .scope = example.scope };
+        code.look_up_all(span);
+        code.add_source(span, .none);
+        return .some(code.done());
     };
 
     // Where a name in a signature leads to.
@@ -412,6 +443,47 @@ const CodeWriter = struct {
         self.names.clear();
     };
 
+    // Finds the names of the file in any code. Nothing else can be called the same, except
+    // for what comes after a dot.
+    const look_up_all = fn(self: *CodeWriter, span: Span) void {
+        const file = self.scope.source.file;
+        const gpa = self.collector.gpa;
+        const source = file.source[0..span.end - file.base];
+        var tokens: tokenizer.Tokenizer = .{ .source = source, .index = span.start - file.base };
+        var token = tokens.next();
+        var after_dot = false;
+        while token.tag != .eof {
+            if token.tag != .identifier || after_dot {
+                after_dot = token.tag == .dot;
+                token = tokens.next();
+                continue;
+            }
+            after_dot = false;
+            var expr = gpa.create(ast.Expr);
+            const start = token.start + file.base;
+            expr.* = .{ .span = .{ .start = start, .end = token.end + file.base }, .kind = .identifier(token.text(source)) };
+            token = tokens.next();
+            const .some(first) = self.collector.position_of(expr, self.scope) else { continue; };
+            var name: Name = .{ .span = expr.span, .position = first };
+            // As much of `mem.Allocator.alloc` as leads somewhere.
+            while token.tag == .dot {
+                const dot = tokens;
+                const part = tokens.next();
+                const longer = gpa.create(ast.Expr);
+                longer.* = .{ .span = .{ .start = start, .end = part.end + file.base }, .kind = .field(.{ .base = expr, .name = part.text(source) }) };
+                const position: ?u32 = if part.tag == .identifier { self.collector.position_of(longer, self.scope) } else { .none };
+                const .some(found) = position else {
+                    tokens = dot;
+                    break;
+                };
+                name = .{ .span = longer.span, .position = found };
+                expr = longer;
+                token = tokens.next();
+            }
+            self.names.append(gpa, name);
+        }
+    };
+
     // Finds the names in a signature, in the order that they are in.
     const look_up = fn(self: *CodeWriter, expr: *const ast.Expr) void {
         switch expr.kind {
@@ -449,18 +521,12 @@ const CodeWriter = struct {
     };
 };
 
-const makes_type = fn(function: *const ast.Expr) bool {
-    const .function(f) = function.kind else { return false; };
-    const .identifier(name) = f.return_type.kind else { return false; };
-    return string_is(name, "type");
-};
-
 // Nothing is checked, so for some constants only the name says whether it is a type.
 const kind_of = fn(d: ast.Declaration, name: []const u8) Item.Kind {
     if d.is_var { return .variable; }
     switch d.value.kind {
         .container(_) | .pointer_type(_) | .slice_type(_) | .many_type(_) | .array_type(_) | .optional_type(_) => return .@"type",
-        .function(f) => return if f.body == .none || makes_type(d.value) { .@"type" } else { .function },
+        .function(f) => return if f.body == .none || ast.makes_type(d.value) { .@"type" } else { .function },
         .extern_(_) => return .function,
         _ => return if d.type == .none && name.len > 0 && name[0] >= 'A' && name[0] <= 'Z' { .@"type" } else { .constant },
     }

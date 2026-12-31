@@ -84,3 +84,32 @@ pub const two = one;
 const nobody = 1;
 
 test "nothing about this" { }
+
+test Bird {
+    // It has no `nest`, and 1 < 2 && "a" != "b".
+    const crow: Bird = .{ .name = "crow", .color = .black };
+    if crow.seen < 1 {
+        @expectEqual(Bird.unknown.seen, 0);
+    }
+}
+
+test Bird.count {
+    var crow = Bird.unknown;
+    crow.count();
+    @expectEqual(crow.seen, 1);
+}
+
+test FlockWith.first {
+    const flock: Flock(u8) = .{ .items = @splat(3) };
+    const same: FlockWith(u8, 5) = flock;
+    @expectEqual(same.first(), 3);
+    const list: std.ArrayList(Bird) = .empty;
+    @expectEqual(places.nest, "high up");
+}
+
+test compare { @expect(compare(.unknown, .unknown) == 0); }
+
+// Nobody sees these.
+test Raw { }
+test nobody { @expect(nobody == 1); }
+test nothing { }

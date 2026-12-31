@@ -85,6 +85,8 @@ const add_all = fn(self: *Tests) void {
     self.add(.{ .arguments = &.{ "test", "tests/testing/passing.omen" }, .stdout = .exactly("8 passed\n") });
     self.add(.{ .arguments = &.{ "test", "tests/testing/failing.omen" }, .exit_code = 1, .stdout = .saved("tests/testing/failing.txt") });
     self.add(.{ .arguments = &.{ "test", "tests/testing/same_name.omen" }, .exit_code = 1, .stderr = .saved("tests/testing/same_name.txt") });
+    self.add(.{ .arguments = &.{ "test", "tests/testing/examples.omen" }, .exit_code = 1, .stdout = .saved("tests/testing/examples.txt") });
+    self.add(.{ .arguments = &.{ "test", "tests/testing/examples_wrong.omen" }, .exit_code = 1, .stderr = .saved("tests/testing/examples_wrong.txt") });
 
     // Programs without the standard library, which are only compiled.
     for path in self.files("tests/bare") { self.add(.{ .arguments = self.list(&.{ "c", "--bare", path }), .prints_c = true }); }

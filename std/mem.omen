@@ -106,6 +106,22 @@ pub const copy = fn(comptime T: type, to: []T, from: []const T) void {
     for *slot, item in to, from { slot.* = item; }
 };
 
+// ---- Examples ----
+
+test Allocator {
+    const gpa = testing.gpa;
+    const numbers = gpa.alloc(i32, 3);
+    defer gpa.free(numbers);
+    // They have no value until you give them one.
+    for *number, i in numbers, 0.. { number.* = @cast(i32, i) * 10; }
+    @expectEqual(numbers, &.{ 0, 10, 20 });
+
+    const one = gpa.create(i32);
+    defer gpa.destroy(one);
+    one.* = numbers[2];
+    @expectEqual(one.*, 20);
+}
+
 // ---- Tests ----
 
 test "alloc and free" {

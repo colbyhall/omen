@@ -139,12 +139,7 @@ pub const HashMapWith = fn(comptime K: type, comptime V: type, comptime Context:
             gpa.free(old);
         };
 
-        /// Goes through all keys:
-        ///
-        ///   var entries = map.iterator();
-        ///   while const .some(entry) = entries.next() { ... }
-        ///
-        /// Nothing can be added or removed until it is done.
+        /// Goes through all keys. Nothing can be added or removed until it is done.
         pub const iterator = fn(self: Self) Iterator {
             return .{ .slots = self.slots(), .index = 0 };
         };
@@ -189,6 +184,68 @@ pub const HashMapWith = fn(comptime K: type, comptime V: type, comptime Context:
         };
     };
 };
+
+// ---- Examples ----
+
+test HashMap {
+    const gpa = testing.gpa;
+    var ages: HashMap([]const u8, u32) = .empty;
+    defer ages.deinit(gpa);
+
+    ages.put(gpa, "ada", 36);
+    ages.put(gpa, "bob", 5);
+    // This replaces the 5.
+    ages.put(gpa, "bob", 6);
+    @expectEqual(ages.count, 2);
+    @expectEqual(ages.get("bob"), .some(6));
+    @expectEqual(ages.get("cy"), .none);
+
+    if const .some(age) = ages.remove("ada") { @expectEqual(age, 36); }
+    @expect(!ages.contains("ada"));
+}
+
+test HashMapWith {
+    // Keys that only differ in upper and lower case are the same.
+    const IgnoreCase = struct {
+        pub const hash = fn(key: []const u8) u64 { return key.len; };
+        pub const eql = fn(a: []const u8, b: []const u8) bool { return string.eql_ignore_case(a, b); };
+    };
+    const gpa = testing.gpa;
+    var headers: HashMapWith([]const u8, []const u8, IgnoreCase) = .empty;
+    defer headers.deinit(gpa);
+
+    headers.put(gpa, "Content-Type", "text/html");
+    @expectEqual(headers.get("content-type"), .some("text/html"));
+}
+
+test HashMapWith.get_or_put {
+    const gpa = testing.gpa;
+    var counts: HashMap(u8, u32) = .empty;
+    defer counts.deinit(gpa);
+
+    // How often each letter is in a word.
+    for letter in "banana" { counts.get_or_put(gpa, letter, 0).* += 1; }
+    @expectEqual(counts.get('a'), .some(3));
+    @expectEqual(counts.get('b'), .some(1));
+}
+
+test HashMapWith.iterator {
+    const gpa = testing.gpa;
+    var stock: HashMap([]const u8, u32) = .empty;
+    defer stock.deinit(gpa);
+    stock.put(gpa, "apples", 3);
+    stock.put(gpa, "pears", 4);
+
+    var total: u32 = 0;
+    var entries = stock.iterator();
+    while const .some(entry) = entries.next() {
+        total += entry.value.*;
+        // The value can be changed.
+        entry.value.* = 0;
+    }
+    @expectEqual(total, 7);
+    @expectEqual(stock.get("pears"), .some(0));
+}
 
 // ---- Tests ----
 

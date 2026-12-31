@@ -93,9 +93,35 @@ pub const Result = fn(comptime T: type, comptime E: type) type {
     return union(enum) { ok: T, err: E };
 };
 
+// ---- Examples ----
+
+test enum_from {
+    const Color = enum(u8) { red = 1, green = 5 };
+    @expectEqual(enum_from(Color, 5), .some(.green));
+    @expectEqual(enum_from(Color, 2), .none);
+}
+
+test tag {
+    const Shape = union(enum) { circle: f32, square: f32, empty };
+    const shape: Shape = .circle(1.5);
+    // What is in it doesn't matter.
+    @expect(tag(shape) == .circle);
+}
+
+test Result {
+    const Problem = enum { divided_by_zero };
+    const divide = fn(a: i32, b: i32) Result(i32, Problem) {
+        if b == 0 { return .err(.divided_by_zero); }
+        return .ok(a / b);
+    };
+    // `try` takes out what is in `ok`, and returns anything else.
+    @expectEqual(try(.ok) divide(6, 2), 3);
+    @expectEqual(divide(6, 0), .err(.divided_by_zero));
+}
+
 // ---- Tests ----
 
-test "enum_from" {
+test "enum_from with any number" {
     const Color = enum(u8) { red = 1, green = 5 };
     @expectEqual(enum_from(Color, 5), .some(.green));
     @expectEqual(enum_from(Color, 2), .none);
@@ -117,7 +143,7 @@ test "enum_from with a type that not every variant fits in" {
     @expectEqual(enum_from(Key, large), .none);
 }
 
-test "tag" {
+test "tag of a changing value" {
     const Shape = union(enum) { circle: f32, square: f32, empty };
     var shape: Shape = .circle(1);
     @expectEqual(tag(shape), .circle);

@@ -704,6 +704,15 @@ path to one of its files, like `std/fs.omen`, it runs those of the library in th
 
 - A test goes next to the functions of a file, not inside a type. Everywhere else,
   `test` is a name like any other.
+- A test can be named after something in the same file instead of with a string. Then
+  it is the example for that, and `omen docs` shows its code under the description:
+
+  ```zig
+  test half { @expectEqual(half(9), 4); }
+  test ArrayList.insert { ... }   // for something inside a type, also a generic one
+  ```
+
+  It is an error if there is nothing with that name. There can be one for each.
 - `@expect(condition)` shows both sides if the condition is a comparison:
   `expected n == limit, but n is 3 and limit is 4`.
 - `@expectEqual(found, wanted)` also works for what has no `==`, like strings,

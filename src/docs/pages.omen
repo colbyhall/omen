@@ -175,6 +175,7 @@ const Maker = struct {
             text.link(self, item.link);
         }
         text.blocks(context, blocks);
+        if const .some(item) = here.item { text.example(context, item); }
         const items = if const .some(item) = here.item { item.members } else { here.module.items };
         const skip = if const .some(item) = here.item { item.name.len + 1 } else { 0 };
         if here.item == .none { self.inner_modules(&text, &toc, here.module); }
@@ -254,6 +255,7 @@ const Maker = struct {
         if has_own { text.first_block(context, item.doc); } else {
             text.blocks(context, markdown.parse(self.gpa, item.doc));
             text.link(self, item.link);
+            text.example(context, item);
             self.inside(text, here, item, skip);
         }
         text.raw("</section>");
@@ -273,6 +275,7 @@ const Maker = struct {
             text.raw("</pre>");
             text.blocks(context, markdown.parse(self.gpa, member.doc));
             text.link(self, member.link);
+            text.example(context, member);
             self.inside(text, here, member, skip);
             text.raw("</div>");
         }
@@ -457,6 +460,13 @@ const Html = struct {
         self.raw("</code>.</p>");
     };
 
+    const example = fn(self: *Html, context: Context, item: *const Item) void {
+        const .some(code_) = item.example else { return; };
+        self.raw("<div class=\"example\"><span>Example</span><pre class=\"look\">");
+        self.code(context, code_, 0);
+        self.raw("</pre></div>");
+    };
+
     // ---- Descriptions ----
 
     const first_block = fn(self: *Html, context: Context, doc: []const u8) void {
@@ -520,7 +530,7 @@ const Html = struct {
             at = token.end;
             if token.tag == .eof { return; }
             if next < code_.links.len && code_.links[next].start == token.start {
-                if const .some(address) = address_of(context.maker, code_.links[next].position) {
+                if const .some(address) = address_of(context, code_.links[next].position) {
                     self.raw("<a href=\"");
                     self.text(address);
                     self.raw("\">");
@@ -559,8 +569,10 @@ const Html = struct {
     };
 };
 
-const address_of = fn(maker: *const Maker, position: u32) ?[]const u8 {
-    return maker.addresses.get(try(.some) maker.docs.names.get(position));
+// Nothing links to itself.
+const address_of = fn(context: Context, position: u32) ?[]const u8 {
+    const name = try(.some) context.maker.docs.names.get(position);
+    return if std.mem.eql(u8, name, context.name) { .none } else { context.maker.addresses.get(name) };
 };
 
 // The classes are in style.css.
