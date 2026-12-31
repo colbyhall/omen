@@ -250,6 +250,7 @@ invalid_character →
 invalid_character 😀
 slash /
 slash /
+doc_comment /// //
 identifier a
 string "é😀"
 char 'é'

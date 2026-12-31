@@ -244,7 +244,7 @@ const expect_repair = fn(source: []const u8, wanted: []const u8, wrong: usize) v
     var arena: std.heap.Arena = .init(std.testing.gpa);
     defer arena.deinit();
     const gpa = arena.allocator();
-    const result = repair(gpa, source, tokenizer.all(gpa, source));
+    const result = repair(gpa, source, tokenizer.all(gpa, source).tokens);
     var text: ArrayList(u8) = .empty;
     for token in result.tokens {
         if text.items.len > 0 && token.tag != .eof { text.append(gpa, ' '); }

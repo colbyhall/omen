@@ -4,4 +4,4 @@ const f = fn(x: u8, n: i32) u8 { return x << n; };
 pub const main = fn() void {
     show(f(1, -1));
 };
-//! shift by too many bits
+//# shift by too many bits

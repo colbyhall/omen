@@ -6,4 +6,4 @@ pub const main = fn() void {
     show(f(5, 3)); //= 40
     show(f(5, (1 << 64) + 3));
 };
-//! shift by too many bits
+//# shift by too many bits

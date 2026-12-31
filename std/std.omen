@@ -1,4 +1,4 @@
-// The standard library.
+//! The standard library.
 
 pub const algo = @import("algo.omen");
 pub const c = @import("c.omen");
@@ -18,16 +18,16 @@ pub const ArrayList = @import("array_list.omen").ArrayList;
 pub const HashMap = @import("hash_map.omen").HashMap;
 pub const HashMapWith = @import("hash_map.omen").HashMapWith;
 
-// What `@typeInfo` returns, and the lists that `@Struct`, `@Union` and `@Enum` take.
+/// What `@typeInfo` returns, and the lists that `@Struct`, `@Union` and `@Enum` take.
 pub const TypeInfo = @TypeOf(@typeInfo(void));
 
-// `?T` is short for this.
+/// `?T` is short for this.
 pub const Option = fn(comptime T: type) type {
     return ?T;
 };
 
-// The variant of an enum with this number, if there is one. When there has to be
-// one, `@cast(E, number)` is shorter.
+/// The variant of an enum with this number, if there is one. When there has to be
+/// one, `@cast(E, number)` is shorter.
 pub const enum_from = fn(comptime E: type, number: anytype) ?E {
     const .@"enum"(info) = @typeInfo(E) else { @compileError("'enum_from' can't make " ++ @typeName(E)); };
     const is_u128 = comptime switch @typeInfo(@TypeOf(number)) {
@@ -48,8 +48,8 @@ pub const enum_from = fn(comptime E: type, number: anytype) ?E {
     return .none;
 };
 
-// A tuple with the arguments that a function takes, which `@call` can pass on. `f` is
-// the function, or the type of one.
+/// A tuple with the arguments that a function takes, which `@call` can pass on. `f` is
+/// the function, or the type of one.
 pub const Args = fn(comptime f: anytype) type {
     const F = comptime if @TypeOf(f) == type { f } else { @TypeOf(f) };
     switch @typeInfo(F) {
@@ -59,7 +59,7 @@ pub const Args = fn(comptime f: anytype) type {
     }
 };
 
-// What a function returns. `f` is the function, or the type of one.
+/// What a function returns. `f` is the function, or the type of one.
 pub const Return = fn(comptime f: anytype) type {
     const F = comptime if @TypeOf(f) == type { f } else { @TypeOf(f) };
     switch @typeInfo(F) {
@@ -69,7 +69,7 @@ pub const Return = fn(comptime f: anytype) type {
     }
 };
 
-// An enum with the variants of a union or an option, without what they hold.
+/// An enum with the variants of a union or an option, without what they hold.
 pub const Tag = fn(comptime T: type) type {
     switch @typeInfo(T) {
         .optional => return @Enum(u8, &.{ .{ .name = "some", .value = 0 }, .{ .name = "none", .value = 1 } }),
@@ -84,7 +84,7 @@ pub const Tag = fn(comptime T: type) type {
     }
 };
 
-// Which variant a union has. To only check for one, `x == .name` is shorter.
+/// Which variant a union has. To only check for one, `x == .name` is shorter.
 pub const tag = fn(x: anytype) Tag(@TypeOf(x)) { return @tag(x); };
 
 pub const Result = fn(comptime T: type, comptime E: type) type {

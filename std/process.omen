@@ -1,4 +1,10 @@
-// The program itself, how it was started, and starting others.
+//! The program itself, how it was started, and starting others.
+//!
+//! To start another program, the first of `arguments` is the program itself. It is
+//! looked for like in a terminal, unless it has a '/'. There is no shell in between, so
+//! spaces and quotes mean nothing.
+//!
+//! An error is about starting the program. How it ended is in `Ended`.
 
 const array_list = @import("array_list.omen");
 const c = @import("c.omen");
@@ -21,9 +27,9 @@ const Result = fn(comptime T: type) type {
 
 // ---- This program ----
 
-// What the program was started with. The first one is its own name, as it was typed.
-//
-// Free the list with `gpa.free`. The strings in it last as long as the program.
+/// What the program was started with. The first one is its own name, as it was typed.
+///
+/// Free the list with `gpa.free`. The strings in it last as long as the program.
 pub const args = fn(gpa: Allocator) [][]const u8 {
     const pointers = os.arguments();
     const list = gpa.alloc([]const u8, pointers.len);
@@ -31,34 +37,29 @@ pub const args = fn(gpa: Allocator) [][]const u8 {
     return list;
 };
 
-// Ends the program right here. What was printed is still written, but no `defer`
-// runs. A `code` of 0 means that everything went well.
+/// Ends the program right here. What was printed is still written, but no `defer`
+/// runs. A `code` of 0 means that everything went well.
 pub const exit = fn(code: u8) noreturn { os.exit(code); };
 
 // ---- Other programs ----
-//
-// The first of `arguments` is the program. It is looked for like in a terminal, unless
-// it has a '/'. There is no shell in between, so spaces and quotes mean nothing.
-//
-// An error is about starting the program. How it ended is in `Ended`.
 
 pub const Ended = union(enum) {
-    // 0 means that everything went well.
+    /// 0 means that everything went well.
     exited: u8,
-    // It was stopped by the system or by another program, for example after a crash.
+    /// It was stopped by the system or by another program, for example after a crash.
     signal: u8,
-    // It took longer than `timeout_ms`, so it was stopped.
+    /// It took longer than `timeout_ms`, so it was stopped.
     timed_out,
 };
 
 pub const Options = struct {
-    // Where the program runs. A path to the program itself also starts here.
+    /// Where the program runs. A path to the program itself also starts here.
     folder: ?[]const u8 = .none,
-    // Stop the program after this long. What it started itself isn't stopped.
+    /// Stop the program after this long. What it started itself isn't stopped.
     timeout_ms: ?u64 = .none,
 };
 
-// Runs a program and waits for it. It uses the same terminal as this one.
+/// Runs a program and waits for it. It uses the same terminal as this one.
 pub const run = fn(arguments: []const []const u8, options: Options) Result(Ended) {
     var child = try(.ok) spawn(arguments, .{}, options);
     return child.wait();
@@ -75,15 +76,15 @@ pub const Output = struct {
     };
 };
 
-// Runs a program, and returns what it printed instead of showing it. For the program,
-// stdin is empty.
+/// Runs a program, and returns what it printed instead of showing it. For the program,
+/// stdin is empty.
 pub const capture = fn(gpa: Allocator, arguments: []const []const u8, options: Options) Result(Output) {
     var child = try(.ok) spawn(arguments, .{ .stdin = .ignore, .stdout = .pipe, .stderr = .pipe }, options);
     return child.collect(gpa);
 };
 
-// What the program gets as one of its streams: the one of this program, a pipe to
-// this program, or nothing at all.
+/// What the program gets as one of its streams: the one of this program, a pipe to
+/// this program, or nothing at all.
 pub const Stream = os.Stream;
 
 pub const Streams = struct {
@@ -92,11 +93,11 @@ pub const Streams = struct {
     stderr: Stream = .inherit,
 };
 
-// Starts a program without waiting for it. Call `wait` or `collect` at some point, even
-// after `kill`: until then, the system remembers how it ended.
-//
-// With a pipe to stdin, writing to a program that has ended is an error. From then on
-// that is also so for what this program prints; otherwise it would be stopped.
+/// Starts a program without waiting for it. Call `wait` or `collect` at some point, even
+/// after `kill`: until then, the system remembers how it ended.
+///
+/// With a pipe to stdin, writing to a program that has ended is an error. From then on
+/// that is also so for what this program prints; otherwise it would be stopped.
 pub const spawn = fn(arguments: []const []const u8, streams: Streams, options: Options) Result(Child) {
     if arguments.len == 0 { @panic("the first argument has to be the program"); }
     const gpa = heap.default;
@@ -132,26 +133,26 @@ pub const spawn = fn(arguments: []const []const u8, streams: Streams, options: O
 
 const file_of = fn(handle: ?i32) ?File { return .some(.{ .handle = try(.some) handle }); };
 
-// A program that was started.
+/// A program that was started.
 pub const Child = struct {
-    // The number that the system has for it.
+    /// The number that the system has for it.
     id: i32,
-    // This side of each `.pipe`. Write to `stdin`, and read from the others. After
-    // closing one, set it to `.none`.
+    /// This side of each `.pipe`. Write to `stdin`, and read from the others. After
+    /// closing one, set it to `.none`.
     stdin: ?File,
     stdout: ?File,
     stderr: ?File,
-    // When it is stopped, if there is a timeout. That only happens in `wait` and
-    // `collect`.
+    /// When it is stopped, if there is a timeout. That only happens in `wait` and
+    /// `collect`.
     deadline: ?u64,
-    // Known after `wait` or `collect`.
+    /// Known after `wait` or `collect`.
     ended: ?Ended = .none,
 
-    // Closes a pipe to stdin, so that the program knows that nothing else comes, and
-    // waits until it ends.
-    //
-    // A pipe can only hold so much. If the program prints more than that to one, read it
-    // first or use `collect`, or this waits forever. Close those pipes afterwards.
+    /// Closes a pipe to stdin, so that the program knows that nothing else comes, and
+    /// waits until it ends.
+    ///
+    /// A pipe can only hold so much. If the program prints more than that to one, read it
+    /// first or use `collect`, or this waits forever. Close those pipes afterwards.
     pub const wait = fn(self: *Child) Result(Ended) {
         if const .some(ended) = self.ended { return .ok(ended); }
         close_pipe(&self.stdin);
@@ -160,8 +161,8 @@ pub const Child = struct {
         return .ok(ended);
     };
 
-    // The same, but also returns everything that comes from pipes to stdout and stderr,
-    // and closes them. Without a pipe that part is empty.
+    /// Like `wait`, but also returns everything that comes from pipes to stdout and
+    /// stderr, and closes them. Without a pipe that part is empty.
     pub const collect = fn(self: *Child, gpa: Allocator) Result(Output) {
         close_pipe(&self.stdin);
         var stdout: array_list.ArrayList(u8) = .empty;
@@ -191,7 +192,7 @@ pub const Child = struct {
         return .ok(.{ .ended = ended, .stdout = stdout.to_slice(gpa), .stderr = stderr.to_slice(gpa) });
     };
 
-    // Stops the program right away. It can't do anything about that.
+    /// Stops the program right away. It can't do anything about that.
     pub const kill = fn(self: *const Child) void {
         // The number could belong to another program by now.
         if self.ended == .none { os.kill(self.id); }

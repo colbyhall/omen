@@ -116,7 +116,7 @@ const main = fn() void {
         const tree = parser.parse(gpa, file.source, file.base);
         for mistake in tree.mistakes { print_diagnostic(gpa, &files, mistake); }
         if tree.mistakes.len > 0 { std.process.exit(1); }
-        std.io.print("{s}", .{dump.file(gpa, tree.file)});
+        std.io.print("{s}", .{dump.file(gpa, tree.file, tree.doc)});
         return;
     }
 

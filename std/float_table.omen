@@ -1,11 +1,11 @@
-// The first 128 bits of the powers of 10 from -342 to 308, for float.omen. The
-// highest bit is always set, so what is left out is a power of 2. Powers that don't
-// fit are cut off, and those below 0 are rounded up.
+//! The first 128 bits of the powers of 10 from -342 to 308, for float.omen. The
+//! highest bit is always set, so what is left out is a power of 2. Powers that don't
+//! fit are cut off, and those below 0 are rounded up.
 
 pub const lowest = -342;
 pub const highest = 308;
 
-// The high half, then the low half.
+/// The high half, then the low half.
 pub const powers: [651][2]u64 = .{
     .{ 0xeef453d6923bd65a, 0x113faa2906a13b3f },
     .{ 0x9558b4661b6565f8, 0x4ac7ca59a424c507 },

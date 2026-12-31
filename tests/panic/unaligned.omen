@@ -4,4 +4,4 @@ pub const main = fn() void {
     var bytes: [8]u8 = .{ 1, 0, 0, 0, 2, 0, 0, 0 };
     show(@ptrCast(*const u32, bytes[1..].ptr).*);
 };
-//! this pointer isn't aligned for its new type
+//# this pointer isn't aligned for its new type

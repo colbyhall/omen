@@ -1,12 +1,12 @@
-// Text in C is a pointer to bytes that end with a zero.
-//
-// A string that is written out can end with one itself: `"name\0".ptr`.
+//! Text in C is a pointer to bytes that end with a zero.
+//!
+//! A string that is written out can end with one itself: `"name\0".ptr`.
 
 const mem = @import("mem.omen");
 const testing = @import("testing.omen");
 
-// A copy with a zero at the end, which is part of the length. Pass its `ptr`
-// to C, and the whole of it to `free`.
+/// A copy with a zero at the end, which is part of the length. Pass its `ptr`
+/// to C, and the whole of it to `free`.
 pub const string = fn(gpa: mem.Allocator, source: []const u8) []u8 {
     const copy = gpa.alloc(u8, source.len + 1);
     mem.copy(u8, copy[0..source.len], source);
@@ -14,7 +14,7 @@ pub const string = fn(gpa: mem.Allocator, source: []const u8) []u8 {
     return copy;
 };
 
-// Everything up to the zero. This is the same memory, not a copy.
+/// Everything up to the zero. This is the same memory, not a copy.
 pub const text = fn(pointer: [*]const u8) []const u8 {
     var len: usize = 0;
     while pointer[len] != 0 { len += 1; }

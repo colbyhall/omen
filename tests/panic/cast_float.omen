@@ -4,4 +4,4 @@ const f = fn(x: f64) u8 { return @cast(u8, x); };
 pub const main = fn() void {
     show(f(256));
 };
-//! the number doesn't fit in u8
+//# the number doesn't fit in u8

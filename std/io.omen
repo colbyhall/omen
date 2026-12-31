@@ -4,7 +4,7 @@ const os = @import("os.omen");
 
 pub const Stream = enum { stdout, stderr };
 
-// Writes to stdout. See `fmt.write` for the format.
+/// Writes to stdout. See `fmt.write` for the format.
 pub const print = fn(comptime format: []const u8, args: anytype) void {
     write(.stdout, format, args);
 };
@@ -27,9 +27,9 @@ pub const write = fn(stream: Stream, comptime format: []const u8, args: anytype)
 
 pub const write_all = fn(stream: Stream, bytes: []const u8) void { write(stream, "{s}", .{bytes}); };
 
-// Writes what was printed to stdout so far. This happens by itself when there is
-// a lot of it, when the program ends and for a terminal. Call it before code in C
-// prints something too.
+/// Writes what was printed to stdout so far. This happens by itself when there is
+/// a lot of it, when the program ends and for a terminal. Call it before code in C
+/// prints something too.
 pub const flush = fn() void { output.write_out(); };
 
 // What was printed to stdout, but not written yet.
@@ -70,7 +70,7 @@ const Output = struct {
     };
 };
 
-// Collects the pieces of one message to stderr, until `flush`.
+/// Collects the pieces of one message to stderr, until `flush`.
 pub const Errors = struct {
     used: usize = 0,
     buffer: [256]u8 = @splat(0),

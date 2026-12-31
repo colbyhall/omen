@@ -91,8 +91,9 @@ pub const Container = struct {
 };
 
 pub const Member = union(enum) {
-    field: struct { span: Span, name: []const u8, type: ?*Expr, default: ?*Expr },
-    declaration: struct { is_pub: bool, declaration: Declaration },
+    // `doc` has the lines of the `///` above it, without the slashes. It is empty without any.
+    field: struct { span: Span, doc: []const u8, name: []const u8, type: ?*Expr, default: ?*Expr },
+    declaration: struct { is_pub: bool, doc: []const u8, declaration: Declaration },
     comptime_: *Block,
     // `test "name" { ... }`. The name keeps its quotes.
     test_: struct { name: *Expr, body: *Block },

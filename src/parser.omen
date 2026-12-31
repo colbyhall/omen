@@ -28,6 +28,8 @@ pub const Diagnostic = struct {
 
 pub const Tree = struct {
     file: ast.Container,
+    // The lines of the `//!` at the top.
+    doc: []const u8,
     // In the order of the file. Without any, nothing in the tree is broken.
     mistakes: []const Diagnostic,
 };
@@ -35,8 +37,18 @@ pub const Tree = struct {
 // Parses a whole file, which is the body of a struct. `base` is the position of its
 // first byte. The tree is never freed, so `gpa` should be an arena.
 pub const parse = fn(gpa: Allocator, source: []const u8, base: u32) Tree {
-    const repaired = braces.repair(gpa, source, tokenizer.all(gpa, source));
-    var parser: Parser = .{ .gpa = gpa, .source = source, .base = base, .tokens = repaired.tokens };
+    const all = tokenizer.all(gpa, source);
+    const repaired = braces.repair(gpa, source, all.tokens);
+    const has_target = gpa.alloc(bool, all.comments.len);
+    for *has in has_target { has.* = false; }
+    var parser: Parser = .{
+        .gpa = gpa,
+        .source = source,
+        .base = base,
+        .tokens = repaired.tokens,
+        .comments = all.comments,
+        .has_target = has_target,
+    };
     for token in repaired.wrong {
         parser.mistakes.append(gpa, .{
             .span = .{ .start = base + token.start, .end = base + token.end },
@@ -47,8 +59,11 @@ pub const parse = fn(gpa: Allocator, source: []const u8, base: u32) Tree {
             },
         });
     }
+    const doc = parser.take_doc(.file_comment);
     const file = parser.parse_members(.@"struct", .none, .eof);
-    if repaired.wrong.len == 0 { return .{ .file = file, .mistakes = parser.mistakes.items }; }
+    // What a comment is about may be what couldn't be read.
+    if parser.mistakes.items.len == 0 { parser.check_comments(); }
+    if repaired.wrong.len == 0 { return .{ .file = file, .doc = doc, .mistakes = parser.mistakes.items }; }
 
     const found = parser.mistakes.items;
     std.algo.sort_stable_by(gpa, found, comes_first);
@@ -70,7 +85,7 @@ pub const parse = fn(gpa: Allocator, source: []const u8, base: u32) Tree {
         mistakes.append_slice(gpa, if has_brace { found[first..first + 1] } else { found[first..end] });
         first = end;
     }
-    return .{ .file = file, .mistakes = mistakes.items };
+    return .{ .file = file, .doc = doc, .mistakes = mistakes.items };
 };
 
 const comes_first = fn(a: Diagnostic, b: Diagnostic) bool { return a.span.start < b.span.start; };
@@ -100,6 +115,11 @@ const Parser = struct {
     // Their positions are inside `source`, so without `base`.
     tokens: []const Token,
     index: usize = 0,
+    // The `///` and `//!`, and whether each has something that it is about.
+    comments: []const Token,
+    has_target: []bool,
+    // The first one that may be after the last token.
+    comment: usize = 0,
     // Whether a `{` after `fn() T` starts its body. If not, it belongs to what is
     // around it, as in `if t == fn() void { ... }`.
     takes_body: bool = true,
@@ -184,6 +204,61 @@ const Parser = struct {
     // Whether the next token is this name, and not in quotes.
     const is_at = fn(self: *const Parser, name: []const u8) bool {
         return self.peek() == .identifier && std.mem.eql(u8, self.tokens[self.index].text(self.source), name);
+    };
+
+    // ---- Comments ----
+
+    // The lines of the comments with this tag in front of the next token.
+    const take_doc = fn(self: *Parser, tag: Tag) []const u8 {
+        const from = if self.index == 0 { 0 } else { self.tokens[self.index - 1].end };
+        const to = self.tokens[self.index].start;
+        // It can go back too, since what is around a mistake is read twice.
+        while self.comment > 0 && self.comments[self.comment - 1].start >= from { self.comment -= 1; }
+        while self.comment < self.comments.len && self.comments[self.comment].start < from { self.comment += 1; }
+
+        var text: ArrayList(u8) = .empty;
+        var is_first = true;
+        while self.comment < self.comments.len && self.comments[self.comment].start < to {
+            const comment = self.comments[self.comment];
+            if comment.tag == tag && self.starts_line(comment) {
+                const line = std.string.trim_end(comment.text(self.source)[3..]);
+                if !is_first { text.append(self.gpa, '\n'); }
+                text.append_slice(self.gpa, if std.string.starts_with(line, " ") { line[1..] } else { line });
+                self.has_target[self.comment] = true;
+                is_first = false;
+            } else if tag == .file_comment { break; }
+            self.comment += 1;
+        }
+        return text.items;
+    };
+
+    const starts_line = fn(self: *const Parser, comment: Token) bool {
+        var i: usize = comment.start;
+        while i > 0 && (self.source[i - 1] == ' ' || self.source[i - 1] == '\t') { i -= 1; }
+        return i == 0 || self.source[i - 1] == '\n';
+    };
+
+    // Reports the comments that aren't about anything.
+    const check_comments = fn(self: *Parser) void {
+        for comment, i in self.comments, 0.. {
+            if self.has_target[i] { continue; }
+            // Once for lines that belong together.
+            const is_alike = i > 0 && self.comments[i - 1].tag == comment.tag && self.starts_line(self.comments[i - 1]) == self.starts_line(comment);
+            if is_alike && !self.has_target[i - 1] {
+                const between = self.source[self.comments[i - 1].end..comment.start];
+                if std.string.trim(between).len == 0 { continue; }
+            }
+            self.mistakes.append(self.gpa, .{
+                .span = .{ .start = self.base + comment.start, .end = self.base + comment.end },
+                .message = if comment.tag == .file_comment {
+                    "a '//!' is about the whole file, so it goes at the top"
+                } else if !self.starts_line(comment) {
+                    "a '///' goes on a line of its own, above what it describes"
+                } else {
+                    "there is nothing to describe after this '///'; use '//' for a note"
+                },
+            });
+        }
     };
 
     // ---- Errors ----
@@ -337,6 +412,7 @@ const Parser = struct {
     const parse_member = fn(self: *Parser, kind: ast.Container.Kind, end: Tag) Parsed(ast.Member) {
         switch self.peek() {
             .kw_pub | .kw_const | .kw_var => {
+                const doc = self.take_doc(.doc_comment);
                 const is_pub = self.eat(.kw_pub);
                 if self.peek() != .kw_const && self.peek() != .kw_var {
                     return .err(self.expected("'const' or 'var' after 'pub'"));
@@ -345,7 +421,7 @@ const Parser = struct {
                     _ = self.advance();
                     return .err(self.expected("a name, since patterns only work inside functions"));
                 }
-                return .ok(.declaration(.{ .is_pub = is_pub, .declaration = try(.ok) self.parse_declaration(false) }));
+                return .ok(.declaration(.{ .is_pub = is_pub, .doc = doc, .declaration = try(.ok) self.parse_declaration(false) }));
             },
             .kw_comptime => {
                 _ = self.advance();
@@ -398,6 +474,7 @@ const Parser = struct {
 
     const parse_field = fn(self: *Parser, kind: ast.Container.Kind) Parsed(ast.Member) {
         const from = self.start();
+        const doc = self.take_doc(.doc_comment);
         const name = try(.ok) self.expect_name();
         const type_: ?*Expr = if self.eat(.colon) { .some(try(.ok) self.parse_prefix()) } else { .none };
         const default: ?*Expr = if self.eat(.equal) { .some(try(.ok) self.parse_expr()) } else { .none };
@@ -408,7 +485,7 @@ const Parser = struct {
         if kind == .@"enum" && type_ != .none {
             return .err(.{ .span = span, .message = std.fmt.alloc(self.gpa, "enum field '{s}' can't have a type", .{name}) });
         }
-        return .ok(.field(.{ .span = span, .name = name, .type = type_, .default = default }));
+        return .ok(.field(.{ .span = span, .doc = doc, .name = name, .type = type_, .default = default }));
     };
 
     const parse_container = fn(self: *Parser) Parsed(*Expr) {
@@ -1192,7 +1269,7 @@ const expect_tree = fn(source: []const u8, wanted: []const u8) void {
     defer arena.deinit();
     const tree = parse(arena.allocator(), source, 0);
     if tree.mistakes.len > 0 { @panic(tree.mistakes[0].message); }
-    @expectEqual(dump.file(arena.allocator(), tree.file), wanted);
+    @expectEqual(dump.file(arena.allocator(), tree.file, tree.doc), wanted);
 };
 
 // Parses `source` as the value of a declaration.
@@ -1355,6 +1432,41 @@ test "test blocks" {
     expect_tree("const test = 1;", "(const test = 1)\n");
     expect_error("test { }", "test", "a test needs a name, as in 'test \"adds numbers\" { ... }'");
     expect_error("const S = struct { test \"a\" { } };", "test", "a 'test' can't be inside a type; put it next to the functions of the file");
+}
+
+test "comments that describe something" {
+    expect_tree("//! A file.\n//!\n//!   More.\n\n// A note.\n/// A b.\nconst b = 1;",
+        "(doc \"A file.\\n\\n  More.\")\n(doc \"A b.\")\n(const b = 1)\n");
+    expect_tree("const S = struct {\n    /// The c.\r\n    c: i32,\n    ///D\n    pub const d = enum {\n/// E \ne };\n};",
+        "(const S = (struct\n"
+        "  (doc \"The c.\")\n"
+        "  (field c : i32)\n"
+        "  (doc \"D\")\n"
+        "  pub (const d = (enum\n"
+        "    (doc \"E\")\n"
+        "    (field e)))))\n"
+    );
+    // Notes in between don't matter, and neither do lines of slashes.
+    expect_tree("/// A\n// note\n/////\n\n/// b.\nconst a = 1;", "(doc \"A\\nb.\")\n(const a = 1)\n");
+}
+
+test "comments that describe nothing" {
+    const nothing = "there is nothing to describe after this '///'; use '//' for a note";
+    expect_error("const a = 1;\n/// b\n/// c", "/// b", nothing);
+    expect_error("/// a", "/// a", nothing);
+    expect_error("/// a\ntest \"b\" { }", "/// a", nothing);
+    expect_error("/// a\ncomptime { }", "/// a", nothing);
+    expect_error("const a = fn() void {\n    /// b\n    const c = 1;\n};", "/// b", nothing);
+    expect_error("const a = f(\n    /// b\n    c);", "/// b", nothing);
+    expect_error("const S = struct {\n    a: i32, /// b\n    c: i32,\n};", "/// b", "a '///' goes on a line of its own, above what it describes");
+    expect_error("const a = 1; /// b\nconst c = 1;", "/// b", "a '///' goes on a line of its own, above what it describes");
+    const late = "a '//!' is about the whole file, so it goes at the top";
+    expect_error("const a = 1;\n//! b", "//! b", late);
+    expect_error("/// a\n//! b\nconst c = 1;", "//! b", late);
+    expect_error("const S = struct {\n    //! b\n    c: i32,\n};", "//! b", late);
+    // Only the other mistake counts, since the comment may be about it.
+    expect_error("/// a\nconst = 1;", "=", "expected a name, found '='");
+    expect_errors("/// a\n/// b\n\n// c\n/// d\ntest \"e\" { }", "1 " ++ nothing ++ "\n5 " ++ nothing ++ "\n");
 }
 
 test "strings next to each other" {

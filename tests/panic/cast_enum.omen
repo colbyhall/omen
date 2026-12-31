@@ -6,4 +6,4 @@ pub const main = fn() void {
     show(after(.green)); //= .blue
     show(after(.blue));
 };
-//! no variant of Color has this number
+//# no variant of Color has this number

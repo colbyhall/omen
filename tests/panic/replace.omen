@@ -4,4 +4,4 @@ const main = fn() void {
     var old: []const u8 = "";
     _ = std.string.replace(std.heap.default, "a", old, "b");
 };
-//! 'replace' needs something to look for
+//# 'replace' needs something to look for

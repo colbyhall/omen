@@ -1,4 +1,4 @@
-// For `test` blocks, which `omen test` runs. Each test runs in a process of its own.
+//! For `test` blocks, which `omen test` runs. Each test runs in a process of its own.
 
 const c = @import("c.omen");
 const fmt = @import("fmt.omen");
@@ -10,9 +10,9 @@ const os = @import("os.omen");
 
 // ---- Memory ----
 
-// Like `std.heap.default`, but a test that doesn't free everything fails.
-//
-// New and freed memory is filled with 0xaa, so that using it by mistake shows.
+/// Like `std.heap.default`, but a test that doesn't free everything fails.
+///
+/// New and freed memory is filled with 0xaa, so that using it by mistake shows.
 pub const gpa: mem.Allocator = .{
     .owner = .none,
     .vtable = &.{ .alloc = Counting.alloc, .remap = Counting.remap, .free = Counting.free },
@@ -61,7 +61,7 @@ pub const failed = fn(place: []const u8, text: []const u8) noreturn {
     stop("{s}: expected {s}\n", .{ place, text });
 };
 
-// `shows` is whether the value of that side says more than its text.
+/// `shows` is whether the value of that side says more than its text.
 pub const compare_failed = fn(
     place: []const u8, text: []const u8,
     left_text: []const u8, left: anytype, shows_left: bool,
@@ -94,7 +94,7 @@ const stop = fn(comptime format: []const u8, args: anytype) noreturn {
 
 // ---- Running one test ----
 
-// `omen test` starts the program with the number of a test.
+/// `omen test` starts the program with the number of a test.
 pub const chosen = fn() usize {
     const arguments = os.arguments();
     if arguments.len == 2 {

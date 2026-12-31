@@ -5,4 +5,4 @@ const main = fn() void {
     var parts = std.string.split("a,b", separator);
     _ = parts.next();
 };
-//! 'split' needs a separator
+//# 'split' needs a separator

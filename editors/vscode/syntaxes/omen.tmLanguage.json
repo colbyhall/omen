@@ -11,6 +11,10 @@
     "comments": {
       "patterns": [
         {
+          "match": "//(?:!|/(?!/)).*$",
+          "name": "comment.block.documentation.omen"
+        },
+        {
           "match": "//.*$",
           "name": "comment.line.double-slash.omen"
         }

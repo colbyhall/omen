@@ -1,7 +1,7 @@
-// Arithmetic on whole numbers that says when a result doesn't fit, instead of
-// stopping the program.
+//! Arithmetic on whole numbers that says when a result doesn't fit, instead of
+//! stopping the program.
 
-// `a + b`, or none if it doesn't fit. `+%` and `+|` always give a result.
+/// `a + b`, or none if it doesn't fit. `+%` and `+|` always give a result.
 pub const add = fn(a: anytype, b: @TypeOf(a)) ?@TypeOf(a) {
     const result = a +% b;
     // Without an overflow, only adding a negative number makes it smaller.
@@ -31,7 +31,7 @@ pub const mul = fn(a: anytype, b: @TypeOf(a)) ?@TypeOf(a) {
     return if result / a == b { .some(result) } else { .none };
 };
 
-// The largest number that a type can hold.
+/// The largest number that a type can hold.
 pub const max_int = fn(comptime T: type) T {
     const info = int_info(T);
     return if info.signed { ~min_int(T) } else { ~@cast(T, 0) };

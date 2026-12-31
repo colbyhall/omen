@@ -1,0 +1,18 @@
+tests/wrong/comments.omen:4:13: error: a '///' goes on a line of its own, above what it describes
+    x: i32 = 0, /// too late
+                ^^^^^^^^^^^^
+tests/wrong/comments.omen:6:1: error: there is nothing to describe after this '///'; use '//' for a note
+    /// About a test, which nobody uses.
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/comments.omen:10:5: error: a '//!' is about the whole file, so it goes at the top
+        //! In the wrong place.
+        ^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/comments.omen:12:5: error: there is nothing to describe after this '///'; use '//' for a note
+        /// The last one,
+        ^^^^^^^^^^^^^^^^^
+tests/wrong/comments.omen:17:5: error: there is nothing to describe after this '///'; use '//' for a note
+        /// A note.
+        ^^^^^^^^^^^
+tests/wrong/comments.omen:22:1: error: there is nothing to describe after this '///'; use '//' for a note
+    /// The end.
+    ^^^^^^^^^^^^

@@ -9,7 +9,7 @@
 //
 //   //= 1 2     it prints 1 and then 2, on separate lines
 //   //== 1 2    it prints all of this on one line
-//   //! text    it stops with this message
+//   //# text    it stops with this message
 //
 // What the compiler should print about a file is in a .txt file with the same name.
 // `--save` writes those.
@@ -55,7 +55,7 @@ const add_all = fn(self: *Tests) void {
     for path in self.files("tests/run") { self.add(.{ .arguments = self.list(&.{ "run", path }), .stdout = self.comments(path) }); }
     for path in self.files("tests/panic") {
         const source = self.read(path);
-        const .some(message) = string.cut(source, "//! ") else { fail("{s} doesn't say what it stops with\n", .{path}); };
+        const .some(message) = string.cut(source, "//# ") else { fail("{s} doesn't say what it stops with\n", .{path}); };
         // Either the message, or the place and the message.
         const has_place = string.contains(message.after, "panic: ");
         const wanted = std.fmt.alloc(gpa, "{s}{s}", .{ if has_place { "" } else { "panic: " }, message.after });

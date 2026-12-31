@@ -4,4 +4,4 @@ const main = fn() void {
     const bytes = std.heap.default.alloc(u8, 0x7000000000000000);
     std.io.print("{d}\n", .{bytes.len});
 };
-//! out of memory
+//# out of memory

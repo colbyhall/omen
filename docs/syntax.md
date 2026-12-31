@@ -39,6 +39,30 @@ say it too. If it returns anyway, the program stops.
 const Callback = fn(i32) bool;
 ```
 
+### Comments
+
+`//` starts a note for whoever reads the code. `///` describes what comes right after it:
+a function, a constant, a type, a field or a variant. `//!` at the top describes the whole
+file.
+
+```zig
+//! Birds, and how to count them.
+
+/// One kind of bird.
+pub const Bird = struct {
+    /// In English.
+    name: []const u8,
+    // Not in the documentation, since this is only a note.
+    seen: u32 = 0,
+};
+```
+
+- Several lines in a row belong together, and an empty `///` starts a new paragraph.
+- A `///` goes on a line of its own, above what it describes.
+- It's an error if there is nothing to describe, such as in front of a statement or a
+  test, or if a `//!` isn't at the top.
+- `////` and longer is an ordinary comment.
+
 ### No closures
 
 Functions never capture. Using a runtime local from an enclosing function is a

@@ -1,32 +1,32 @@
 const testing = @import("testing.omen");
 
-// Hands out memory. Running out of it stops the program.
+/// Hands out memory. Running out of it stops the program.
 pub const Allocator = struct {
-    // What the functions below get, if they need anything. It has to stay where it
-    // is for as long as the allocator is used.
+    /// What the functions of `vtable` get, if they need anything. It has to stay where it
+    /// is for as long as the allocator is used.
     owner: ?*void,
     vtable: *const VTable,
 
-    // Sizes are in bytes and never 0. An alignment is a power of 2, and stays the
-    // one that `alloc` got.
+    /// Sizes are in bytes and never 0. An alignment is a power of 2, and stays the
+    /// one that `alloc` got.
     pub const VTable = struct {
         alloc: fn(owner: ?*void, size: usize, alignment: usize) [*]u8,
-        // Makes memory smaller or bigger, which may move what is in it. Returns
-        // `.none`, and changes nothing, if the caller could copy it just as well.
+        /// Makes memory smaller or bigger, which may move what is in it. Returns
+        /// `.none`, and changes nothing, if the caller could copy it just as well.
         remap: fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8,
         free: fn(owner: ?*void, bytes: []u8, alignment: usize) void,
     };
 
-    // The memory holds whatever was there before.
+    /// The memory holds whatever was there before.
     pub const alloc = fn(self: Allocator, comptime T: type, count: usize) []T {
         if count == 0 { return &.{}; }
         const bytes = self.alloc_bytes(@sizeOf(T) * count, @alignOf(T));
         return @ptrCast([*]T, bytes)[0..count];
     };
 
-    // The same items with room for `count` of them, maybe somewhere else. After
-    // that `items` can't be used anymore. If this returns `.none` nothing changed,
-    // and the way to get more room is to copy them to new memory.
+    /// The same items with room for `count` of them, maybe somewhere else. After
+    /// that `items` can't be used anymore. If this returns `.none` nothing changed,
+    /// and the way to get more room is to copy them to new memory.
     pub const remap = fn(self: Allocator, items: anytype, count: usize) ?@TypeOf(items) {
         const .slice(info) = @typeInfo(@TypeOf(items)) else {
             @compileError("'remap' takes a slice, not " ++ @typeName(@TypeOf(items)));
@@ -65,7 +65,7 @@ pub const Allocator = struct {
         self.free_bytes(@ptrCast([*]u8, pointer)[0..@sizeOf(info.child)], @alignOf(info.child));
     };
 
-    // The functions of the vtable, for allocators that use another one.
+    /// Calls the one in the vtable, for allocators that use another one.
     pub const alloc_bytes = fn(self: Allocator, size: usize, alignment: usize) [*]u8 {
         return self.vtable.alloc(self.owner, size, alignment);
     };
@@ -87,7 +87,7 @@ pub const eql = fn(comptime T: type, a: []const T, b: []const T) bool {
     return true;
 };
 
-// Both have to be equally long, and may not overlap.
+/// Both have to be equally long, and may not overlap.
 pub const copy = fn(comptime T: type, to: []T, from: []const T) void {
     for *slot, item in to, from { slot.* = item; }
 };

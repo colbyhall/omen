@@ -19,6 +19,10 @@ pub const Tag = enum {
     number,
     string,
     char,
+    // `/// text`
+    doc_comment,
+    // `//! text`
+    file_comment,
 
     l_paren,
     r_paren,
@@ -204,14 +208,22 @@ pub const text_of = fn(tag: Tag) []const u8 {
     @panic("only symbols and keywords always look the same");
 };
 
-// Every token of a file, with `.eof` at the end.
-pub const all = fn(gpa: std.mem.Allocator, source: []const u8) []const Token {
+// Every token of a file, with `.eof` at the end. The comments that describe something are
+// apart, since they can be between any two tokens.
+pub const File = struct { tokens: []const Token, comments: []const Token };
+
+pub const all = fn(gpa: std.mem.Allocator, source: []const u8) File {
     var tokens: std.ArrayList(Token) = .empty;
+    var comments: std.ArrayList(Token) = .empty;
     var tokenizer: Tokenizer = .{ .source = source };
     while true {
         const token = tokenizer.next();
+        if token.tag == .doc_comment || token.tag == .file_comment {
+            comments.append(gpa, token);
+            continue;
+        }
         tokens.append(gpa, token);
-        if token.tag == .eof { return tokens.items; }
+        if token.tag == .eof { return .{ .tokens = tokens.items, .comments = comments.items }; }
     }
 };
 
@@ -244,6 +256,10 @@ pub const Tokenizer = struct {
                 _ = self.scan_name();
                 return .builtin;
             },
+            '/' => if const .some(tag) = self.comment_tag() {
+                self.skip_line();
+                return tag;
+            },
             _ => {},
         }
         const rest = self.source[self.index..];
@@ -269,12 +285,26 @@ pub const Tokenizer = struct {
             switch self.source[self.index] {
                 ' ' | '\t' | '\r' | '\n' => self.index += 1,
                 '/' => {
-                    if self.peek(1) != '/' { return; }
-                    while self.index < self.source.len && self.source[self.index] != '\n' { self.index += 1; }
+                    if self.peek(1) != '/' || self.comment_tag() != .none { return; }
+                    self.skip_line();
                 },
                 _ => return,
             }
         }
+    };
+
+    const skip_line = fn(self: *Tokenizer) void {
+        while self.index < self.source.len && self.source[self.index] != '\n' { self.index += 1; }
+    };
+
+    // For a comment that describes something. A line of slashes is an ordinary one.
+    const comment_tag = fn(self: *const Tokenizer) ?Tag {
+        if !string.starts_with(self.source[self.index..], "//") { return .none; }
+        return switch self.peek(2) {
+            '!' => .some(.file_comment),
+            '/' => if self.peek(3) == '/' { .none } else { .some(.doc_comment) },
+            _ => .none,
+        };
     };
 
     const scan_name = fn(self: *Tokenizer) []const u8 {
@@ -412,6 +442,20 @@ test "strings and characters" {
     expect_tags("\"open\\", &.{.invalid_string});
     // The next line is fine again.
     expect_tags("\"open\\\na", &.{ .invalid_string, .identifier });
+}
+
+test "comments" {
+    expect_tags("a // b\n//\n//// c\n//////\n// /// d\ne", &.{ .identifier, .identifier });
+    expect_tags("/// a\n///\n//! b\n//!c", &.{ .doc_comment, .doc_comment, .file_comment, .file_comment });
+    expect_tags("a / /// //", &.{ .identifier, .slash, .doc_comment });
+
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const source = "//! a\nb /// c\n";
+    const file = all(arena.allocator(), source);
+    @expectEqual(file.tokens.len, 2);
+    @expectEqual(file.comments.len, 2);
+    @expectEqual(file.comments[1].text(source), "/// c");
 }
 
 test "characters that don't belong here" {

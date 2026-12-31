@@ -1,0 +1,22 @@
+//! `///` has to be about something, and `//!` goes at the top.
+
+/// A field.
+x: i32 = 0, /// too late
+
+/// About a test, which nobody uses.
+test "a" { }
+
+const S = struct {
+    //! In the wrong place.
+    a: i32,
+    /// The last one,
+    /// with nothing after it.
+};
+
+const main = fn() void {
+    /// A note.
+    const y: i32 = 1;
+    //// A line of slashes is an ordinary comment.
+    _ = y;
+};
+/// The end.

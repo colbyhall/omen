@@ -7,4 +7,4 @@ pub const main = fn() void {
     const flags = @bitCast(Flags, number);
     show(flags.kind);
 };
-//! packed_enum.omen:8:10: panic: no variant of Kind has this number
+//# packed_enum.omen:8:10: panic: no variant of Kind has this number

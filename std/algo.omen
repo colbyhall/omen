@@ -1,8 +1,18 @@
-// Sorting, searching and other small things to do with a list of items or a few
-// plain values.
-//
-// A list is a slice, or a pointer to an array: `algo.sort(list.items)` or
-// `algo.sort(&array)`. Only the stable sorts need memory.
+//! Sorting, searching and other small things to do with a list of items or a few
+//! plain values.
+//!
+//! A list is a slice, or a pointer to an array: `algo.sort(list.items)` or
+//! `algo.sort(&array)`. Only the stable sorts need memory.
+//!
+//! `sort` can change the order of equal items, and needs no memory. `sort_stable`
+//! keeps their order, and needs room for half of the items while it runs.
+//!
+//! Each of them comes in four versions:
+//! - by itself it uses the order of `is_less`
+//! - `_by_field` uses that order for one field of a struct
+//! - `_by` takes a function `fn(a: T, b: T) bool`, for whether `a` comes first
+//! - `_with` takes a value with a `pub` function `less(self, a: T, b: T) bool`, for
+//!   an order that depends on something else
 
 const hash = @import("hash.omen");
 const mem = @import("mem.omen");
@@ -10,16 +20,6 @@ const testing = @import("testing.omen");
 const Allocator = mem.Allocator;
 
 // ---- Sorting ----
-//
-// `sort` can change the order of equal items, and needs no memory. `sort_stable`
-// keeps their order, and needs room for half of the items while it runs.
-//
-// Each of them comes in four versions:
-// - by itself it uses the order of `is_less`
-// - `_by_field` uses that order for one field of a struct
-// - `_by` takes a function `fn(a: T, b: T) bool`, for whether `a` comes first
-// - `_with` takes a value with a `pub` function `less(self, a: T, b: T) bool`, for
-//   an order that depends on something else
 
 pub const sort = fn(items: anytype) void {
     sort_with(items, Natural(ItemOf(@TypeOf(items))).{});
@@ -67,7 +67,7 @@ pub const sort_stable_with = fn(gpa: Allocator, items: anytype, order: anytype) 
     merge_sort(slice, room, order);
 };
 
-// Whether no item comes before the one in front of it.
+/// Whether no item comes before the one in front of it.
 pub const is_sorted = fn(items: anytype) bool {
     const slice = slice_of(items);
     for i in 1..at_least_one(slice.len) {
@@ -78,8 +78,8 @@ pub const is_sorted = fn(items: anytype) bool {
 
 // ---- Searching ----
 
-// Where the first item is that is equal to `value`. Text and structs are equal if
-// what is in them is.
+/// Where the first item is that is equal to `value`. Text and structs are equal if
+/// what is in them is.
 pub const index_of = fn(items: anytype, value: ItemOf(@TypeOf(items))) ?usize {
     for item, i in slice_of(items), 0.. {
         if hash.eql(@TypeOf(item), item, value) { return .some(i); }
@@ -91,7 +91,7 @@ pub const contains = fn(items: anytype, value: ItemOf(@TypeOf(items))) bool {
     return index_of(items, value) != .none;
 };
 
-// Like `index_of`, but only for items that are sorted, and much faster for many.
+/// Like `index_of`, but only for items that are sorted, and much faster for many.
 pub const search = fn(items: anytype, value: ItemOf(@TypeOf(items))) ?usize {
     const slice = slice_of(items);
     // Everything before `start` is less, and nothing from `end` on is.
@@ -112,7 +112,7 @@ pub const reverse = fn(items: anytype) void {
     for i in 0..slice.len / 2 { swap(&slice[i], &slice[slice.len - 1 - i]); }
 };
 
-// The first of the smallest ones, or `.none` if there are no items.
+/// The first of the smallest ones, or `.none` if there are no items.
 pub const min_of = fn(items: anytype) ?ItemOf(@TypeOf(items)) {
     const slice = slice_of(items);
     if slice.len == 0 { return .none; }
@@ -121,7 +121,7 @@ pub const min_of = fn(items: anytype) ?ItemOf(@TypeOf(items)) {
     return .some(best);
 };
 
-// The first of the largest ones, or `.none` if there are no items.
+/// The first of the largest ones, or `.none` if there are no items.
 pub const max_of = fn(items: anytype) ?ItemOf(@TypeOf(items)) {
     const slice = slice_of(items);
     if slice.len == 0 { return .none; }
@@ -132,8 +132,8 @@ pub const max_of = fn(items: anytype) ?ItemOf(@TypeOf(items)) {
 
 // ---- Plain values ----
 
-// The first argument decides about the type, so a number that is written out goes
-// second: `algo.min(x, 100)`.
+/// The first argument decides about the type, so a number that is written out goes
+/// second: `algo.min(x, 100)`.
 pub const min = fn(a: anytype, b: @TypeOf(a)) @TypeOf(a) { return if is_less(b, a) { b } else { a }; };
 
 pub const max = fn(a: anytype, b: @TypeOf(a)) @TypeOf(a) { return if is_less(a, b) { b } else { a }; };
@@ -149,8 +149,8 @@ pub const swap = fn(a: anytype, b: @TypeOf(a)) void {
     b.* = saved;
 };
 
-// The usual order: smaller numbers first, text by its bytes, `false` before `true`,
-// and enums by their numbers.
+/// The usual order: smaller numbers first, text by its bytes, `false` before `true`,
+/// and enums by their numbers.
 pub const is_less = fn(a: anytype, b: @TypeOf(a)) bool {
     const T = @TypeOf(a);
     switch @typeInfo(T) {

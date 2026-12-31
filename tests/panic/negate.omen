@@ -4,4 +4,4 @@ const f = fn(x: i8) i8 { return -x; };
 pub const main = fn() void {
     show(f(-128));
 };
-//! integer overflow
+//# integer overflow

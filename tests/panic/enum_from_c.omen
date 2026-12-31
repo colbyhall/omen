@@ -7,4 +7,4 @@ pub const main = fn() void {
     show(abs(.yes)); //= .yes
     show(twice(-2));
 };
-//! enum_from_c.omen:8:10: panic: no variant of Answer has this number
+//# enum_from_c.omen:8:10: panic: no variant of Answer has this number

@@ -26,37 +26,37 @@ const Piece = union(enum) {
     value: struct { index: usize, style: Style },
 };
 
-// Writes `format` with the values in `args`, which is a literal like `.{ a, b }`.
-//
-//   {}     anything: text as it is, and the rest like `{any}`, except for types that have
-//          their own `format`, see below
-//   {s}    text
-//   {d}    a number
-//   {e}    a decimal number with an exponent, such as `1.5e3`
-//   {x}    a whole number in base 16
-//   {c}    one character, from a whole number that fits in a u8
-//   {any}  anything, looking like the code that would make it
-//
-// After a `:` comes how much room it gets and how it is rounded:
-//
-//   {d:.2}     two digits after the point: `3.14`
-//   {d:8}      at least 8 characters, with spaces in front: `      42`
-//   {s:<8}     with spaces behind it, or on both sides with `^`: `ada     `
-//   {d:0>8}    with zeros instead of spaces: `00000042`
-//   {d:8.2}    both: `    3.14`
-//
-// `{{` and `}}` stand for a single brace.
-//
-// A struct, an enum or a union can say how `{}` writes it, also when it is part of
-// something else:
-//
-//   pub const format = fn(self: Celsius, writer: anytype) void {
-//       std.fmt.write(writer, "{d:.1} °C", .{self.degrees});
-//   };
-//
-// The text goes to `writer` in pieces. That is a pointer to any type with
-//
-//   pub const add = fn(self: *T, bytes: []const u8) void
+/// Writes `format` with the values in `args`, which is a literal like `.{ a, b }`.
+///
+///   {}     anything: text as it is, and the rest like `{any}`, except for types that have
+///          their own `format`, see below
+///   {s}    text
+///   {d}    a number
+///   {e}    a decimal number with an exponent, such as `1.5e3`
+///   {x}    a whole number in base 16
+///   {c}    one character, from a whole number that fits in a u8
+///   {any}  anything, looking like the code that would make it
+///
+/// After a `:` comes how much room it gets and how it is rounded:
+///
+///   {d:.2}     two digits after the point: `3.14`
+///   {d:8}      at least 8 characters, with spaces in front: `      42`
+///   {s:<8}     with spaces behind it, or on both sides with `^`: `ada     `
+///   {d:0>8}    with zeros instead of spaces: `00000042`
+///   {d:8.2}    both: `    3.14`
+///
+/// `{{` and `}}` stand for a single brace.
+///
+/// A struct, an enum or a union can say how `{}` writes it, also when it is part of
+/// something else:
+///
+///   pub const format = fn(self: Celsius, writer: anytype) void {
+///       std.fmt.write(writer, "{d:.1} °C", .{self.degrees});
+///   };
+///
+/// The text goes to `writer` in pieces. That is a pointer to any type with
+///
+///   pub const add = fn(self: *T, bytes: []const u8) void
 pub const write = fn(writer: anytype, comptime format: []const u8, args: anytype) void {
     const .pointer(_) = @typeInfo(@TypeOf(writer)) else {
         @compileError("the writer has to be a pointer, not " ++ @typeName(@TypeOf(writer)));
@@ -73,16 +73,16 @@ pub const write = fn(writer: anytype, comptime format: []const u8, args: anytype
     }
 };
 
-// Writes to the start of `buffer` and returns that part. None if it doesn't fit.
-//
-// For C, the format can end with a zero: `"{d}\0"`.
+/// Writes to the start of `buffer` and returns that part. None if it doesn't fit.
+///
+/// For C, the format can end with a zero: `"{d}\0"`.
 pub const into = fn(buffer: []u8, comptime format: []const u8, args: anytype) ?[]u8 {
     var writer = Fixed.{ .buffer = buffer };
     write(&writer, format, args);
     return if writer.is_full { .none } else { .some(buffer[0..writer.used]) };
 };
 
-// Writes to new memory, which has exactly the right size. `gpa.free` frees it.
+/// Writes to new memory, which has exactly the right size. `gpa.free` frees it.
 pub const alloc = fn(gpa: mem.Allocator, comptime format: []const u8, args: anytype) []u8 {
     var length = Length.{};
     write(&length, format, args);
@@ -415,7 +415,7 @@ const write_quoted = fn(writer: anytype, text: []const u8) void {
 
 // ---- Parsing ----
 
-// Digits with an optional sign. None if it is anything else, or doesn't fit.
+/// Digits with an optional sign. None if it is anything else, or doesn't fit.
 pub const parse_int = fn(comptime T: type, text: []const u8) ?T {
     const .int(info) = @typeInfo(T) else { @compileError("'parse_int' can't make " ++ @typeName(T)); };
     if text.len == 0 { return .none; }
@@ -440,7 +440,7 @@ pub const parse_int = fn(comptime T: type, text: []const u8) ?T {
     return .some(-@cast(T, value - 1) - 1);
 };
 
-// Digits with an optional sign, fraction and exponent, such as `-1.5e3`.
+/// Digits with an optional sign, fraction and exponent, such as `-1.5e3`.
 pub const parse_float = fn(comptime T: type, text: []const u8) ?T {
     if T != f32 && T != f64 { @compileError("'parse_float' can't make " ++ @typeName(T)); }
     var i: usize = 0;

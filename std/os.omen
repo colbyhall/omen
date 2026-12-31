@@ -1,5 +1,5 @@
-// The calls to the system that the rest of the standard library is made of. What
-// is different on another system belongs here.
+//! The calls to the system that the rest of the standard library is made of. What
+//! is different on another system belongs here.
 
 const builtin = @import("builtin");
 const std = @import("std.omen");
@@ -76,7 +76,7 @@ const largest_part = 0x40000000;
 
 const part_of = fn(len: usize) usize { return if len < largest_part { len } else { largest_part }; };
 
-// Writes all of it.
+/// Writes all of it.
 pub const write = fn(handle: i32, bytes: []const u8) Result(void) {
     var rest = bytes;
     while rest.len > 0 {
@@ -92,7 +92,7 @@ pub const write = fn(handle: i32, bytes: []const u8) Result(void) {
     return .ok;
 };
 
-// Reads what there is, and returns how much. That is 0 at the end.
+/// Reads what there is, and returns how much. That is 0 at the end.
 pub const read = fn(handle: i32, buffer: []u8) Result(usize) {
     while true {
         const count = system.read(handle, buffer.ptr, part_of(buffer.len));
@@ -112,7 +112,7 @@ pub const Error = union(enum) {
     not_empty,
     no_space,
     too_many_open,
-    // The number that the system has for it.
+    /// The number that the system has for it.
     other: i32,
 };
 
@@ -195,16 +195,16 @@ const open_with = if builtin.os == .macos && builtin.arch == .aarch64 {
     extern("open") fn(path: [*]const u8, bits: i32, permissions: u32) i32
 };
 
-// Nothing can be done if this doesn't work, and the handle is gone either way.
+/// Nothing can be done if this doesn't work, and the handle is gone either way.
 pub const close = fn(handle: i32) void { _ = system.close(handle); };
 
-// Continues at this many bytes from the start.
+/// Continues at this many bytes from the start.
 pub const seek = fn(handle: i32, position: u64) Result(void) {
     if position > 0x7fffffffffffffff { return .err(.other(invalid)); }
     return check(system.lseek(handle, @cast(i64, position), 0));
 };
 
-// Waits until everything is on the disk.
+/// Waits until everything is on the disk.
 pub const sync = fn(handle: i32) Result(void) {
     // On macOS, `fsync` doesn't wait for the disk itself. Not every disk can do
     // this.
@@ -242,7 +242,7 @@ pub const rename = fn(from: []const u8, to: []const u8) Result(void) {
     return check(system.rename(old, new));
 };
 
-// A file, a link or an empty folder.
+/// A file, a link or an empty folder.
 pub const remove = fn(path: []const u8) Result(void) {
     var buffer: PathBuffer = @splat(0);
     return check(system.remove(try(.ok) terminated(&buffer, path)));
@@ -259,9 +259,9 @@ pub const Kind = enum { file, directory, link, other };
 
 pub const Info = struct {
     kind: Kind,
-    // In bytes. This only means something for a file.
+    /// In bytes. This only means something for a file.
     size: u64,
-    // Nanoseconds since the start of 1970.
+    /// Nanoseconds since the start of 1970.
     modified: i64,
 };
 
@@ -316,7 +316,7 @@ pub const info = fn(handle: i32) Result(Info) {
     return .ok(describe(stat));
 };
 
-// About what a link points to, if it is one.
+/// About what a link points to, if it is one.
 pub const path_info = fn(path: []const u8) Result(Info) {
     var buffer: PathBuffer = @splat(0);
     const name = try(.ok) terminated(&buffer, path);
@@ -329,9 +329,9 @@ pub const path_info = fn(path: []const u8) Result(Info) {
 // ---- What is in a folder ----
 
 pub const Entry = struct {
-    // Only until the next one.
+    /// Only until the next one.
     name: []const u8,
-    // Links aren't followed.
+    /// Links aren't followed.
     kind: Kind,
 };
 
@@ -352,7 +352,7 @@ pub const Directory = struct {
 
     pub const close = fn(self: Directory) void { _ = system.closedir(self.handle); };
 
-    // In no particular order. `.none` at the end.
+    /// In no particular order. `.none` at the end.
     pub const next = fn(self: Directory) Result(?Entry) {
         while true {
             // This is the only way to tell an error from the end.
@@ -390,11 +390,11 @@ pub const Stream = enum { inherit, pipe, ignore };
 
 pub const Started = struct {
     id: i32,
-    // This side of what was asked for as a `pipe`: stdin, stdout and stderr.
+    /// This side of what was asked for as a `pipe`: stdin, stdout and stderr.
     pipes: [3]?i32,
 };
 
-// The strings and the list of them end with a zero, as in C.
+/// The strings and the list of them end with a zero, as in C.
 pub const Texts = [*]const ?[*]const u8;
 
 // What happens in the new program before it starts, and more about it. These have
@@ -405,8 +405,8 @@ const Signals = [16]u64;
 
 const broken_pipe = 13;
 
-// Starts a program, which is looked for like in a terminal. In a `folder`, that is
-// also where a relative path to the program starts.
+/// Starts a program, which is looked for like in a terminal. In a `folder`, that is
+/// also where a relative path to the program starts.
 pub const spawn = fn(arguments_: Texts, streams: [3]Stream, folder: ?[]const u8) Result(Started) {
     var ours: [3]?i32 = @splat(.none);
     var theirs: [3]?i32 = @splat(.none);
@@ -509,7 +509,7 @@ const environment = fn() Texts {
 
 pub const Status = union(enum) { exited: u8, signal: u8 };
 
-// How a program ended. None if it still runs, which only happens without `blocks`.
+/// How a program ended. None if it still runs, which only happens without `blocks`.
 pub const wait = fn(id: i32, blocks: bool) Result(?Status) {
     var status: i32 = 0;
     const only_look = 1;
@@ -525,17 +525,17 @@ pub const wait = fn(id: i32, blocks: bool) Result(?Status) {
 
 pub const killed = 9;
 
-// Ends a program that wasn't waited for yet.
+/// Ends a program that wasn't waited for yet.
 pub const kill = fn(id: i32) void { _ = system.kill(id, killed); };
 
 // ---- Waiting ----
 
-// `ready` is set if there is something to read, or nothing will come anymore. A handle
-// of -1 is never ready.
+/// `ready` is set if there is something to read, or nothing will come anymore. A handle
+/// of -1 is never ready.
 pub const Waiting = struct { handle: i32, wanted: i16 = 1, ready: i16 = 0 };
 
-// Waits until one of them is ready, or without a time until it happens. It can return
-// earlier.
+/// Waits until one of them is ready, or without a time until it happens. It can return
+/// earlier.
 pub const wait_for = fn(list: []Waiting, milliseconds: ?u64) Result(void) {
     const time: i32 = if const .some(left) = milliseconds { if left < 1000000 { @cast(i32, left) } else { 1000000 } } else { -1 };
     if system.poll(list.ptr, list.len, time) >= 0 || system.errno().* == interrupted { return .ok; }
@@ -544,7 +544,7 @@ pub const wait_for = fn(list: []Waiting, milliseconds: ?u64) Result(void) {
 
 pub const sleep = fn(milliseconds: u64) void { _ = wait_for(&.{}, .some(milliseconds)); };
 
-// Milliseconds since some moment. Setting the clock doesn't change it.
+/// Milliseconds since some moment. Setting the clock doesn't change it.
 pub const now = fn() u64 {
     var time: Time = .{ .seconds = 0, .nanoseconds = 0 };
     _ = system.clock_gettime(switch builtin.os { .macos => 6, .linux => 1 }, &time);
@@ -553,11 +553,11 @@ pub const now = fn() u64 {
 
 // ---- Memory ----
 
-// What `malloc` gives without being asked, on every system we know.
+/// What `malloc` gives without being asked, on every system we know.
 pub const usual_alignment = 16;
 
-// The size can't be 0, and the alignment is a power of 2. Returns `.none` if there
-// isn't enough memory.
+/// The size can't be 0, and the alignment is a power of 2. Returns `.none` if there
+/// isn't enough memory.
 pub const alloc = fn(size: usize, alignment: usize) ?[*]u8 {
     if alignment <= usual_alignment { return bytes_of(system.malloc(size)); }
     var memory: ?*void = .none;
@@ -565,8 +565,8 @@ pub const alloc = fn(size: usize, alignment: usize) ?[*]u8 {
     return bytes_of(memory);
 };
 
-// Only for memory with the usual alignment. If this returns `.none`, the old
-// memory is still there.
+/// Only for memory with the usual alignment. If this returns `.none`, the old
+/// memory is still there.
 pub const realloc = fn(memory: [*]u8, size: usize) ?[*]u8 { return bytes_of(system.realloc(memory, size)); };
 
 pub const free = fn(memory: [*]u8) void { system.free(memory); };
@@ -582,14 +582,14 @@ const bytes_of = fn(memory: ?*void) ?[*]u8 {
 var argument_count: usize = 0;
 var first_argument: ?[*]const [*]const u8 = .none;
 
-// The compiler calls this before `main`.
+/// The compiler calls this before `main`.
 pub const start = fn(count: i32, first: [*]const [*]const u8) void {
     argument_count = @cast(usize, count);
     first_argument = .some(first);
 };
 
-// What the program was started with. The strings end with a zero, and stay where
-// they are.
+/// What the program was started with. The strings end with a zero, and stay where
+/// they are.
 pub const arguments = fn() []const [*]const u8 {
     const .some(first) = first_argument else { return &.{}; };
     return first[0..argument_count];
@@ -597,8 +597,8 @@ pub const arguments = fn() []const [*]const u8 {
 
 pub const is_terminal = fn(handle: i32) bool { return system.isatty(handle) == 1; };
 
-// Ends the program, after what `at_exit` was given.
+/// Ends the program, after what `at_exit` was given.
 pub const exit = fn(code: i32) noreturn { system.exit(code); };
 
-// Runs a function when the program ends, also if code in C ends it.
+/// Runs a function when the program ends, also if code in C ends it.
 pub const at_exit = fn(run: fn() void) void { _ = system.atexit(run); };

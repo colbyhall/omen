@@ -6,9 +6,10 @@ const ast = @import("ast.omen");
 const text_of = @import("tokenizer.omen").text_of;
 const Allocator = std.mem.Allocator;
 
-// One line or more for each member. Free it with `gpa`.
-pub const file = fn(gpa: Allocator, container: ast.Container) []const u8 {
+// One line or more for each member. `doc` is about the whole file. Free it with `gpa`.
+pub const file = fn(gpa: Allocator, container: ast.Container, doc: []const u8) []const u8 {
     var dumper: Dumper = .{ .gpa = gpa };
+    dumper.doc(doc);
     for member in container.members {
         dumper.member(member);
         dumper.add("\n");
@@ -38,14 +39,23 @@ const Dumper = struct {
         self.expr(e);
     };
 
+    // On a line of its own, if there is one.
+    const doc = fn(self: *Dumper, text: []const u8) void {
+        if text.len == 0 { return; }
+        self.print("(doc {any})", .{text});
+        self.line();
+    };
+
     const member = fn(self: *Dumper, m: ast.Member) void {
         switch m {
             .field(f) => {
+                self.doc(f.doc);
                 self.print("(field {s}", .{f.name});
                 if const .some(t) = f.type { self.labeled(" : ", t); }
                 if const .some(d) = f.default { self.labeled(" = ", d); }
             },
             .declaration(d) => {
+                self.doc(d.doc);
                 if d.is_pub { self.add("pub "); }
                 self.declaration(d.declaration);
                 return;

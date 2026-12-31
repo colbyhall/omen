@@ -5,4 +5,4 @@ const main = fn() void {
     var x: i32 = 5;
     show(std.algo.clamp(x, 10, 1));
 };
-//! the ends of 'clamp' are the wrong way around
+//# the ends of 'clamp' are the wrong way around

@@ -3,7 +3,7 @@ const os = @import("os.omen");
 const testing = @import("testing.omen");
 const Allocator = mem.Allocator;
 
-// The memory of the operating system.
+/// The memory of the operating system.
 pub const default: Allocator = .{
     .owner = .none,
     .vtable = &.{ .alloc = System.alloc, .remap = System.remap, .free = System.free },
@@ -25,7 +25,7 @@ const System = struct {
     const free = fn(owner: ?*void, bytes: []u8, alignment: usize) void { os.free(bytes.ptr); };
 };
 
-// Hands out memory that is all freed at once.
+/// Hands out memory that is all freed at once.
 pub const Arena = struct {
     child: Allocator,
     last: ?*Block = .none,
@@ -47,7 +47,7 @@ pub const Arena = struct {
         }
     };
 
-    // The arena has to stay where it is for as long as this is used.
+    /// The arena has to stay where it is for as long as this is used.
     pub const allocator = fn(self: *Arena) Allocator {
         return .{ .owner = .some(self), .vtable = &.{ .alloc = alloc, .remap = remap, .free = free } };
     };

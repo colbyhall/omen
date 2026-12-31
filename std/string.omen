@@ -1,7 +1,10 @@
-// Looks through strings, cuts them into parts and makes new ones.
-//
-// A string is a `[]const u8`. All of this goes by bytes, which also works for UTF-8,
-// except that only the letters from a to z have an upper and a lower case here.
+//! Looks through strings, cuts them into parts and makes new ones.
+//!
+//! A string is a `[]const u8`. All of this goes by bytes, which also works for UTF-8,
+//! except that only the letters from a to z have an upper and a lower case here.
+//!
+//! What cuts a string returns parts of the same text, not copies. What takes an allocator
+//! makes a new string, which `gpa.free` frees.
 
 const mem = @import("mem.omen");
 const testing = @import("testing.omen");
@@ -12,7 +15,7 @@ const Allocator = mem.Allocator;
 // Neither of these gets slow for any input. They try every place, which is the
 // fastest for ordinary text, until too much of that was for nothing.
 
-// Where `part` starts for the first time. An empty one is found at the start.
+/// Where `part` starts for the first time. An empty one is found at the start.
 pub const find = fn(text: []const u8, part: []const u8) ?usize {
     if part.len == 0 { return .some(0); }
     if part.len > text.len { return .none; }
@@ -31,7 +34,7 @@ pub const find = fn(text: []const u8, part: []const u8) ?usize {
     return .none;
 };
 
-// Where `part` starts for the last time. An empty one is found at the end.
+/// Where `part` starts for the last time. An empty one is found at the end.
 pub const find_last = fn(text: []const u8, part: []const u8) ?usize {
     if part.len == 0 { return .some(text.len); }
     if part.len > text.len { return .none; }
@@ -74,7 +77,7 @@ pub const ends_with = fn(text: []const u8, end: []const u8) bool {
     return end.len <= text.len && mem.eql(u8, text[text.len - end.len..], end);
 };
 
-// Whether they are the same if `A` and `a` are.
+/// Whether they are the same if `A` and `a` are.
 pub const eql_ignore_case = fn(a: []const u8, b: []const u8) bool {
     if a.len != b.len { return false; }
     for x, y in a, b {
@@ -169,10 +172,8 @@ const at = fn(text: []const u8, i: usize, comptime backwards: bool) u8 {
 };
 
 // ---- Cutting ----
-//
-// What these return is a part of the text that they got, not a copy.
 
-// Without the spaces, tabs and line ends around it.
+/// Without the spaces, tabs and line ends around it.
 pub const trim = fn(text: []const u8) []const u8 { return trim_start(trim_end(text)); };
 
 pub const trim_start = fn(text: []const u8) []const u8 {
@@ -189,24 +190,24 @@ pub const trim_end = fn(text: []const u8) []const u8 {
 
 pub const Cut = struct { before: []const u8, after: []const u8 };
 
-// What is before and after the first `separator`, or `.none` if there isn't one.
+/// What is before and after the first `separator`, or `.none` if there isn't one.
 pub const cut = fn(text: []const u8, separator: []const u8) ?Cut {
     const .some(start) = find(text, separator) else { return .none; };
     return .some(.{ .before = text[0..start], .after = text[start + separator.len..] });
 };
 
-// The parts between the separators, which can be empty. There is always one more of
-// them than there are separators.
-//
-//   var parts = string.split("a,b", ",");
-//   while const .some(part) = parts.next() { ... }
+/// The parts between the separators, which can be empty. There is always one more of
+/// them than there are separators.
+///
+///   var parts = string.split("a,b", ",");
+///   while const .some(part) = parts.next() { ... }
 pub const split = fn(text: []const u8, separator: []const u8) Split {
     if separator.len == 0 { @panic("'split' needs a separator"); }
     return .{ .rest = .some(text), .separator = separator };
 };
 
 pub const Split = struct {
-    // `.none` after the last part.
+    /// `.none` after the last part.
     rest: ?[]const u8,
     separator: []const u8,
 
@@ -221,8 +222,8 @@ pub const Split = struct {
     };
 };
 
-// The lines without their ends, which are `\n` or `\r\n`. The last one doesn't need
-// an end, and if it has one, no empty line follows.
+/// The lines without their ends, which are `\n` or `\r\n`. The last one doesn't need
+/// an end, and if it has one, no empty line follows.
 pub const lines = fn(text: []const u8) Lines { return .{ .rest = text }; };
 
 pub const Lines = struct {
@@ -241,7 +242,7 @@ pub const Lines = struct {
     };
 };
 
-// The parts between spaces, tabs and line ends. They are never empty.
+/// The parts between spaces, tabs and line ends. They are never empty.
 pub const words = fn(text: []const u8) Words { return .{ .rest = text }; };
 
 pub const Words = struct {
@@ -257,8 +258,6 @@ pub const Words = struct {
 };
 
 // ---- Making new ones ----
-//
-// Pass what these return to `gpa.free`.
 
 pub const join = fn(gpa: Allocator, parts: []const []const u8, separator: []const u8) []u8 {
     if parts.len == 0 { return &.{}; }
@@ -273,7 +272,7 @@ pub const join = fn(gpa: Allocator, parts: []const []const u8, separator: []cons
     return text;
 };
 
-// With `new` everywhere that `old` was. What was put in isn't looked at again.
+/// With `new` everywhere that `old` was. What was put in isn't looked at again.
 pub const replace = fn(gpa: Allocator, text: []const u8, old: []const u8, new: []const u8) []u8 {
     if old.len == 0 { @panic("'replace' needs something to look for"); }
     var count: usize = 0;

@@ -3,4 +3,4 @@ const main = fn() void {
     const .ok(file) = std.fs.File.open("missing", .{ .read = true, .create = true }) else { return; };
     file.close();
 };
-//! 'append', 'create' and 'truncate' need 'write'
+//# 'append', 'create' and 'truncate' need 'write'

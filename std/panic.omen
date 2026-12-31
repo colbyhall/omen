@@ -1,5 +1,5 @@
-// What the compiler calls when something goes wrong that can't be handled. The
-// place in the source comes last, and text from C ends with a zero.
+//! What the compiler calls when something goes wrong that can't be handled. The
+//! place in the source comes last, and text from C ends with a zero.
 
 const c = @import("c.omen");
 const fmt = @import("fmt.omen");

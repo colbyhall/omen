@@ -1,6 +1,6 @@
-// Decimal numbers to text and back. Both are exact, since they calculate with
-// whole numbers that are as large as it takes. Reading only does that when faster
-// ways can't tell which number is the closest.
+//! Decimal numbers to text and back. Both are exact, since they calculate with
+//! whole numbers that are as large as it takes. Reading only does that when faster
+//! ways can't tell which number is the closest.
 
 const table = @import("float_table.omen");
 const testing = @import("testing.omen");
@@ -33,11 +33,11 @@ const BitsOf = fn(comptime T: type) type {
 
 // ---- To text ----
 
-// Uses as few digits as it takes to read back the same number, and of those the
-// ones that are closest to it.
-//
-// Very large and small numbers get an exponent, such as `1.5e30`. With
-// `has_exponent` all of them do.
+/// Uses as few digits as it takes to read back the same number, and of those the
+/// ones that are closest to it.
+///
+/// Very large and small numbers get an exponent, such as `1.5e30`. With
+/// `has_exponent` all of them do.
 pub const write = fn(buffer: *[32]u8, value: anytype, has_exponent: bool) []u8 {
     var text: Text = .{ .buffer = buffer };
     switch parts_of(value) {
@@ -50,11 +50,11 @@ pub const write = fn(buffer: *[32]u8, value: anytype, has_exponent: bool) []u8 {
     return buffer[0..text.len];
 };
 
-// The same, but with this many digits after the point, and never an exponent that
-// wasn't asked for. It rounds the digits that `write` would use, up from a 5, so 2.675
-// becomes 2.68.
-//
-// `writer` is like the one of `fmt.write`, since this can be long.
+/// Like `write`, but with this many digits after the point, and never an exponent that
+/// wasn't asked for. It rounds the digits that `write` would use, up from a 5, so 2.675
+/// becomes 2.68.
+///
+/// `writer` is like the one of `fmt.write`, since this can be long.
 pub const write_rounded = fn(writer: anytype, value: anytype, decimals: usize, has_exponent: bool) void {
     const number = switch parts_of(value) {
         .word(word) => { writer.add(word); return; },
@@ -264,8 +264,8 @@ const Text = struct {
 
 // ---- From text ----
 
-// The number that is closest to the text, which has to be digits with an optional
-// sign, fraction and exponent.
+/// The number that is closest to the text, which has to be digits with an optional
+/// sign, fraction and exponent.
 pub const read = fn(comptime T: type, text: []const u8) T {
     var decimal = Decimal.from(text);
     const layout = comptime layout_of(T);

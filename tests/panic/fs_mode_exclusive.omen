@@ -3,4 +3,4 @@ const main = fn() void {
     const .ok(file) = std.fs.File.open("missing", .{ .write = true, .exclusive = true }) else { return; };
     file.close();
 };
-//! 'exclusive' needs 'create'
+//# 'exclusive' needs 'create'

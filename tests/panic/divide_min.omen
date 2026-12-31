@@ -4,4 +4,4 @@ const f = fn(x: i32) i32 { return x / -1; };
 pub const main = fn() void {
     show(f(-2_147_483_648));
 };
-//! integer overflow
+//# integer overflow
