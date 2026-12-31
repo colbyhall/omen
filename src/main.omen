@@ -184,7 +184,7 @@ const Compiling = struct {
         const gpa = self.files.gpa;
         switch checker.check(gpa, self.files) {
             .ok(program) => {
-                self.code = if self.makes_ir { self.steps(program) } else { c.generate(gpa, program, self.files) };
+                self.code = if self.makes_ir { self.steps(program) } else { c.generate(gpa, lower.program(gpa, program), self.files) };
                 self.tests = program.tests;
             },
             .err(mistakes) => self.mistakes = mistakes,

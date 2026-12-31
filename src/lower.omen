@@ -747,13 +747,15 @@ const Lowering = struct {
     };
 
     const logical = fn(self: *Lowering, binary: Node.Binary, span: ast.Span) Ref {
+        const is_or = binary.op == .pipe_pipe;
         const left = self.eval(binary.left);
         const result = self.new_var("", .bool, span);
-        self.store(result, left, span);
-        const goes_on = if binary.op == .pipe_pipe { self.emit(.not(left), .bool, span) } else { left };
-        var branches = self.begin_if(goes_on, span);
-        self.store(result, self.eval(binary.right), span);
+        var branches = self.begin_if(left, span);
+        // A constant for the side without `right`, instead of `left`, so that `cc -O1` sees
+        // which way the program goes after this.
+        self.store(result, if is_or { self.constant(.bool, .bool(true)) } else { self.eval(binary.right) }, span);
         self.begin_else(&branches, span);
+        self.store(result, if is_or { self.eval(binary.right) } else { self.constant(.bool, .bool(false)) }, span);
         self.end_if(branches);
         return self.emit(.load(result), .bool, span);
     };

@@ -1,5 +1,4 @@
-// A checked program as small steps, which every kind of output can be made from. For now,
-// `c.omen` still works from the checked program itself.
+// A checked program as small steps, which every kind of output is made from.
 //
 // `defer`, patterns, `for`, `try` and `&&` are gone by now, and so are packed structs,
 // which are whole numbers here.

@@ -28,29 +28,16 @@ static _Noreturn void rt_panic_part(uint64_t start, uint64_t end, uint64_t lengt
 // Only for text that is written out.
 #define rt_panic(message, at) rt_panic_text((const uint8_t *)message, sizeof message - 1, at)
 
-static inline uint64_t rt_index(uint64_t index, uint64_t length, rt_at at) {
+static inline void rt_index(uint64_t index, uint64_t length, rt_at at) {
     if (index >= length) rt_panic_index(index, length, at);
-    return index;
 }
 
 static inline void rt_check_part(uint64_t start, uint64_t end, uint64_t length, rt_at at) {
     if (start > end || end > length) rt_panic_part(start, end, length, at);
 }
 
-static inline uint64_t rt_range_length(bool in_order, uint64_t length, rt_at at) {
-    if (!in_order) rt_panic("this range ends before it starts", at);
-    return length;
-}
-
-static inline uint64_t rt_range_length_128(bool in_order, rt_u128 length, rt_at at) {
-    if (!in_order) rt_panic("this range ends before it starts", at);
-    if (length > UINT64_MAX) rt_panic("this range is too long", at);
-    return (uint64_t)length;
-}
-
-static inline void *rt_aligned(const void *pointer, uint64_t alignment, rt_at at) {
+static inline void rt_aligned(const void *pointer, uint64_t alignment, rt_at at) {
     if ((uintptr_t)pointer % alignment != 0) rt_panic("this pointer isn't aligned for its new type", at);
-    return (void *)pointer;
 }
 
 #define RT_MUL(a, b, r) __builtin_mul_overflow(a, b, r)
