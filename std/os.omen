@@ -182,13 +182,13 @@ const everyone_can_enter = 0x1ff;
 // Everywhere else they are passed like the others.
 const open_with = if builtin.os == .macos && builtin.arch == .aarch64 {
     struct {
-        const open = extern fn(
+        const c_open = extern("open") fn(
             path: [*]const u8, bits: i32,
             _: usize, _: usize, _: usize, _: usize, _: usize, _: usize,
             permissions: u32,
         ) i32;
         pub const call = fn(path: [*]const u8, bits: i32, permissions: u32) i32 {
-            return open(path, bits, 0, 0, 0, 0, 0, 0, permissions);
+            return c_open(path, bits, 0, 0, 0, 0, 0, 0, permissions);
         };
     }.call
 } else {

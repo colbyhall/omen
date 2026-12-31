@@ -106,7 +106,23 @@ pub const Scope = struct {
     file: ?*const File = .none,
     // Whether names may be missing, because of a mistake that was already reported.
     is_broken: bool = false,
-    names: HashMap([]const u8, Entry) = .empty,
+    // Set for a later part of `a | b`, which has the same name as the first part. That
+    // one is in the scope around it.
+    is_alternative: bool = false,
+    names: HashMap([]const u8, Name) = .empty,
+
+    // What has this name in the scopes around this one. `only_locals` leaves out what is
+    // declared in a file or a type.
+    const find_outer = fn(self: *const Scope, name: []const u8, only_locals: bool) ?Name {
+        var next = self.parent;
+        while const .some(scope) = next {
+            if const .some(found) = scope.names.get(name) {
+                if !only_locals || !found.entry.is_declaration() { return .some(found); }
+            }
+            next = scope.parent;
+        }
+        return .none;
+    };
 
     pub const find_file = fn(self: *const Scope) *const File {
         var scope = self;
@@ -118,12 +134,17 @@ pub const Scope = struct {
     };
 };
 
+pub const Name = struct { entry: Entry, span: Span };
+
 pub const Entry = union(enum) {
     constant: struct { type: Type, value: Value },
     local: *typed.Local,
     global: *Declaration,
     // It has a mistake that was already reported.
     broken,
+
+    // Whether it is in a file or a type, and not in a function.
+    const is_declaration = fn(self: Entry) bool { return self == .global || self == .broken; };
 };
 
 // How the code being checked came to be needed, innermost first. Mistakes in generic
@@ -206,6 +227,8 @@ const Context = struct {
     in_defer: bool = false,
     // Whether the code only runs while compiling.
     in_comptime: bool = true,
+    // Whether the name being declared is in a pattern.
+    in_pattern: bool = false,
     trace: ?*const Trace = .none,
 };
 
@@ -485,10 +508,41 @@ pub const Checker = struct {
         if self.built_in.contains(name) {
             return .err(self.fail(span, "'{s}' is the name of a built-in type", .{name}));
         }
-        const names = &self.context.scope.names;
-        if names.contains(name) { return .err(self.fail(span, "'{s}' is already declared here", .{name})); }
-        names.put(self.gpa, name, entry);
+        const scope = self.context.scope;
+        var first = scope;
+        while first.is_alternative {
+            const .some(parent) = first.parent else { break; };
+            first = parent;
+        }
+        const same = scope.names.get(name);
+        // Types can have functions with the same name as something outside them.
+        const earlier = if same == .none { first.find_outer(name, entry.is_declaration()) } else { same };
+        if const .some(found) = earlier {
+            const places: []const Span = &.{found.span};
+            // Without parentheses, a name in a pattern is compared.
+            if self.context.in_pattern {
+                const text = "there is already something named '{s}', and a name in the parentheses of a pattern is always a new one";
+                return .err(self.fail_name(span, text, name, places));
+            }
+            return .err(self.fail_name(span, "there is already something named '{s}'", name, places));
+        }
+        scope.names.put(self.gpa, name, .{ .entry = entry, .span = span });
         return .ok;
+    };
+
+    // It is the same mistake however the code came to be needed.
+    const fail_name = fn(self: *Checker, span: Span, comptime format: []const u8, name: []const u8, declared: []const Span) Failed {
+        const trace = self.context.trace;
+        defer self.context.trace = trace;
+        self.context.trace = .none;
+        const count = self.diagnostics.items.len;
+        const failed = self.fail(span, format, .{name});
+        if self.diagnostics.items.len > count {
+            const places = self.gpa.alloc(Span, declared.len);
+            mem.copy(Span, places, declared);
+            self.diagnostics.items[count].declared = places;
+        }
+        return failed;
     };
 
     pub const check_name = fn(self: *Checker, span: Span, name: []const u8) Checked(*Node) {
@@ -496,7 +550,15 @@ pub const Checker = struct {
         var next: ?*Scope = .some(self.context.scope);
         var is_broken = false;
         while const .some(scope) = next {
-            if const .some(entry) = scope.names.get(name) { return self.use_entry(span, name, entry); }
+            if const .some(found) = scope.names.get(name) {
+                if found.entry.is_declaration() {
+                    if const .some(other) = scope.find_outer(name, false) {
+                        const text = "'{s}' can mean two things here; write its type in front of it, or rename one of them";
+                        return .err(self.fail_name(span, text, name, &.{ found.span, other.span }));
+                    }
+                }
+                return self.use_entry(span, name, found.entry);
+            }
             if scope.is_broken { is_broken = true; }
             next = scope.parent;
         }
@@ -527,13 +589,13 @@ pub const Checker = struct {
     pub const namespace_member = fn(self: *Checker, span: Span, t: Type, name: []const u8) Checked(*Node) {
         if const .container(container) = t {
             if const .some(source) = self.sources.get(container) {
-                if const .some(entry) = source.scope.names.get(name) {
-                    const .global(declaration) = entry else { return .err(.failed); };
+                if const .some(found) = source.scope.names.get(name) {
+                    const .global(declaration) = found.entry else { return .err(.failed); };
                     const file = source.scope.find_file();
                     if !declaration.is_pub && self.context.scope.find_file() != file {
                         return .err(self.fail(span, "'{s}' is private to {s}, because it isn't 'pub'", .{ name, file.path }));
                     }
-                    return self.use_entry(span, name, entry);
+                    return self.use_entry(span, name, found.entry);
                 }
                 if source.scope.is_broken { return .err(.failed); }
             }
@@ -648,9 +710,9 @@ pub const Checker = struct {
     const find_main = fn(self: *Checker, file_type: Type) Checked(*typed.Function) {
         const .container(container) = file_type else { @panic("a file is a struct"); };
         const .some(source) = self.sources.get(container) else { @panic("a file has a scope"); };
-        const .some(.global(declaration)) = source.scope.names.get("main") else {
-            return .err(self.fail(.{ .start = 0, .end = 0 }, "the program needs a 'main' function", .{}));
-        };
+        const missing = "the program needs a 'main' function";
+        const .some(found) = source.scope.names.get("main") else { return .err(self.fail(.{ .start = 0, .end = 0 }, missing, .{})); };
+        const .global(declaration) = found.entry else { return .err(self.fail(.{ .start = 0, .end = 0 }, missing, .{})); };
         const span = declaration.source.span;
         const .function(function) = declaration.value else { return .err(self.fail(span, "'main' must be a function", .{})); };
         if !declaration.type.eql(self.function_type(&.{}, .void)) {

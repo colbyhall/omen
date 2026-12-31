@@ -1,0 +1,99 @@
+tests/bare/wrong/reused.omen:6:66: error: there is already something named 'quit', and a name in the parentheses of a pattern is always a new one
+    const in_pattern = fn(key: Key) bool { return switch key { .code(quit) => true, _ => false }; };
+                                                                     ^^^^
+tests/bare/wrong/reused.omen:4:1: note: declared here
+    const quit: u8 = 113;
+    ^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/reused.omen:7:52: error: there is already something named 'user', and a name in the parentheses of a pattern is always a new one
+    const in_if = fn(user: ?i32) void { if const .some(user) = user { } };
+                                                       ^^^^
+tests/bare/wrong/reused.omen:7:18: note: declared here
+    const in_if = fn(user: ?i32) void { if const .some(user) = user { } };
+                     ^^^^
+tests/bare/wrong/reused.omen:8:58: error: there is already something named 'user', and a name in the parentheses of a pattern is always a new one
+    const in_while = fn(user: ?i32) void { while const .some(*user) = user { } };
+                                                             ^^^^^
+tests/bare/wrong/reused.omen:8:21: note: declared here
+    const in_while = fn(user: ?i32) void { while const .some(*user) = user { } };
+                        ^^^^
+tests/bare/wrong/reused.omen:9:53: error: there is already something named 'user', and a name in the parentheses of a pattern is always a new one
+    const in_unwrap = fn(user: ?i32) void { const .some(user) = user else { return; }; };
+                                                        ^^^^
+tests/bare/wrong/reused.omen:9:22: note: declared here
+    const in_unwrap = fn(user: ?i32) void { const .some(user) = user else { return; }; };
+                         ^^^^
+tests/bare/wrong/reused.omen:10:69: error: there is already something named 'quit', and a name in the parentheses of a pattern is always a new one
+    const in_else = fn(key: Key) void { const .code(c) = key else .both(quit) { return; }; };
+                                                                        ^^^^
+tests/bare/wrong/reused.omen:4:1: note: declared here
+    const quit: u8 = 113;
+    ^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/reused.omen:11:52: error: there is already something named 'user', and a name in the parentheses of a pattern is always a new one
+    const in_defer = fn(user: ?i32) ?i32 { defer(.some(user)) { } return user; };
+                                                       ^^^^
+tests/bare/wrong/reused.omen:11:21: note: declared here
+    const in_defer = fn(user: ?i32) ?i32 { defer(.some(user)) { } return user; };
+                        ^^^^
+tests/bare/wrong/reused.omen:12:64: error: there is already something named 'quit', and a name in the parentheses of a pattern is always a new one
+    const in_parts = fn(key: ??u8) void { switch key { .some(.some(quit)) | .some(.some(quit)) => {}, _ => {} } };
+                                                                   ^^^^
+tests/bare/wrong/reused.omen:4:1: note: declared here
+    const quit: u8 = 113;
+    ^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/reused.omen:13:43: error: there is already something named 'quit'
+    const in_for = fn(items: []u8) void { for quit, *items in items, items { } };
+                                              ^^^^
+tests/bare/wrong/reused.omen:4:1: note: declared here
+    const quit: u8 = 113;
+    ^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/reused.omen:14:48: error: there is already something named 'x'
+    const in_block = fn() void { var x: i32 = 1; { const x = 2; } };
+                                                   ^^^^^^^^^^^^
+tests/bare/wrong/reused.omen:14:30: note: declared here
+    const in_block = fn() void { var x: i32 = 1; { const x = 2; } };
+                                 ^^^^^^^^^^^^^^^
+tests/bare/wrong/reused.omen:15:21: error: there is already something named 'quit'
+    const in_param = fn(quit: i32) void { };
+                        ^^^^
+tests/bare/wrong/reused.omen:4:1: note: declared here
+    const quit: u8 = 113;
+    ^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/reused.omen:16:30: error: there is already something named 'quit'
+    const in_known = fn(comptime quit: i32, in_block: anytype) void { };
+                                 ^^^^
+tests/bare/wrong/reused.omen:4:1: note: declared here
+    const quit: u8 = 113;
+    ^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/reused.omen:18:36: error: there is already something named 'x'
+    const in_local = fn(x: i32) void { var x: i32 = 2; };
+                                       ^^^^^^^^^^^^^^^
+tests/bare/wrong/reused.omen:18:21: note: declared here
+    const in_local = fn(x: i32) void { var x: i32 = 2; };
+                        ^
+tests/bare/wrong/reused.omen:22:22: error: there is already something named 'x'
+        const inner = fn(x: i32) void { };
+                         ^
+tests/bare/wrong/reused.omen:21:19: note: declared here
+    const nested = fn(x: i32) void {
+                      ^
+tests/bare/wrong/reused.omen:25:28: error: there is already something named 'x'
+        const Inner = struct { const x = 1; };
+                               ^^^^^^^^^^^^
+tests/bare/wrong/reused.omen:24:24: note: declared here
+    const nested_type = fn(x: i32) void {
+                           ^
+tests/bare/wrong/reused.omen:27:83: error: there is already something named 'T'
+    const List = fn(comptime T: type) type { return struct { items: T, const add = fn(T: i32, add: i32) void { }; }; };
+                                                                                      ^
+tests/bare/wrong/reused.omen:27:26: note: declared here
+    const List = fn(comptime T: type) type { return struct { items: T, const add = fn(T: i32, add: i32) void { }; }; };
+                             ^
+tests/bare/wrong/reused.omen:35:46: error: 'reset' can mean two things here; write its type in front of it, or rename one of them
+        const clear = fn() void { Timer.reset(); reset(); };
+                                                 ^^^^^
+tests/bare/wrong/reused.omen:34:5: note: declared here
+        const reset = fn() void { };
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/reused.omen:32:1: note: declared here
+    const reset = fn() void { };
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

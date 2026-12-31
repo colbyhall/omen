@@ -14,7 +14,7 @@ const ByScore = struct {
     pub const less = fn(self: ByScore, a: usize, b: usize) bool { return self.scores[a] < self.scores[b]; };
 };
 
-const algo = fn(gpa: std.mem.Allocator) void {
+const show_algo = fn(gpa: std.mem.Allocator) void {
     const algo = std.algo;
     var numbers: [4]i32 = .{ 3, -1, 5, 2 };
     algo.sort(&numbers);
@@ -49,7 +49,7 @@ const algo = fn(gpa: std.mem.Allocator) void {
     //== .{ 2, 0, 1 }
 };
 
-const string = fn(gpa: std.mem.Allocator) void {
+const show_string = fn(gpa: std.mem.Allocator) void {
     const string = std.string;
     const text = " Src/std/std.omen ";
     const path = string.trim(text);
@@ -185,7 +185,7 @@ const memory = fn() void {
     if const .some(more) = gpa.remap(some, 9) { gpa.free(more); } else { gpa.free(some); }
 };
 
-const text = fn(gpa: std.mem.Allocator) void {
+const show_text = fn(gpa: std.mem.Allocator) void {
     const fmt = std.fmt;
     var buffer: [4]u8 = @splat(0);
     print("{any} {any}\n", .{ fmt.into(&buffer, "{d}", .{12}), fmt.into(&buffer, "{d}", .{12345}) });
@@ -215,10 +215,10 @@ const streams = fn() void {
 
 const main = fn() void {
     const gpa = std.heap.default;
-    algo(gpa);
-    string(gpa);
+    show_algo(gpa);
+    show_string(gpa);
     collections(gpa);
     memory();
-    text(gpa);
+    show_text(gpa);
     streams();
 };

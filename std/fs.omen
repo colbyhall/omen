@@ -34,12 +34,12 @@ pub const Entry = struct {
 pub const read = fn(gpa: Allocator, path: []const u8) Result([]u8) {
     const file = try(.ok) File.open(path, .reading);
     defer file.close();
-    const info = try(.ok) file.info();
+    const about = try(.ok) file.info();
     var bytes: array_list.ArrayList(u8) = .empty;
     defer(.err(_)) bytes.deinit(gpa);
     // The size is only a hint: the file can change, and some don't have one. With
     // one more byte the end is found without getting more memory.
-    bytes.reserve(gpa, @cast(usize, info.size) + 1);
+    bytes.reserve(gpa, @cast(usize, about.size) + 1);
     while true {
         bytes.reserve(gpa, 1);
         const part = try(.ok) file.read(bytes.items.ptr[bytes.items.len..bytes.capacity]);

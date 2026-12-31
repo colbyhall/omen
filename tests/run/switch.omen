@@ -188,8 +188,8 @@ pub const main = fn() void {
 
     const two = Expr.number(2);
     const minus = Expr.negate(&two);
-    const sum = Expr.add(.{ .left = &minus, .right = &.number(5) });
-    show(sum.eval()); //= 3
+    const both = Expr.add(.{ .left = &minus, .right = &.number(5) });
+    show(both.eval()); //= 3
 
     for c in "7x _?" { show(kind(c)); } //= digit letter space letter other
     show(number_len("12.50.1")); //= 5

@@ -4,9 +4,12 @@ tests/bare/wrong/names.omen:4:22: error: can't read 'tests/bare/wrong/names/miss
 tests/bare/wrong/names.omen:8:11: error: unknown name 'unknown'
     const a = unknown;
               ^^^^^^^
-tests/bare/wrong/names.omen:9:1: error: 'a' is already declared here
+tests/bare/wrong/names.omen:9:1: error: there is already something named 'a'
     const a = 5;
     ^^^^^^^^^^^^
+tests/bare/wrong/names.omen:8:1: note: declared here
+    const a = unknown;
+    ^^^^^^^^^^^^^^^^^^
 tests/bare/wrong/names.omen:10:1: error: 'i32' is the name of a built-in type
     const i32 = 5;
     ^^^^^^^^^^^^^^
@@ -52,15 +55,24 @@ tests/bare/wrong/names.omen:29:14: error: 'r' is a 'var', so its value isn't kno
 tests/bare/wrong/names.omen:30:19: error: expected []const u8, found a whole number
     const s = @import(5);
                       ^
-tests/bare/wrong/names.omen:35:5: error: 'x' is already declared here
+tests/bare/wrong/names.omen:35:5: error: there is already something named 'x'
         const x = 2;
         ^^^^^^^^^^^^
-tests/bare/wrong/names.omen:39:30: error: 'x' is already declared here
+tests/bare/wrong/names.omen:34:5: note: declared here
+        const x = 1;
+        ^^^^^^^^^^^^
+tests/bare/wrong/names.omen:39:27: error: there is already something named 'x'
     const locals = fn(x: i32, x: u8, u8: i32) void {
-                                 ^^
-tests/bare/wrong/names.omen:47:9: error: 'y' is already declared here
-            var y: i32 = 3;
-            ^^^^^^^^^^^^^^^
+                              ^
+tests/bare/wrong/names.omen:39:19: note: declared here
+    const locals = fn(x: i32, x: u8, u8: i32) void {
+                      ^
+tests/bare/wrong/names.omen:43:5: error: there is already something named 'x'
+        const x = x;
+        ^^^^^^^^^^^^
+tests/bare/wrong/names.omen:42:24: note: declared here
+    const more_locals = fn(x: i32) void {
+                           ^
 tests/bare/wrong/names.omen:52:15: error: '_' can only be assigned to
         const x = _;
                   ^

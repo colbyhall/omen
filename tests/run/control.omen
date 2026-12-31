@@ -32,6 +32,13 @@ const find = fn(limit: i32) i32 {
     }
 };
 
+// Types can have functions with the same name as something outside them.
+const reset = fn() i32 { return 1; };
+const Timer = struct {
+    const reset = fn(self: Timer) i32 { return 2; };
+    const twice = fn(self: Timer) i32 { return self.reset() + Timer.reset(self); };
+};
+
 pub const main = fn() void {
     // Operands run from left to right, whatever C does.
     show(say(1) - say(2) * say(3)); //= 1 2 3 -5
@@ -79,13 +86,14 @@ pub const main = fn() void {
         show(k); //= 1 3
     }
 
-    // Names can be reused in an inner block.
-    const y = 1;
+    // A name can be used again once its block has ended.
     if true {
         const y = 2;
         show(y); //= 2
     }
+    const y = 1;
     show(y); //= 1
+    show(reset() + Timer.twice(.{})); //= 5
 
     // Functions can be declared inside functions, and don't clash with C.
     const int = fn(double: i32) i32 { return double * 2; };

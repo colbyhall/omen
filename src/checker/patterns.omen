@@ -67,7 +67,8 @@ pub const bind_known = fn(self: *Checker, pattern: Pattern, value: *Value) void 
     switch pattern {
         .bind(bind) => {
             const known: Value = if bind.by_pointer { .pointer(value) } else { value.* };
-            self.context.scope.names.put(self.gpa, bind.local.name, .constant(.{ .type = bind.local.type, .value = known }));
+            const .some(named) = self.context.scope.names.get_pointer(bind.local.name) else { @panic("the name of a pattern is declared"); };
+            named.entry = .constant(.{ .type = bind.local.type, .value = known });
         },
         .variant(v) => if const .some(inner) = v.payload {
             const .variant(found) = value.* else { @panic("expected a variant"); };
@@ -99,6 +100,8 @@ pub const check_pattern = fn(self: *Checker, source: *const ast.Pattern, t: Type
                 t
             };
             const local = self.new_local(name.name, local_type, context.is_var);
+            self.context.in_pattern = true;
+            defer self.context.in_pattern = false;
             try(.ok) self.declare(span, name.name, .local(local));
             return .ok(.bind(.{ .local = local, .by_pointer = name.by_pointer }));
         },
@@ -133,6 +136,7 @@ pub const check_pattern = fn(self: *Checker, source: *const ast.Pattern, t: Type
             patterns[0] = try(.ok) self.check_pattern(sources[0], t, context);
             for one, *pattern in sources[1..], patterns[1..] {
                 self.push_scope();
+                self.context.scope.is_alternative = true;
                 const checked = self.check_pattern(one, t, context);
                 self.pop_scope();
                 pattern.* = try(.ok) same_name(self, one.span, patterns[0].name(), try(.ok) checked);
@@ -375,8 +379,8 @@ pub const check_unwrap = fn(
         out.append(self.gpa, .unwrap(.{ .operand = operand, .pattern = pattern, .else_pattern = else_pattern, .else_ = body }));
     }
     if const .some(bind) = pattern.name() {
-        const .some(entry) = names.names.get(bind.local.name) else { @panic("the name of a pattern is declared"); };
-        try(.ok) self.declare(pattern_source.span, bind.local.name, entry);
+        const .some(named) = names.names.get(bind.local.name) else { @panic("the name of a pattern is declared"); };
+        try(.ok) self.declare(named.span, bind.local.name, named.entry);
     }
     return .ok(false);
 };

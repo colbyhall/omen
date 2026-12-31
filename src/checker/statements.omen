@@ -499,7 +499,7 @@ pub const check_comptime_for = fn(
                 const .some(number) = input.first.add(.of(i)) else { @panic("this number is in the range"); };
                 try(.ok) self.int_value(span, input.type, number)
             };
-            try(.ok) self.declare(span, name.name, .constant(.{ .type = input.type, .value = value }));
+            try(.ok) self.declare(name.span, name.name, .constant(.{ .type = input.type, .value = value }));
         }
 
         const round = self.create(typed.Block.{ .id = self.new_id() });
@@ -574,7 +574,7 @@ pub const check_for = fn(
     if !has_length { return .err(self.fail(span, "this loop has no end; give one of its ranges an end", .{})); }
     for name, input in names, inputs {
         if std.mem.eql(u8, name.name, "_") { continue; }
-        try(.ok) self.declare(span, name.name, .local(input.local));
+        try(.ok) self.declare(name.span, name.name, .local(input.local));
     }
 
     const loop = self.create(typed.Loop.{ .id = self.new_id(), .kind = .for_(inputs) });

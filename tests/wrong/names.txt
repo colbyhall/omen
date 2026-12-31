@@ -4,9 +4,12 @@ tests/wrong/names.omen:5:60: error: unknown name 'x'
 tests/wrong/names.omen:6:53: error: 'a' can't be changed; only a 'var' can
     const f2 = fn(a: i32, b: u8, c: bool, d: f64) i32 { a = 1; return a; };
                                                         ^
-tests/wrong/names.omen:7:66: error: 'a' is already declared here
+tests/wrong/names.omen:7:53: error: there is already something named 'a'
     const f3 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const a = 1; const a = 2; return a; };
-                                                                     ^^^^^^^^^^^^
+                                                        ^^^^^^^^^^^^
+tests/wrong/names.omen:7:15: note: declared here
+    const f3 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const a = 1; const a = 2; return a; };
+                  ^
 tests/wrong/names.omen:8:53: error: 'i32' is the name of a built-in type
     const f4 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const i32 = 1; return a; };
                                                         ^^^^^^^^^^^^^^

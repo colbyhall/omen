@@ -13,9 +13,12 @@ tests/wrong/unwrap.omen:8:162: error: this can never match, since the pattern be
 tests/wrong/unwrap.omen:9:147: error: this always matches, so 'else' would never run
     const c5 = struct { const U = union(enum) { n: i32, b: bool, none }; const One = union(enum) { a: i32 }; const f = fn(u: U, one: One) i32 { const .a(x) = one else { return 0; }; return x; }; };
                                                                                                                                                       ^^^^^
-tests/wrong/unwrap.omen:10:160: error: 'x' is already declared here
+tests/wrong/unwrap.omen:10:163: error: there is already something named 'x', and a name in the parentheses of a pattern is always a new one
     const c6 = struct { const U = union(enum) { n: i32, b: bool, none }; const One = union(enum) { a: i32 }; const f = fn(u: U, one: One) i32 { const x = 1; const .n(x) = u else { return 0; }; return x; }; };
-                                                                                                                                                                   ^^^^^
+                                                                                                                                                                      ^
+tests/wrong/unwrap.omen:10:141: note: declared here
+    const c6 = struct { const U = union(enum) { n: i32, b: bool, none }; const One = union(enum) { a: i32 }; const f = fn(u: U, one: One) i32 { const x = 1; const .n(x) = u else { return 0; }; return x; }; };
+                                                                                                                                                ^^^^^^^^^^^^
 tests/wrong/unwrap.omen:11:177: error: 'x' can't be changed; only a 'var' can
     const c7 = struct { const U = union(enum) { n: i32, b: bool, none }; const One = union(enum) { a: i32 }; const f = fn(u: U, one: One) i32 { const .n(x) = u else { return 0; }; x = 1; return x; }; };
                                                                                                                                                                                     ^

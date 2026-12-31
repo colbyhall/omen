@@ -1,0 +1,47 @@
+// A name can't be used for something else where it can already be seen.
+
+const Key = union(enum) { code: u8, both: struct { a: u8 }, none };
+const quit: u8 = 113;
+
+const in_pattern = fn(key: Key) bool { return switch key { .code(quit) => true, _ => false }; };
+const in_if = fn(user: ?i32) void { if const .some(user) = user { } };
+const in_while = fn(user: ?i32) void { while const .some(*user) = user { } };
+const in_unwrap = fn(user: ?i32) void { const .some(user) = user else { return; }; };
+const in_else = fn(key: Key) void { const .code(c) = key else .both(quit) { return; }; };
+const in_defer = fn(user: ?i32) ?i32 { defer(.some(user)) { } return user; };
+const in_parts = fn(key: ??u8) void { switch key { .some(.some(quit)) | .some(.some(quit)) => {}, _ => {} } };
+const in_for = fn(items: []u8) void { for quit, *items in items, items { } };
+const in_block = fn() void { var x: i32 = 1; { const x = 2; } };
+const in_param = fn(quit: i32) void { };
+const in_known = fn(comptime quit: i32, in_block: anytype) void { };
+const uses_known = fn() void { in_known(1, 2); };
+const in_local = fn(x: i32) void { var x: i32 = 2; };
+
+// Also around a function or a type inside this one.
+const nested = fn(x: i32) void {
+    const inner = fn(x: i32) void { };
+};
+const nested_type = fn(x: i32) void {
+    const Inner = struct { const x = 1; };
+};
+const List = fn(comptime T: type) type { return struct { items: T, const add = fn(T: i32, add: i32) void { }; }; };
+const uses_list = List(i32).add;
+
+// Two types can have functions with the same name, and so can a type and its file. But
+// then it has to be clear which one is meant.
+const reset = fn() void { };
+const Timer = struct {
+    const reset = fn() void { };
+    const clear = fn() void { Timer.reset(); reset(); };
+};
+
+// Fine: the first one has ended.
+const one_by_one = fn(user: ?i32) i32 {
+    { const x = 1; }
+    if const .some(x) = user { return x; }
+    for x in 0..3 { }
+    const x = 3;
+    return x;
+};
+
+const main = fn() void { };

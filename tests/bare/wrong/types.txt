@@ -1,80 +1,80 @@
 tests/bare/wrong/types.omen:3:16: error: expected i32, found bool
-    const a: i32 = true;
+    const A: i32 = true;
                    ^^^^
 tests/bare/wrong/types.omen:4:17: error: expected bool, found a whole number
-    const b: bool = 5;
+    const B: bool = 5;
                     ^
 tests/bare/wrong/types.omen:5:15: error: 256 doesn't fit in u8
-    const c: u8 = 256;
+    const C: u8 = 256;
                   ^^^
 tests/bare/wrong/types.omen:6:15: error: -129 doesn't fit in i8
-    const d: i8 = -129;
+    const D: i8 = -129;
                   ^^^^
 tests/bare/wrong/types.omen:7:10: error: expected a type, found a whole number
-    const e: 5 = 5;
+    const E: 5 = 5;
              ^
 tests/bare/wrong/types.omen:8:16: error: expected i32, found a decimal number; use '@cast(i32, ...)' to convert it
-    const f: i32 = 1.5;
+    const F: i32 = 1.5;
                    ^^^
 tests/bare/wrong/types.omen:9:10: error: 'noreturn' only works as what a function returns
-    const g: noreturn = 5;
+    const G: noreturn = 5;
              ^^^^^^^^
 tests/bare/wrong/types.omen:10:17: error: this value isn't used; assign it to '_' to ignore it
-    const h: void = 5;
+    const H: void = 5;
                     ^
-tests/bare/wrong/types.omen:11:11: error: this has no value to give 'i'
-    const i = nothing();
+tests/bare/wrong/types.omen:11:11: error: this has no value to give 'I'
+    const I = nothing();
               ^^^^^^^^^
 tests/bare/wrong/types.omen:12:17: error: expected a type, found a whole number
-    const j: type = 5;
+    const J: type = 5;
                     ^
 tests/bare/wrong/types.omen:13:16: error: expected i32, found a type
-    const k: i32 = i32;
+    const K: i32 = i32;
                    ^^^
 tests/bare/wrong/types.omen:14:15: error: division by zero
-    const l = 1 / 0;
+    const L = 1 / 0;
                   ^
 tests/bare/wrong/types.omen:15:17: error: division by zero
-    const m = 1.0 / 0;
+    const M = 1.0 / 0;
                     ^
 tests/bare/wrong/types.omen:16:15: error: division by zero
-    const n = 5 % 0;
+    const N = 5 % 0;
                   ^
 tests/bare/wrong/types.omen:17:16: error: can't shift a whole number by 128 bits
-    const o = 1 << 128;
+    const O = 1 << 128;
                    ^^^
 tests/bare/wrong/types.omen:18:16: error: -1 doesn't fit in u64
-    const p = 1 << -1;
+    const P = 1 << -1;
                    ^^
 tests/bare/wrong/types.omen:19:27: error: can't shift u8 by 8 bits
-    const q = @cast(u8, 1) << 8;
+    const Q = @cast(u8, 1) << 8;
                               ^
 tests/bare/wrong/types.omen:20:16: error: expected a whole number of bits, found a decimal number
-    const r = 1 << 1.5;
+    const R = 1 << 1.5;
                    ^^^
 tests/bare/wrong/types.omen:21:11: error: this operator only works on whole numbers, not a decimal number
-    const s = 1.5 & 2;
+    const S = 1.5 & 2;
               ^^^^^^^
 tests/bare/wrong/types.omen:22:11: error: this operator only works on whole numbers, not a decimal number
-    const t = 1.5 +% 2;
+    const T = 1.5 +% 2;
               ^^^^^^^^
 tests/bare/wrong/types.omen:23:11: error: expected a number, found bool
-    const u = true + 1;
+    const U = true + 1;
               ^^^^
 tests/bare/wrong/types.omen:24:15: error: expected a number, found a type
-    const v = 1 + i32;
+    const V = 1 + i32;
                   ^^^
 tests/bare/wrong/types.omen:25:11: error: bool can't be compared like this
-    const w = true < false;
+    const W = true < false;
               ^^^^^^^^^^^^
 tests/bare/wrong/types.omen:26:11: error: a whole number and bool don't mix
-    const x = 1 == true;
+    const X = 1 == true;
               ^^^^^^^^^
 tests/bare/wrong/types.omen:27:11: error: a type can't be compared like this
-    const y = i32 < u8;
+    const Y = i32 < u8;
               ^^^^^^^^
 tests/bare/wrong/types.omen:28:12: error: expected bool, found a whole number
-    const z = !5;
+    const Z = !5;
                ^
 tests/bare/wrong/types.omen:29:13: error: '~' needs an integer with a type, found a whole number
     const aa = ~5;

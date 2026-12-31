@@ -1,80 +1,80 @@
 tests/bare/wrong/builtins.omen:3:11: error: '@missing' is unknown or not supported by the compiler yet
-    const a = @missing(5);
+    const A = @missing(5);
               ^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:4:11: error: '@cast' takes 2 argument(s), found 1
-    const b = @cast(i32);
+    const B = @cast(i32);
               ^^^^^^^^^^
 tests/bare/wrong/builtins.omen:5:17: error: expected a type, found a whole number
-    const c = @cast(5, 5);
+    const C = @cast(5, 5);
                     ^
 tests/bare/wrong/builtins.omen:6:11: error: '@cast' converts between numbers, not from a whole number to bool
-    const d = @cast(bool, 5);
+    const D = @cast(bool, 5);
               ^^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:7:11: error: '@cast' converts between numbers, not from bool to i32
-    const e = @cast(i32, true);
+    const E = @cast(i32, true);
               ^^^^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:8:11: error: 256 doesn't fit in u8
-    const f = @cast(u8, 256);
+    const F = @cast(u8, 256);
               ^^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:9:11: error: -1 doesn't fit in u8
-    const g = @cast(u8, -1.5);
+    const G = @cast(u8, -1.5);
               ^^^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:10:11: error: this doesn't fit in u8
-    const h = @cast(u8, 1e40);
+    const H = @cast(u8, 1e40);
               ^^^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:11:11: error: this doesn't fit in i32
-    const i = @cast(i32, v);
+    const I = @cast(i32, V);
               ^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:12:11: error: '@truncate' goes from an integer to a smaller one, not from a decimal number to u8
-    const j = @truncate(u8, 5.5);
+    const J = @truncate(u8, 5.5);
               ^^^^^^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:13:11: error: '@truncate' goes from an integer to a smaller one, not from a whole number to u8
-    const k = @truncate(u8, 5);
+    const K = @truncate(u8, 5);
               ^^^^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:14:11: error: '@truncate' goes from an integer to a smaller one, not from u8 to u32
-    const l = @truncate(u32, @cast(u8, 5));
+    const L = @truncate(u32, @cast(u8, 5));
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:15:11: error: '@truncate' goes from an integer to a smaller one, not from u8 to bool
-    const m = @truncate(bool, @cast(u8, 5));
+    const M = @truncate(bool, @cast(u8, 5));
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:16:11: error: '@bitCast' makes numbers and packed structs, not bool
-    const n = @bitCast(bool, 5);
+    const N = @bitCast(bool, 5);
               ^^^^^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:17:24: error: a decimal number has 32 or 64 bits, but u8 has 8
-    const o = @bitCast(u8, 1.5);
+    const O = @bitCast(u8, 1.5);
                            ^^^
 tests/bare/wrong/builtins.omen:18:24: error: 256 doesn't fit in u8
-    const p = @bitCast(u8, 256);
+    const P = @bitCast(u8, 256);
                            ^^^
 tests/bare/wrong/builtins.omen:19:11: error: u8 has 8 bits, but i32 has 32
-    const q = @bitCast(i32, @cast(u8, 5));
+    const Q = @bitCast(i32, @cast(u8, 5));
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:20:25: error: '@bitCast' takes numbers and packed structs, not bool
-    const r = @bitCast(f32, true);
+    const R = @bitCast(f32, true);
                             ^^^^
 tests/bare/wrong/builtins.omen:21:11: error: a type only exists while compiling, so it has no size
-    const s = @sizeOf(type);
+    const S = @sizeOf(type);
               ^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:22:11: error: void isn't stored anywhere, so it has no size
-    const t = @sizeOf(void);
+    const T = @sizeOf(void);
               ^^^^^^^^^^^^^
 tests/bare/wrong/builtins.omen:23:20: error: expected a type, found a whole number
-    const u = @alignOf(5);
+    const U = @alignOf(5);
                        ^
 tests/bare/wrong/builtins.omen:26:18: error: this number is too big
     const infinity = 1e999;
                      ^^^^^
 tests/bare/wrong/builtins.omen:27:19: error: this never finishes, so it has no type
-    const w = @TypeOf(never());
+    const W = @TypeOf(never());
                       ^^^^^^^
 tests/bare/wrong/builtins.omen:28:11: error: '@This' takes no arguments
-    const x = @This(5);
+    const X = @This(5);
               ^^^^^^^^
 tests/bare/wrong/builtins.omen:29:11: error: '@This' has to be called
-    const y = @This;
+    const Y = @This;
               ^^^^^
 tests/bare/wrong/builtins.omen:30:11: error: '@TypeOf' takes 1 argument(s), found 0
-    const z = @TypeOf();
+    const Z = @TypeOf();
               ^^^^^^^^^
 tests/bare/wrong/builtins.omen:31:12: error: fn(i32) type only exists while compiling, so it has no size
     const aa = @sizeOf(fn(i32) type);

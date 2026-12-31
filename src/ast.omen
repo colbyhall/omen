@@ -61,8 +61,9 @@ pub const Expr = struct {
 pub const StringPiece = struct { span: Span, text: []const u8 };
 pub const PointerType = struct { is_const: bool, child: *Expr };
 pub const Element = struct { name: ?[]const u8, value: *Expr };
-pub const Param = struct { is_comptime: bool, name: ?[]const u8, type: *Expr };
-pub const Name = struct { name: []const u8, by_pointer: bool };
+// `name_span` means nothing without a name.
+pub const Param = struct { is_comptime: bool, name: ?[]const u8, name_span: Span, type: *Expr };
+pub const Name = struct { name: []const u8, span: Span, by_pointer: bool };
 pub const Arm = struct { pattern: *Pattern, body: *Expr };
 
 // One input of a `for`: a value to loop over, or a range.

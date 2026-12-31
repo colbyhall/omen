@@ -77,6 +77,23 @@ for shape, i in shapes, 0.. { draw(shape, i); }
 `if const` and `while const` take a pattern, so they work with any union:
 `if const .circle(r) = shape { }`.
 
+### One name, one meaning
+
+As in Zig, a new name can't be one that can already be seen: not in an inner block, not
+as a parameter, and not in a pattern. After the block of a name has ended, it can be used
+again.
+
+```zig
+const quit: u8 = 113;
+
+if const .code(quit) = key { }   // error: this would not compare with 113
+if const .code(c) = key { }      // c is new
+if const .code(113) = key { }    // compares
+```
+
+A type can have functions with the same name as something outside it, such as `File.read`
+in a file that has a `read` of its own. Where both can be seen, `read` alone is an error.
+
 ### `switch`
 
 The keyword is `switch`, with patterns in the style of Rust's `match`.
@@ -599,8 +616,6 @@ Chosen while writing the type checker, not yet confirmed.
   something; `_ = half(3);` ignores it.
 - A variable needs a type when only a literal gives it one: `var x: i32 = 1;`, not
   `var x = 1;`. A `const` with a known value doesn't: `const x = 1;`.
-- An inner block can reuse a name from outside it. The same block can't declare a
-  name twice.
 - Operands and arguments run from left to right.
 - `/` on integers rounds toward zero, and `%` takes the sign of the left side.
 - A shift amount can be any integer type. Shifting by the full width or more

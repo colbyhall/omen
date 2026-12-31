@@ -161,7 +161,7 @@ const declare_param = fn(self: *Checker, function: *typed.Function, param: ast.P
         .is_var = false,
         .function = .some(function),
     });
-    try(.ok) self.declare(param.type.span, name, .local(local));
+    try(.ok) self.declare(param.name_span, name, .local(local));
     return .ok(local);
 };
 
@@ -314,7 +314,7 @@ const call_generic = fn(self: *Checker, span: Span, generic: *Generic, receiver:
             const outer = self.context.scope;
             self.context.scope = scope;
             defer self.context.scope = outer;
-            try(.ok) self.declare(param.type.span, name, .constant(.{ .type = value.type, .value = result }));
+            try(.ok) self.declare(param.name_span, name, .constant(.{ .type = value.type, .value = result }));
             if param.is_comptime { known_args.append(self.gpa, describe(self, value.type, result)); }
         } else {
             const saved = self.enter(scope, .some(trace));

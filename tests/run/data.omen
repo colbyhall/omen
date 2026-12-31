@@ -135,9 +135,9 @@ pub const main = fn() void {
 
     var last = Node.{ .value = 3, .next = .none };
     var middle = Node.{ .value = 2, .next = .some(&last) };
-    const first = Node.{ .value = 1, .next = .some(&middle) };
+    const front = Node.{ .value = 1, .next = .some(&middle) };
     last.value = 30;
-    var next: ?*const Node = .some(&first);
+    var next: ?*const Node = .some(&front);
     while const .some(node) = next {
         show(node.value); //= 1 2 30
         next = if const .some(n) = node.next { .some(n) } else { .none };

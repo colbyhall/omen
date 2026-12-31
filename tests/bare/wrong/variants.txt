@@ -139,6 +139,12 @@ tests/bare/wrong/variants.omen:53:52: error: this 'else' doesn't handle '.pair'
 tests/bare/wrong/variants.omen:54:54: error: this can never match, since the pattern before it handles it
     const e2 = fn(o: ?u8) void { const .some(x) = o else .some(y) { return; }; };
                                                          ^^^^^^^^
+tests/bare/wrong/variants.omen:55:42: error: there is already something named 'o', and a name in the parentheses of a pattern is always a new one
+    const e3 = fn(o: ?u8) void { const .some(o) = o else { return; }; };
+                                             ^
+tests/bare/wrong/variants.omen:55:15: note: declared here
+    const e3 = fn(o: ?u8) void { const .some(o) = o else { return; }; };
+                  ^
 tests/bare/wrong/variants.omen:56:70: error: expected u8, found bool
     const e4 = fn(o: ?u8) u8 { return switch o { .some(x) => x, .none => true }; };
                                                                          ^^^^
@@ -187,6 +193,12 @@ tests/bare/wrong/variants.omen:70:33: error: 'continue' needs a loop or a 'switc
 tests/bare/wrong/variants.omen:71:46: error: expected E, found a whole number
     const g1 = fn(e: ?E) void { switch e { .some(1) => {}, _ => {} } };
                                                  ^
+tests/bare/wrong/variants.omen:72:52: error: there is already something named 'n', and a name in the parentheses of a pattern is always a new one
+    const g2 = fn(e: ?E, n: E) void { switch e { .some(n) => {}, _ => {} } };
+                                                       ^
+tests/bare/wrong/variants.omen:72:22: note: declared here
+    const g2 = fn(e: ?E, n: E) void { switch e { .some(n) => {}, _ => {} } };
+                         ^
 tests/bare/wrong/variants.omen:73:71: error: expected i32, found bool
     const g3 = fn(e: E) i32 { return a: switch e { .a => 1, _ => break :a true }; };
                                                                           ^^^^

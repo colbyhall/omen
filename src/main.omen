@@ -175,6 +175,7 @@ const print_tokens = fn(source: []const u8) void {
 
 const print_diagnostic = fn(gpa: mem.Allocator, files: *const Files, diagnostic: parser.Diagnostic) void {
     print_message(gpa, files, diagnostic.span, "error", diagnostic.message);
+    for span in diagnostic.declared { print_message(gpa, files, span, "note", "declared here"); }
     for span in diagnostic.trace { print_message(gpa, files, span, "note", "needed here"); }
 };
 

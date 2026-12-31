@@ -97,9 +97,12 @@ tests/bare/wrong/flow.omen:36:57: error: i32 and u32 don't mix; convert one with
 tests/bare/wrong/flow.omen:37:43: error: the numbers in a range have no address, so remove the '*'
     const for_pointer = fn() void { for *x in 0..5 { } };
                                               ^
-tests/bare/wrong/flow.omen:38:31: error: 'x' is already declared here
+tests/bare/wrong/flow.omen:38:38: error: there is already something named 'x'
     const for_twice = fn() void { for x, x in 0..5, 0..5 { } };
-                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                         ^
+tests/bare/wrong/flow.omen:38:35: note: declared here
+    const for_twice = fn() void { for x, x in 0..5, 0..5 { } };
+                                      ^
 tests/bare/wrong/flow.omen:39:43: error: -1 doesn't fit in usize
     const for_negative = fn() void { for x in -1..5 { } };
                                               ^^

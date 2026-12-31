@@ -7,10 +7,10 @@ const testing = @import("testing.omen");
 
 // A copy with a zero at the end, which is part of the length. Pass its `ptr`
 // to C, and the whole of it to `free`.
-pub const string = fn(gpa: mem.Allocator, text: []const u8) []u8 {
-    const copy = gpa.alloc(u8, text.len + 1);
-    mem.copy(u8, copy[0..text.len], text);
-    copy[text.len] = 0;
+pub const string = fn(gpa: mem.Allocator, source: []const u8) []u8 {
+    const copy = gpa.alloc(u8, source.len + 1);
+    mem.copy(u8, copy[0..source.len], source);
+    copy[source.len] = 0;
     return copy;
 };
 

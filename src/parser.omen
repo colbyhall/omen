@@ -22,6 +22,8 @@ pub const Diagnostic = struct {
     message: []const u8,
     // How the code came to be needed, innermost first.
     trace: []const Span = &.{},
+    // Where the names that this is about were declared before.
+    declared: []const Span = &.{},
 };
 
 pub const Tree = struct {
@@ -671,7 +673,9 @@ const Parser = struct {
         var names: ArrayList(ast.Name) = .empty;
         while true {
             const by_pointer = self.eat(.star);
-            names.append(self.gpa, .{ .name = try(.ok) self.expect_name(), .by_pointer = by_pointer });
+            const name_start = self.start();
+            const name = try(.ok) self.expect_name();
+            names.append(self.gpa, .{ .name = name, .span = self.span_from(name_start), .by_pointer = by_pointer });
             if !self.eat(.comma) { break; }
         }
         try(.ok) self.expect(.kw_in);
@@ -788,7 +792,7 @@ const Parser = struct {
         if place == .payload && (is_name(self.peek()) || self.peek() == .star) {
             const by_pointer = self.eat(.star);
             const name = try(.ok) self.expect_name();
-            return .ok(self.new_pattern(from, .name(.{ .name = name, .by_pointer = by_pointer })));
+            return .ok(self.new_pattern(from, .name(.{ .name = name, .span = self.span_from(from), .by_pointer = by_pointer })));
         }
 
         const value = try(.ok) self.parse_prefix();
@@ -1063,14 +1067,17 @@ const Parser = struct {
         while self.peek() != .r_paren {
             const param_start = self.start();
             const is_comptime = self.eat(.kw_comptime);
+            const name_start = self.start();
             var name: ?[]const u8 = .none;
+            var name_span: Span = .{ .start = name_start, .end = name_start };
             if is_name(self.peek()) && self.peek_at(1) == .colon {
                 name = .some(try(.ok) self.expect_name());
+                name_span = self.span_from(name_start);
                 _ = self.advance();
             }
             const type_ = try(.ok) self.parse_prefix();
             if name == .none && unnamed == .none { unnamed = .some(self.span_from(param_start)); }
-            params.append(self.gpa, .{ .is_comptime = is_comptime, .name = name, .type = type_ });
+            params.append(self.gpa, .{ .is_comptime = is_comptime, .name = name, .name_span = name_span, .type = type_ });
             if self.peek() != .r_paren { try(.ok) self.expect(.comma); }
         }
         try(.ok) self.expect(.r_paren);

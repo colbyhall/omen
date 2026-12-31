@@ -73,9 +73,12 @@ tests/bare/wrong/defer.omen:33:51: error: this can't be changed, because it is '
 tests/bare/wrong/defer.omen:34:38: error: '.ok' can't match i32
     const not_a_union = fn() i32 { defer(.ok) note(1); return 1; };
                                          ^^^
-tests/bare/wrong/defer.omen:35:46: error: expected a function to call, found i32
+tests/bare/wrong/defer.omen:35:39: error: there is already something named 'note', and a name in the parentheses of a pattern is always a new one
     const shown = fn() Result { defer(.ok(note)) note(1); return .none; };
-                                                 ^^^^
+                                          ^^^^
+tests/bare/wrong/defer.omen:4:1: note: declared here
+    const note = fn(n: i32) void { };
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/bare/wrong/defer.omen:37:18: error: 'defer' with a pattern only works inside a function
     comptime { defer(.ok) note(1); }
                      ^^^
