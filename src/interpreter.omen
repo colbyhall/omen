@@ -397,7 +397,8 @@ const Interpreter = struct {
                 const fields = try(.ok) self.eval(source.fields);
                 try(.ok) check_result(checker, span, source.fields.type, fields, 0);
                 if has_undefined(fields) { return .err(self.fail(span, "part of this has no value yet", .{})); }
-                return .ok(.type(try(.ok) checker.make_type(span, source.kind, source.tag, fields)));
+                const .some(kind) = source.kind else { return .ok(.type(try(.ok) checker.make_tuple(span, fields))); };
+                return .ok(.type(try(.ok) checker.make_type(span, kind, source.tag, fields)));
             },
             .compile_error(operand) | .panic(operand) => {
                 const message = try(.ok) self.eval(operand);

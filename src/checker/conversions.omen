@@ -264,6 +264,8 @@ const Builtin = enum {
     Struct,
     Union,
     Enum,
+    Tuple,
+    call,
     typeInfo,
     tag,
     expect,
@@ -284,7 +286,7 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
         return .err(self.fail(span, "'@{s}' is unknown or not supported by the compiler yet", .{name}));
     };
     const count: usize = switch builtin {
-        .cast | .truncate | .bitCast | .ptrCast | .field | .variant | .Enum | .expectEqual => 2,
+        .cast | .truncate | .bitCast | .ptrCast | .field | .variant | .Enum | .call | .expectEqual => 2,
         _ => 1,
     };
     if args.len != count { return .err(self.fail(span, "'@{s}' takes {d} argument(s), found {d}", .{ name, count, args.len })); }
@@ -343,6 +345,8 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
             };
             return self.check_make_type(span, .@"enum", .some(int), args[1]);
         },
+        .Tuple => return self.check_make_tuple(span, args[0]),
+        .call => return self.check_call_builtin(span, args[0], args[1]),
         .tag => {
             const value = try(.ok) self.check_expr(args[0], .none);
             if value.type == .noreturn { return .ok(value); }

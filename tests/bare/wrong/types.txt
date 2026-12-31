@@ -179,8 +179,8 @@ tests/bare/wrong/types.omen:67:44: error: this has no value to give 'x'
     const kept_nothing = fn() void { const x = nothing(); };
                                                ^^^^^^^^^
 tests/bare/wrong/types.omen:68:44: error: 'returns_nothing' returns nothing, so 'return' can't have a value
-    const returns_nothing = fn() void { return nothing(); };
-                                               ^^^^^^^^^
+    const returns_nothing = fn() void { return 5; };
+                                               ^
 tests/bare/wrong/types.omen:69:41: error: expected i32, found bool
     const returns_wrong = fn() i32 { return true; };
                                             ^^^^

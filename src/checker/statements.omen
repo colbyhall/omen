@@ -84,16 +84,25 @@ const check_statement = fn(self: *Checker, statement: ast.Statement, out: *Array
         },
         .return_(source) => {
             const function = try(.ok) self.returning_function(span, "return");
-            if function.return_type == .noreturn {
-                return .err(self.fail(span, "'{s}' is 'noreturn', so it can't return", .{function.name}));
-            }
+            const result = function.return_type;
             var value: ?*Node = .none;
             if const .some(expr) = source {
-                if function.return_type == .void {
-                    return .err(self.fail(expr.span, "'{s}' returns nothing, so 'return' can't have a value", .{function.name}));
+                if result == .void || result == .noreturn {
+                    // Passes on a call that returns just as little.
+                    const passed = try(.ok) self.check_expr(expr, .some(.void));
+                    if passed.type == .noreturn || passed.type == .void && result == .void {
+                        out.append(self.gpa, .expression(passed));
+                        if passed.type == .void { out.append(self.gpa, .return_(.none)); }
+                        return .ok(true);
+                    }
+                    if result == .void {
+                        return .err(self.fail(expr.span, "'{s}' returns nothing, so 'return' can't have a value", .{function.name}));
+                    }
                 }
-                value = .some(try(.ok) returned_value(self, expr, function));
-            } else if function.return_type != .void {
+                if result != .noreturn { value = .some(try(.ok) returned_value(self, expr, function)); }
+            }
+            if result == .noreturn { return .err(self.fail(span, "'{s}' is 'noreturn', so it can't return", .{function.name})); }
+            if source == .none && result != .void {
                 return .err(self.fail(span, "'{s}' has to return {s}", .{ function.name, self.text_of(function.return_type) }));
             }
             out.append(self.gpa, .return_(value));

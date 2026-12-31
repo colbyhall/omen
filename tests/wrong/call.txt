@@ -1,0 +1,87 @@
+tests/wrong/call.omen:9:33: error: 'add' takes 2 argument(s), found 1
+    const too_few = fn() void { _ = @call(add, .{1}); };
+                                    ^^^^^^^^^^^^^^^^
+tests/wrong/call.omen:10:53: error: expected i32, found bool
+    const wrong_type = fn() void { _ = @call(add, .{ 1, true }); };
+                                                        ^^^^
+tests/wrong/call.omen:11:75: error: expected i32, found i64; use '@cast(i32, ...)' to convert it
+    const wrong_tuple = fn() void { const args = .{ 1, true }; _ = @call(add, args); };
+                                                                              ^^^^
+tests/wrong/call.omen:12:68: error: 'add' takes 2 argument(s), found 1
+    const short_tuple = fn() void { const args = .{@cast(i32, 1)}; _ = @call(add, args); };
+                                                                       ^^^^^^^^^^^^^^^^
+tests/wrong/call.omen:13:42: error: '@call' takes the arguments in a tuple, as in '.{ 1, 2 }', found .{ .a: i64, .b: i64 }
+    const named = fn() void { _ = @call(add, .{ .a = 1, .b = 2 }); };
+                                             ^^^^^^^^^^^^^^^^^^^
+tests/wrong/call.omen:14:45: error: '@call' takes the arguments in a tuple, as in '.{ 1, 2 }', found a whole number
+    const no_tuple = fn() void { _ = @call(add, 5); };
+                                                ^
+tests/wrong/call.omen:15:60: error: '@call' takes the arguments in a tuple, as in '.{ 1, 2 }', found []const i32
+    const a_list = fn(list: []const i32) void { _ = @call(add, list); };
+                                                               ^^^^
+tests/wrong/call.omen:16:43: error: expected a function to call, found a whole number
+    const no_function = fn() void { _ = @call(5, .{ 1, 2 }); };
+                                              ^
+tests/wrong/call.omen:17:42: error: 'get' belongs to the type, so call it or use 'P.get'
+    const method = fn(p: P) void { _ = @call(p.get, .{}); };
+                                             ^^^^^
+tests/wrong/call.omen:18:40: error: this has no value to give 'x'
+    const no_value = fn() void { const x = @call(greet, .{"a"}); };
+                                           ^^^^^^^^^^^^^^^^^^^^
+tests/wrong/call.omen:19:28: error: this value isn't used; assign it to '_' to ignore it
+    const unused = fn() void { @call(add, .{ 1, 2 }); };
+                               ^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/call.omen:20:34: error: '@call' takes 2 argument(s), found 1
+    const one_argument = fn() void { @call(add); };
+                                     ^^^^^^^^^^
+tests/wrong/call.omen:21:40: error: a variable can't hold .{ a type, i64, i64 }, which only exists while compiling
+    const later_type = fn() void { var T = .{ i32, 1, 2 }; _ = @call(biggest, T); };
+                                           ^^^^^^^^^^^^^^
+tests/wrong/call.omen:23:74: error: .{ i32, bool } needs 2 item(s), found 3
+    const too_many_items = fn() void { const pair: @Tuple(&.{ i32, bool }) = .{ 1, true, 2 }; };
+                                                                             ^^^^^^^^^^^^^^^
+tests/wrong/call.omen:24:79: error: the items of a tuple don't have names
+    const named_items = fn() void { const pair: @Tuple(&.{ i32, bool }) = .{ .a = 1, .b = true }; };
+                                                                                  ^
+tests/wrong/call.omen:25:76: error: expected bool, found a whole number
+    const wrong_item = fn() void { const pair: @Tuple(&.{ i32, bool }) = .{ 1, 2 }; };
+                                                                               ^
+tests/wrong/call.omen:26:20: error: a tuple can't hold 'void'
+    const holds_void = @Tuple(&.{ i32, void });
+                       ^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/call.omen:27:24: error: a tuple can't hold 'noreturn'
+    const holds_noreturn = @Tuple(&.{noreturn});
+                           ^^^^^^^^^^^^^^^^^^^^
+tests/wrong/call.omen:28:30: error: expected a type, found a whole number
+    const not_types = @Tuple(&.{ 1, 2 });
+                                 ^
+tests/wrong/call.omen:29:27: error: expected []const type, found a type
+    const not_a_list = @Tuple(i32);
+                              ^^^
+tests/wrong/call.omen:30:66: error: this is used before it has a value
+    const unknown_list = fn(list: []const type) type { return @Tuple(undefined); };
+                                                                     ^^^^^^^^^
+tests/wrong/call.omen:31:27: note: needed here
+    const uses_unknown_list = unknown_list(&.{});
+                              ^^^^^^^^^^^^^^^^^^
+tests/wrong/call.omen:33:21: error: 'Inside' contains itself; use a pointer
+    const uses_inside = @sizeOf(Inside);
+                        ^^^^^^^^^^^^^^^
+tests/wrong/call.omen:35:22: error: 'Args' can't work with a generic function, since each call can take something else
+    const generic_args = std.Args(biggest);
+                         ^^^^^^^^^^^^^^^^^
+tests/wrong/call.omen:36:24: error: 'Return' can't work with a generic function, since each call can return something else
+    const generic_return = std.Return(biggest);
+                           ^^^^^^^^^^^^^^^^^^^
+tests/wrong/call.omen:37:22: error: 'Args' takes a function, not i32
+    const args_of_type = std.Args(i32);
+                         ^^^^^^^^^^^^^
+tests/wrong/call.omen:38:26: error: 'Return' takes a function, not a whole number
+    const return_of_number = std.Return(5);
+                             ^^^^^^^^^^^^^
+tests/wrong/call.omen:40:44: error: 'returns_a_value' returns nothing, so 'return' can't have a value
+    const returns_a_value = fn() void { return add(1, 2); };
+                                               ^^^^^^^^^
+tests/wrong/call.omen:41:39: error: 'never_returns' is 'noreturn', so it can't return
+    const never_returns = fn() noreturn { return greet("a"); };
+                                          ^^^^^^^^^^^^^^^^^^

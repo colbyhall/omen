@@ -47,10 +47,34 @@ pub const check_make_type = fn(
     const fields = try(.ok) self.check_as(source, try(.ok) list_type(self, span, info, kind));
     if fields.type == .noreturn { return .ok(fields); }
     if self.context.in_comptime && fields.constant() == .none {
-        return .ok(self.node(span, .type, .make_type(.{ .kind = kind, .tag = tag, .fields = fields })));
+        return .ok(self.node(span, .type, .make_type(.{ .kind = .some(kind), .tag = tag, .fields = fields })));
     }
     const t = try(.ok) self.make_type(span, kind, tag, try(.ok) self.value_of(fields));
     return .ok(self.constant(span, .type, .type(t)));
+};
+
+// `@Tuple(types)`
+pub const check_make_tuple = fn(self: *Checker, span: Span, source: *const ast.Expr) Checked(*Node) {
+    const types = try(.ok) self.check_as(source, self.derive(.slice(.{ .is_const = true, .child = .type })));
+    if types.type == .noreturn { return .ok(types); }
+    if self.context.in_comptime && types.constant() == .none {
+        return .ok(self.node(span, .type, .make_type(.{ .kind = .none, .tag = .none, .fields = types })));
+    }
+    return .ok(self.constant(span, .type, .type(try(.ok) self.make_tuple(span, try(.ok) self.value_of(types)))));
+};
+
+// The type of a literal without names that has values of these types.
+pub const make_tuple = fn(self: *Checker, span: Span, list: Value) Checked(Type) {
+    const types = typed.slice_of(list);
+    const fields = self.gpa.alloc(Container.Field, types.len);
+    for *field, i in fields, 0.. {
+        const t = typed.type_of(types.item(i));
+        if t == .void || t == .noreturn {
+            return .err(self.fail(span, "a tuple can't hold '{s}'", .{self.text_of(t)}));
+        }
+        field.* = .{ .name = std.fmt.alloc(self.gpa, "{d}", .{i}), .type = t };
+    }
+    return .ok(.container(self.anonymous_type(true, fields)));
 };
 
 // The type that a list of fields describes. The same list always gives the same type.

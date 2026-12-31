@@ -1,0 +1,98 @@
+// `@call`, and the tuple types that go with it.
+
+const std = @import("std");
+const show = @import("../show.omen").show;
+const Args = std.Args;
+const Return = std.Return;
+
+const add = fn(a: i32, b: i32) i32 { return a + b; };
+const greet = fn(name: []const u8, times: u8) void { for _ in 0..times { show(name); } };
+const five = fn() u8 { return 5; };
+const biggest = fn(comptime T: type, a: T, b: T) T { return if a > b { a } else { b }; };
+const stop = fn(code: u8) noreturn { std.process.exit(code); };
+
+const Point = struct {
+    x: i32,
+    pub const moved = fn(self: Point, by: i32) Point { return .{ .x = self.x + by }; };
+};
+
+// Works with any function.
+const logged = fn(comptime f: anytype, args: Args(f)) Return(f) {
+    show(args);
+    defer show("done");
+    return @call(f, args);
+};
+
+// Runs later, with what it was given.
+const Task = fn(comptime f: anytype) type {
+    return struct {
+        args: Args(f),
+        pub const run = fn(self: @This()) Return(f) { return @call(f, self.args); };
+    };
+};
+
+const next = fn(counter: *i32) i32 {
+    counter.* += 1;
+    return counter.*;
+};
+const make_args = fn(counter: *i32) Args(add) { return .{ next(counter), next(counter) * 10 }; };
+const pick = fn(counter: *i32) fn(i32, i32) i32 {
+    show(counter.*);
+    return add;
+};
+
+const known = comptime @call(add, .{ 2, 3 });
+const known_later = comptime {
+    var args: Args(add) = undefined;
+    args[0] = 4;
+    args[1] = 5;
+    @call(add, args)
+};
+
+const main = fn() void {
+    show(@call(add, .{ 1, 2 })); //= 3
+    show(@call(five, .{})); //= 5
+    @call(greet, .{ "ada", 2 }); //= ada ada
+    // A literal can go to a generic function too, and even hold types.
+    show(@call(biggest, .{ u8, 3, 9 })); //= 9
+    show(@call(Point.moved, .{ .{ .x = 1 }, 2 })); //== .{ .x = 3 }
+
+    const args = .{ @cast(i32, 5), @cast(i32, 6) };
+    show(@call(add, args)); //= 11
+    var changing: Args(add) = .{ 7, 8 };
+    changing[1] = 9;
+    show(@call(add, changing)); //= 16
+    const pair = .{ @cast(i64, 1), @cast(i64, 2) };
+    show(@call(biggest, .{ i64, pair[0], pair[1] })); //= 2
+
+    show(logged(add, .{ 1, 2 })); //== .{ 1, 2 }
+    //== done
+    //== 3
+    logged(greet, .{ "bob", 1 }); //== .{ "bob", 1 }
+    //== bob
+    //== done
+    const task = Task(add).{ .args = .{ 20, 30 } };
+    show(task.run()); //= 50
+
+    // Everything runs once and in order: the function, then the arguments.
+    var counter: i32 = 0;
+    show(@call(pick(&counter), make_args(&counter))); //= 0 21
+    show(counter); //= 2
+    const chosen: fn(i32, i32) i32 = if counter == 2 { add } else { biggest_i32 };
+    show(@call(chosen, .{ 1, 1 })); //= 2
+
+    show(known + known_later); //= 14
+
+    // The same list always gives the same type, which is also that of a literal.
+    const Pair = @Tuple(&.{ i32, []const u8 });
+    var one: Pair = .{ 1, "one" };
+    one = .{ @cast(i32, 2), one[1] };
+    show(one); //== .{ 2, "one" }
+    show(Args(add) == @Tuple(&.{ i32, i32 }) && Args(add) == @TypeOf(args)); //= true
+    show(@typeName(Pair)); //== .{ i32, []const u8 }
+    show(Args(five) == @Tuple(&.{})); //= true
+    show(Return(fn(u8) bool) == bool); //= true
+    logged(stop, .{0}); //== .{ 0 }
+};
+
+const biggest_i32 = fn(a: i32, b: i32) i32 { return biggest(i32, a, b); };

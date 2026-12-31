@@ -94,8 +94,9 @@ const block_with = fn(self: *Checker, statements: *ArrayList(Statement), last: *
 };
 
 // Something that can be used more than once, although `value` only runs once.
-const hold = fn(self: *Checker, value: *Node, statements: *ArrayList(Statement)) Checked(*Node) {
+pub const hold = fn(self: *Checker, value: *Node, statements: *ArrayList(Statement)) Checked(*Node) {
     if value.constant() != .none { return .ok(value); }
+    if const .local(local) = value.kind { if !local.is_var { return .ok(value); } }
     try(.ok) self.needs_runtime_type(value);
     const local = self.new_local("value", value.type, false);
     statements.append(self.gpa, .declare(.{ .local = local, .value = value }));

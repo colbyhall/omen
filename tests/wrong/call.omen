@@ -1,0 +1,43 @@
+// `@call`, `@Tuple`, and `Args` and `Return` from std.
+
+const std = @import("std");
+const add = fn(a: i32, b: i32) i32 { return a + b; };
+const greet = fn(name: []const u8) void { };
+const biggest = fn(comptime T: type, a: T, b: T) T { return if a > b { a } else { b }; };
+const P = struct { x: i32, const get = fn(self: P) i32 { return self.x; }; };
+
+const too_few = fn() void { _ = @call(add, .{1}); };
+const wrong_type = fn() void { _ = @call(add, .{ 1, true }); };
+const wrong_tuple = fn() void { const args = .{ 1, true }; _ = @call(add, args); };
+const short_tuple = fn() void { const args = .{@cast(i32, 1)}; _ = @call(add, args); };
+const named = fn() void { _ = @call(add, .{ .a = 1, .b = 2 }); };
+const no_tuple = fn() void { _ = @call(add, 5); };
+const a_list = fn(list: []const i32) void { _ = @call(add, list); };
+const no_function = fn() void { _ = @call(5, .{ 1, 2 }); };
+const method = fn(p: P) void { _ = @call(p.get, .{}); };
+const no_value = fn() void { const x = @call(greet, .{"a"}); };
+const unused = fn() void { @call(add, .{ 1, 2 }); };
+const one_argument = fn() void { @call(add); };
+const later_type = fn() void { var T = .{ i32, 1, 2 }; _ = @call(biggest, T); };
+
+const too_many_items = fn() void { const pair: @Tuple(&.{ i32, bool }) = .{ 1, true, 2 }; };
+const named_items = fn() void { const pair: @Tuple(&.{ i32, bool }) = .{ .a = 1, .b = true }; };
+const wrong_item = fn() void { const pair: @Tuple(&.{ i32, bool }) = .{ 1, 2 }; };
+const holds_void = @Tuple(&.{ i32, void });
+const holds_noreturn = @Tuple(&.{noreturn});
+const not_types = @Tuple(&.{ 1, 2 });
+const not_a_list = @Tuple(i32);
+const unknown_list = fn(list: []const type) type { return @Tuple(undefined); };
+const uses_unknown_list = unknown_list(&.{});
+const Inside = struct { inside: @Tuple(&.{ i32, Inside }) };
+const uses_inside = @sizeOf(Inside);
+
+const generic_args = std.Args(biggest);
+const generic_return = std.Return(biggest);
+const args_of_type = std.Args(i32);
+const return_of_number = std.Return(5);
+
+const returns_a_value = fn() void { return add(1, 2); };
+const never_returns = fn() noreturn { return greet("a"); };
+
+const main = fn() void { };

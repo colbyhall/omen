@@ -494,8 +494,9 @@ pub const Node = struct {
         concat: struct { left: *Node, right: *Node },
         // As an `anytype`. Only exists while compiling, like `make_type`.
         box: *Node,
-        // `@Struct` and the like, from a list of fields.
-        make_type: struct { kind: Container.Kind, tag: ?Type.Int, fields: *Node },
+        // `@Struct` and the like, from a list of fields. No kind means `@Tuple`, which takes a
+        // list of types.
+        make_type: struct { kind: ?Container.Kind, tag: ?Type.Int, fields: *Node },
         // `@compileError`, for code that only runs while compiling.
         compile_error: *Node,
         call: struct { function: *Function, args: []const *Node },

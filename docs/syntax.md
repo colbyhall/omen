@@ -382,6 +382,33 @@ Other types have their own syntax, so there is no `@Type`. A type made like this
 has no functions; put it in a struct to add some. The same list always gives the
 same type.
 
+`@Tuple(&.{ i32, bool })` takes a list of types. It is the type of a literal without
+names that holds those, such as `.{ 1, true }`.
+
+### `@call`
+
+`@call(f, args)` calls a function with the arguments in a tuple. `@call(add, .{ 1, 2 })`
+is the same as `add(1, 2)`. This makes it possible to wrap any function:
+
+```zig
+const timed = fn(comptime f: anytype, args: std.Args(f)) std.Return(f) {
+    const start = now();
+    defer report(start);
+    return @call(f, args);
+};
+
+const sum = timed(add, .{ 1, 2 });
+```
+
+- `std.Args(f)` is a tuple type with the parameters of `f`, and `std.Return(f)` is what it
+  returns. Both also take the type of a function, but not a generic function, since that
+  has different types for each call. With `args: std.Args(f)` the `1` above is an `i32`,
+  where with `args: anytype` it would be an `i64`.
+- `@call` itself also takes generic functions. In a literal, each argument gets its type
+  from the parameter, as in any call.
+- A function that returns nothing can `return` a call to another one that returns nothing,
+  so wrappers like this work for those too.
+
 ### `anytype` values
 
 A field, constant or item can have the type `anytype`, which holds any value
@@ -822,6 +849,7 @@ More built-in functions:
 The standard library so far:
 
 - `std.Option(T)`, which is `?T`, and `std.Result(T, E)` with `.ok` and `.err`.
+- `std.Args(f)` and `std.Return(f)` are what a function takes and returns, for `@call`.
 - `std.enum_from(E, number)` is the variant with that number, as an `?E`.
 - `std.tag(x)` is the variant that a union or an option has, without what it holds:
   `std.tag(a) == std.tag(b)`. Its type is the enum `std.Tag(@TypeOf(x))`, which can be

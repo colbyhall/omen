@@ -65,7 +65,7 @@ const a_number = 5;
 const through_value = fn(f: fn(i32) i32) void { _ = f(); };
 const ignored_nothing = fn() void { _ = nothing(); };
 const kept_nothing = fn() void { const x = nothing(); };
-const returns_nothing = fn() void { return nothing(); };
+const returns_nothing = fn() void { return 5; };
 const returns_wrong = fn() i32 { return true; };
 const returns_none = fn() i32 { return; };
 const narrow = fn(x: i64) i32 { return x; };

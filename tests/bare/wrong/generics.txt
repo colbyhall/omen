@@ -229,7 +229,7 @@ tests/bare/wrong/generics.omen:111:59: error: a program compiled with '--bare' c
 tests/bare/wrong/generics.omen:113:64: error: '@tag' needs a union, found a whole number
     const info4 = fn(u: union(enum) { a: i32, b }) bool { _ = @tag(5); };
                                                                    ^
-<std>/std.omen:53:12: error: a program compiled with '--bare' can't look into types
+<std>/std.omen:74:12: error: a program compiled with '--bare' can't look into types
         switch @typeInfo(T) {
                ^^^^^^^^^^^^
 tests/bare/wrong/generics.omen:112:64: note: needed here

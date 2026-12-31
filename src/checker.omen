@@ -289,6 +289,8 @@ pub const Checker = struct {
     pub const need_body = functions.need_body;
     pub const call_function = functions.call_function;
     pub const call_with = functions.call_with;
+    pub const check_call_builtin = functions.check_call_builtin;
+    pub const anonymous_type = data.anonymous_type;
     pub const check_method = functions.check_method;
 
     pub const check_block = statements.check_block;
@@ -350,9 +352,12 @@ pub const Checker = struct {
 
     pub const check_make_type = make.check_make_type;
     pub const make_type = make.make_type;
+    pub const check_make_tuple = make.check_make_tuple;
+    pub const make_tuple = make.make_tuple;
     pub const name_made = make.name_made;
     pub const type_info_of = make.type_info_of;
 
+    pub const hold = testing.hold;
     pub const check_expect = testing.check_expect;
     pub const check_expect_equal = testing.check_expect_equal;
     pub const try_failed = testing.try_failed;

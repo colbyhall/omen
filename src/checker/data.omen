@@ -39,6 +39,18 @@ pub const check_literal = fn(self: *Checker, span: Span, t: Type, source: []cons
                 return .err(self.fail(span, "{s} is made with one of its variants, as in '.name'", .{self.text_of(t)}));
             }
             try(.ok) self.resolve_fields(container, span);
+            if container.is_tuple {
+                if source.len != container.fields.len {
+                    const numbers = .{ self.text_of(t), container.fields.len, source.len };
+                    return .err(self.fail(span, "{s} needs {d} item(s), found {d}", numbers));
+                }
+                for element, field, i in source, container.fields, 0.. {
+                    if element.name != .none { return .err(self.fail(element.value.span, "the items of a tuple don't have names", .{})); }
+                    const value = try(.ok) self.check_as(element.value, field.type);
+                    elements.append(self.gpa, .{ .index = @cast(u32, i), .value = value });
+                }
+                return .ok(aggregate(self, span, t, elements.items));
+            }
             try(.ok) check_fields(self, span, t, container, source, &elements);
             return .ok(aggregate(self, span, t, elements.items));
         },
@@ -123,10 +135,10 @@ pub const check_anonymous = fn(self: *Checker, span: Span, source: []const ast.E
         }
         fields[i] = .{ .name = name, .type = value.type };
     }
-    return .ok(aggregate(self, span, .container(anonymous_type(self, is_tuple, fields)), elements));
+    return .ok(aggregate(self, span, .container(self.anonymous_type(is_tuple, fields)), elements));
 };
 
-const anonymous_type = fn(self: *Checker, is_tuple: bool, fields: []const Container.Field) *Container {
+pub const anonymous_type = fn(self: *Checker, is_tuple: bool, fields: []const Container.Field) *Container {
     next: for other in self.anonymous.items {
         if other.is_tuple != is_tuple || other.fields.len != fields.len { continue; }
         for a, b in other.fields, fields { if !a.type.eql(b.type) || !mem.eql(u8, a.name, b.name) { continue :next; } }

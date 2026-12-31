@@ -252,16 +252,61 @@ pub const call_with = fn(self: *Checker, span: Span, function: *Node, values: []
     defer self.pop_scope();
     const args = self.gpa.alloc(*ast.Expr, values.len);
     for value, *arg, i in values, args, 0.. {
-        // No name in a program looks like this.
-        const name = std.fmt.alloc(self.gpa, "${d}", .{i});
-        try(.ok) self.declare(value.span, name, switch value.kind {
-            .constant(known) => .constant(.{ .type = value.type, .value = known }),
-            .local(local) => .local(local),
-            _ => @panic("these are already worked out"),
-        });
+        const name = try(.ok) declare_hidden(self, i, value);
         arg.* = self.create(ast.Expr.{ .span = value.span, .kind = .identifier(name) });
     }
     return self.call_function(span, function, .none, args);
+};
+
+// `@call(function, args)`, with the arguments in a tuple.
+pub const check_call_builtin = fn(self: *Checker, span: Span, callee_source: *const ast.Expr, source: *const ast.Expr) Checked(*Node) {
+    const callee = try(.ok) self.check_expr(callee_source, .none);
+    if callee.type == .noreturn { return .ok(callee); }
+    if const .literal(literal) = source.kind {
+        // Each of these can still take its type from the parameter.
+        if literal.type == .none && (literal.elements.len == 0 || literal.elements[0].name == .none) {
+            const args = self.gpa.alloc(*ast.Expr, literal.elements.len);
+            for element, *arg in literal.elements, args { arg.* = element.value; }
+            return self.call_function(span, callee, .none, args);
+        }
+    }
+    const value = try(.ok) self.check_expr(source, .none);
+    if value.type == .noreturn { return .ok(value); }
+    const found: ?*typed.Container = if const .container(container) = value.type { .some(container) } else { .none };
+    const is_tuple = if const .some(container) = found { container.is_tuple } else { false };
+    const .some(tuple) = found else { return .err(needs_tuple(self, value)); };
+    if !is_tuple { return .err(needs_tuple(self, value)); }
+
+    var statements: ArrayList(typed.Statement) = .empty;
+    const function = try(.ok) self.hold(callee, &statements);
+    const held = try(.ok) self.hold(value, &statements);
+    self.push_scope();
+    defer self.pop_scope();
+    const name = try(.ok) declare_hidden(self, 0, held);
+    const args = self.gpa.alloc(*ast.Expr, tuple.fields.len);
+    for field, *arg in tuple.fields, args {
+        const base = self.create(ast.Expr.{ .span = value.span, .kind = .identifier(name) });
+        arg.* = self.create(ast.Expr.{ .span = value.span, .kind = .field(.{ .base = base, .name = field.name }) });
+    }
+    const call = try(.ok) self.call_function(span, function, .none, args);
+    if statements.items.len == 0 { return .ok(call); }
+    const block = self.create(typed.Block.{ .id = self.new_id(), .statements = statements.items, .value = .some(call) });
+    return .ok(self.node(span, call.type, .block(block)));
+};
+
+const needs_tuple = fn(self: *Checker, value: *const Node) checker.Failed {
+    return self.fail(value.span, "'@call' takes the arguments in a tuple, as in '.{{ 1, 2 }}', found {s}", .{self.text_of(value.type)});
+};
+
+// Gives a constant or a local a name that no program can use, and returns it.
+const declare_hidden = fn(self: *Checker, index: usize, value: *const Node) Checked([]const u8) {
+    const name = std.fmt.alloc(self.gpa, "${d}", .{index});
+    try(.ok) self.declare(value.span, name, switch value.kind {
+        .constant(known) => .constant(.{ .type = value.type, .value = known }),
+        .local(local) => .local(local),
+        _ => @panic("this is already worked out"),
+    });
+    return .ok(name);
 };
 
 // ---- Generic functions ----

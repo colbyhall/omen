@@ -48,6 +48,27 @@ pub const enum_from = fn(comptime E: type, number: anytype) ?E {
     return .none;
 };
 
+// A tuple with the arguments that a function takes, which `@call` can pass on. `f` is
+// the function, or the type of one.
+pub const Args = fn(comptime f: anytype) type {
+    const F = comptime if @TypeOf(f) == type { f } else { @TypeOf(f) };
+    switch @typeInfo(F) {
+        .function(info) => return @Tuple(info.params),
+        .generic_function => @compileError("'Args' can't work with a generic function, since each call can take something else"),
+        _ => @compileError("'Args' takes a function, not " ++ @typeName(F)),
+    }
+};
+
+// What a function returns. `f` is the function, or the type of one.
+pub const Return = fn(comptime f: anytype) type {
+    const F = comptime if @TypeOf(f) == type { f } else { @TypeOf(f) };
+    switch @typeInfo(F) {
+        .function(info) => return info.return_type,
+        .generic_function => @compileError("'Return' can't work with a generic function, since each call can return something else"),
+        _ => @compileError("'Return' takes a function, not " ++ @typeName(F)),
+    }
+};
+
 // An enum with the variants of a union or an option, without what they hold.
 pub const Tag = fn(comptime T: type) type {
     switch @typeInfo(T) {
