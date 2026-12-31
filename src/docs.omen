@@ -45,6 +45,8 @@ pub const Item = struct {
     link: Link = .none,
     // What is in the test with this name, if there is one.
     example: ?Code = .none,
+    // All of that test's body, with its braces.
+    example_at: Span = .{ .start = 0, .end = 0 },
 
     pub const Kind = enum { @"type", function, constant, variable, field, variant };
 
@@ -183,7 +185,10 @@ const Collector = struct {
         // One of its own comes first.
         const own_example = self.examples.get(own.span.start);
         const example = if own_example == .none { self.examples.get(position) } else { own_example };
-        if const .some(one) = example { result.example = self.example_code(one); }
+        if const .some(one) = example {
+            result.example = self.example_code(one);
+            result.example_at = one.body.span;
+        }
         return result;
     };
 

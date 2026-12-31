@@ -1,0 +1,41 @@
+// What to say about a mistake in a program.
+
+const std = @import("std");
+const files_ = @import("files.omen");
+const parser = @import("parser.omen");
+const Span = @import("ast.omen").Span;
+const Allocator = std.mem.Allocator;
+const ArrayList = std.ArrayList;
+const Files = files_.Files;
+
+pub const text = fn(gpa: Allocator, files: *const Files, diagnostic: parser.Diagnostic) []const u8 {
+    var all: ArrayList(u8) = .empty;
+    add(&all, gpa, files, diagnostic.span, "error", diagnostic.message);
+    for span in diagnostic.declared { add(&all, gpa, files, span, "note", "declared here"); }
+    for span in diagnostic.trace { add(&all, gpa, files, span, "note", "needed here"); }
+    return all.items;
+};
+
+// The message, and the line it is about with a marker below it.
+const add = fn(all: *ArrayList(u8), gpa: Allocator, files: *const Files, span: Span, kind: []const u8, message: []const u8) void {
+    const at = files.locate(span.start);
+    const source = at.file.source;
+    const start: usize = span.start - at.file.base;
+    const line_start = start - (at.column - 1);
+    var line_end = start;
+    while line_end < source.len && source[line_end] != '\n' { line_end += 1; }
+
+    var marker: ArrayList(u8) = .empty;
+    // Keep tabs so the marker lines up.
+    for byte in source[line_start..start] { marker.append(gpa, if byte == '\t' { '\t' } else { ' ' }); }
+    marker.append(gpa, '^');
+    // It stays on the first line.
+    var i = start + 1;
+    while i < span.end - at.file.base && i < line_end {
+        marker.append(gpa, '^');
+        i += 1;
+    }
+    all.append_slice(gpa, std.fmt.alloc(gpa, "{s}:{d}:{d}: {s}: {s}\n    {s}\n    {s}\n", .{
+        at.file.shown, at.line, at.column, kind, message, source[line_start..line_end], marker.items,
+    }));
+};

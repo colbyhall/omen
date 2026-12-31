@@ -24,7 +24,6 @@ const Allocator = mem.Allocator;
 const ArrayList = std.ArrayList;
 
 const compiler = "omen-out/omen";
-const web_runner = "tests/wasm/run.mjs";
 // How many run at the same time.
 const at_once = 8;
 const time_limit_ms = 300000;
@@ -41,6 +40,7 @@ const Test = struct {
     // For the compiler, or for Node if this is for the web.
     arguments: []const []const u8,
     is_web: bool = false,
+    web_script: []const u8 = "tests/wasm/run.mjs",
     exit_code: u8 = 0,
     stdout: Text = .exactly(""),
     stderr: Text = .exactly(""),
@@ -160,8 +160,16 @@ const add_all = fn(self: *Tests) void {
         }
         self.add(.{ .arguments = &.{"tests/wasm/calls.omen"}, .is_web = true, .stdout = self.comments("tests/wasm/calls.omen") });
         self.add(.{ .arguments = &.{ "std", "--tests" }, .is_web = true, .stdout = .contains(&.{" passed\n"}) });
+        // The compiler itself, as the pages use it. This also makes the ones about std.
+        self.add(.{
+            .arguments = &.{ "std", "tests/docs/live.omen" },
+            .is_web = true,
+            .web_script = "tests/wasm/examples.mjs",
+            .stdout = .contains(&.{"tests/docs/live.omen: 4 ran, and 2 can't\n"}),
+        });
     } else {
         std.io.print("there is no 'node', so nothing runs as it would on the web\n", .{});
+        self.add(.{ .arguments = &.{ "docs", "std" }, .stdout = .exactly("omen-out/std-docs/index.html\n") });
     }
 
     // The other commands.
@@ -177,7 +185,11 @@ const add_all = fn(self: *Tests) void {
         },
     });
     self.add(.{ .arguments = &.{ "docs", "tests/docs/broken.omen" }, .exit_code = 1, .stderr = .saved("tests/docs/broken.txt") });
-    self.add(.{ .arguments = &.{ "docs", "std" }, .stdout = .exactly("omen-out/std-docs/index.html\n") });
+    self.add(.{
+        .arguments = &.{ "docs", "tests/docs/live.omen", "--live", "tests/docs/live.omen" },
+        .exit_code = 1,
+        .stderr = .exactly("tests/docs/live.omen isn't a '.wasm' file; make it from src/web.omen\n"),
+    });
     self.add(.{ .arguments = &.{ "parse", "examples/calc.omen" }, .stdout = .saved("tests/examples/calc_tree.txt") });
 };
 
@@ -329,7 +341,7 @@ const Tests = struct {
 
     const start = fn(self: *Tests, one: Test) process.Child {
         var arguments: ArrayList([]const u8) = .empty;
-        if one.is_web { arguments.append_slice(self.gpa, &.{ "node", web_runner }); } else { arguments.append(self.gpa, compiler); }
+        if one.is_web { arguments.append_slice(self.gpa, &.{ "node", one.web_script }); } else { arguments.append(self.gpa, compiler); }
         arguments.append_slice(self.gpa, one.arguments);
         const streams: process.Streams = .{ .stdin = .ignore, .stdout = .pipe, .stderr = .pipe };
         const .ok(child) = process.spawn(arguments.items, streams, .{ .timeout_ms = .some(time_limit_ms) }) else .err(problem) {
@@ -430,8 +442,8 @@ const Tests = struct {
 
 // How to run it by hand.
 const name_of = fn(gpa: Allocator, one: Test) []const u8 {
-    const program = if one.is_web { "node " ++ web_runner } else { "omen" };
-    return std.fmt.alloc(gpa, "{s} {s}", .{ program, string.join(gpa, one.arguments, " ") });
+    const arguments = string.join(gpa, one.arguments, " ");
+    return if one.is_web { std.fmt.alloc(gpa, "node {s} {s}", .{ one.web_script, arguments }) } else { std.fmt.alloc(gpa, "omen {s}", .{arguments}) };
 };
 
 const print_line = fn(name: []const u8, line: ?[]const u8) void {

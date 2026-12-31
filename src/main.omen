@@ -11,7 +11,10 @@ const dump = @import("dump.omen");
 const files_ = @import("files.omen");
 const ir_check = @import("ir/check.omen");
 const ir_text = @import("ir/text.omen");
+const live_ = @import("docs/live.omen");
+const Live = live_.Live;
 const lower = @import("lower.omen");
+const messages = @import("messages.omen");
 const pages = @import("docs/pages.omen");
 const parser = @import("parser.omen");
 const Target = @import("target.omen").Target;
@@ -21,7 +24,6 @@ const Tokenizer = @import("tokenizer.omen").Tokenizer;
 const mem = std.mem;
 const Files = files_.Files;
 const stop = build.stop;
-const Span = @import("ast.omen").Span;
 
 const usage =
     "usage: omen <command> [--target <system>] [--std <folder>] <file> [for the C compiler...] [-- arguments...]\n"
@@ -40,6 +42,10 @@ const usage =
     "'--' goes to the program.\n"
     "\n"
     "'test' and 'docs' also take 'std', which is the standard library.\n"
+    "\n"
+    "With '--live compiler.wasm' after the file, the examples in the pages of 'docs' run.\n"
+    "That is the compiler for the web, which you get with\n"
+    "'omen build --target wasm32-web src/web.omen -o compiler.wasm'.\n"
     "\n"
     "'--target' is for 'c'. A system is like 'aarch64-macos' or 'x86_64-linux', and\n"
     "this one if it is left out. With 'wasm32-web', 'build' makes WebAssembly for a web\n"
@@ -119,7 +125,16 @@ const main = fn() void {
         for_cc = for_cc[0..i];
         break;
     }
-    if for_cc.len > 0 && (!command.needs_host() || files.target.is_web()) { fail_usage(); }
+    // Without a C compiler, there is only a place for the file to give.
+    const gives_path = files.target.is_web() && for_cc.len == 2 && mem.eql(u8, for_cc[0], "-o");
+    const is_live = command == .docs && for_cc.len == 2 && mem.eql(u8, for_cc[0], "--live");
+    if for_cc.len > 0 && !gives_path && !is_live && (!command.needs_host() || files.target.is_web()) { fail_usage(); }
+    var web_compiler: ?[]const u8 = .none;
+    if is_live {
+        const .ok(bytes) = std.fs.read(gpa, for_cc[1]) else .err(problem) { stop(1, "can't read {s}: {any}\n", .{ for_cc[1], problem }); };
+        if !std.string.starts_with(bytes, "\0asm") { stop(1, "{s} isn't a '.wasm' file; make it from src/web.omen\n", .{for_cc[1]}); }
+        web_compiler = .some(bytes);
+    }
 
     // It is part of the compiler, so it can't always have a path.
     const is_std = (files.for_tests || command == .docs) && mem.eql(u8, rest[0], "std");
@@ -143,7 +158,7 @@ const main = fn() void {
         const found = docs.collect(&files);
         for mistake in found.mistakes { print_diagnostic(gpa, &files, mistake); }
         if found.mistakes.len > 0 { std.process.exit(1); }
-        write_pages(gpa, &files, found);
+        write_pages(gpa, &files, found, web_compiler);
         return;
     }
 
@@ -156,7 +171,10 @@ const main = fn() void {
         return;
     }
     if files.target.is_web() {
-        std.io.print("{s}\n", .{build.save(gpa, build.path_of(gpa, path, files.for_tests), ".wasm", job.code)});
+        const saved = if gives_path { build.save(gpa, for_cc[1], "", job.code) } else {
+            build.save(gpa, build.path_of(gpa, path, files.for_tests), ".wasm", job.code)
+        };
+        std.io.print("{s}\n", .{saved});
         return;
     }
     if command == .@"test" && job.tests.len == 0 {
@@ -168,15 +186,35 @@ const main = fn() void {
     if command == .@"test" && !build.run_tests(gpa, program, job.tests) { std.process.exit(1); }
 };
 
-const write_pages = fn(gpa: mem.Allocator, files: *const Files, found: docs.Docs) void {
+const write_pages = fn(gpa: mem.Allocator, files: *const Files, found: docs.Docs, web_compiler: ?[]const u8) void {
     const folder = std.fmt.alloc(gpa, "{s}/{s}-docs", .{ build.folder, found.modules[0].name });
     if const .err(problem) = std.fs.make_path(folder) { stop(1, "can't create {s}: {any}\n", .{ folder, problem }); }
-    const outputs = pages.make(gpa, files, found);
+    var live: ?Live = .none;
+    if const .some(bytes) = web_compiler {
+        var job: Finding = .{ .files = files, .found = found, .compiler = bytes };
+        deep.run(Finding.run, &job);
+        live = job.live;
+    }
+    const outputs = pages.make(gpa, files, found, live);
     for output in outputs {
         const path = std.fmt.alloc(gpa, "{s}/{s}", .{ folder, output.name });
         if const .err(problem) = std.fs.write(path, output.text) { stop(1, "can't write {s}: {any}\n", .{ path, problem }); }
     }
     std.io.print("{s}/{s}\n", .{ folder, outputs[0].name });
+};
+
+const Finding = struct {
+    files: *const Files,
+    found: docs.Docs,
+    compiler: []const u8,
+    live: ?Live = .none,
+
+    const run = fn(data: ?*void) ?*void {
+        const .some(pointer) = data else { @panic("there is always a job"); };
+        const self = @ptrCast(*Finding, pointer);
+        self.live = .some(live_.find(self.files.gpa, self.files, self.found, self.compiler));
+        return .none;
+    };
 };
 
 const Compiling = struct {
@@ -236,31 +274,5 @@ const print_tokens = fn(source: []const u8) void {
 };
 
 const print_diagnostic = fn(gpa: mem.Allocator, files: *const Files, diagnostic: parser.Diagnostic) void {
-    print_message(gpa, files, diagnostic.span, "error", diagnostic.message);
-    for span in diagnostic.declared { print_message(gpa, files, span, "note", "declared here"); }
-    for span in diagnostic.trace { print_message(gpa, files, span, "note", "needed here"); }
-};
-
-// The message, and the line it is about with a marker below it.
-const print_message = fn(gpa: mem.Allocator, files: *const Files, span: Span, kind: []const u8, message: []const u8) void {
-    const at = files.locate(span.start);
-    const source = at.file.source;
-    const start: usize = span.start - at.file.base;
-    const line_start = start - (at.column - 1);
-    var line_end = start;
-    while line_end < source.len && source[line_end] != '\n' { line_end += 1; }
-
-    var marker: std.ArrayList(u8) = .empty;
-    // Keep tabs so the marker lines up.
-    for byte in source[line_start..start] { marker.append(gpa, if byte == '\t' { '\t' } else { ' ' }); }
-    marker.append(gpa, '^');
-    // It stays on the first line.
-    var i = start + 1;
-    while i < span.end - at.file.base && i < line_end {
-        marker.append(gpa, '^');
-        i += 1;
-    }
-    std.io.write(.stderr, "{s}:{d}:{d}: {s}: {s}\n    {s}\n    {s}\n", .{
-        at.file.shown, at.line, at.column, kind, message, source[line_start..line_end], marker.items,
-    });
+    std.io.write_all(.stderr, messages.text(gpa, files, diagnostic));
 };

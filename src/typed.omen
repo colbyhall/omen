@@ -270,8 +270,8 @@ pub const Value = union(enum) {
     // An item of an array, or a field of a struct.
     pub const item = fn(self: Value, index: u64) Value {
         return switch self {
-            .aggregate(items) => items[index],
-            .bytes(bytes) => .int(.of(bytes[index])),
+            .aggregate(items) => items[@cast(usize, index)],
+            .bytes(bytes) => .int(.of(bytes[@cast(usize, index)])),
             .repeat(repeat) => repeat.item.*,
             _ => @panic("only arrays and structs have items"),
         };

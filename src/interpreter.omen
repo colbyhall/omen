@@ -96,7 +96,7 @@ const check_result = fn(checker: *Checker, span: Span, t: Type, value: Value, de
                     if repeat.item.* == .undefined_ && t == .slice { return .err(checker.fail(span, missing, .{})); }
                     return check_result(checker, span, p.child, repeat.item.*, depth + 1);
                 },
-                .aggregate(items) => for item in items[slice.start..slice.start + slice.len] {
+                .aggregate(items) => for item in items[@cast(usize, slice.start)..@cast(usize, slice.start + slice.len)] {
                     if item == .undefined_ && t == .slice { return .err(checker.fail(span, missing, .{})); }
                     try(.ok) check_result(checker, span, p.child, item, depth + 1);
                 },
@@ -290,7 +290,7 @@ const Interpreter = struct {
             .repeat(repeat) => {
                 self.rounds +|= repeat.count;
                 if self.rounds > max_rounds { return .err(self.fail(span, "this array is too large to change while compiling", .{})); }
-                const copies = gpa.alloc(Value, repeat.count);
+                const copies = gpa.alloc(Value, @cast(usize, repeat.count));
                 for *slot in copies { slot.* = try(.ok) self.copy(span, repeat.item.*); }
                 return .ok(.aggregate(copies));
             },
@@ -453,7 +453,7 @@ const Interpreter = struct {
                 const items = try(.ok) self.items_at(span, i.base);
                 const index = try(.ok) self.index_of(items, i.index);
                 self.set(.pointer(switch items.array {
-                    .aggregate(all) => &all[index],
+                    .aggregate(all) => &all[@cast(usize, index)],
                     // These never change, so a copy is as good as the original.
                     _ => checker.create(try(.ok) self.copy(span, items.array.item(index))),
                 }));

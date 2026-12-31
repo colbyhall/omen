@@ -23,7 +23,9 @@ jobs:
         with:
           persist-credentials: false
       - run: ./bootstrap.sh
-      - run: ./omen-out/omen docs std
+      # The compiler for the web runs the examples in the pages.
+      - run: ./omen-out/omen build --target wasm32-web src/web.omen -o omen-out/compiler.wasm
+      - run: ./omen-out/omen docs std --live omen-out/compiler.wasm
       # The front page leads to std until there is a guide.
       - run: |
           mkdir omen-out/site

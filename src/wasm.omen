@@ -23,7 +23,8 @@ const Kind = code_.Kind;
 const Type = typed.Type;
 const Value = typed.Value;
 
-const stack_size = 1 << 20;
+// As much as a program has on most systems.
+const stack_size = 1 << 23;
 const page_size = 65536;
 
 // Where the page's functions are.

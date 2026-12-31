@@ -1,0 +1,134 @@
+// Finds the examples in the docs that a page can run, for `omen docs file.omen --live compiler.wasm`.
+
+const std = @import("std");
+const docs_ = @import("../docs.omen");
+const example = @import("../example.omen");
+const files_ = @import("../files.omen");
+const typed = @import("../typed.omen");
+const string = std.string;
+const Allocator = std.mem.Allocator;
+const ArrayList = std.ArrayList;
+const Docs = docs_.Docs;
+const Files = files_.Files;
+const Item = docs_.Item;
+
+pub const Live = struct {
+    // The compiler as a .wasm file, from src/web.omen.
+    compiler: []const u8,
+    // By the position of the example.
+    examples: std.HashMap(u32, example.Place) = .empty,
+    // The files that they need. The compiler has the standard library already, unless it is
+    // from a folder.
+    sources: ArrayList(Source) = .empty,
+
+    pub const Source = struct { path: []const u8, text: []const u8 };
+
+    // Another one if anything is different, so that a browser doesn't mix old and new files.
+    pub const version = fn(self: *const Live) u64 {
+        var sum = std.hash.of(self.compiler);
+        const scripts: [_][]const u8 = .{ @embedFile("live.js"), @embedFile("omen.js"), @embedFile("worker.js") };
+        for script in scripts { sum = std.hash.mix(sum, std.hash.of(script)); }
+        for source in self.sources.items { sum = std.hash.mix(sum, std.hash.of(source.text)); }
+        return sum;
+    };
+};
+
+// This compiles each of them, so it needs a lot of stack.
+pub const find = fn(gpa: Allocator, files: *const Files, docs: Docs, compiler: []const u8) Live {
+    const first = files.list.items[0].path;
+    var finder: Finder = .{
+        .gpa = gpa,
+        .files = files,
+        .folder = first[0..first.len - files_.base_name(first).len],
+        .live = .{ .compiler = compiler },
+    };
+    for module in docs.modules { finder.items(module.items); }
+    return finder.live;
+};
+
+const Finder = struct {
+    gpa: Allocator,
+    files: *const Files,
+    folder: []const u8,
+    live: Live,
+
+    const items = fn(self: *Finder, list: []const Item) void {
+        for item in list {
+            if const .some(code) = item.example { self.example_of(item, code.text); }
+            self.items(item.members);
+        }
+    };
+
+    const example_of = fn(self: *Finder, item: Item, body: []const u8) void {
+        const at = self.files.locate(item.example_at.start);
+        const start: usize = item.example_at.start - at.file.base;
+        const end: usize = item.example_at.end - at.file.base;
+        var files: Files = .{ .gpa = self.gpa, .target = .{ .os = .web, .arch = .wasm32 }, .std_from = self.files.std_from };
+        const place: example.Place = .{ .path = at.file.path, .start = start, .end = end };
+        const .ok(program) = example.check(self.gpa, &files, place, body) else { return; };
+        for function in program.functions {
+            // The page has nothing else.
+            if const .some(name) = function.extern_name { if !is_known(name) { return; } }
+        }
+
+        for file in files.list.items {
+            const is_inside = file.is_std() && self.files.std_from == .none || string.starts_with(file.path, "<builtin>/");
+            if is_inside { continue; }
+            // Not the one with the example's own code changed.
+            const text = if std.mem.eql(u8, file.path, at.file.path) { at.file.source } else { file.source };
+            self.add_source(.{ .path = self.path_of(file), .text = text });
+        }
+        self.live.examples.put(self.gpa, item.example_at.start, .{ .path = self.path_of(at.file), .start = start, .end = end });
+    };
+
+    const add_source = fn(self: *Finder, source: Live.Source) void {
+        for one in self.live.sources.items { if std.mem.eql(u8, one.path, source.path) { return; } }
+        self.live.sources.append(self.gpa, source);
+    };
+
+    // From the folder of the first file, so that it says nothing about this computer.
+    const path_of = fn(self: *const Finder, file: *const files_.File) []const u8 {
+        return if file.is_std() { file.path } else { relative(self.gpa, self.folder, file.path) };
+    };
+};
+
+const is_known = fn(name: []const u8) bool {
+    const names: [_][]const u8 = .{ "write", "exit", "chosen_test", "wasm_memory_size", "wasm_memory_grow" };
+    for one in names { if std.mem.eql(u8, one, name) { return true; } }
+    return false;
+};
+
+// The way to `path` from a folder, which ends with a `/` or is empty.
+const relative = fn(gpa: Allocator, folder: []const u8, path: []const u8) []const u8 {
+    var from = folder;
+    var to = path;
+    while const .some(first) = string.cut(from, "/") {
+        const .some(other) = string.cut(to, "/") else { break; };
+        if !std.mem.eql(u8, first.before, other.before) || std.mem.eql(u8, first.before, "..") { break; }
+        from = first.after;
+        to = other.after;
+    }
+    var result: ArrayList(u8) = .empty;
+    for c in from { if c == '/' { result.append_slice(gpa, "../"); } }
+    result.append_slice(gpa, to);
+    return result.items;
+};
+
+// ---- Tests ----
+
+const testing = std.testing;
+
+test "relative paths" {
+    var arena: std.heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const Case = struct { folder: []const u8, path: []const u8, wanted: []const u8 };
+    const cases: [_]Case = .{
+        .{ .folder = "", .path = "a.omen", .wanted = "a.omen" },
+        .{ .folder = "src/", .path = "src/a.omen", .wanted = "a.omen" },
+        .{ .folder = "src/", .path = "src/more/a.omen", .wanted = "more/a.omen" },
+        .{ .folder = "some/src/", .path = "some/lib/a.omen", .wanted = "../lib/a.omen" },
+        .{ .folder = "/home/me/src/", .path = "/home/me/a.omen", .wanted = "../a.omen" },
+        .{ .folder = "src/", .path = "a.omen", .wanted = "../a.omen" },
+    };
+    for case in cases { @expectEqual(relative(arena.allocator(), case.folder, case.path), case.wanted); }
+}

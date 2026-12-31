@@ -505,8 +505,8 @@ pub const Checker = struct {
     // The bytes of a string, once its value is known.
     pub const string_bytes = fn(self: *Checker, value: Value) []const u8 {
         const .slice(slice) = value else { @panic("expected a string"); };
-        if const .bytes(bytes) = slice.array.value { return bytes[slice.start..slice.start + slice.len]; }
-        const bytes = self.gpa.alloc(u8, slice.len);
+        if const .bytes(bytes) = slice.array.value { return bytes[@cast(usize, slice.start)..@cast(usize, slice.start + slice.len)]; }
+        const bytes = self.gpa.alloc(u8, @cast(usize, slice.len));
         for *byte, i in bytes, 0.. {
             byte.* = if const .int(number) = slice.item(i) { @cast(u8, number.size) } else { 0xaa };
         }
@@ -684,7 +684,7 @@ pub const Checker = struct {
         };
         const file_type = try(.ok) self.new_file(file);
         // Not all of them import each other.
-        if self.tests_std() {
+        if self.tests_std() && self.files.example == .none {
             for one in files_.std_files { if one.works_on(self.files.target) { _ = try(.ok) self.std_file(one.path); } }
         }
 
@@ -795,7 +795,7 @@ pub const Checker = struct {
         self.imported.put(self.gpa, path, .none);
         const tree = parser.parse(self.gpa, file.source, file.base);
         self.diagnostics.append_slice(self.gpa, tree.mistakes);
-        const scope = self.create(Scope.{ .parent = .some(self.root), .file = .some(file), .is_lazy = file.is_std() });
+        const scope = self.create(Scope.{ .parent = .some(self.root), .file = .some(file), .is_lazy = file.is_std() || self.files.example == .some });
         const saved = self.enter(scope, .none);
         defer self.context = saved;
         const t = try(.ok) self.new_container(tree.file, file.name(), .{ .start = file.base, .end = file.base });

@@ -4,6 +4,7 @@
 const std = @import("std");
 const docs_ = @import("../docs.omen");
 const files_ = @import("../files.omen");
+const live_ = @import("live.omen");
 const markdown = @import("markdown.omen");
 const tokenizer = @import("../tokenizer.omen");
 const string = std.string;
@@ -14,14 +15,15 @@ const Docs = docs_.Docs;
 const File = files_.File;
 const Files = files_.Files;
 const Item = docs_.Item;
+const Live = live_.Live;
 const Module = docs_.Module;
 
 // Something to write into the folder.
 pub const Output = struct { name: []const u8, text: []const u8 };
 
 // The first page is `index.html`. Free the memory all at once, with an arena.
-pub const make = fn(gpa: Allocator, files: *const Files, docs: Docs) []const Output {
-    var maker: Maker = .{ .gpa = gpa, .files = files, .docs = docs };
+pub const make = fn(gpa: Allocator, files: *const Files, docs: Docs, live: ?Live) []const Output {
+    var maker: Maker = .{ .gpa = gpa, .files = files, .docs = docs, .live = live };
     for *module in docs.modules { maker.plan(module); }
     // Which files need one is only known after the others.
     for i in 0..maker.pages.items.len { maker.page(i); }
@@ -33,6 +35,7 @@ pub const make = fn(gpa: Allocator, files: *const Files, docs: Docs) []const Out
     maker.output("search.js", maker.search_index());
     maker.output("script.js", @embedFile("script.js"));
     maker.output("style.css", @embedFile("style.css"));
+    if const .some(known) = live { maker.live_files(known); }
     return maker.outputs.items;
 };
 
@@ -57,12 +60,15 @@ const Parts = struct {
     text: []const u8,
     toc: []const u8 = "",
     footer: []const u8,
+    scripts: []const u8,
 };
 
 const Maker = struct {
     gpa: Allocator,
     files: *const Files,
     docs: Docs,
+    // If the examples run.
+    live: ?Live,
     pages: ArrayList(Page) = .empty,
     sources: ArrayList(SourceFile) = .empty,
     outputs: ArrayList(Output) = .empty,
@@ -282,6 +288,39 @@ const Maker = struct {
         text.raw("</div>");
     };
 
+    // ---- Examples that run ----
+
+    const live_files = fn(self: *Maker, live: Live) void {
+        var script: ArrayList(u8) = .empty;
+        script.append_slice(self.gpa, "const keywords = [");
+        const .@"enum"(info) = comptime @typeInfo(tokenizer.Tag) else { @panic("it is an enum"); };
+        comptime for field in info.fields {
+            if string.starts_with(field.name, "kw_") { script.append_slice(self.gpa, "'" ++ field.name[3..] ++ "', "); }
+        }
+        script.append_slice(self.gpa, "];\n");
+        script.append_slice(self.gpa, @embedFile("live.js"));
+        self.output("live.js", script.items);
+        self.output("omen.js", @embedFile("omen.js"));
+        self.output("worker.js", @embedFile("worker.js"));
+        self.output("compiler.wasm", live.compiler);
+        var sources: ArrayList(u8) = .empty;
+        for source, i in live.sources.items, 0.. {
+            sources.append_slice(self.gpa, if i == 0 { "{" } else { ",\n" });
+            sources.append_slice(self.gpa, self.format("{s}:{s}", .{ quoted(self.gpa, source.path), quoted(self.gpa, source.text) }));
+        }
+        sources.append_slice(self.gpa, if live.sources.items.len == 0 { "{}\n" } else { "}\n" });
+        self.output("sources.json", sources.items);
+    };
+
+    // What the script has to know about an example.
+    const live_data = fn(self: *const Maker, item: *const Item) []const u8 {
+        const .some(live) = self.live else { return ""; };
+        const .some(place) = live.examples.get(item.example_at.start) else { return ""; };
+        const line = self.files.locate(item.example_at.start).line;
+        const parts = .{ escape(self.gpa, place.path), place.start, place.end, line };
+        return self.format(" data-path=\"{s}\" data-start=\"{d}\" data-end=\"{d}\" data-line=\"{d}\"", parts);
+    };
+
     // ---- What is around it ----
 
     const finish = fn(self: *Maker, address: []const u8, name: []const u8, intro: []const u8, here: ?Page, text: []const u8, toc: []const u8) void {
@@ -295,6 +334,11 @@ const Maker = struct {
             .text = text,
             .toc = toc,
             .footer = "<span>Made by <code>omen docs</code> from the comments in the code.</span>",
+            .scripts = if const .some(live) = self.live {
+                self.format("<script type=\"module\" src=\"live.js?v={x}\"></script>", .{live.version()})
+            } else {
+                ""
+            },
         };
         self.output(address, fill(self.gpa, @embedFile("page.html"), parts));
     };
@@ -462,7 +506,9 @@ const Html = struct {
 
     const example = fn(self: *Html, context: Context, item: *const Item) void {
         const .some(code_) = item.example else { return; };
-        self.raw("<div class=\"example\"><span>Example</span><pre class=\"look\">");
+        self.raw("<div class=\"example\"");
+        self.raw(context.maker.live_data(item));
+        self.raw("><span>Example</span><pre class=\"look\">");
         self.code(context, code_, 0);
         self.raw("</pre></div>");
     };
@@ -610,11 +656,15 @@ const escape = fn(gpa: Allocator, plain: []const u8) []const u8 {
     return html.done();
 };
 
-// A string in JavaScript.
+// A string in JavaScript or JSON.
 const quoted = fn(gpa: Allocator, plain: []const u8) []const u8 {
     var result: ArrayList(u8) = .empty;
     result.append(gpa, '"');
     for c in plain {
+        if c < ' ' {
+            result.append_slice(gpa, std.fmt.alloc(gpa, "\\u00{x:0>2}", .{c}));
+            continue;
+        }
         if c == '"' || c == '\\' { result.append(gpa, '\\'); }
         result.append(gpa, c);
     }
@@ -656,7 +706,7 @@ const outputs_of = fn(gpa: Allocator, source: []const u8) []const Output {
     if files.add("some/where/zoo.omen", source) == .none { @panic("it is small"); }
     const docs = docs_.collect(&files);
     @expect(docs.mistakes.len == 0);
-    return make(gpa, &files, docs);
+    return make(gpa, &files, docs, .none);
 };
 
 const find_output = fn(outputs: []const Output, name: []const u8) ?[]const u8 {

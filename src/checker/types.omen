@@ -164,7 +164,12 @@ pub const new_container = fn(self: *Checker, source: ast.Container, name: []cons
             },
             .field(_) => {},
             .test_(t) => {
-                const is_wanted = self.files.for_tests && (self.tests_std() || !scope.find_file().is_std());
+                const file = scope.find_file();
+                const is_wanted = self.files.for_tests && if const .some(only) = self.files.example {
+                    mem.eql(u8, file.path, only.path) && t.body.span.start - file.base == only.start
+                } else {
+                    self.tests_std() || !file.is_std()
+                };
                 if is_wanted { try(.ok) add_test(self, t.name, t.body, source, scope); }
             },
             .broken(broken) => _ = self.declare(broken.span, broken.name, .broken),

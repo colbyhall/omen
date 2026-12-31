@@ -1,0 +1,90 @@
+// Compiles one example from the docs. It is the test that it came from, in the file that
+// it is in, so it can use every name there. Only its body may be another one.
+
+const std = @import("std");
+const checker = @import("checker.omen");
+const files_ = @import("files.omen");
+const parser = @import("parser.omen");
+const typed = @import("typed.omen");
+const Allocator = std.mem.Allocator;
+const Files = files_.Files;
+
+pub const Place = struct {
+    path: []const u8,
+    // From the `{` of the test to after its `}`, in bytes.
+    start: usize,
+    end: usize,
+};
+
+pub const Error = union(enum) {
+    // There is no test here, so whoever asked has another version of the file.
+    not_there,
+    mistakes: []const parser.Diagnostic,
+};
+
+// The first line of `body` is the one after the `{`. Nothing may be in `files` yet, but
+// `contents` can have what isn't on the disk.
+pub const check = fn(gpa: Allocator, files: *Files, place: Place, body: []const u8) std.Result(typed.Program, Error) {
+    const .some(source) = files.read(place.path) else { return .err(.not_there); };
+    if place.end > source.len || place.end < 2 || place.start > place.end - 2 { return .err(.not_there); }
+    if source[place.start] != '{' || source[place.end - 1] != '}' { return .err(.not_there); }
+
+    const changed = std.fmt.alloc(gpa, "{s}\n{s}\n{s}", .{ source[0..place.start + 1], body, source[place.end - 1..] });
+    files.contents.put(files.gpa, place.path, .some(changed));
+    files.for_tests = true;
+    files.example = .some(.{ .path = place.path, .start = place.start });
+    if files.add(place.path, changed) == .none { return .err(.not_there); }
+    return switch checker.check(gpa, files) {
+        .ok(program) => .ok(program),
+        .err(mistakes) => .err(.mistakes(mistakes)),
+    };
+};
+
+// ---- Tests ----
+
+const testing = std.testing;
+
+const zoo =
+    "const std = @import(\"std\");\n"
+    "const legs = 4;\n"
+    "const broken = no_such_thing;\n"
+    "test \"other\" { broken; }\n"
+    "test legs { @expect(legs == 4); }\n";
+
+const place_in = fn(source: []const u8) Place {
+    const .some(start) = std.string.find(source, "{ @expect(") else { @panic("it has one"); };
+    return .{ .path = "zoo.omen", .start = start, .end = source.len - 1 };
+};
+
+const check_zoo = fn(gpa: Allocator, place: Place, body: []const u8) std.Result(typed.Program, Error) {
+    var files: Files = .{ .gpa = gpa };
+    files.contents.put(gpa, "zoo.omen", .some(zoo));
+    return check(gpa, &files, place, body);
+};
+
+test "only the example counts" {
+    var arena: std.heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const .ok(program) = check_zoo(gpa, place_in(zoo), "const more = legs + 1;\n@expect(more == 5);") else { @panic("it is fine"); };
+    @expectEqual(program.tests.len, 1);
+    @expectEqual(program.tests[0].name, "legs");
+
+    const .err(.mistakes(mistakes)) = check_zoo(gpa, place_in(zoo), "\nbroken;") else { @panic("it has a mistake"); };
+    @expectEqual(mistakes.len, 1);
+}
+
+test "an example that isn't there" {
+    var arena: std.heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const right = place_in(zoo);
+    const wrong: [_]Place = .{
+        .{ .path = "other.omen", .start = right.start, .end = right.end },
+        .{ .path = "zoo.omen", .start = right.start + 1, .end = right.end },
+        .{ .path = "zoo.omen", .start = right.start, .end = right.end + 50 },
+        .{ .path = "zoo.omen", .start = right.end, .end = right.start },
+        .{ .path = "zoo.omen", .start = 0, .end = 0 },
+    };
+    for place in wrong { @expect(check_zoo(gpa, place, "") == .err); }
+}

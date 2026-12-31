@@ -2,6 +2,7 @@
 // says which file it is in.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Target = @import("target.omen").Target;
 const math = std.math;
 const string = std.string;
@@ -79,6 +80,10 @@ pub const File = struct {
     };
 };
 
+// On the web there are only the files that the page adds to `contents`.
+const has_disk = builtin.os != .web;
+pub const ReadError = if has_disk { std.fs.Error } else { enum { not_found } };
+
 // Lines and columns start at 1.
 pub const Location = struct { file: *const File, index: usize, line: usize, column: usize };
 
@@ -88,6 +93,8 @@ pub const Files = struct {
     target: Target = .host,
     // Whether the program is the tests instead of `main`.
     for_tests: bool = false,
+    // Only this test then, and what it needs.
+    example: ?Example = .none,
     // Leaves out what std adds to every program: a failed check only stops the
     // program, without a message, and there is no `@typeInfo`.
     is_bare: bool = false,
@@ -95,6 +102,9 @@ pub const Files = struct {
     std_from: ?[]const u8 = .none,
     // What was read, by path. None if that failed.
     contents: std.HashMap([]const u8, ?[]const u8) = .empty,
+
+    // The test in a file whose `{` is at this byte.
+    pub const Example = struct { path: []const u8, start: usize };
 
     // None if there is no room for more positions.
     pub const add = fn(self: *Files, path: []const u8, source: []const u8) ?*const File {
@@ -117,12 +127,12 @@ pub const Files = struct {
     };
 
     // A file of the program or the standard library.
-    pub const read_file = fn(self: *const Files, path: []const u8) std.Result([]const u8, std.fs.Error) {
+    pub const read_file = fn(self: *const Files, path: []const u8) std.Result([]const u8, ReadError) {
         if self.std_from == .none || std.mem.eql(u8, path, type_info_path) {
             if const .some(source) = std_source(path) { return .ok(source); }
         }
         // The folder of `--std` can have files that this compiler doesn't know.
-        return .ok(try(.ok) std.fs.read(self.gpa, self.shown(path)));
+        return if has_disk { .ok(try(.ok) std.fs.read(self.gpa, self.shown(path))) } else { .err(.not_found) };
     };
 
     // Where a file really is.
@@ -136,6 +146,7 @@ pub const Files = struct {
     // standard library, that is the one to use. Otherwise there would be two of them,
     // each with its own variables.
     pub const first_path = fn(self: *Files, typed: []const u8) []const u8 {
+        if !has_disk { return typed; }
         const name = base_name(typed);
         const folder = join_path(self.gpa, "", typed[0..typed.len - name.len]);
         if const .some(known) = self.std_from {
@@ -143,7 +154,7 @@ pub const Files = struct {
         } else {
             // With only one of these it is just a file that is called `std.omen`.
             const needed: [_][]const u8 = .{ "std.omen", "panic.omen" };
-            for one in needed { if std.fs.info(join_path(self.gpa, folder, one)) == .err { return typed; } }
+            for one in needed { if !is_file(join_path(self.gpa, folder, one)) { return typed; } }
             self.std_from = .some(folder);
         }
         return std.fmt.alloc(self.gpa, "{s}/{s}", .{ std_folder, name });
@@ -186,6 +197,8 @@ pub const Files = struct {
         return location;
     };
 };
+
+const is_file = fn(path: []const u8) bool { return if has_disk { std.fs.info(path) == .ok } else { false }; };
 
 pub const base_name = fn(path: []const u8) []const u8 {
     return if const .some(slash) = string.find_last(path, "/") { path[slash + 1..] } else { path };

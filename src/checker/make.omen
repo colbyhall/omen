@@ -66,7 +66,7 @@ pub const check_make_tuple = fn(self: *Checker, span: Span, source: *const ast.E
 // The type of a literal without names that has values of these types.
 pub const make_tuple = fn(self: *Checker, span: Span, list: Value) Checked(Type) {
     const types = typed.slice_of(list);
-    const fields = self.gpa.alloc(Container.Field, types.len);
+    const fields = self.gpa.alloc(Container.Field, @cast(usize, types.len));
     for *field, i in fields, 0.. {
         const t = typed.type_of(types.item(i));
         if t == .void || t == .noreturn {
@@ -99,7 +99,7 @@ pub const make_type = fn(self: *Checker, span: Span, kind: Container.Kind, tag: 
 };
 
 const fields_from = fn(self: *Checker, span: Span, kind: Container.Kind, tag: ?Type.Int, list: Value.Slice) Checked([]Container.Field) {
-    const fields = self.gpa.alloc(Container.Field, list.len);
+    const fields = self.gpa.alloc(Container.Field, @cast(usize, list.len));
     for *field, i in fields, 0.. {
         const source = list.item(i);
         const name = self.string_bytes(source.item(0));

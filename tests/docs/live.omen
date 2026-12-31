@@ -1,0 +1,47 @@
+//! Examples that run in the pages, and some that can't. Positions are in bytes: é, 🐦.
+
+const std = @import("std");
+const places = @import("more/places.omen");
+const c_abs = extern("abs") fn(x: i32) i32;
+
+/// It has a "text" in it, and a	tab.
+pub const name = "é\\\t\"";
+
+/// Uses another file, which uses `birds.omen`.
+pub const nest = fn() []const u8 { return places.nest; };
+
+pub const Counter = struct {
+    count: u32 = 0,
+
+    pub const up = fn(self: *Counter) void { self.count += 1; };
+};
+
+/// Only C has this.
+pub const size = fn(x: i32) i32 { return c_abs(x); };
+
+/// There are no files on the web.
+pub const exists = fn(path: []const u8) bool { return std.fs.info(path) == .ok; };
+
+test name { @expectEqual(name.len, 5); }
+
+test nest {
+    // é
+    @expectEqual(nest(), "high up");
+}
+
+test Counter {
+    var counter: Counter = .{};
+    @expectEqual(counter.count, 0);
+}
+
+test Counter.up {
+    var counter: Counter = .{};
+
+    for _ in 0..3 { counter.up(); }
+    if counter.count != 3 {
+        @panic("it is <3 & \"more\"");
+    }
+}
+
+test size { @expectEqual(size(-2), 2); }
+test exists { @expect(exists("src/main.omen")); }

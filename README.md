@@ -101,6 +101,16 @@ Then use it:
 `omen test std` and `omen docs std` are about the standard library in the compiler. Use a
 path, like `omen test std/std.omen`, for the files on disk.
 
+The examples in the pages can run too, with the compiler as WebAssembly:
+
+```sh
+./omen-out/omen build --target wasm32-web src/web.omen -o omen-out/compiler.wasm
+./omen-out/omen docs std --live omen-out/compiler.wasm
+```
+
+Browsers only run them from a web server, such as `python3 -m http.server` in
+`omen-out/std-docs`.
+
 There is also a Breakout game, which needs SDL 3. With Homebrew on an Apple silicon Mac:
 
 ```sh
