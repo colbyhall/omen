@@ -21,6 +21,7 @@ const Html = html_.Html;
 // In this order, with the names of their files. The others are still to come.
 pub const parts: [_]Part = .{
     .{ .name = "Start", .chapters = &.{"first-program"} },
+    .{ .name = "Basics", .chapters = &.{ "values", "functions", "loops", "structs", "unions", "patterns", "state-machines" } },
     .{ .name = "Optionals and errors", .chapters = &.{"errors"} },
     .{ .name = "Compile time", .chapters = &.{"comptime"} },
 };

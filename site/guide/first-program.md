@@ -36,7 +36,7 @@ const is_leap_year = fn(year: u32) bool {
 
 const main = fn() void {
     var found: u32 = 0;
-    for year in 1996..2005 {
+    for year in 1996..=2004 {
         const days: u32 = if is_leap_year(year) { 366 } else { 365 };
         print("{d} has {d} days\n", .{ year, days });
         if days == 366 { found += 1; }
@@ -61,7 +61,7 @@ const main = fn() void {
 - A `const` never changes, and a `var` can. The type comes after the name, as in `found: u32`. It can be left out when the value has one already, but `0` and `366` don't: they fit any kind of number.
 - `u32` is a whole number with 32 bits that can't be negative. `i32` can, and `f64` is for numbers with a fraction. A `usize` is as large as a pointer, and is used for sizes and indexes.
 - `if`, `while` and `for` have no parentheses around what they check, but they always need the braces.
-- `1996..2005` starts at 1996 and stops before 2005.
+- `1996..=2004` goes up to and including 2004. Without the `=`, it stops before.
 - `if` can be used for its value. So can other blocks: the last thing in them, without a `;`, is the result. Only a function needs a `return`.
 - Functions can be used before the line where they are declared.
 

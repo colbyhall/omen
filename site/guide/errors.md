@@ -24,8 +24,7 @@ const parse_port = fn(text: []const u8) std.Result(u16, PortError) {
 };
 
 const main = fn() void {
-    const texts: [3][]const u8 = .{ "8080", "80a", "99999" };
-    for text in texts {
+    for text in &.{ "8080", "80a", "99999" } {
         switch parse_port(text) {
             .ok(port) => print("port {d}\n", .{port}),
             .err(.bad_digit(c)) => print("'{c}' isn't a digit\n", .{c}),
@@ -174,16 +173,13 @@ const open_shop = fn(has_money: bool) std.Result(void, []const u8) {
     return .ok;
 };
 
-const show = fn(has_money: bool) void {
-    switch open_shop(has_money) {
-        .ok => print("open!\n\n", .{}),
-        .err(message) => print("closed: {s}\n", .{message}),
-    }
-};
-
 const main = fn() void {
-    show(true);
-    show(false);
+    for has_money in &.{ true, false } {
+        switch open_shop(has_money) {
+            .ok => print("open!\n\n", .{}),
+            .err(message) => print("closed: {s}\n", .{message}),
+        }
+    }
 };
 ```
 
