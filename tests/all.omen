@@ -195,7 +195,8 @@ const add_all = fn(self: *Tests) void {
         .exit_code = 2,
         .stderr = .contains(&.{"'--release' only works with '--llvm'"}),
     });
-    if has_linker() {
+    // With `--llvm` there has to be one, which can also be inside the compiler.
+    if self.uses_llvm || has_linker() {
         self.add(.{ .arguments = &.{ "run", "tests/link/zlib.omen", "--llvm", "-lz" }, .stdout = self.comments("tests/link/zlib.omen") });
         const path = "tests/link/libraries.omen";
         if builtin.os == .macos { self.add(.{ .arguments = &.{ "run", path, "--llvm", "-lsqlite3", "-lz", "-framework", "Cocoa" }, .stdout = self.comments(path) }); }
@@ -274,7 +275,7 @@ const has_node = fn(gpa: Allocator) bool {
     return output.ended == .exited;
 };
 
-// Whether there is LLVM's linker, which makes programs without a C compiler.
+// Whether LLVM's linker is installed, which makes programs without a C compiler.
 const has_linker = fn() bool {
     const linkers = switch builtin.os {
         .macos => "/opt/homebrew/opt/lld@21/bin/ld64.lld /usr/local/opt/lld@21/bin/ld64.lld",

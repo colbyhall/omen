@@ -25,6 +25,9 @@ pub const Input = struct {
     given: []const []const u8,
 };
 
+// The linker, if this compiler has it inside. src/with_lld.omen sets this.
+pub var inside: ?fn(arguments: [*]const [*]const u8, count: usize) i32 = .none;
+
 // Returns whether it worked. If not, the linker has said why.
 pub const program = fn(gpa: Allocator, input: Input) bool {
     var linking: Linking = .{ .gpa = gpa, .input = input };
@@ -34,12 +37,22 @@ pub const program = fn(gpa: Allocator, input: Input) bool {
         .linux => linux.arguments(&linking, .{ .arch = Target.host.arch }),
         .web => @compileError("the web has no linker"),
     };
+    if const .some(lld) = inside {
+        // C wants a zero after each.
+        const all = gpa.alloc([*]const u8, arguments.len);
+        for *to, argument in all, arguments { to.* = std.fmt.alloc(gpa, "{s}\0", .{argument}).ptr; }
+        std.io.flush();
+        return lld(all.ptr, all.len) == 0;
+    }
     const .ok(ended) = process.run(arguments, .{}) else .err(problem) {
         const how = if builtin.os == .macos { "With Homebrew: brew install lld@21" } else { "It is in the package 'lld'" };
         stop(1, "can't run '{s}': {any}\n'--llvm' needs LLVM's linker, version 21. {s}\n", .{ arguments[0], problem, how });
     };
     return succeeded(ended);
 };
+
+// The one inside only looks at the name, which says what system it is for.
+pub const linker = fn(gpa: Allocator, name: []const u8) []const u8 { return if inside == .none { build.tool(gpa, name) } else { name }; };
 
 // A library, or a framework of macOS, on the command line.
 pub const Library = struct { name: []const u8, is_framework: bool };

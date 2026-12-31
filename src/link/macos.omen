@@ -41,7 +41,7 @@ pub const arguments = fn(linking: *const Linking) []const []const u8 {
     var all: ArrayList([]const u8) = .empty;
     // The same version as in the bitcode. Libraries can be for a later one, which only
     // means that the program needs that too, so there are no warnings about it.
-    all.append_slice(gpa, &.{ build.tool(gpa, "ld64.lld"), "-arch", arch, "-platform_version", "macos", "11.0", "11.0", "-fixup_chains", "-w" });
+    all.append_slice(gpa, &.{ link.linker(gpa, "ld64.lld"), "-arch", arch, "-platform_version", "macos", "11.0", "11.0", "-fixup_chains", "-w" });
     linking.add_level(&all);
     all.append_slice(gpa, &.{ "-o", input.program_path, input.code_path });
     if linking.has_c() { use_sdk(linking, &all); } else { use_own_lists(linking, &all); }

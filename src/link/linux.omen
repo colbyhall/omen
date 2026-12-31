@@ -33,7 +33,7 @@ pub const arguments = fn(linking: *const Linking, system: System) []const []cons
     const loader = if system.arch == .aarch64 { "/lib/ld-linux-aarch64.so.1" } else { "/lib64/ld-linux-x86-64.so.2" };
     var all: ArrayList([]const u8) = .empty;
     // The generator adds `_start`, which calls `main`. LLVM can't see that by itself.
-    all.append_slice(gpa, &.{ build.tool(gpa, "ld.lld"), "-pie", "-dynamic-linker", loader, "-e", "_start", "-u", "main", "--eh-frame-hdr" });
+    all.append_slice(gpa, &.{ link.linker(gpa, "ld.lld"), "-pie", "-dynamic-linker", loader, "-e", "_start", "-u", "main", "--eh-frame-hdr" });
     // Libraries know themselves what else they need.
     all.append(gpa, "--allow-shlib-undefined");
     linking.add_level(&all);

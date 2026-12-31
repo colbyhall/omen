@@ -68,14 +68,15 @@ test "ports" {
 ## Status
 
 Omen is young, and anything can change. The compiler is written in Omen and compiles
-itself. It generates C, or WebAssembly for web pages.
+itself. It generates C, bitcode for LLVM, or WebAssembly for web pages.
 
 Omen is developed on macOS. Every change is also tested on Linux, on x86-64 and ARM.
 
 ## Getting started
 
-You only need a C compiler that runs as `cc`. Build the Omen compiler, which ends up
-in `omen-out/`:
+You only need a C compiler that runs as `cc`. macOS has one after `xcode-select --install`,
+and Ubuntu after `sudo apt install gcc`. Build the Omen compiler, which ends up in
+`omen-out/`:
 
 ```sh
 ./bootstrap.sh
@@ -97,12 +98,32 @@ Then use it:
 | `omen docs file.omen` | writes web pages about what is `pub` in the file to `omen-out/` |
 | `omen c file.omen` | prints the generated C |
 | `omen ir file.omen` | prints the small steps that the program is turned into |
-| `omen llvm file.omen` | prints what LLVM gets, if LLVM 21 is installed |
+| `omen llvm file.omen` | prints what LLVM gets, as text |
 
 With `--llvm` at the end, `run`, `test` and `build` use LLVM instead of generating C, which
 takes much less time. Add `--release` for a program that is faster itself. This needs
-LLVM's linker, but no C compiler: `brew install lld@21` on macOS, or the package `lld` on
-Linux, where it only works with glibc for now.
+LLVM's linker, but no C compiler. On Linux it only works with glibc for now.
+
+LLVM and its linker can also be inside `omen`, so that nothing has to be installed. The first
+command downloads LLVM's source and builds it, which takes a while:
+
+```sh
+./src/llvm/lld/build.sh
+./omen-out/omen build src/with_lld.omen $(cat omen-out/lld/given.txt)
+```
+
+### What else you may need
+
+None of this is needed to build the compiler or to use it without `--llvm`.
+
+| For | You need | macOS, with Homebrew | Ubuntu |
+|---|---|---|---|
+| `--llvm` | LLVM's linker, `lld` | `brew install lld@21` | `sudo apt install lld` |
+| `omen llvm` | `llvm-dis` from LLVM 21 | `brew install llvm@21` | the package `llvm-21`, or LLVM's own if there is none |
+| LLVM inside `omen` | CMake 3.20, Ninja, Python 3, a C++ compiler, and about 2 GB of disk space | `brew install cmake ninja python` | `sudo apt install cmake ninja-build python3 g++ curl xz-utils` |
+| running the tests as WebAssembly too | Node | `brew install node` | `sudo apt install nodejs` |
+
+### More about the commands
 
 `omen test std` and `omen docs std` are about the standard library in the compiler. Use a
 path, like `omen test std/std.omen`, for the files on disk.

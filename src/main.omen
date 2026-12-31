@@ -108,7 +108,7 @@ const Option = enum {
     };
 };
 
-const main = fn() void {
+pub const main = fn() void {
     var arena: std.heap.Arena = .init(std.heap.default);
     const gpa = arena.allocator();
     const args = std.process.args(gpa);
