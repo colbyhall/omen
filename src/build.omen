@@ -30,31 +30,51 @@ pub const save = fn(gpa: Allocator, program_path: []const u8, ending: []const u8
     return code_path;
 };
 
-// Compiles C to a program named after the file, and returns the path of that.
+// What the code is, for the C compiler.
+pub const Language = enum { c, bitcode };
+
+// Compiles code to a program named after the file, and returns the path of that.
 // `for_cc` is passed to the C compiler.
-pub const program = fn(gpa: Allocator, path: []const u8, for_tests: bool, code: []const u8, for_cc: []const []const u8) []const u8 {
-    const program_path = path_of(gpa, path, for_tests);
-    const c_path = save(gpa, program_path, ".c", code);
+pub const program = fn(gpa: Allocator, program_path: []const u8, language: Language, code: []const u8, for_cc: []const []const u8) []const u8 {
+    const code_path = save(gpa, program_path, if language == .c { ".c" } else { ".bc" }, code);
+    // On Linux, `cc` is often GCC, which doesn't know LLVM's bitcode.
+    const compiler = if language == .bitcode && builtin.os == .linux { "clang" } else { "cc" };
 
     // `-ffp-contract=off` stops C from changing how decimals are rounded, and
     // `-fno-strict-aliasing` lets memory be used as another type.
     const arguments: [_][]const u8 = .{
-        "cc", "-std=c11", "-O1", "-w", "-ffp-contract=off", "-fno-strict-aliasing", "-o", program_path, c_path,
+        compiler, "-std=c11", "-O1", "-w", "-ffp-contract=off", "-fno-strict-aliasing", "-o", program_path, code_path,
     };
     var all: std.ArrayList([]const u8) = .empty;
     all.append_slice(gpa, &arguments);
     all.append_slice(gpa, for_cc);
     all.append(gpa, "-lm");
     const .ok(ended) = process.run(all.items, .{}) else .err(problem) {
-        stop(1, "can't run the C compiler 'cc': {any}\n", .{problem});
+        stop(1, "can't run the C compiler '{s}': {any}\n", .{ compiler, problem });
     };
     if const .exited(0) = ended { return program_path; }
     // Only the linker knows whether a C function exists.
-    if for_cc.len > 0 || string.contains(code, "\nextern ") {
+    if for_cc.len > 0 || language == .bitcode || string.contains(code, "\nextern ") {
         const text = "can't build this with C; check the names of every 'extern fn' and 'export fn', and that the libraries are given\n";
         stop(1, "{s}", .{text});
     }
-    stop(1, "the C compiler rejected {s}; this is a bug in omen\n", .{c_path});
+    stop(1, "the C compiler rejected {s}; this is a bug in omen\n", .{code_path});
+};
+
+// Bitcode as text, from LLVM's own program for that.
+pub const llvm_text = fn(gpa: Allocator, program_path: []const u8, bitcode: []const u8) []const u8 {
+    const code_path = save(gpa, program_path, ".bc", bitcode);
+    // Older versions can't read it.
+    var tool: []const u8 = "llvm-dis";
+    for place in &.{ "/opt/homebrew/opt/llvm@21/bin", "/usr/local/opt/llvm@21/bin", "/usr/lib/llvm-21/bin" } {
+        const known = std.fmt.alloc(gpa, "{s}/llvm-dis", .{place});
+        if const .ok(_) = std.fs.info(known) { tool = known; }
+    }
+    const .ok(output) = process.capture(gpa, &.{ tool, "-o", "-", code_path }, .{}) else .err(problem) {
+        stop(1, "can't run '{s}', which is a part of LLVM: {any}\n", .{ tool, problem });
+    };
+    if const .exited(0) = output.ended { return output.stdout; }
+    stop(1, "LLVM rejected {s}; this is a bug in omen\n{s}", .{ code_path, output.stderr });
 };
 
 // `src/list.omen` makes a program called `list`.
