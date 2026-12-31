@@ -1,0 +1,60 @@
+{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"textDocumentSync":{"openClose":true,"change":1,"save":true}},"serverInfo":{"name":"omen"}}}
+
+-- one file
+open file:///zoo/my%20birds.omen
+change file:///zoo/my%20birds.omen
+    file:///zoo/my%20birds.omen
+        1:34-1:35 '++' joins arrays and slices, found a whole number
+change file:///zoo/my%20birds.omen
+    file:///zoo/my%20birds.omen
+        0:21-0:22 expected an expression, found ';'
+change file:///zoo/my%20birds.omen
+    file:///zoo/my%20birds.omen
+        1:0-1:15 there is already something named 'legs'
+            declared here: file:///zoo/my%20birds.omen 0:4-0:23
+change file:///zoo/my%20birds.omen
+    file:///zoo/my%20birds.omen
+        nothing is wrong
+
+-- a file that uses it
+open file:///zoo/main.omen
+    file:///zoo/main.omen
+        2:35-2:46 my birds has nothing named 'wings'
+change file:///zoo/my%20birds.omen
+    file:///zoo/main.omen
+        1:41-1:42 expected a number, found []const u8
+            needed here: file:///zoo/main.omen 2:29-2:47
+change file:///zoo/my%20birds.omen
+    file:///zoo/main.omen
+        nothing is wrong
+close file:///zoo/my%20birds.omen
+    file:///zoo/main.omen
+        0:14-0:38 can't read '/zoo/my birds.omen'
+change file:///zoo/main.omen
+    file:///zoo/main.omen
+        0:0-0:36 'main' must be 'fn() void'
+change file:///zoo/main.omen
+    file:///zoo/main.omen
+        nothing is wrong
+
+-- a mistake that std finds
+change file:///zoo/main.omen
+    file:///zoo/main.omen
+        2:4-2:38 '{d}' can't write []const u8
+close file:///zoo/main.omen
+    file:///zoo/main.omen
+        nothing is wrong
+
+-- one that was never saved
+open untitled:Untitled-1
+    untitled:Untitled-1
+        0:25-0:32 unknown name 'missing'
+close untitled:Untitled-1
+    untitled:Untitled-1
+        nothing is wrong
+
+-- what it can't do
+{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"this isn't JSON"}}
+{"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"this isn't supported yet"}}
+{"jsonrpc":"2.0","id":3,"result":null}
+.ok(.exited(0))

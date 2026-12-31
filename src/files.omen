@@ -94,7 +94,10 @@ pub const Files = struct {
     target: Target = .host,
     // Whether the program is the tests instead of `main`.
     for_tests: bool = false,
-    // Only this test then, and what it needs.
+    // Whether this only looks for mistakes, for someone who is writing the first file. It
+    // is checked as well as it can be, whether it is a program or part of one.
+    for_editor: bool = false,
+    // Only this one of the tests, and what it needs.
     example: ?Example = .none,
     // Leaves out what std adds to every program: a failed check only stops the
     // program, without a message, and there is no `@typeInfo`.

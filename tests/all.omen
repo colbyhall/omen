@@ -183,6 +183,10 @@ const add_all = fn(self: *Tests) void {
         std.io.print("there is no LLVM 21, so nothing reads the bitcode\n", .{});
     }
 
+    // What an editor hears while someone types.
+    self.add(.{ .arguments = &.{ "run", "tests/lsp/session.omen" }, .stdout = .saved("tests/lsp/session.txt") });
+    self.add(.{ .arguments = &.{ "lsp", "--tests" }, .exit_code = 2, .stderr = .exactly("'--tests' doesn't work with 'omen lsp'\n") });
+
     // The other commands.
     self.add(.{ .arguments = &.{ "tokens", "tests/tokens/broken.omen" }, .stdout = .saved("tests/tokens/broken.txt") });
     self.add(.{
@@ -231,7 +235,7 @@ const example_names: [_][]const u8 = .{ "fib", "hello", "words", "collatz" };
 // Those that use files, other programs or functions from C.
 const needs_system = fn(path: []const u8) bool {
     const names: [_][]const u8 = .{
-        "tests/panic/enum_from_c.omen", "tests/panic/fs_", "tests/process/", "tests/run/builtin.omen", "tests/run/call.omen",
+        "tests/lsp/", "tests/panic/enum_from_c.omen", "tests/panic/fs_", "tests/process/", "tests/run/builtin.omen", "tests/run/call.omen",
         "tests/run/noreturn.omen", "tests/run/output.omen", "tests/run/std.omen",
     };
     for name in names { if string.starts_with(path, name) { return true; } }

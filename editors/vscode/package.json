@@ -1,14 +1,40 @@
 {
   "name": "omen",
   "displayName": "Omen",
-  "description": "Syntax highlighting for .omen files",
-  "version": "0.1.0",
+  "description": "Syntax highlighting and mistakes as you type for .omen files",
+  "version": "0.2.0",
   "publisher": "omen",
   "private": true,
   "license": "MIT",
   "engines": { "vscode": "^1.75.0" },
   "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Only highlighting works, since the compiler can come from the folder.",
+      "restrictedConfigurations": ["omen.path"]
+    }
+  },
   "contributes": {
+    "commands": [
+      { "command": "omen.restart", "title": "Restart the Compiler", "category": "Omen" }
+    ],
+    "configuration": {
+      "title": "Omen",
+      "properties": {
+        "omen.path": {
+          "type": "string",
+          "default": "",
+          "description": "The Omen compiler. Without this it is omen-out/omen in the open folder, or else the 'omen' that a terminal would run."
+        },
+        "omen.target": {
+          "type": "string",
+          "default": "",
+          "description": "What the program is for, such as wasm32-web. Without this it is for this computer."
+        }
+      }
+    },
     "languages": [
       {
         "id": "omen",

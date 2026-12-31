@@ -739,7 +739,8 @@ pub const Checker = struct {
         var finite: HashMap(*const typed.Container, bool) = .empty;
         for source in self.containers.items { try(.ok) self.check_finite(&finite, source, .container(source.container)); }
 
-        const main: ?*typed.Function = if runner == .none { .some(try(.ok) self.find_main(file_type)) } else { .none };
+        const needs_main = runner == .none || self.files.for_editor && self.has_main(file_type);
+        const main: ?*typed.Function = if needs_main { .some(try(.ok) self.find_main(file_type)) } else { .none };
         // Only what `main` ends up using is part of the program. The rest may be for
         // use while compiling.
         var used: verify.Functions = .{ .gpa = self.gpa };
@@ -788,6 +789,12 @@ pub const Checker = struct {
         });
     };
 
+    const has_main = fn(self: *Checker, file_type: Type) bool {
+        const .container(container) = file_type else { return false; };
+        const .some(source) = self.sources.get(container) else { return false; };
+        return source.scope.names.contains("main");
+    };
+
     const find_main = fn(self: *Checker, file_type: Type) Checked(*typed.Function) {
         const .container(container) = file_type else { @panic("a file is a struct"); };
         const .some(source) = self.sources.get(container) else { @panic("a file has a scope"); };
@@ -816,7 +823,9 @@ pub const Checker = struct {
         self.imported.put(self.gpa, path, .none);
         const tree = parser.parse(self.gpa, file.source, file.base);
         self.diagnostics.append_slice(self.gpa, tree.mistakes);
-        const scope = self.create(Scope.{ .parent = .some(self.root), .file = .some(file), .is_lazy = file.is_std() || self.files.example == .some });
+        const is_edited = self.files.for_editor && file == self.files.list.items[0];
+        const is_lazy = file.is_std() && !is_edited || self.files.example == .some;
+        const scope = self.create(Scope.{ .parent = .some(self.root), .file = .some(file), .is_lazy = is_lazy });
         const saved = self.enter(scope, .none);
         defer self.context = saved;
         const t = try(.ok) self.new_container(tree.file, file.name(), .{ .start = file.base, .end = file.base });

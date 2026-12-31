@@ -1,0 +1,510 @@
+// `omen lsp`: tells an editor about mistakes while someone types. It speaks the Language
+// Server Protocol, which is JSON messages on stdin and stdout:
+//
+//   https://microsoft.github.io/language-server-protocol/
+//
+// The editor sends the whole text of each open file when it changes. Everything is then
+// checked again from the start, which is fast enough.
+
+const std = @import("std");
+const ast = @import("ast.omen");
+const checker = @import("checker.omen");
+const files_ = @import("files.omen");
+const parser = @import("parser.omen");
+const json = std.json;
+const mem = std.mem;
+const string = std.string;
+const Allocator = mem.Allocator;
+const Arena = std.heap.Arena;
+const ArrayList = std.ArrayList;
+const File = std.fs.File;
+const Files = files_.Files;
+const Span = ast.Span;
+const Target = @import("target.omen").Target;
+const Value = json.Value;
+
+pub const Options = struct {
+    target: Target = .host,
+    std_from: ?[]const u8 = .none,
+};
+
+// Talks to the editor until it says that it is done. Returns the exit code.
+pub const run = fn(gpa: Allocator, options: Options) u8 {
+    var server: Server = .{ .gpa = gpa, .options = options, .output = .{ .file = .stdout } };
+    var input: Input = .{ .gpa = gpa, .file = .stdin };
+    while true {
+        switch input.next() {
+            .message(text) => if const .some(code) = server.receive(text) { return code; },
+            .nothing => {
+                // Several changes can come at once, and only the last one matters.
+                server.check();
+                if !input.read() { return 1; }
+            },
+            .broken => {
+                std.io.write(.stderr, "this isn't the Language Server Protocol; 'omen lsp' is for editors\n", .{});
+                return 1;
+            },
+        }
+    }
+};
+
+// ---- Messages ----
+
+// Each message has a `Content-Length` in front of it.
+const Input = struct {
+    gpa: Allocator,
+    file: File,
+    bytes: ArrayList(u8) = .empty,
+    // How much of that is done.
+    used: usize = 0,
+
+    const Next = union(enum) {
+        // Lasts until `read`.
+        message: []const u8,
+        // It isn't all there yet.
+        nothing,
+        broken,
+    };
+
+    const next = fn(self: *Input) Next {
+        const rest = self.bytes.items[self.used..];
+        const .some(parts) = string.cut(rest, "\r\n\r\n") else {
+            return if rest.len > 4096 { .broken } else { .nothing };
+        };
+        var length: ?usize = .none;
+        var lines = string.lines(parts.before);
+        while const .some(line) = lines.next() {
+            const .some(header) = string.cut(line, ":") else { return .broken; };
+            if string.eql_ignore_case(header.before, "Content-Length") { length = std.fmt.parse_int(usize, string.trim(header.after)); }
+        }
+        const .some(size) = length else { return .broken; };
+        if parts.after.len < size { return .nothing; }
+        self.used += parts.before.len + 4 + size;
+        return .message(parts.after[0..size]);
+    };
+
+    // Waits for more. Returns false if nothing else comes.
+    const read = fn(self: *Input) bool {
+        const left = self.bytes.items.len - self.used;
+        for i in 0..left { self.bytes.items[i] = self.bytes.items[self.used + i]; }
+        self.bytes.items.len = left;
+        self.used = 0;
+
+        const room = 65536;
+        self.bytes.reserve(self.gpa, room);
+        const .ok(new) = self.file.read(self.bytes.items.ptr[left..left + room]) else { return false; };
+        self.bytes.items.len += new.len;
+        return new.len > 0;
+    };
+};
+
+const Output = struct {
+    file: File,
+
+    // `message` is what `json.write` takes.
+    const send = fn(self: *Output, gpa: Allocator, message: anytype) void {
+        const text = json.alloc(gpa, message);
+        defer gpa.free(text);
+        var writer = self.file.writer();
+        writer.print("Content-Length: {d}\r\n\r\n{s}", .{ text.len, text });
+        // If the editor is gone, there is nothing to read either.
+        _ = writer.flush();
+    };
+};
+
+// The numbers that the protocol has for these.
+const parse_error = -32700;
+const invalid_request = -32600;
+const method_not_found = -32601;
+
+const Document = struct {
+    uri: []u8,
+    path: []u8,
+    text: []u8,
+    // How many files the last check that started here looked at.
+    reach: usize = 0,
+};
+
+const Server = struct {
+    gpa: Allocator,
+    options: Options,
+    output: Output,
+    documents: ArrayList(Document) = .empty,
+    // The files that the editor shows mistakes in.
+    shown: ArrayList([]u8) = .empty,
+    needs_check: bool = false,
+    is_stopping: bool = false,
+
+    // Returns the exit code if that was the last message.
+    const receive = fn(self: *Server, text: []const u8) ?u8 {
+        var arena: Arena = .init(self.gpa);
+        defer arena.deinit();
+        const .ok(message) = json.parse(&arena, text) else {
+            self.refuse(.null, parse_error, "this isn't JSON");
+            return .none;
+        };
+        // Otherwise it is an answer, and this never asks anything.
+        const .some(.string(method)) = message.get("method") else { return .none; };
+        if mem.eql(u8, method, "exit") { return .some(if self.is_stopping { 0 } else { 1 }); }
+        if const .some(id) = message.get("id") { self.answer(id, method); } else {
+            const params: Value = if const .some(params) = message.get("params") { params } else { .null };
+            self.notice(method, params);
+        }
+        return .none;
+    };
+
+    const answer = fn(self: *Server, id: Value, method: []const u8) void {
+        if self.is_stopping {
+            self.refuse(id, invalid_request, "the server is stopping");
+        } else if mem.eql(u8, method, "initialize") {
+            self.reply(id, .{
+                // `change = 1`: the editor always sends the whole text.
+                .capabilities = .{ .textDocumentSync = .{ .openClose = true, .change = 1, .save = true } },
+                .serverInfo = .{ .name = "omen" },
+            });
+        } else if mem.eql(u8, method, "shutdown") {
+            self.is_stopping = true;
+            self.reply(id, Value.null);
+        } else {
+            self.refuse(id, method_not_found, "this isn't supported yet");
+        }
+    };
+
+    const reply = fn(self: *Server, id: Value, result: anytype) void {
+        self.output.send(self.gpa, .{ .jsonrpc = "2.0", .id = id, .result = result });
+    };
+
+    const refuse = fn(self: *Server, id: Value, code: i32, message: []const u8) void {
+        self.output.send(self.gpa, .{ .jsonrpc = "2.0", .id = id, .@"error" = .{ .code = code, .message = message } });
+    };
+
+    // Something that needs no answer.
+    const notice = fn(self: *Server, method: []const u8, params: Value) void {
+        if mem.eql(u8, method, "textDocument/didOpen") {
+            const .some(document) = params.get("textDocument") else { return; };
+            const .some(.string(text)) = document.get("text") else { return; };
+            self.change(document, text);
+        } else if mem.eql(u8, method, "textDocument/didChange") {
+            const .some(document) = params.get("textDocument") else { return; };
+            const .some(.array(changes)) = params.get("contentChanges") else { return; };
+            if changes.len == 0 { return; }
+            const .some(.string(text)) = changes[changes.len - 1].get("text") else { return; };
+            self.change(document, text);
+        } else if mem.eql(u8, method, "textDocument/didClose") {
+            const .some(document) = params.get("textDocument") else { return; };
+            self.close(document);
+        } else if mem.eql(u8, method, "textDocument/didSave") || mem.eql(u8, method, "workspace/didChangeWatchedFiles") {
+            // Files that aren't open are read from the disk.
+            self.needs_check = true;
+        }
+    };
+
+    const find = fn(self: *Server, document: Value) ?usize {
+        const .some(.string(uri)) = document.get("uri") else { return .none; };
+        for one, i in self.documents.items, 0.. { if mem.eql(u8, one.uri, uri) { return .some(i); } }
+        return .none;
+    };
+
+    const change = fn(self: *Server, document: Value, text: []const u8) void {
+        self.needs_check = true;
+        if const .some(i) = self.find(document) {
+            const known = &self.documents.items[i];
+            self.gpa.free(known.text);
+            known.text = copy(self.gpa, text);
+            return;
+        }
+        const .some(.string(uri)) = document.get("uri") else { return; };
+        self.documents.append(self.gpa, .{ .uri = copy(self.gpa, uri), .path = path_of(self.gpa, uri), .text = copy(self.gpa, text) });
+    };
+
+    const close = fn(self: *Server, document: Value) void {
+        const .some(i) = self.find(document) else { return; };
+        const closed = self.documents.remove(i);
+        self.gpa.free(closed.uri);
+        self.gpa.free(closed.path);
+        self.gpa.free(closed.text);
+        self.needs_check = true;
+    };
+
+    // ---- Checking ----
+
+    // Sends what is wrong now, if something could have changed.
+    const check = fn(self: *Server) void {
+        if !self.needs_check { return; }
+        self.needs_check = false;
+        var arena: Arena = .init(self.gpa);
+        defer arena.deinit();
+        var found: Found = .{ .gpa = arena.allocator(), .documents = self.documents.items };
+
+        // A file is also checked by whatever imports it. So the ones that lead to the most
+        // others come first, and often nothing is left after that.
+        const comes_first = fn(a: Document, b: Document) bool { return a.reach > b.reach; };
+        std.algo.sort_stable_by(self.gpa, self.documents.items, comes_first);
+        for *document in self.documents.items {
+            if found.has_checked(document.path) { continue; }
+            // This can be a lot of memory, so it isn't kept until the end.
+            var work: Arena = .init(self.gpa);
+            defer work.deinit();
+            document.reach = self.check_from(work.allocator(), document, &found);
+        }
+
+        // Editors keep what they were told about a file until they hear something else.
+        for uri in self.shown.items {
+            if !found.has_mistakes(uri) { self.publish(uri, &.{}); }
+            self.gpa.free(uri);
+        }
+        self.shown.clear();
+        for file in found.files.items {
+            self.publish(file.uri, file.mistakes.items);
+            self.shown.append(self.gpa, copy(self.gpa, file.uri));
+        }
+    };
+
+    const publish = fn(self: *Server, uri: []const u8, mistakes: []const Mistake) void {
+        self.output.send(self.gpa, .{
+            .jsonrpc = "2.0",
+            .method = "textDocument/publishDiagnostics",
+            .params = .{ .uri = uri, .diagnostics = mistakes },
+        });
+    };
+
+    // Checks a file and all that it imports. Returns how many files that were.
+    const check_from = fn(self: *Server, gpa: Allocator, document: *const Document, found: *Found) usize {
+        var files: Files = .{
+            .gpa = gpa,
+            .target = self.options.target,
+            .std_from = self.options.std_from,
+            .for_tests = true,
+            .for_editor = true,
+        };
+        const path = files.first_path(document.path);
+        // What is in the editor counts, and not what was last saved.
+        for one in self.documents.items {
+            const name = if files.std_from == .none { one.path } else { files.first_path(one.path) };
+            files.contents.put(gpa, name, .some(one.text));
+        }
+        if files.add(path, document.text) == .none { return 0; }
+        if const .err(mistakes) = checker.check(gpa, &files) {
+            for mistake in mistakes { found.add(&files, mistake); }
+        }
+        for file in files.list.items { found.checked.append(found.gpa, copy(found.gpa, file.shown)); }
+        return files.list.items.len;
+    };
+};
+
+const copy = fn(gpa: Allocator, text: []const u8) []u8 {
+    const result = gpa.alloc(u8, text.len);
+    mem.copy(u8, result, text);
+    return result;
+};
+
+// ---- Mistakes ----
+
+// These have the names that the protocol uses.
+const Position = struct { line: usize, character: usize };
+const Range = struct { start: Position, end: Position };
+const Place = struct { uri: []const u8, range: Range };
+const Related = struct { location: Place, message: []const u8 };
+const Mistake = struct {
+    range: Range,
+    // An error.
+    severity: u8 = 1,
+    source: []const u8 = "omen",
+    message: []const u8,
+    relatedInformation: []const Related,
+};
+
+const Found = struct {
+    gpa: Allocator,
+    documents: []const Document,
+    files: ArrayList(InFile) = .empty,
+    // The paths of the files that were looked at.
+    checked: ArrayList([]const u8) = .empty,
+
+    const InFile = struct { uri: []const u8, mistakes: ArrayList(Mistake) = .empty };
+
+    const has_checked = fn(self: *const Found, path: []const u8) bool {
+        for one in self.checked.items { if mem.eql(u8, one, path) { return true; } }
+        return false;
+    };
+
+    const has_mistakes = fn(self: *const Found, uri: []const u8) bool {
+        for file in self.files.items { if mem.eql(u8, file.uri, uri) { return true; } }
+        return false;
+    };
+
+    const add = fn(self: *Found, files: *const Files, mistake: parser.Diagnostic) void {
+        const gpa = self.gpa;
+        var related: ArrayList(Related) = .empty;
+        for span in mistake.declared {
+            if const .some(at) = self.place(files, span) { related.append(gpa, .{ .location = at, .message = "declared here" }); }
+        }
+        for span in mistake.trace {
+            if const .some(at) = self.place(files, span) { related.append(gpa, .{ .location = at, .message = "needed here" }); }
+        }
+        var message: []const u8 = copy(gpa, mistake.message);
+        const at = if const .some(at) = self.place(files, mistake.span) { at } else {
+            // It is in the standard library inside the compiler, which no editor can show.
+            // So this points at the code that uses it.
+            const inside = files.locate(mistake.span.start);
+            message = std.fmt.alloc(gpa, "{s} (in {s}:{d}:{d})", .{ message, inside.file.shown, inside.line, inside.column });
+            if related.items.len > 0 { related.items[0].location } else { self.start_of(files) }
+        };
+
+        var file: ?*InFile = .none;
+        for *one in self.files.items { if mem.eql(u8, one.uri, at.uri) { file = .some(one); } }
+        if file == .none {
+            self.files.append(gpa, .{ .uri = at.uri });
+            file = .some(&self.files.items[self.files.items.len - 1]);
+        }
+        const .some(in_file) = file else { @panic("it was just added"); };
+        // Two open files can lead to the same mistake.
+        for one in in_file.mistakes.items {
+            if std.hash.eql(Range, one.range, at.range) && mem.eql(u8, one.message, message) { return; }
+        }
+        in_file.mistakes.append(gpa, .{ .range = at.range, .message = message, .relatedInformation = related.items });
+    };
+
+    // None for a file that isn't on the disk.
+    const place = fn(self: *Found, files: *const Files, span: Span) ?Place {
+        const file = files.locate(span.start).file;
+        if string.starts_with(file.shown, "<") { return .none; }
+        const start = span.start - file.base;
+        return .some(.{ .uri = self.uri_of(file.shown), .range = range_of(file.source, start, span.end - file.base) });
+    };
+
+    const start_of = fn(self: *Found, files: *const Files) Place {
+        return .{ .uri = self.uri_of(files.list.items[0].shown), .range = range_of("", 0, 0) };
+    };
+
+    // An open file keeps the name that the editor has for it.
+    const uri_of = fn(self: *Found, path: []const u8) []const u8 {
+        for one in self.documents { if mem.eql(u8, one.path, path) { return one.uri; } }
+        return new_uri(self.gpa, path);
+    };
+};
+
+// Like in a terminal, only the first line is marked. `start` and `end` are bytes.
+const range_of = fn(source: []const u8, start: usize, end: usize) Range {
+    var line: usize = 0;
+    var line_start: usize = 0;
+    for c, i in source[0..start], 0.. {
+        if c == '\n' {
+            line += 1;
+            line_start = i + 1;
+        }
+    }
+    var last = start;
+    while last < end && last < source.len && source[last] != '\n' { last += 1; }
+    return .{
+        .start = .{ .line = line, .character = utf16_len(source[line_start..start]) },
+        .end = .{ .line = line, .character = utf16_len(source[line_start..last]) },
+    };
+};
+
+// The protocol counts columns as UTF-16 would: characters above 0xffff are two.
+const utf16_len = fn(text: []const u8) usize {
+    var count: usize = 0;
+    for c in text {
+        if c & 0xc0 == 0x80 { continue; }
+        count += if c >= 0xf0 { 2 } else { 1 };
+    }
+    return count;
+};
+
+// ---- Names of files ----
+
+const file_scheme = "file://";
+
+// `file:///a%20b.omen` to `/a b.omen`. A file that was never saved has another kind of
+// name, which is kept.
+const path_of = fn(gpa: Allocator, uri: []const u8) []u8 {
+    if !string.starts_with(uri, file_scheme) { return copy(gpa, uri); }
+    const rest = uri[file_scheme.len..];
+    var path: ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while i < rest.len {
+        if rest[i] == '%' && i + 2 < rest.len {
+            if const .some(byte) = hex_byte(rest[i + 1], rest[i + 2]) {
+                path.append(gpa, byte);
+                i += 3;
+                continue;
+            }
+        }
+        path.append(gpa, rest[i]);
+        i += 1;
+    }
+    return path.to_slice(gpa);
+};
+
+const hex_byte = fn(high: u8, low: u8) ?u8 {
+    return .some(try(.some) hex_digit(high) * 16 + try(.some) hex_digit(low));
+};
+
+const hex_digit = fn(c: u8) ?u8 {
+    return switch c {
+        '0'..='9' => .some(c - '0'),
+        'a'..='f' => .some(c - 'a' + 10),
+        'A'..='F' => .some(c - 'A' + 10),
+        _ => .none,
+    };
+};
+
+const new_uri = fn(gpa: Allocator, path: []const u8) []const u8 {
+    if !string.starts_with(path, "/") { return copy(gpa, path); }
+    var uri: ArrayList(u8) = .empty;
+    uri.append_slice(gpa, file_scheme);
+    for c in path {
+        const is_plain = switch c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '/' | '-' | '_' | '.' | '~' => true,
+            _ => false,
+        };
+        if is_plain { uri.append(gpa, c); } else { uri.append_slice(gpa, std.fmt.alloc(gpa, "%{x:0>2}", .{c})); }
+    }
+    return uri.to_slice(gpa);
+};
+
+// ---- Tests ----
+
+const testing = std.testing;
+
+test "names of files" {
+    var arena: Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    @expectEqual(path_of(gpa, "file:///a%20b/%C3%A9.omen"), "/a b/é.omen");
+    @expectEqual(path_of(gpa, "file:///100%"), "/100%");
+    @expectEqual(path_of(gpa, "file:///%zz"), "/%zz");
+    @expectEqual(path_of(gpa, "untitled:Untitled-1"), "untitled:Untitled-1");
+    @expectEqual(new_uri(gpa, "/a b/é.omen"), "file:///a%20b/%c3%a9.omen");
+    @expectEqual(path_of(gpa, new_uri(gpa, "/a%20/ü?#.omen")), "/a%20/ü?#.omen");
+}
+
+test "columns" {
+    const source = "a\né🐦 = b;\nc";
+    const b: usize = 11;
+    @expectEqual(source[b..b + 1], "b");
+    @expectEqual(range_of(source, b, b + 1), .{ .start = .{ .line = 1, .character = 6 }, .end = .{ .line = 1, .character = 7 } });
+    // Only until the end of the line.
+    @expectEqual(range_of(source, b, source.len).end, .{ .line = 1, .character = 8 });
+    // After the last character.
+    @expectEqual(range_of(source, source.len, source.len).start, .{ .line = 2, .character = 1 });
+}
+
+test "messages in pieces" {
+    var arena: Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var input: Input = .{ .gpa = gpa, .file = .stdin };
+    const all = "Content-Length: 2\r\n\r\n{}content-length:3\r\nContent-Type: x\r\n\r\n[1]";
+    for c, i in all, 0.. {
+        // The first one is 23 bytes long.
+        @expectEqual(input.next(), if i == 23 { .message("{}") } else { .nothing });
+        input.bytes.append(gpa, c);
+    }
+    @expectEqual(input.next(), .message("[1]"));
+    @expectEqual(input.next(), .nothing);
+
+    input.bytes.append_slice(gpa, "Content-Length: x\r\n\r\n");
+    @expectEqual(input.next(), .broken);
+}

@@ -14,6 +14,7 @@ const ir_text = @import("ir/text.omen");
 const live_ = @import("docs/live.omen");
 const Live = live_.Live;
 const lower = @import("lower.omen");
+const lsp = @import("lsp.omen");
 const messages = @import("messages.omen");
 const pages = @import("docs/pages.omen");
 const parser = @import("parser.omen");
@@ -27,6 +28,7 @@ const stop = build.stop;
 
 const usage =
     "usage: omen <command> <file> [options] [for the C compiler...] [-- arguments...]\n"
+    "       omen lsp [options]\n"
     "\n"
     "  run     compile the file and run it\n"
     "  test    run the 'test' blocks in the file and in what it imports\n"
@@ -36,6 +38,7 @@ const usage =
     "  ir      print the small steps that a program is turned into\n"
     "  parse   print the syntax tree\n"
     "  tokens  print the tokens\n"
+    "  lsp     tell an editor about mistakes while you type; the editor starts this\n"
     "\n"
     "'test' and 'docs' also take 'std' as the file, which is the standard library.\n"
     "\n"
@@ -62,10 +65,14 @@ const Command = enum {
     ir,
     parse,
     tokens,
+    lsp,
 
     // Whether this makes a program for the system it runs on, or for the web.
     const needs_host = fn(self: Command) bool {
-        return switch self { .run | .@"test" | .build => true, .docs | .c | .ir | .parse | .tokens => false };
+        return switch self {
+            .run | .@"test" | .build => true,
+            .docs | .c | .ir | .parse | .tokens | .lsp => false,
+        };
     };
 
     // Whether this looks at a whole program, but doesn't run it.
@@ -103,15 +110,18 @@ const main = fn() void {
     var arena: std.heap.Arena = .init(std.heap.default);
     const gpa = arena.allocator();
     const args = std.process.args(gpa);
-    if args.len < 3 { fail_usage(); }
+    if args.len < 2 { fail_usage(); }
     const .some(command) = Target.variant_of(Command, args[1]) else { fail_usage(); };
+    // The editor says which files.
+    const takes_file = command != .lsp;
+    if takes_file && args.len < 3 { fail_usage(); }
     var files: Files = .{ .gpa = gpa, .for_tests = command == .@"test" };
-    const typed_path = args[2];
+    const typed_path = if takes_file { args[2] } else { "" };
     if std.string.starts_with(typed_path, "-") { stop(2, "the file goes before '{s}'\n", .{typed_path}); }
     var others: std.ArrayList([]const u8) = .empty;
     var for_program: []const []const u8 = &.{};
     var web_compiler: ?[]const u8 = .none;
-    var i: usize = 3;
+    var i: usize = if takes_file { 3 } else { 2 };
     while i < args.len {
         const arg = args[i];
         i += 1;
@@ -152,6 +162,12 @@ const main = fn() void {
     // Without a C compiler, there is only a place for the file to give.
     const gives_path = files.target.is_web() && for_cc.len == 2 && mem.eql(u8, for_cc[0], "-o");
     if for_cc.len > 0 && !gives_path && (!command.needs_host() || files.target.is_web()) { fail_usage(); }
+
+    if command == .lsp {
+        var job: Editing = .{ .options = .{ .target = files.target, .std_from = files.std_from } };
+        deep.run(Editing.run, &job);
+        std.process.exit(job.exit_code);
+    }
 
     // It is part of the compiler, so it can't always have a path.
     const is_std = (files.for_tests || command == .docs) && mem.eql(u8, typed_path, "std");
@@ -220,6 +236,19 @@ const write_pages = fn(gpa: mem.Allocator, files: *const Files, found: docs.Docs
     std.io.print("{s}/{s}\n", .{ folder, outputs[0].name });
 };
 
+const Editing = struct {
+    options: lsp.Options,
+    exit_code: u8 = 1,
+
+    const run = fn(data: ?*void) ?*void {
+        const .some(pointer) = data else { @panic("there is always a job"); };
+        const self = @ptrCast(*Editing, pointer);
+        // Not an arena, since this can go on for days.
+        self.exit_code = lsp.run(std.heap.default, self.options);
+        return .none;
+    };
+};
+
 const Finding = struct {
     files: *const Files,
     found: docs.Docs,
@@ -280,7 +309,7 @@ const target_for = fn(gpa: mem.Allocator, command: Command, name: []const u8) Ta
     const .some(target) = Target.parse(name) else {
         stop(2, "'{s}' isn't a system that omen knows, like 'aarch64-macos', 'x86_64-linux' or 'wasm32-web'\n", .{name});
     };
-    if target.is_web() && command != .build && command != .ir {
+    if target.is_web() && command != .build && command != .ir && command != .lsp {
         stop(2, "'{s}' doesn't work for the web; 'omen build' makes a '.wasm' file\n", .{@tagName(command)});
     }
     if command.needs_host() && !target.is_host() && !target.is_web() {

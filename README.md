@@ -97,6 +97,7 @@ Then use it:
 | `omen docs file.omen` | writes web pages about what is `pub` in the file to `omen-out/` |
 | `omen c file.omen` | prints the generated C |
 | `omen ir file.omen` | prints the small steps that the program is turned into |
+| `omen lsp` | tells an editor about mistakes while you type |
 
 `omen test std` and `omen docs std` are about the standard library in the compiler. Use a
 path, like `omen test std/std.omen`, for the files on disk.
@@ -124,6 +125,23 @@ There is also a Breakout game, which needs SDL 3. With Homebrew on an Apple sili
 ./omen-out/omen run examples/breakout/main.omen -L/opt/homebrew/lib -lSDL3
 ```
 
+## Editors
+
+In VS Code, the extension in `editors/vscode/` shows mistakes as you type. Its README says
+how to install it.
+
+Any other editor that speaks the Language Server Protocol can start `omen lsp`. For
+Neovim 0.11 or later, put this in `init.lua`:
+
+```lua
+vim.filetype.add({ extension = { omen = 'omen' } })
+vim.lsp.config('omen', { cmd = { 'omen', 'lsp' }, filetypes = { 'omen' } })
+vim.lsp.enable('omen')
+```
+
+Use the full path of the compiler if a terminal doesn't find `omen`. For a program for the
+web, start `omen lsp --target wasm32-web`.
+
 ## Finding your way around
 
 | Path | What's there |
@@ -134,7 +152,7 @@ There is also a Breakout game, which needs SDL 3. With Homebrew on an Apple sili
 | `std/` | the standard library |
 | `site/` | the website, with the guide and the sandbox |
 | `bootstrap/` | the compiler as C, which `bootstrap.sh` starts from |
-| `editors/vscode/` | syntax highlighting for VS Code |
+| `editors/vscode/` | the extension for VS Code |
 | `tests/` | programs that should work, fail or stop, with what they should print |
 
 Run every test, or only those with a word in their name:
