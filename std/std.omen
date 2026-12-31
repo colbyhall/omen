@@ -8,6 +8,7 @@ pub const fs = if has_system { @import("fs.omen") } else { @compileError("the we
 pub const hash = @import("hash.omen");
 pub const heap = @import("heap.omen");
 pub const io = @import("io.omen");
+pub const json = @import("json.omen");
 pub const math = @import("math.omen");
 pub const mem = @import("mem.omen");
 pub const process = if has_system {

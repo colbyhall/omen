@@ -38,6 +38,7 @@ pub const std_files: [_]StdFile = .{
     .{ .path = std_folder ++ "/hash_map.omen", .source = @embedFile("../std/hash_map.omen") },
     .{ .path = std_folder ++ "/heap.omen", .source = @embedFile("../std/heap.omen") },
     .{ .path = std_folder ++ "/io.omen", .source = @embedFile("../std/io.omen") },
+    .{ .path = std_folder ++ "/json.omen", .source = @embedFile("../std/json.omen") },
     .{ .path = std_folder ++ "/math.omen", .source = @embedFile("../std/math.omen") },
     .{ .path = std_folder ++ "/mem.omen", .source = @embedFile("../std/mem.omen") },
     .{ .path = std_folder ++ "/os.omen", .source = @embedFile("../std/os.omen"), .needs = .system },

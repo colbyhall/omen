@@ -1024,6 +1024,10 @@ The standard library so far:
   number becomes the closest one there is, and is written with as few digits as it
   takes to read back the same number. Both also work while compiling, and so does
   `std.fmt.into`.
+- `std.json.parse(&arena, text)` reads JSON as a `std.json.Value`, a union to `switch` on.
+  `value.get("name")` looks into an object. `std.json.write(&x, value)` and
+  `std.json.alloc(gpa, value)` write one, and also take structs, tuples, slices and enums:
+  `.{ .name = "owl", .eggs = .{ 3, 4 } }`.
 - `std.mem.Allocator` has `alloc`, `free`, `create`, `destroy` and `remap`.
   `remap(items, count)` makes room for `count` items, which may move them. It
   returns `.none` if copying them to new memory would be just as good. Running
