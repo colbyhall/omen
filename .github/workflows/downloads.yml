@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
       # LLVM takes most of the time, and is only built again if its version changes.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: lld
         with:
           path: |
@@ -41,6 +41,15 @@ jobs:
         run: command -v ninja || brew install ninja
       - if: steps.lld.outputs.cache-hit != 'true'
         run: ./src/llvm/lld/build.sh
+      # Right away, so that it isn't lost if something after this fails.
+      - if: steps.lld.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            omen-out/lld/libomen_lld.a
+            omen-out/lld/given.txt
+            omen-out/lld/LICENSE-LLVM.txt
+          key: ${{ steps.lld.outputs.cache-primary-key }}
       - run: ./bootstrap.sh
       - run: ./omen-out/omen build src/with_lld.omen $(cat omen-out/lld/given.txt)
       # From here on, this is the compiler that people get.
