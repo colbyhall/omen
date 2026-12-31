@@ -6,14 +6,17 @@ const fmt = @import("fmt.omen");
 const io = @import("io.omen");
 const os = @import("os.omen");
 
+/// For `@panic`, and for mistakes that always have the same message.
 pub const message = fn(text: [*]const u8, len: usize, file: [*]const u8, line: u32, column: u32) noreturn {
     stop("{s}", .{text[0..len]}, file, line, column);
 };
 
+/// For an index that is outside of a list.
 pub const index = fn(i: usize, len: usize, file: [*]const u8, line: u32, column: u32) noreturn {
     stop("there is no item {d}, since the length is {d}", .{ i, len }, file, line, column);
 };
 
+/// For a slice that is partly outside of a list, or ends before it starts.
 pub const part = fn(start: usize, end: usize, len: usize, file: [*]const u8, line: u32, column: u32) noreturn {
     stop("{d}..{d} is outside a length of {d}", .{ start, end, len }, file, line, column);
 };

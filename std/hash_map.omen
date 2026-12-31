@@ -31,7 +31,7 @@ pub const HashMapWith = fn(comptime K: type, comptime V: type, comptime Context:
 
         /// How many keys there are.
         count: usize,
-        /// A power of 2, or 0.
+        /// How many places there are for them. A power of 2, or 0.
         capacity: usize,
         // A pointer, so that nothing prints or compares the unused ones.
         first: [*]Slot,
@@ -45,34 +45,38 @@ pub const HashMapWith = fn(comptime K: type, comptime V: type, comptime Context:
             value: V,
         };
 
-        /// The value can be changed.
+        /// A key, and a pointer to its value, which can be changed.
         pub const Entry = struct { key: K, value: *V };
 
         const no_slots: []Slot = &.{};
 
+        /// A map without keys, which has no memory yet.
         pub const empty = Self.{ .count = 0, .capacity = 0, .first = no_slots.ptr };
 
-        /// The map can't be used after this.
+        /// Frees the memory. The map can't be used after this.
         pub const deinit = fn(self: Self, gpa: Allocator) void {
             gpa.free(self.slots());
         };
 
+        /// The value of `key`, or `.none` if it isn't there.
         pub const get = fn(self: Self, key: K) ?V {
             const .some(i) = self.find(key, hash_of(key)) else { return .none; };
             return .some(self.first[i].value);
         };
 
-        /// The pointer lasts until something is added or removed.
+        /// Like `get`, but the value can be changed. The pointer lasts until something
+        /// is added or removed.
         pub const get_pointer = fn(self: Self, key: K) ?*V {
             const .some(i) = self.find(key, hash_of(key)) else { return .none; };
             return .some(&self.first[i].value);
         };
 
+        /// Whether `key` is there.
         pub const contains = fn(self: Self, key: K) bool {
             return self.find(key, hash_of(key)) != .none;
         };
 
-        /// Replaces the value if the key is already there.
+        /// Sets the value of `key`, and replaces the one it had.
         pub const put = fn(self: *Self, gpa: Allocator, key: K, value: V) void {
             self.get_or_put(gpa, key, value).* = value;
         };
@@ -89,7 +93,7 @@ pub const HashMapWith = fn(comptime K: type, comptime V: type, comptime Context:
             return &self.first[i].value;
         };
 
-        /// Takes out a key and returns its value.
+        /// Takes out a key and returns its value, or `.none` if it isn't there.
         pub const remove = fn(self: *Self, key: K) ?V {
             const .some(found) = self.find(key, hash_of(key)) else { return .none; };
             const value = self.first[found].value;
@@ -145,10 +149,12 @@ pub const HashMapWith = fn(comptime K: type, comptime V: type, comptime Context:
             return .{ .slots = self.slots(), .index = 0 };
         };
 
+        /// Where `iterator` is in the map.
         pub const Iterator = struct {
             slots: []Slot,
             index: usize,
 
+            /// The next key and its value, or `.none` after the last one.
             pub const next = fn(self: *Iterator) ?Entry {
                 while self.index < self.slots.len {
                     const slot = &self.slots[self.index];

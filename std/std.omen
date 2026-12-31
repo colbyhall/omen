@@ -87,6 +87,8 @@ pub const Tag = fn(comptime T: type) type {
 /// Which variant a union has. To only check for one, `x == .name` is shorter.
 pub const tag = fn(x: anytype) Tag(@TypeOf(x)) { return @tag(x); };
 
+/// What something that can fail returns: `.ok` with its value, or `.err` with what went
+/// wrong. `try(.ok)` passes an error on.
 pub const Result = fn(comptime T: type, comptime E: type) type {
     return union(enum) { ok: T, err: E };
 };

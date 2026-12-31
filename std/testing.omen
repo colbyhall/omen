@@ -55,13 +55,16 @@ const Counting = struct {
 
 // ---- What the compiler calls ----
 
+/// What `@expectEqual` compares with.
 pub const is_equal = fn(a: anytype, b: @TypeOf(a)) bool { return hash.eql(@TypeOf(a), a, b); };
 
+/// For an `@expect` that doesn't compare anything.
 pub const failed = fn(place: []const u8, text: []const u8) noreturn {
     stop("{s}: expected {s}\n", .{ place, text });
 };
 
-/// `shows` is whether the value of that side says more than its text.
+/// For an `@expect` that compares two values. `shows` is whether the value of that side
+/// says more than its text.
 pub const compare_failed = fn(
     place: []const u8, text: []const u8,
     left_text: []const u8, left: anytype, shows_left: bool,
@@ -79,10 +82,12 @@ pub const compare_failed = fn(
     os.exit(1);
 };
 
+/// For `@expectEqual`.
 pub const equal_failed = fn(place: []const u8, found: anytype, wanted: @TypeOf(found)) noreturn {
     stop("{s}: this isn't what was expected\n    expected: {any}\n    found:    {any}\n", .{ place, wanted, found });
 };
 
+/// For a `try` in a test that found something else.
 pub const try_failed = fn(place: []const u8, found: anytype) noreturn {
     stop("{s}: this 'try' found {any}\n", .{ place, found });
 };
@@ -94,7 +99,7 @@ const stop = fn(comptime format: []const u8, args: anytype) noreturn {
 
 // ---- Running one test ----
 
-/// `omen test` starts the program with the number of a test.
+/// The number of the test to run, which `omen test` starts the program with.
 pub const chosen = fn() usize {
     const arguments = os.arguments();
     if arguments.len == 2 {
@@ -106,6 +111,7 @@ pub const chosen = fn() usize {
 // What the exit code is if the test got to its end. src/build.omen knows this number too.
 const passed = 86;
 
+/// Ends a test that went well, unless it didn't free everything.
 pub const finish = fn() noreturn {
     if blocks_used > 0 {
         stop("{d} allocation(s) with {d} byte(s) weren't freed\n", .{ blocks_used, bytes_used });

@@ -43,6 +43,7 @@ pub const exit = fn(code: u8) noreturn { os.exit(code); };
 
 // ---- Other programs ----
 
+/// How a program ended.
 pub const Ended = union(enum) {
     /// 0 means that everything went well.
     exited: u8,
@@ -52,6 +53,7 @@ pub const Ended = union(enum) {
     timed_out,
 };
 
+/// How to run a program. `.{}` is the usual way.
 pub const Options = struct {
     /// Where the program runs. A path to the program itself also starts here.
     folder: ?[]const u8 = .none,
@@ -65,11 +67,14 @@ pub const run = fn(arguments: []const []const u8, options: Options) Result(Ended
     return child.wait();
 };
 
+/// What `capture` and `collect` return.
 pub const Output = struct {
+    /// How the program ended.
     ended: Ended,
     stdout: []u8,
     stderr: []u8,
 
+    /// Frees what it printed, with the allocator that `capture` or `collect` got.
     pub const deinit = fn(self: Output, gpa: Allocator) void {
         gpa.free(self.stdout);
         gpa.free(self.stderr);
@@ -87,6 +92,7 @@ pub const capture = fn(gpa: Allocator, arguments: []const []const u8, options: O
 /// this program, or nothing at all.
 pub const Stream = os.Stream;
 
+/// What the program that `spawn` starts gets as its streams.
 pub const Streams = struct {
     stdin: Stream = .inherit,
     stdout: Stream = .inherit,

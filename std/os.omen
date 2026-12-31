@@ -103,6 +103,7 @@ pub const read = fn(handle: i32, buffer: []u8) Result(usize) {
 
 // ---- Errors ----
 
+/// Why something with a file, a folder or another program didn't work.
 pub const Error = union(enum) {
     not_found,
     no_permission,
@@ -255,8 +256,10 @@ pub const make_directory = fn(path: []const u8) Result(void) {
 
 // ---- What a file is ----
 
+/// What there is at a path.
 pub const Kind = enum { file, directory, link, other };
 
+/// About a file or a folder.
 pub const Info = struct {
     kind: Kind,
     /// In bytes. This only means something for a file.
@@ -386,6 +389,7 @@ pub const Directory = struct {
 
 // ---- Other programs ----
 
+/// What a program that is started gets as one of its streams.
 pub const Stream = enum { inherit, pipe, ignore };
 
 pub const Started = struct {

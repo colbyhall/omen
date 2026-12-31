@@ -8,11 +8,13 @@ pub const add = fn(a: anytype, b: @TypeOf(a)) ?@TypeOf(a) {
     return if (result < a) == (b < 0) { .some(result) } else { .none };
 };
 
+/// `a - b`, or none if it doesn't fit.
 pub const sub = fn(a: anytype, b: @TypeOf(a)) ?@TypeOf(a) {
     const result = a -% b;
     return if (result > a) == (b < 0) { .some(result) } else { .none };
 };
 
+/// `a * b`, or none if it doesn't fit.
 pub const mul = fn(a: anytype, b: @TypeOf(a)) ?@TypeOf(a) {
     const T = @TypeOf(a);
     const info = comptime int_info(T);
@@ -37,6 +39,7 @@ pub const max_int = fn(comptime T: type) T {
     return if info.signed { ~min_int(T) } else { ~@cast(T, 0) };
 };
 
+/// The smallest number that a type can hold, which is 0 for one without a sign.
 pub const min_int = fn(comptime T: type) T {
     const info = int_info(T);
     return if info.signed { @cast(T, 1) << (info.bits - 1) } else { 0 };

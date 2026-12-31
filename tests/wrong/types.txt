@@ -142,10 +142,10 @@ tests/wrong/types.omen:78:90: error: expected a number, found []const u8
 tests/wrong/types.omen:84:12: error: the type of this isn't known here; use 'comptime for', or a 'comptime' parameter
         return default + 1;
                ^^^^^^^
-<std>/algo.omen:212:78: error: i32 has no field 'x'
+<std>/algo.omen:227:78: error: i32 has no field 'x'
             pub const less = fn(self: @This(), a: T, b: T) bool { return is_less(@field(a, name), @field(b, name)); };
                                                                                  ^^^^^^^^^^^^^^^
-<std>/algo.omen:29:22: note: needed here
+<std>/algo.omen:31:22: note: needed here
         sort_with(items, ByField(ItemOf(@TypeOf(items)), name).{});
                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/wrong/types.omen:61:35: note: needed here

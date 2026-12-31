@@ -1,3 +1,5 @@
+//! What hands out memory, and copying and comparing lists of items.
+
 const testing = @import("testing.omen");
 
 /// Hands out memory. Running out of it stops the program.
@@ -5,19 +7,23 @@ pub const Allocator = struct {
     /// What the functions of `vtable` get, if they need anything. It has to stay where it
     /// is for as long as the allocator is used.
     owner: ?*void,
+    /// The functions that do it.
     vtable: *const VTable,
 
     /// Sizes are in bytes and never 0. An alignment is a power of 2, and stays the
     /// one that `alloc` got.
     pub const VTable = struct {
+        /// Returns new memory. Running out of it stops the program.
         alloc: fn(owner: ?*void, size: usize, alignment: usize) [*]u8,
         /// Makes memory smaller or bigger, which may move what is in it. Returns
         /// `.none`, and changes nothing, if the caller could copy it just as well.
         remap: fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8,
+        /// Frees memory, or does nothing if the allocator frees everything at once.
         free: fn(owner: ?*void, bytes: []u8, alignment: usize) void,
     };
 
-    /// The memory holds whatever was there before.
+    /// New memory for `count` items, which `free` frees. It holds whatever was there
+    /// before.
     pub const alloc = fn(self: Allocator, comptime T: type, count: usize) []T {
         if count == 0 { return &.{}; }
         const bytes = self.alloc_bytes(@sizeOf(T) * count, @alignOf(T));
@@ -44,6 +50,7 @@ pub const Allocator = struct {
         return .some(@ptrCast([*]info.child, moved)[0..count]);
     };
 
+    /// Frees what `alloc` or `remap` returned, which has to be all of it.
     pub const free = fn(self: Allocator, items: anytype) void {
         const .slice(info) = @typeInfo(@TypeOf(items)) else {
             @compileError("'free' takes a slice, not " ++ @typeName(@TypeOf(items)) ++ "; use 'destroy' for a pointer");
@@ -53,10 +60,13 @@ pub const Allocator = struct {
         if size > 0 { self.free_bytes(@ptrCast([*]u8, items.ptr)[0..size], @alignOf(info.child)); }
     };
 
+    /// New memory for one value, which `destroy` frees. It holds whatever was there
+    /// before.
     pub const create = fn(self: Allocator, comptime T: type) *T {
         return @ptrCast(*T, self.alloc_bytes(@sizeOf(T), @alignOf(T)));
     };
 
+    /// Frees what `create` returned.
     pub const destroy = fn(self: Allocator, pointer: anytype) void {
         const .pointer(info) = @typeInfo(@TypeOf(pointer)) else {
             @compileError("'destroy' takes a pointer, not " ++ @typeName(@TypeOf(pointer)));
@@ -65,20 +75,24 @@ pub const Allocator = struct {
         self.free_bytes(@ptrCast([*]u8, pointer)[0..@sizeOf(info.child)], @alignOf(info.child));
     };
 
-    /// Calls the one in the vtable, for allocators that use another one.
+    /// Calls `alloc` of the vtable, for allocators that use another one.
     pub const alloc_bytes = fn(self: Allocator, size: usize, alignment: usize) [*]u8 {
         return self.vtable.alloc(self.owner, size, alignment);
     };
 
+    /// Like `alloc_bytes`, for `remap`.
     pub const remap_bytes = fn(self: Allocator, bytes: []u8, alignment: usize, size: usize) ?[*]u8 {
         return self.vtable.remap(self.owner, bytes, alignment, size);
     };
 
+    /// Like `alloc_bytes`, for `free`.
     pub const free_bytes = fn(self: Allocator, bytes: []u8, alignment: usize) void {
         self.vtable.free(self.owner, bytes, alignment);
     };
 };
 
+/// Whether two lists have the same items: `mem.eql(u8, name, "ada")`. The items need a
+/// `==`; `hash.eql` also compares strings and structs.
 pub const eql = fn(comptime T: type, a: []const T, b: []const T) bool {
     if a.len != b.len { return false; }
     for x, y in a, b {
@@ -87,7 +101,7 @@ pub const eql = fn(comptime T: type, a: []const T, b: []const T) bool {
     return true;
 };
 
-/// Both have to be equally long, and may not overlap.
+/// Copies items. Both lists have to be equally long, and may not overlap.
 pub const copy = fn(comptime T: type, to: []T, from: []const T) void {
     for *slot, item in to, from { slot.* = item; }
 };

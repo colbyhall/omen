@@ -9,25 +9,28 @@ pub const ArrayList = fn(comptime T: type) type {
     return struct {
         const Self = @This();
 
-        /// Adding items can move them, so a pointer or slice into this doesn't last.
+        /// The items, which can be changed. Adding more can move them, so a pointer or
+        /// slice into this doesn't last.
         items: []T,
         /// How many items there is room for.
         capacity: usize,
 
+        /// A list without items, which has no memory yet.
         pub const empty = Self.{ .items = &.{}, .capacity = 0 };
 
-        /// The list can't be used after this.
+        /// Frees the memory. The list can't be used after this.
         pub const deinit = fn(self: Self, gpa: Allocator) void {
             gpa.free(self.memory());
         };
 
+        /// Adds an item at the end.
         pub const append = fn(self: *Self, gpa: Allocator, item: T) void {
             self.reserve(gpa, 1);
             self.items.len += 1;
             self.items[self.items.len - 1] = item;
         };
 
-        /// The new items can't be part of the list itself.
+        /// Adds all of these at the end. They can't be part of the list itself.
         pub const append_slice = fn(self: *Self, gpa: Allocator, items: []const T) void {
             self.reserve(gpa, items.len);
             const start = self.items.len;
@@ -48,7 +51,7 @@ pub const ArrayList = fn(comptime T: type) type {
             self.items[index] = item;
         };
 
-        /// Takes out the last item.
+        /// Takes out the last item and returns it, or `.none` if there are no items.
         pub const pop = fn(self: *Self) ?T {
             if self.items.len == 0 { return .none; }
             const item = self.items[self.items.len - 1];

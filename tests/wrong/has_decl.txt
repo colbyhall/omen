@@ -31,64 +31,64 @@ tests/wrong/has_decl.omen:31:24: error: '{:.2}' rounds a decimal number, so it c
 tests/wrong/has_decl.omen:32:24: error: '{d}' can't write Rounded
     const a7 = fn() void { print("{d}", .{Rounded.{}}); };
                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:333:9: error: this value isn't used; assign it to '_' to ignore it
+<std>/fmt.omen:335:9: error: this value isn't used; assign it to '_' to ignore it
             value.format(writer);
             ^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:268:62: note: needed here
+<std>/fmt.omen:270:62: note: needed here
             .usual => { if is_text { writer.add(value); } else { write_any(writer, value, true); } },
                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:213:27: note: needed here
+<std>/fmt.omen:215:27: note: needed here
         if style.width == 0 { write_plain(writer, style, value); return; }
                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:71:30: note: needed here
+<std>/fmt.omen:73:30: note: needed here
                 .value(value) => write_value(writer, value.style, args[value.index]),
                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/io.omen:15:13: note: needed here
+<std>/io.omen:19:13: note: needed here
                 fmt.write(&output, format, args);
                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/debug.omen:5:5: note: needed here
+<std>/debug.omen:7:5: note: needed here
         io.write(.stderr, format, args);
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/wrong/has_decl.omen:23:24: note: needed here
     const a2 = fn() void { print("{}", .{Returns.{}}); };
                            ^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:333:9: error: 'format' changes this, so it has to be a 'var'
+<std>/fmt.omen:335:9: error: 'format' changes this, so it has to be a 'var'
             value.format(writer);
             ^^^^^
-<std>/fmt.omen:268:62: note: needed here
+<std>/fmt.omen:270:62: note: needed here
             .usual => { if is_text { writer.add(value); } else { write_any(writer, value, true); } },
                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:213:27: note: needed here
+<std>/fmt.omen:215:27: note: needed here
         if style.width == 0 { write_plain(writer, style, value); return; }
                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:71:30: note: needed here
+<std>/fmt.omen:73:30: note: needed here
                 .value(value) => write_value(writer, value.style, args[value.index]),
                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/io.omen:15:13: note: needed here
+<std>/io.omen:19:13: note: needed here
                 fmt.write(&output, format, args);
                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/debug.omen:5:5: note: needed here
+<std>/debug.omen:7:5: note: needed here
         io.write(.stderr, format, args);
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/wrong/has_decl.omen:27:24: note: needed here
     const a4 = fn() void { print("{}", .{Changes.{}}); };
                            ^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:333:9: error: 'format' doesn't take a NoSelf first, so it can't be called on one
+<std>/fmt.omen:335:9: error: 'format' doesn't take a NoSelf first, so it can't be called on one
             value.format(writer);
             ^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:268:62: note: needed here
+<std>/fmt.omen:270:62: note: needed here
             .usual => { if is_text { writer.add(value); } else { write_any(writer, value, true); } },
                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:213:27: note: needed here
+<std>/fmt.omen:215:27: note: needed here
         if style.width == 0 { write_plain(writer, style, value); return; }
                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/fmt.omen:71:30: note: needed here
+<std>/fmt.omen:73:30: note: needed here
                 .value(value) => write_value(writer, value.style, args[value.index]),
                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/io.omen:15:13: note: needed here
+<std>/io.omen:19:13: note: needed here
                 fmt.write(&output, format, args);
                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-<std>/debug.omen:5:5: note: needed here
+<std>/debug.omen:7:5: note: needed here
         io.write(.stderr, format, args);
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/wrong/has_decl.omen:29:24: note: needed here

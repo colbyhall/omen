@@ -1,6 +1,8 @@
+//! Messages for whoever works on the program.
+
 const io = @import("io.omen");
 
-/// Writes to stderr. See `fmt.write` for the format.
+/// Writes to stderr right away. See `fmt.write` for the format.
 pub const print = fn(comptime format: []const u8, args: anytype) void {
     io.write(.stderr, format, args);
 };

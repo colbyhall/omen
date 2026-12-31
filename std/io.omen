@@ -1,7 +1,10 @@
+//! What the program prints.
+
 const fmt = @import("fmt.omen");
 const mem = @import("mem.omen");
 const os = @import("os.omen");
 
+/// Where `write` writes to.
 pub const Stream = enum { stdout, stderr };
 
 /// Writes to stdout. See `fmt.write` for the format.
@@ -9,6 +12,7 @@ pub const print = fn(comptime format: []const u8, args: anytype) void {
     write(.stdout, format, args);
 };
 
+/// Writes to stdout or stderr. See `fmt.write` for the format.
 pub const write = fn(stream: Stream, comptime format: []const u8, args: anytype) void {
     switch stream {
         .stdout => {
@@ -25,6 +29,7 @@ pub const write = fn(stream: Stream, comptime format: []const u8, args: anytype)
     }
 };
 
+/// Writes these bytes as they are.
 pub const write_all = fn(stream: Stream, bytes: []const u8) void { write(stream, "{s}", .{bytes}); };
 
 /// Writes what was printed to stdout so far. This happens by itself when there is
@@ -75,6 +80,7 @@ pub const Errors = struct {
     used: usize = 0,
     buffer: [256]u8 = @splat(0),
 
+    /// Adds these bytes, and writes some of them if there is no room for all.
     pub const add = fn(self: *Errors, bytes: []const u8) void {
         var rest = bytes;
         while rest.len > self.buffer.len - self.used {
@@ -88,6 +94,7 @@ pub const Errors = struct {
         self.used += rest.len;
     };
 
+    /// Writes what isn't written yet.
     pub const flush = fn(self: *Errors) void {
         _ = os.write(os.stderr, self.buffer[0..self.used]);
         self.used = 0;

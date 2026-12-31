@@ -21,6 +21,7 @@ const Result = fn(comptime T: type) type {
     return std.Result(T, Error);
 };
 
+/// What `list` says about one thing in a folder.
 pub const Entry = struct {
     /// Without the folder that it is in.
     name: []u8,
@@ -90,12 +91,14 @@ pub const list = fn(gpa: Allocator, path: []const u8) Result([]Entry) {
     return .ok(entries.to_slice(gpa));
 };
 
+/// Frees what `list` returned, with the same allocator.
 pub const free_list = fn(gpa: Allocator, entries: []Entry) void {
     for entry in entries { gpa.free(entry.name); }
     gpa.free(entries);
 };
 
-/// About what a link points to, if it is one.
+/// What there is at a path, how large it is, and when it changed. For a link, that is
+/// about what it points to.
 pub const info = fn(path: []const u8) Result(Info) {
     return os.path_info(path);
 };
@@ -112,14 +115,20 @@ pub const remove = fn(path: []const u8) Result(void) {
 
 // ---- An open file ----
 
+/// A file that is open. There can only be so many at a time, so close them.
 pub const File = struct {
     /// The number that the system has for it.
     handle: i32,
 
+    /// What the program gets as its input.
     pub const stdin: File = .{ .handle = os.stdin };
+    /// The same place as `std.io.print` writes to. What was printed before comes first.
     pub const stdout: File = .{ .handle = os.stdout };
+    /// The same place as `std.debug.print` writes to.
     pub const stderr: File = .{ .handle = os.stderr };
 
+    /// What a file is opened for: `.reading`, `.writing`, `.appending` or a mix of your
+    /// own, like `.{ .read = true, .write = true }`.
     pub const Mode = packed struct(u32) {
         read: bool = false,
         write: bool = false,
@@ -132,11 +141,16 @@ pub const File = struct {
         /// Together with `create`: an error if it already exists.
         exclusive: bool = false,
 
+        /// The file has to exist.
         pub const reading: Mode = .{ .read = true };
+        /// Makes the file, or throws away what is in it.
         pub const writing: Mode = .{ .write = true, .create = true, .truncate = true };
+        /// Makes the file if it doesn't exist, and always writes at the end.
         pub const appending: Mode = .{ .write = true, .append = true, .create = true };
     };
 
+    /// Opens a file. A mode that makes no sense, like `create` without `write`, stops the
+    /// program.
     pub const open = fn(path: []const u8, mode: Mode) Result(File) {
         if !mode.read && !mode.write { @panic("a file has to be opened to read or to write"); }
         if !mode.write && (mode.append || mode.create || mode.truncate) {
@@ -154,7 +168,7 @@ pub const File = struct {
         return .ok(.{ .handle = handle });
     };
 
-    /// To be sure that everything is on the disk, call `sync` first.
+    /// Closes the file. To be sure that everything is on the disk, call `sync` first.
     pub const close = fn(self: File) void { os.close(self.handle); };
 
     /// Reads what there is, up to the size of the buffer, and returns that part of
@@ -166,18 +180,19 @@ pub const File = struct {
         return .ok(buffer[0..count]);
     };
 
-    /// Writes all of it.
+    /// Writes all of these bytes.
     pub const write = fn(self: File, bytes: []const u8) Result(void) {
         // What was printed before has to come first.
         if self.handle == os.stdout || self.handle == os.stderr { io.flush(); }
         return os.write(self.handle, bytes);
     };
 
-    /// Continues at this many bytes from the start.
+    /// Goes on reading or writing at this many bytes from the start.
     pub const seek = fn(self: File, position: u64) Result(void) {
         return os.seek(self.handle, position);
     };
 
+    /// How large the file is, and when it changed.
     pub const info = fn(self: File) Result(Info) {
         return os.info(self.handle);
     };
@@ -187,6 +202,7 @@ pub const File = struct {
         return os.sync(self.handle);
     };
 
+    /// Collects what is written to the file, which is faster for many small pieces.
     pub const writer = fn(self: File) Writer { return .{ .file = self }; };
 };
 
@@ -199,11 +215,12 @@ pub const Writer = struct {
     used: usize = 0,
     buffer: [4096]u8 = @splat(0),
 
-    /// See `fmt.write` for the format.
+    /// Adds text with values in it. See `fmt.write` for the format.
     pub const print = fn(self: *Writer, comptime format: []const u8, args: anytype) void {
         fmt.write(self, format, args);
     };
 
+    /// Adds these bytes as they are.
     pub const add = fn(self: *Writer, bytes: []const u8) void {
         if bytes.len > self.buffer.len - self.used {
             self.write_buffer();
@@ -216,7 +233,8 @@ pub const Writer = struct {
         self.used += bytes.len;
     };
 
-    /// Returns the first error since the start, if there was one.
+    /// Writes what isn't written yet. Returns the first error since the start, if there
+    /// was one.
     pub const flush = fn(self: *Writer) Result(void) {
         self.write_buffer();
         return if const .some(problem) = self.failed { .err(problem) } else { .ok };

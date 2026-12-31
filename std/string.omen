@@ -65,19 +65,22 @@ const count_same = fn(text: []const u8, part: []const u8) usize {
     return count;
 };
 
+/// Whether `part` is somewhere in the text. An empty one always is.
 pub const contains = fn(text: []const u8, part: []const u8) bool {
     return find(text, part) != .none;
 };
 
+/// Whether the text starts with `start`. Every text starts with an empty one.
 pub const starts_with = fn(text: []const u8, start: []const u8) bool {
     return start.len <= text.len && mem.eql(u8, text[0..start.len], start);
 };
 
+/// Whether the text ends with `end`. Every text ends with an empty one.
 pub const ends_with = fn(text: []const u8, end: []const u8) bool {
     return end.len <= text.len && mem.eql(u8, text[text.len - end.len..], end);
 };
 
-/// Whether they are the same if `A` and `a` are.
+/// Whether two strings are the same if `A` and `a` are.
 pub const eql_ignore_case = fn(a: []const u8, b: []const u8) bool {
     if a.len != b.len { return false; }
     for x, y in a, b {
@@ -173,21 +176,24 @@ const at = fn(text: []const u8, i: usize, comptime backwards: bool) u8 {
 
 // ---- Cutting ----
 
-/// Without the spaces, tabs and line ends around it.
+/// The text without the spaces, tabs and line ends around it.
 pub const trim = fn(text: []const u8) []const u8 { return trim_start(trim_end(text)); };
 
+/// Like `trim`, but only at the start.
 pub const trim_start = fn(text: []const u8) []const u8 {
     var start: usize = 0;
     while start < text.len && is_space(text[start]) { start += 1; }
     return text[start..];
 };
 
+/// Like `trim`, but only at the end.
 pub const trim_end = fn(text: []const u8) []const u8 {
     var end = text.len;
     while end > 0 && is_space(text[end - 1]) { end -= 1; }
     return text[0..end];
 };
 
+/// What `cut` returns. The separator is in neither part.
 pub const Cut = struct { before: []const u8, after: []const u8 };
 
 /// What is before and after the first `separator`, or `.none` if there isn't one.
@@ -206,11 +212,13 @@ pub const split = fn(text: []const u8, separator: []const u8) Split {
     return .{ .rest = .some(text), .separator = separator };
 };
 
+/// What `split` returns.
 pub const Split = struct {
     /// `.none` after the last part.
     rest: ?[]const u8,
     separator: []const u8,
 
+    /// The next part, or `.none` after the last one.
     pub const next = fn(self: *Split) ?[]const u8 {
         const .some(rest) = self.rest else { return .none; };
         const .some(found) = cut(rest, self.separator) else {
@@ -226,9 +234,11 @@ pub const Split = struct {
 /// an end, and if it has one, no empty line follows.
 pub const lines = fn(text: []const u8) Lines { return .{ .rest = text }; };
 
+/// What `lines` returns.
 pub const Lines = struct {
     rest: []const u8,
 
+    /// The next line, or `.none` after the last one.
     pub const next = fn(self: *Lines) ?[]const u8 {
         if self.rest.len == 0 { return .none; }
         const .some(found) = cut(self.rest, "\n") else {
@@ -245,9 +255,11 @@ pub const Lines = struct {
 /// The parts between spaces, tabs and line ends. They are never empty.
 pub const words = fn(text: []const u8) Words { return .{ .rest = text }; };
 
+/// What `words` returns.
 pub const Words = struct {
     rest: []const u8,
 
+    /// The next word, or `.none` after the last one.
     pub const next = fn(self: *Words) ?[]const u8 {
         const rest = trim_start(self.rest);
         var end: usize = 0;
@@ -259,6 +271,7 @@ pub const Words = struct {
 
 // ---- Making new ones ----
 
+/// All parts in one string, with `separator` between them.
 pub const join = fn(gpa: Allocator, parts: []const []const u8, separator: []const u8) []u8 {
     if parts.len == 0 { return &.{}; }
     var len = separator.len * (parts.len - 1);
@@ -272,7 +285,7 @@ pub const join = fn(gpa: Allocator, parts: []const []const u8, separator: []cons
     return text;
 };
 
-/// With `new` everywhere that `old` was. What was put in isn't looked at again.
+/// A copy with `new` everywhere that `old` was. What was put in isn't looked at again.
 pub const replace = fn(gpa: Allocator, text: []const u8, old: []const u8, new: []const u8) []u8 {
     if old.len == 0 { @panic("'replace' needs something to look for"); }
     var count: usize = 0;
@@ -291,12 +304,14 @@ pub const replace = fn(gpa: Allocator, text: []const u8, old: []const u8, new: [
     return result;
 };
 
+/// A copy with upper case letters.
 pub const to_upper = fn(gpa: Allocator, text: []const u8) []u8 {
     const result = gpa.alloc(u8, text.len);
     for *slot, char in result, text { slot.* = upper(char); }
     return result;
 };
 
+/// A copy with lower case letters.
 pub const to_lower = fn(gpa: Allocator, text: []const u8) []u8 {
     const result = gpa.alloc(u8, text.len);
     for *slot, char in result, text { slot.* = lower(char); }

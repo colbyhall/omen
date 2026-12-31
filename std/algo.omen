@@ -21,18 +21,22 @@ const Allocator = mem.Allocator;
 
 // ---- Sorting ----
 
+/// Sorts items in the order of `is_less`. Equal items can change places.
 pub const sort = fn(items: anytype) void {
     sort_with(items, Natural(ItemOf(@TypeOf(items))).{});
 };
 
+/// Sorts structs by one of their fields: `algo.sort_by_field(people, "age")`.
 pub const sort_by_field = fn(items: anytype, comptime name: []const u8) void {
     sort_with(items, ByField(ItemOf(@TypeOf(items)), name).{});
 };
 
+/// Sorts with a function that says whether its first argument comes before its second.
 pub const sort_by = fn(items: anytype, comptime comes_first: anytype) void {
     sort_with(items, By(ItemOf(@TypeOf(items)), comes_first).{});
 };
 
+/// Sorts with the function `less` of `order`, which can use what is in `order`.
 pub const sort_with = fn(items: anytype, order: anytype) void {
     const slice = changeable(items);
     if was_easy(slice, order) { return; }
@@ -43,18 +47,22 @@ pub const sort_with = fn(items: anytype, order: anytype) void {
     quick_sort(slice, order, 0, slice.len, splits);
 };
 
+/// Like `sort`, but equal items keep their order.
 pub const sort_stable = fn(gpa: Allocator, items: anytype) void {
     sort_stable_with(gpa, items, Natural(ItemOf(@TypeOf(items))).{});
 };
 
+/// Like `sort_by_field`, but equal items keep their order.
 pub const sort_stable_by_field = fn(gpa: Allocator, items: anytype, comptime name: []const u8) void {
     sort_stable_with(gpa, items, ByField(ItemOf(@TypeOf(items)), name).{});
 };
 
+/// Like `sort_by`, but equal items keep their order.
 pub const sort_stable_by = fn(gpa: Allocator, items: anytype, comptime comes_first: anytype) void {
     sort_stable_with(gpa, items, By(ItemOf(@TypeOf(items)), comes_first).{});
 };
 
+/// Like `sort_with`, but equal items keep their order.
 pub const sort_stable_with = fn(gpa: Allocator, items: anytype, order: anytype) void {
     const slice = changeable(items);
     if was_easy(slice, order) { return; }
@@ -87,6 +95,7 @@ pub const index_of = fn(items: anytype, value: ItemOf(@TypeOf(items))) ?usize {
     return .none;
 };
 
+/// Whether an item is equal to `value`, in the same way as for `index_of`.
 pub const contains = fn(items: anytype, value: ItemOf(@TypeOf(items))) bool {
     return index_of(items, value) != .none;
 };
@@ -107,6 +116,7 @@ pub const search = fn(items: anytype, value: ItemOf(@TypeOf(items))) ?usize {
 
 // ---- Lists ----
 
+/// Puts the items the other way around, so the last one comes first.
 pub const reverse = fn(items: anytype) void {
     const slice = changeable(items);
     for i in 0..slice.len / 2 { swap(&slice[i], &slice[slice.len - 1 - i]); }
@@ -132,25 +142,30 @@ pub const max_of = fn(items: anytype) ?ItemOf(@TypeOf(items)) {
 
 // ---- Plain values ----
 
-/// The first argument decides about the type, so a number that is written out goes
-/// second: `algo.min(x, 100)`.
+/// The smaller of two values, or `a` if they are equal. The first one decides about the
+/// type, so a number that is written out goes second: `algo.min(x, 100)`.
 pub const min = fn(a: anytype, b: @TypeOf(a)) @TypeOf(a) { return if is_less(b, a) { b } else { a }; };
 
+/// The larger of two values, or `a` if they are equal. As with `min`, the first one
+/// decides about the type.
 pub const max = fn(a: anytype, b: @TypeOf(a)) @TypeOf(a) { return if is_less(a, b) { b } else { a }; };
 
+/// The value itself, or the end that is closest if it isn't from `low` to `high`. It
+/// stops the program if `low` is more than `high`.
 pub const clamp = fn(value: anytype, low: @TypeOf(value), high: @TypeOf(value)) @TypeOf(value) {
     if is_less(high, low) { @panic("the ends of 'clamp' are the wrong way around"); }
     return min(max(value, low), high);
 };
 
+/// Exchanges what two pointers point to.
 pub const swap = fn(a: anytype, b: @TypeOf(a)) void {
     const saved = a.*;
     a.* = b.*;
     b.* = saved;
 };
 
-/// The usual order: smaller numbers first, text by its bytes, `false` before `true`,
-/// and enums by their numbers.
+/// Whether `a` comes before `b` in the usual order: smaller numbers first, text by its
+/// bytes, `false` before `true`, and enums by their numbers.
 pub const is_less = fn(a: anytype, b: @TypeOf(a)) bool {
     const T = @TypeOf(a);
     switch @typeInfo(T) {

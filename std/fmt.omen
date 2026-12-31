@@ -1,3 +1,5 @@
+//! Values to text and back.
+
 const float = @import("float.omen");
 const mem = @import("mem.omen");
 const testing = @import("testing.omen");
@@ -440,7 +442,8 @@ pub const parse_int = fn(comptime T: type, text: []const u8) ?T {
     return .some(-@cast(T, value - 1) - 1);
 };
 
-/// Digits with an optional sign, fraction and exponent, such as `-1.5e3`.
+/// Digits with an optional sign, fraction and exponent, such as `-1.5e3`. None if it is
+/// anything else. A number that is too large becomes infinite.
 pub const parse_float = fn(comptime T: type, text: []const u8) ?T {
     if T != f32 && T != f64 { @compileError("'parse_float' can't make " ++ @typeName(T)); }
     var i: usize = 0;

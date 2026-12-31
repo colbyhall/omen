@@ -1,9 +1,11 @@
+//! Where memory comes from: the allocators to pass as a `std.mem.Allocator`.
+
 const mem = @import("mem.omen");
 const os = @import("os.omen");
 const testing = @import("testing.omen");
 const Allocator = mem.Allocator;
 
-/// The memory of the operating system.
+/// The usual allocator, which gets its memory from the system.
 pub const default: Allocator = .{
     .owner = .none,
     .vtable = &.{ .alloc = System.alloc, .remap = System.remap, .free = System.free },
@@ -25,7 +27,8 @@ const System = struct {
     const free = fn(owner: ?*void, bytes: []u8, alignment: usize) void { os.free(bytes.ptr); };
 };
 
-/// Hands out memory that is all freed at once.
+/// Hands out memory that is all freed at once, by `deinit`. Freeing one part of it does
+/// nothing.
 pub const Arena = struct {
     child: Allocator,
     last: ?*Block = .none,
@@ -36,10 +39,13 @@ pub const Arena = struct {
 
     const first_size = 4096;
 
+    /// An arena that gets its memory from `child`, in large blocks and only once it
+    /// needs some.
     pub const init = fn(child: Allocator) Arena {
         return .{ .child = child };
     };
 
+    /// Frees everything that came from this arena.
     pub const deinit = fn(self: *Arena) void {
         while const .some(block) = self.last {
             self.last = block.previous;
@@ -47,7 +53,8 @@ pub const Arena = struct {
         }
     };
 
-    /// The arena has to stay where it is for as long as this is used.
+    /// Allocates from this arena, which has to stay where it is for as long as this is
+    /// used.
     pub const allocator = fn(self: *Arena) Allocator {
         return .{ .owner = .some(self), .vtable = &.{ .alloc = alloc, .remap = remap, .free = free } };
     };
