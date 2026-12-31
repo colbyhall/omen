@@ -22,7 +22,8 @@ pub const write = fn(stream: i32, bytes: []const u8) bool {
     return true;
 };
 
-pub const is_terminal = fn(stream: i32) bool { return false; };
+/// A page is like one, since someone can be reading what it shows.
+pub const is_terminal = fn(stream: i32) bool { return true; };
 
 pub const chosen_test = fn() usize { return page.chosen_test(); };
 

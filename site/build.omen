@@ -1,0 +1,96 @@
+// Makes the website in omen-out/site, with the omen-out/omen that is there:
+//
+//   ./omen-out/omen run site/build.omen
+//
+// `std/` has the pages of `omen docs`, and `play/` is the sandbox. That one uses the
+// compiler and the editor from `std/`.
+
+const std = @import("std");
+const fs = std.fs;
+const process = std.process;
+const string = std.string;
+const Allocator = std.mem.Allocator;
+
+const omen = "omen-out/omen";
+const compiler = "omen-out/compiler.wasm";
+const from = "omen-out/std-docs";
+const site = "omen-out/site";
+
+const main = fn() void {
+    var arena: std.heap.Arena = .init(std.heap.default);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    run(gpa, &.{ omen, "build", "src/web.omen", "--target", "wasm32-web", "-o", compiler });
+    run(gpa, &.{ omen, "docs", "std", "--live", compiler });
+
+    write(gpa, "index.html", read(gpa, "site/index.html"));
+    // Another one if anything is different, so that browsers don't mix old and new files.
+    var version = std.hash.of(read(gpa, compiler));
+    for name in names_in(gpa, from) {
+        const text = read(gpa, path_in(gpa, from, name));
+        if string.ends_with(name, ".js") { version = std.hash.mix(version, std.hash.of(text)); }
+        write(gpa, path_in(gpa, "std", name), if string.ends_with(name, ".html") { add_link(gpa, name, text) } else { text });
+    }
+
+    for name in names_in(gpa, "examples") {
+        if !string.ends_with(name, ".omen") { continue; }
+        const text = read(gpa, path_in(gpa, "examples", name));
+        version = std.hash.mix(version, std.hash.of(text));
+        write(gpa, path_in(gpa, "play/programs", name), text);
+    }
+    for name in names_in(gpa, "site/play") {
+        const text = read(gpa, path_in(gpa, "site/play", name));
+        version = std.hash.mix(version, std.hash.of(text));
+        if !string.ends_with(name, ".html") { write(gpa, path_in(gpa, "play", name), text); }
+    }
+    const shown = std.fmt.alloc(gpa, "{x}", .{version});
+    write(gpa, "play/index.html", string.replace(gpa, read(gpa, "site/play/index.html"), "{{version}}", shown));
+    std.io.print("{s}/index.html\n", .{site});
+};
+
+// The docs don't know that there is a sandbox next to them.
+const add_link = fn(gpa: Allocator, name: []const u8, page: []const u8) []const u8 {
+    const search = "<div class=\"find\">";
+    if !string.contains(page, search) { fail("{s} has no place for the link to the sandbox", .{name}); }
+    return string.replace(gpa, page, search, "<a class=\"play\" href=\"../play/\">Sandbox</a>" ++ search);
+};
+
+// ---- Files and programs ----
+
+const path_in = fn(gpa: Allocator, folder: []const u8, name: []const u8) []const u8 {
+    return std.fmt.alloc(gpa, "{s}/{s}", .{ folder, name });
+};
+
+// Only the files, by the alphabet.
+const names_in = fn(gpa: Allocator, folder: []const u8) []const []const u8 {
+    const .ok(entries) = fs.list(gpa, folder) else .err(problem) { fail("can't list {s}: {any}", .{ folder, problem }); };
+    var names: std.ArrayList([]const u8) = .empty;
+    for entry in entries { if entry.kind == .file { names.append(gpa, entry.name); } }
+    std.algo.sort(names.items);
+    return names.items;
+};
+
+const read = fn(gpa: Allocator, path: []const u8) []const u8 {
+    const .ok(text) = fs.read(gpa, path) else .err(problem) { fail("can't read {s}: {any}", .{ path, problem }); };
+    return text;
+};
+
+const write = fn(gpa: Allocator, name: []const u8, text: []const u8) void {
+    const path = path_in(gpa, site, name);
+    const .some(slash) = string.find_last(path, "/") else { return; };
+    const folder = path[0..slash];
+    if const .err(problem) = fs.make_path(folder) { fail("can't make {s}: {any}", .{ folder, problem }); }
+    if const .err(problem) = fs.write(path, text) { fail("can't write {s}: {any}", .{ path, problem }); }
+};
+
+const run = fn(gpa: Allocator, arguments: []const []const u8) void {
+    const .ok(output) = process.capture(gpa, arguments, .{}) else .err(problem) { fail("can't run {s}: {any}", .{ arguments[0], problem }); };
+    if const .exited(0) = output.ended { return; }
+    std.io.write_all(.stderr, output.stderr);
+    fail("'{s}' didn't work", .{string.join(gpa, arguments, " ")});
+};
+
+const fail = fn(comptime format: []const u8, args: anytype) noreturn {
+    std.io.write(.stderr, format ++ "\n", args);
+    process.exit(1);
+};

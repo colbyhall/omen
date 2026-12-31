@@ -27,15 +27,35 @@ const add = fn(all: *ArrayList(u8), gpa: Allocator, files: *const Files, span: S
 
     var marker: ArrayList(u8) = .empty;
     // Keep tabs so the marker lines up.
-    for byte in source[line_start..start] { marker.append(gpa, if byte == '\t' { '\t' } else { ' ' }); }
+    for byte in source[line_start..start] {
+        if !continues(byte) { marker.append(gpa, if byte == '\t' { '\t' } else { ' ' }); }
+    }
     marker.append(gpa, '^');
     // It stays on the first line.
     var i = start + 1;
     while i < span.end - at.file.base && i < line_end {
-        marker.append(gpa, '^');
+        if !continues(source[i]) { marker.append(gpa, '^'); }
         i += 1;
     }
     all.append_slice(gpa, std.fmt.alloc(gpa, "{s}:{d}:{d}: {s}: {s}\n    {s}\n    {s}\n", .{
         at.file.shown, at.line, at.column, kind, message, source[line_start..line_end], marker.items,
     }));
 };
+
+// Whether this byte belongs to the character before it, in UTF-8.
+const continues = fn(byte: u8) bool { return byte & 0xC0 == 0x80; };
+
+// ---- Tests ----
+
+const testing = std.testing;
+
+test "the marker lines up" {
+    var arena: std.heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var files: Files = .{ .gpa = gpa };
+    const .some(file) = files.add("a.omen", "\t\"é🐦\" + né;\n") else { @panic("it fits"); };
+    const start: u32 = file.base + 12;
+    const mistake: parser.Diagnostic = .{ .span = .{ .start = start, .end = start + 3 }, .message = "no" };
+    @expectEqual(text(gpa, &files, mistake), "a.omen:1:13: error: no\n    \t\"é🐦\" + né;\n    \t       ^^\n");
+}

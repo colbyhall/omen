@@ -26,7 +26,9 @@ pub const Live = struct {
     // Another one if anything is different, so that a browser doesn't mix old and new files.
     pub const version = fn(self: *const Live) u64 {
         var sum = std.hash.of(self.compiler);
-        const scripts: [_][]const u8 = .{ @embedFile("live.js"), @embedFile("omen.js"), @embedFile("worker.js") };
+        const scripts: [_][]const u8 = .{ 
+            @embedFile("editor.js"), @embedFile("live.js"), @embedFile("omen.js"), @embedFile("worker.js"),
+         };
         for script in scripts { sum = std.hash.mix(sum, std.hash.of(script)); }
         for source in self.sources.items { sum = std.hash.mix(sum, std.hash.of(source.text)); }
         return sum;

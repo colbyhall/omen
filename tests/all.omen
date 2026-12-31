@@ -71,7 +71,10 @@ const add_all = fn(self: *Tests) void {
         self.add(.{ .arguments = self.list(&.{ "run", path }), .exit_code = 1, .stdout = self.comments(path), .stderr = .contains(self.list(&.{wanted})) });
     }
     self.add(.{ .arguments = &.{ "run", "examples/calc.omen" }, .stderr = .saved("tests/examples/calc.txt") });
-    self.add(.{ .arguments = &.{ "run", "examples/fib.omen" }, .stdout = .saved("tests/examples/fib.txt") });
+    for name in example_names { self.add(.{
+        .arguments = self.list(&.{ "run", std.fmt.alloc(gpa, "examples/{s}.omen", .{name}) }),
+        .stdout = .saved(std.fmt.alloc(gpa, "tests/examples/{s}.txt", .{name})),
+    }); }
     self.add(.{ .arguments = &.{ "run", "tests/output/large.omen" }, .stdout = .exactly(large_output(gpa)) });
     // With code in C.
     self.add(.{ .arguments = &.{ "run", "tests/c/main.omen", "tests/c/helper.c" }, .stdout = self.comments("tests/c/main.omen") });
@@ -160,9 +163,9 @@ const add_all = fn(self: *Tests) void {
         }
         self.add(.{ .arguments = &.{"tests/wasm/calls.omen"}, .is_web = true, .stdout = self.comments("tests/wasm/calls.omen") });
         self.add(.{ .arguments = &.{ "std", "--tests" }, .is_web = true, .stdout = .contains(&.{" passed\n"}) });
-        // The compiler itself, as the pages use it. This also makes the ones about std.
+        // The compiler itself, as the pages use it. This also makes the whole website.
         self.add(.{
-            .arguments = &.{ "std", "tests/docs/live.omen" },
+            .arguments = &.{ "site", "tests/docs/live.omen" },
             .is_web = true,
             .web_script = "tests/wasm/examples.mjs",
             .stdout = .contains(&.{"tests/docs/live.omen: 4 ran, and 2 can't\n"}),
@@ -214,6 +217,8 @@ const add_all = fn(self: *Tests) void {
     });
     self.add(.{ .arguments = &.{ "parse", "examples/calc.omen" }, .stdout = .saved("tests/examples/calc_tree.txt") });
 };
+
+const example_names: [_][]const u8 = .{ "fib", "hello", "words", "collatz" };
 
 // Those that use files, other programs or functions from C.
 const needs_system = fn(path: []const u8) bool {

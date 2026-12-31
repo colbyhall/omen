@@ -23,14 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - run: ./bootstrap.sh
-      # The compiler for the web runs the examples in the pages.
-      - run: ./omen-out/omen build src/web.omen --target wasm32-web -o omen-out/compiler.wasm
-      - run: ./omen-out/omen docs std --live omen-out/compiler.wasm
-      # The front page leads to std until there is a guide.
-      - run: |
-          mkdir omen-out/site
-          mv omen-out/std-docs omen-out/site/std
-          echo '<!DOCTYPE html><meta charset="utf-8"><title>Omen</title><meta http-equiv="refresh" content="0; url=std/"><a href="std/">The standard library</a>' > omen-out/site/index.html
+      - run: ./omen-out/omen run site/build.omen
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: omen-out/site

@@ -34,8 +34,8 @@ pub const write = fn(stream: Stream, comptime format: []const u8, args: anytype)
 pub const write_all = fn(stream: Stream, bytes: []const u8) void { write(stream, "{s}", .{bytes}); };
 
 /// Writes what was printed to stdout so far. This happens by itself when there is
-/// a lot of it, when the program ends and for a terminal. Call it before code in C
-/// prints something too.
+/// a lot of it, when the program ends, and always for a terminal or a web page. Call it
+/// before code in C prints something too.
 pub const flush = fn() void { output.write_out(); };
 
 // What was printed to stdout, but not written yet.

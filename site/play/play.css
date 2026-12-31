@@ -1,0 +1,36 @@
+/* The sandbox page. The colors and the look of code are from the docs, in ../std/style.css. */
+html,body{height:100%}
+body{display:grid;grid-template-rows:auto minmax(0,1fr);height:100dvh;overflow:hidden}
+.top{position:static}.top>div{max-width:none;padding:0 20px}
+.top h1{font:400 17px "Hanken Grotesk",sans-serif;color:var(--soft);margin:0}
+.top .docs{text-decoration:underline;text-decoration-color:var(--red);text-decoration-thickness:2px}
+.tools{margin-left:auto;display:flex;align-items:center;gap:8px}
+select{font:16px "Hanken Grotesk",sans-serif;height:38px;padding:0 8px;color:inherit;background:var(--code);border:1px solid var(--line);border-radius:8px}
+/* Run and Stop are as wide, so nothing moves. */
+#run{width:76px;padding:0}#run.stop{background:var(--red)}
+main{grid-column:1;display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);padding:0;min-height:0}
+
+.edit{overflow:auto;background:var(--code);overscroll-behavior:none}
+.edit>div{display:flex;min-height:100%}
+.numbers{position:sticky;left:0;z-index:1;margin:0;padding:14px 10px 40px 14px;min-width:3.9em;text-align:right;color:var(--soft);background:var(--code);user-select:none}
+.code{position:relative;flex:1 0 auto}
+.edit .look,.edit textarea{padding:14px 18px 40px 10px}
+.edit .bad{width:calc(100% + 28px);margin:0 -18px 0 -10px;padding:0 18px 0 10px}
+.edit textarea:focus-visible{outline:none}
+body:has(.edit textarea:focus-visible) .top{border-color:var(--red)}
+
+.result{display:grid;grid-template-rows:auto minmax(0,1fr);position:relative;border-left:1px solid var(--line);min-height:0}
+.result p{margin:0;padding:11px 18px;border-bottom:1px solid var(--line);font-size:15px;color:var(--soft)}
+.result .out{border:0;background:none;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding-bottom:40px;outline-offset:-3px}
+.out.wrong{color:inherit}.out.wrong .err{color:var(--red)}
+.hills{position:absolute;inset:auto 0 0;width:100%;height:min(200px,34%);background:none}
+.out:not(:empty)+.hills{display:none}
+
+@media(max-width:760px){
+main{grid-template:minmax(0,3fr) minmax(0,2fr)/minmax(0,1fr)}
+.result{border-left:0;border-top:1px solid var(--line)}
+.top>div{flex-wrap:wrap;padding:4px 14px 10px;gap:0 16px}.top .docs{margin-left:auto}
+.tools{flex:1 0 100%;margin:0}.tools select{flex:1;min-width:0}
+.numbers{padding-left:8px;min-width:3em}
+}
+@media(pointer:coarse){.numbers{font-size:16px}select{height:44px}}

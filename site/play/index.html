@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Omen sandbox</title>
+<meta name="description" content="Write Omen programs and run them in the browser.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@700&family=Hanken+Grotesk:wght@400;600;700&family=Spline+Sans+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="../std/style.css"><link rel="stylesheet" href="play.css?v={{version}}">
+</head><body>
+<svg class="crow" aria-hidden="true"><symbol id="crow" viewBox="0 -10 200 120"><path d="M6 80Q22 69 36 69Q50 60 72 66Q112 71 140 81L190 80L183 91L194 102L140 98Q96 108 62 96Q38 90 29 84Z"/><path d="M64 72Q66 32 126 0Q121 13 124 19L142 11Q134 25 137 31L155 27Q144 41 145 47L160 47Q146 66 130 86Q94 94 64 72Z"/></symbol></svg>
+<header class="top"><div>
+  <a class="name" href="../"><svg viewBox="0 -10 200 120" aria-hidden="true"><use href="#crow"/></svg>Omen</a>
+  <h1>Sandbox</h1>
+  <a class="docs" href="../std/">Docs</a>
+  <div class="tools">
+    <select aria-label="Program">
+      <optgroup label="Yours" hidden></optgroup>
+      <optgroup label="Examples">
+        <option value="hello">Hello</option>
+        <option value="words">Counting words</option>
+        <option value="fib">Fibonacci numbers</option>
+        <option value="collatz">Collatz numbers</option>
+        <option value="calc">Calculator</option>
+      </optgroup>
+    </select>
+    <button type="button" class="plain" id="share">Share</button>
+    <button type="button" id="run">Run</button>
+  </div>
+</div></header>
+<main>
+  <section class="edit" aria-label="Code"><div><pre class="numbers" aria-hidden="true">1</pre><div class="code"><pre class="look" aria-hidden="true"></pre></div></div></section>
+  <section class="result" aria-label="Output">
+    <p role="status">Loading…</p>
+    <pre class="out" tabindex="0"></pre>
+    <svg class="hills" viewBox="0 0 720 200" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><circle cx="505" cy="112" r="62" fill="var(--sun)"/><path d="M0 138Q140 92 300 122T720 96V200H0Z" fill="var(--hill)"/><path d="M0 172Q190 136 400 164T720 150V200H0Z" fill="var(--far)"/><use href="#crow" width="104" height="62" x="446" y="62" fill="var(--bird)"/></svg>
+  </section>
+</main>
+<script type="module" src="play.js?v={{version}}"></script>
+</body></html>

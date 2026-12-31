@@ -298,8 +298,9 @@ const Maker = struct {
             if string.starts_with(field.name, "kw_") { script.append_slice(self.gpa, "'" ++ field.name[3..] ++ "', "); }
         }
         script.append_slice(self.gpa, "];\n");
-        script.append_slice(self.gpa, @embedFile("live.js"));
-        self.output("live.js", script.items);
+        script.append_slice(self.gpa, @embedFile("editor.js"));
+        self.output("editor.js", script.items);
+        self.output("live.js", @embedFile("live.js"));
         self.output("omen.js", @embedFile("omen.js"));
         self.output("worker.js", @embedFile("worker.js"));
         self.output("compiler.wasm", live.compiler);

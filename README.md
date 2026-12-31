@@ -111,6 +111,13 @@ The examples in the pages can run too, with the compiler as WebAssembly:
 Browsers only run them from a web server, such as `python3 -m http.server` in
 `omen-out/std-docs`.
 
+The website is the documentation of std, and a sandbox where you can write programs and
+run them. This makes all of it in `omen-out/site`:
+
+```sh
+./omen-out/omen run site/build.omen
+```
+
 There is also a Breakout game, which needs SDL 3. With Homebrew on an Apple silicon Mac:
 
 ```sh
@@ -125,6 +132,7 @@ There is also a Breakout game, which needs SDL 3. With Homebrew on an Apple sili
 | `examples/` | programs to read and run |
 | `src/` | the compiler |
 | `std/` | the standard library |
+| `site/` | the website, with the sandbox |
 | `bootstrap/` | the compiler as C, which `bootstrap.sh` starts from |
 | `editors/vscode/` | syntax highlighting for VS Code |
 | `tests/` | programs that should work, fail or stop, with what they should print |

@@ -1,0 +1,24 @@
+// Says hello, and counts a few birds.
+
+const std = @import("std");
+const print = std.io.print;
+
+const Bird = struct { name: []const u8, seen: u32 };
+
+const main = fn() void {
+    print("Hello from Omen!\n\n", .{});
+
+    var birds: [_]Bird = .{
+        .{ .name = "crow", .seen = 12 },
+        .{ .name = "heron", .seen = 1 },
+        .{ .name = "wren", .seen = 7 },
+    };
+    std.algo.sort_by_field(&birds, "seen");
+
+    var total: u32 = 0;
+    for bird in birds {
+        print("{s:<8}{d:>4}\n", .{ bird.name, bird.seen });
+        total += bird.seen;
+    }
+    print("{s:<8}{d:>4}\n", .{ "all", total });
+};

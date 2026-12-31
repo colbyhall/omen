@@ -1,0 +1,27 @@
+// Halve a number if it is even, or else triple it and add 1. Nobody knows if every
+// number gets to 1 this way. This looks for the ones that take the most steps.
+
+const std = @import("std");
+const print = std.io.print;
+
+const limit: u64 = 3000000;
+
+const steps_from = fn(start: u64) u32 {
+    var n = start;
+    var steps: u32 = 0;
+    while n != 1 {
+        n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 };
+        steps += 1;
+    }
+    return steps;
+};
+
+const main = fn() void {
+    var longest: u32 = 0;
+    for start in 1..limit {
+        const steps = steps_from(start);
+        if steps <= longest { continue; }
+        longest = steps;
+        print("{d:>8} takes {d} steps\n", .{ start, steps });
+    }
+};

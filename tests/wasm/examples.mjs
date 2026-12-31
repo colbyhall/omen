@@ -1,9 +1,11 @@
-// Runs the examples in the pages of `omen docs file.omen --live compiler.wasm`, the way that a page does it:
+// Runs the examples in the pages of `omen docs file.omen --live compiler.wasm`, the way
+// that a page does it:
 //
-//   node tests/wasm/examples.mjs std tests/docs/live.omen
+//   node tests/wasm/examples.mjs site tests/docs/live.omen
 //
-// It makes the compiler for the web first. It prints how many ran for each, and what is
-// wrong with the ones that didn't pass.
+// `site` is the whole website, so that is about std and the programs in the sandbox. It
+// makes the compiler for the web first. It prints how many ran for each, and what is wrong
+// with the ones that didn't pass.
 
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -14,7 +16,9 @@ const omen = (...options) => {
     if (status !== 0) { console.error(stdout + stderr); process.exit(2); }
     return stdout.trim();
 };
-const wasm = omen('build', 'src/web.omen', '--target', 'wasm32-web', '-o', 'omen-out/compiler.wasm');
+omen('run', 'site/build.omen');
+const site = 'omen-out/site';
+const wasm = `${site}/std/compiler.wasm`;
 const compiler = await load_compiler(readFileSync(wasm));
 
 const plain = (html) => html.replace(/<[^>]*>/g, '').replace(/&(lt|gt|quot|amp);/g, (_, name) => ({ lt: '<', gt: '>', quot: '"', amp: '&' })[name]);
@@ -34,7 +38,7 @@ const result_of = async (program) => {
 const messages = (mistakes) => mistakes.map((mistake) => mistake.text).join('');
 
 for (const path of process.argv.slice(2)) {
-    const folder = omen('docs', path, '--live', wasm).replace(/\/index\.html$/, '');
+    const folder = path === 'site' ? `${site}/std` : omen('docs', path, '--live', wasm).replace(/\/index\.html$/, '');
     const sources = JSON.parse(readFileSync(`${folder}/sources.json`, 'utf8'));
     let count = 0;
     let others = 0;
@@ -61,6 +65,22 @@ for (const path of process.argv.slice(2)) {
     }
     check(count > 0, path, 'it has no examples that run');
     console.log(`${path}: ${count} ran, and ${others} can't`);
+}
+
+// The sandbox. Every program in its menu has to be there, and its files have to be parsed.
+const play = readFileSync(`${site}/play/index.html`, 'utf8');
+const programs = [...play.matchAll(/<option value="(\w+)">/g)].map(([, name]) => name);
+check(programs.length > 0 && !play.includes('{{'), 'the sandbox', 'its page is wrong');
+for (const name of programs) {
+    const source = readFileSync(`${site}/play/programs/${name}.omen`, 'utf8');
+    const { program, mistakes } = await compiler.compile({ 'main.omen': source });
+    if (!program) { check(false, name, messages(mistakes)); continue; }
+    const { code, text } = await result_of(program);
+    check(code === 0 && text, name, `it ended with ${code}\n${text}`);
+}
+for (const path of ['play/play.js', 'play/worker.js', 'std/live.js', 'std/worker.js', 'std/editor.js']) {
+    const { status, stderr } = spawnSync('node', ['--check', '--input-type=module'], { input: readFileSync(`${site}/${path}`), encoding: 'utf8' });
+    check(status === 0, path, stderr);
 }
 
 // A whole program, in several files.

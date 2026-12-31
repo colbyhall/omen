@@ -34,8 +34,8 @@ onmessage = async ({ data: { id, place, body, runs } }) => {
     send({ stage: 'compiled' });
     const from = performance.now();
     const code = await compiler.run(program, { print: more => {
-      text += more;
       if (text.length > largest_output) throw new TooMuch('It printed too much, so it was stopped.');
+      text += more;
     } });
     send({ text, code, time: performance.now() - from });
   } catch (problem) {
