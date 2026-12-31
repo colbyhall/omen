@@ -100,8 +100,10 @@ Then use it:
 | `omen llvm file.omen` | prints what LLVM gets, if LLVM 21 is installed |
 | `omen lsp` | tells an editor about mistakes while you type |
 
-With `--llvm` at the end, `run`, `test` and `build` use LLVM instead of generating C. This
-still needs `cc` for now, or `clang` on Linux.
+With `--llvm` at the end, `run`, `test` and `build` use LLVM instead of generating C, which
+takes much less time. Add `--release` for a program that is faster itself. On macOS this
+needs LLVM's linker, `brew install lld@21`, but no C compiler. On Linux it still needs
+`clang`.
 
 `omen test std` and `omen docs std` are about the standard library in the compiler. Use a
 path, like `omen test std/std.omen`, for the files on disk.

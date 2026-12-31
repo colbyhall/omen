@@ -1,0 +1,11 @@
+// Uses functions from libraries and a framework that come with macOS, without a C compiler.
+const std = @import("std");
+
+const sqlite_version = extern("sqlite3_libversion_number") fn() i32;
+const zlib_version = extern("zlibVersion") fn() [*]const u8;
+const load_cocoa = extern("NSApplicationLoad") fn() bool;
+
+const main = fn() void {
+    std.io.print("{any} {c} {any}\n", .{ sqlite_version() > 3000000, zlib_version()[0], load_cocoa() });
+    //== true 1 true
+};

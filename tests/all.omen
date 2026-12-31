@@ -5,6 +5,7 @@
 //   ./omen-out/omen run tests/all.omen -- --save    first look at what is printed now,
 //                                                   since from then on that is right
 //   ./omen-out/omen run tests/all.omen -- --llvm    make the programs with LLVM instead of C
+//   ./omen-out/omen run tests/all.omen -- --release the same, but optimised
 //
 // It tests the compiler in omen-out/omen. The programs run a second time as WebAssembly
 // if there is a `node`. What a program should do is in its comments:
@@ -189,6 +190,29 @@ const add_all = fn(self: *Tests) void {
         std.io.print("there is no LLVM 21, so nothing reads the bitcode\n", .{});
     }
 
+    self.add(.{
+        .arguments = &.{ "build", "examples/fib.omen", "--release" },
+        .exit_code = 2,
+        .stderr = .contains(&.{"'--release' only works with '--llvm'"}),
+    });
+    if has_linker() {
+        const path = "tests/link/libraries.omen";
+        self.add(.{ .arguments = &.{ "run", path, "--llvm", "-lsqlite3", "-lz", "-framework", "Cocoa" }, .stdout = self.comments(path) });
+        self.add(.{
+            .arguments = &.{ "run", "tests/link/missing.omen", "--llvm" },
+            .exit_code = 1,
+            .stderr = .contains(&.{ "undefined symbol: _strlenn", "check the names of every 'extern fn'" }),
+        });
+        self.add(.{
+            .arguments = &.{ "build", "tests/link/missing.omen", "--llvm", "-g" },
+            .exit_code = 2,
+            .stderr = .exactly("'-g' is for code in C, and there is none\n"),
+        });
+        self.add(.{ .arguments = &.{ "test", "std/process.omen", "--llvm", "--release" }, .stdout = .contains(&.{" passed\n"}) });
+    } else {
+        std.io.print("there is no linker from LLVM 21 for macOS, so nothing is linked with it\n", .{});
+    }
+
     // What an editor hears while someone types.
     self.add(.{ .arguments = &.{ "run", "tests/lsp/session.omen" }, .stdout = .saved("tests/lsp/session.txt") });
     self.add(.{ .arguments = &.{ "lsp", "--tests" }, .exit_code = 2, .stderr = .exactly("'--tests' doesn't work with 'omen lsp'\n") });
@@ -253,6 +277,13 @@ const has_node = fn(gpa: Allocator) bool {
     return output.ended == .exited;
 };
 
+// Whether there is LLVM's linker, which makes programs on macOS without a C compiler.
+const has_linker = fn() bool {
+    if builtin.os != .macos { return false; }
+    for folder in &.{ "/opt/homebrew/opt/lld@21/bin", "/usr/local/opt/lld@21/bin" } { if const .ok(_) = std.fs.info(folder) { return true; } }
+    return false;
+};
+
 // Where the programs of LLVM are. They print the same thing differently in each version.
 const llvm_folder = fn() ?[]const u8 {
     for folder in &.{ "/opt/homebrew/opt/llvm@21/bin", "/usr/local/opt/llvm@21/bin", "/usr/lib/llvm-21/bin" } {
@@ -280,6 +311,9 @@ const main = fn() void {
             self.saves = true;
         } else if mem.eql(u8, argument, "--llvm") {
             self.uses_llvm = true;
+        } else if mem.eql(u8, argument, "--release") {
+            self.uses_llvm = true;
+            self.is_release = true;
         } else if string.starts_with(argument, "-") {
             fail("'{s}' isn't an option; see the top of tests/all.omen\n", .{argument});
         } else {
@@ -323,6 +357,7 @@ const Tests = struct {
     words: ArrayList([]const u8) = .empty,
     saves: bool = false,
     uses_llvm: bool = false,
+    is_release: bool = false,
     list_: ArrayList(Test) = .empty,
     // What the programs are called, which run at the same time in the same folder.
     programs: ArrayList([]const u8) = .empty,
@@ -403,6 +438,7 @@ const Tests = struct {
             // Before a '--', what follows is for the program.
             arguments.append_slice(self.gpa, one.arguments[0..2]);
             arguments.append(self.gpa, "--llvm");
+            if self.is_release { arguments.append(self.gpa, "--release"); }
             arguments.append_slice(self.gpa, one.arguments[2..]);
         } else {
             arguments.append_slice(self.gpa, one.arguments);

@@ -52,7 +52,8 @@ const usage =
     "                     'omen build src/web.omen --target wasm32-web -o compiler.wasm'\n"
     "  --tests            for 'build' and 'c': make the program that 'omen test' runs\n"
     "  --llvm             for 'run', 'test' and 'build': make the program with LLVM instead\n"
-    "                     of C. This isn't finished\n"
+    "                     of C, which is new\n"
+    "  --release          with '--llvm': make a faster program, which takes longer\n"
     "  --bare             for 'c': leave out what the standard library adds to every program,\n"
     "                     such as the messages when a check fails\n"
     "\n"
@@ -92,6 +93,7 @@ const Option = enum {
     tests,
     bare,
     llvm,
+    release,
 
     const parse = fn(text: []const u8) ?Option {
         return if std.string.starts_with(text, "--") { Target.variant_of(Option, text[2..]) } else { .none };
@@ -103,13 +105,13 @@ const Option = enum {
             .live => command == .docs,
             .tests => command.only_prints() || command == .build,
             .bare => command.only_prints(),
-            .llvm => command.needs_host(),
+            .llvm | .release => command.needs_host(),
         };
     };
 
     // What it needs after it.
     const wants = fn(self: Option) ?[]const u8 {
-        return switch self { .std => .some("folder"), .target => .some("system"), .live => .some("file"), .tests | .bare | .llvm => .none };
+        return switch self { .std => .some("folder"), .target => .some("system"), .live => .some("file"), .tests | .bare | .llvm | .release => .none };
     };
 };
 
@@ -128,6 +130,7 @@ const main = fn() void {
     var others: std.ArrayList([]const u8) = .empty;
     var for_program: []const []const u8 = &.{};
     var web_compiler: ?[]const u8 = .none;
+    var is_release = false;
     var output: Output = switch command { .ir => .ir, .llvm => .llvm, _ => .c };
     var i: usize = if takes_file { 3 } else { 2 };
     while i < args.len {
@@ -165,8 +168,10 @@ const main = fn() void {
             .tests => files.for_tests = true,
             .bare => files.is_bare = true,
             .llvm => output = .llvm,
+            .release => is_release = true,
         }
     }
+    if is_release && output != .llvm { stop(2, "'--release' only works with '--llvm' for now\n", .{}); }
     const for_cc = others.items;
     // Without a C compiler, there is only a place for the file to give.
     const gives_path = files.target.is_web() && for_cc.len == 2 && mem.eql(u8, for_cc[0], "-o");
@@ -229,8 +234,12 @@ const main = fn() void {
         std.io.print("there are no tests\n", .{});
         return;
     }
-    const language: build.Language = if output == .llvm { .bitcode } else { .c };
-    const program = build.program(gpa, build.path_of(gpa, path, files.for_tests), language, job.code, for_cc);
+    const program = build.path_of(gpa, path, files.for_tests);
+    build.program(gpa, program, if output == .llvm {
+        .bitcode(.{ .bytes = job.code, .externs = job.externs, .is_release = is_release })
+    } else {
+        .c(job.code)
+    }, for_cc);
     if command == .run { std.process.exit(build.run(gpa, program, for_program)); }
     if command == .@"test" && !build.run_tests(gpa, program, job.tests) { std.process.exit(1); }
 };
@@ -288,6 +297,8 @@ const Compiling = struct {
     // Set when this is done. There is only code without mistakes.
     code: []const u8 = "",
     tests: []const typed.Test = &.{},
+    // The names of the functions from outside.
+    externs: []const []const u8 = &.{},
     mistakes: []const parser.Diagnostic = &.{},
 
     const run = fn(data: ?*void) ?*void {
@@ -303,6 +314,9 @@ const Compiling = struct {
                     .wasm => wasm.generate(gpa, lower.program(gpa, program), self.files),
                 };
                 self.tests = program.tests;
+                var externs: std.ArrayList([]const u8) = .empty;
+                for function in program.functions { if const .some(name) = function.extern_name { externs.append(gpa, name); } }
+                self.externs = externs.items;
             },
             .err(mistakes) => self.mistakes = mistakes,
         }

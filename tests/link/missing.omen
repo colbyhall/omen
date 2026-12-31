@@ -1,0 +1,4 @@
+// The name is wrong, which only the linker can know.
+const length = extern("strlenn") fn(text: [*]const u8) usize;
+
+const main = fn() void { _ = length("a\0".ptr); };
