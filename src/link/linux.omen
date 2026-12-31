@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const build = @import("../build.omen");
+const files = @import("../files.omen");
 const link = @import("../link.omen");
 const string = std.string;
 const Allocator = std.mem.Allocator;
@@ -50,9 +51,11 @@ pub const arguments = fn(linking: *const Linking, system: System) []const []cons
     // for compiling C.
     if const .some(copied) = find(gpa, all_folders, "libc_nonshared.a") { all.append(gpa, copied); }
     all.append(gpa, c_library);
-    // `%` for floats, and dividing numbers with 128 bits. Only if the program uses them.
+    // `%` for floats, dividing numbers with 128 bits, and what code in C looks at to see
+    // whether the stack is still right. Only if the program uses them.
     all.append(gpa, "--as-needed");
-    for name in &.{ "libm.so.6", "libgcc_s.so.1" } { if const .some(path) = find(gpa, all_folders, name) { all.append(gpa, path); } }
+    const loader_name = files.base_name(loader);
+    for name in &.{ "libm.so.6", "libgcc_s.so.1", loader_name } { if const .some(path) = find(gpa, all_folders, name) { all.append(gpa, path); } }
     return all.items;
 };
 

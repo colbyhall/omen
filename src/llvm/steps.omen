@@ -716,8 +716,8 @@ pub const Writer = struct {
         switch op {
             .add | .sub | .mul => {
                 const result = self.with_overflow(op, int, left, right);
-                self.check_text(self.is_not(f.part(result, 1)), "integer overflow", step.span);
-                return f.part(result, 0);
+                self.check_text(self.is_not(result.is_wrong), "integer overflow", step.span);
+                return result.value;
             },
             .div | .rem => return self.divide(step, op, int, left, right),
             .shift_left | .shift_right => return self.shift(step, op, int, left, right, self.type_of(right_ref)),
@@ -736,7 +736,7 @@ pub const Writer = struct {
                     const is_negative = f.binary(.one, f.compare(.less_signed, left, zero), f.compare(.less_signed, right, zero));
                     limit = f.select(is_negative, self.number(int, int.min()), limit);
                 }
-                return f.select(f.part(result, 1), limit, f.part(result, 0));
+                return f.select(result.is_wrong, limit, result.value);
             },
             _ => @panic("this was handled above"),
         }
@@ -746,14 +746,37 @@ pub const Writer = struct {
 
     const is_not = fn(self: *Writer, known: Ref) Ref { return self.f.binary(.one, known, self.g.module.int(self.g.bit, 1)); };
 
-    // The result, and whether it is wrong because it doesn't fit.
-    const with_overflow = fn(self: *Writer, op: Step.Math, int: Int, left: Ref, right: Ref) Ref {
+    // `is_wrong` says whether the value doesn't fit.
+    const Checked = struct { value: Ref, is_wrong: Ref };
+
+    const with_overflow = fn(self: *Writer, op: Step.Math, int: Int, left: Ref, right: Ref) Checked {
+        if op == .mul && int.is_signed && int.bits == 128 { return self.multiply_wide(int, left, right); }
         const what = switch op { .add => "add", .sub => "sub", _ => "mul" };
         const name = std.fmt.alloc(self.g.gpa, "llvm.{s}{s}.with.overflow.i{d}", .{ sign_letter(int), what, int.bits });
         const t = self.g.int_type(int);
         const both = self.g.module.type_of(.fields(.{ .types = &.{ t, self.g.bit } }));
         const known = self.g.intrinsic(name, both, &.{ t, t });
-        return self.f.call(known.type, known.ref, &.{ left, right }, .none);
+        const result = self.f.call(known.type, known.ref, &.{ left, right }, .none);
+        return .{ .value = self.f.part(result, 0), .is_wrong = self.f.part(result, 1) };
+    };
+
+    // LLVM calls a function for this on Linux, which only comes with Clang. So this multiplies
+    // without the signs.
+    const multiply_wide = fn(self: *Writer, int: Int, left: Ref, right: Ref) Checked {
+        const f = self.f;
+        const zero = self.number(int, .zero);
+        const is_left_negative = f.compare(.less_signed, left, zero);
+        const is_right_negative = f.compare(.less_signed, right, zero);
+        const is_negative = f.binary(.one, is_left_negative, is_right_negative);
+        const a = f.select(is_left_negative, f.binary(.sub, zero, left), left);
+        const b = f.select(is_right_negative, f.binary(.sub, zero, right), right);
+        const size = self.with_overflow(.mul, .{ .is_signed = false, .bits = 128 }, a, b);
+        // There is one more negative number than positive ones.
+        const limit = f.binary(.add, self.number(int, int.max()), f.cast(.extend, is_negative, self.g.int_type(int)));
+        return .{
+            .value = f.select(is_negative, f.binary(.sub, zero, size.value), size.value),
+            .is_wrong = f.binary(.either, size.is_wrong, f.compare(.greater, size.value, limit)),
+        };
     };
 
     const divide = fn(self: *Writer, step: Step, op: Step.Math, int: Int, left: Ref, right: Ref) Ref {
