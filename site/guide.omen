@@ -20,6 +20,8 @@ const Builtin = @import("../src/checker/conversions.omen").Builtin;
 const checker = @import("../src/checker.omen");
 const html_ = @import("../src/docs/html.omen");
 const markdown = @import("../src/docs/markdown.omen");
+const parser = @import("../src/parser.omen");
+const tokenizer = @import("../src/tokenizer.omen");
 const string = std.string;
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
@@ -37,7 +39,7 @@ pub const parts: [_]Part = .{
 pub const Part = struct { name: []const u8, chapters: []const []const u8 };
 
 // What the reference is about, in the order of the page. The others are still to come.
-pub const topics: [_][]const u8 = .{ "types", "at-functions" };
+pub const topics: [_][]const u8 = .{ "types", "operators", "at-functions" };
 
 pub const Chapter = struct {
     // The name of its file, without `.md`.
@@ -382,6 +384,35 @@ const check_has = fn(page: []const u8, text: []const u8) void {
     std.debug.print("the reference doesn't have '{s}'\n", .{string.trim(text)});
     @panic("it has to be complete");
 };
+
+test "the reference has every operator, in the right order" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const page = @embedFile("reference/operators.md");
+    const .some(rest) = string.cut(page, "\n|---|---|\n") else { @panic("it has a table"); };
+    const .some(table) = string.cut(rest.after, "\n\n") else { @panic("the table has an end"); };
+    var levels: ArrayList(u8) = .empty;
+    var lines = string.lines(table.before);
+    while const .some(line) = lines.next() {
+        // The two at the top aren't between two values.
+        var level: u8 = 0;
+        for symbol in tokenizer.symbols {
+            const here = parser.precedence(symbol.tag);
+            if here > 0 && string.contains(line, std.fmt.alloc(gpa, "`{s}`", .{symbol.text})) { level = here; }
+        }
+        for symbol in tokenizer.symbols {
+            if level > 0 && parser.precedence(symbol.tag) == level { check_has(line, std.fmt.alloc(gpa, "`{s}`", .{symbol.text})); }
+        }
+        if level > 0 { levels.append(gpa, level); }
+    }
+    @expectEqual(levels.items, &.{ 9, 8, 7, 6, 5, 4, 3, 2, 1 });
+    for symbol in tokenizer.symbols {
+        if symbol.text.len > 1 && parser.is_assignment(symbol.tag) && symbol.tag != .plus_equal {
+            check_has(page, std.fmt.alloc(gpa, "`{s}`", .{symbol.text}));
+        }
+    }
+}
 
 test "the reference has every type with a name" {
     var arena: std.heap.Arena = .init(std.testing.gpa);
