@@ -214,7 +214,8 @@ pub const check_switch = fn(
     sources: []const ast.Arm,
     expected: ?Type,
 ) Checked(*Node) {
-    var operand = try(.ok) self.with_default_type(try(.ok) self.check_expr(operand_source, .none));
+    const .ok(found) = self.check_expr(operand_source, .none) else { return .err(self.may_lose_track()); };
+    var operand = try(.ok) self.with_default_type(found);
     const t = operand.type;
     if t == .noreturn { return .ok(operand); }
     if t == .type {
@@ -236,28 +237,50 @@ pub const check_switch = fn(
     const known: ?Value = if label == .none { operand.constant() } else { .none };
     var taken: ?*Node = .none;
 
+    // One arm with a mistake doesn't hide the mistakes in others.
+    var has_failed = false;
+    var knows_patterns = true;
     var arms: ArrayList(typed.Switch.Arm) = .empty;
     var earlier: ArrayList(Pattern) = .empty;
     const context: Context = .{ .place = place_of(operand), .no_pointers = label != .none };
     for source in sources {
         self.push_scope();
         defer self.pop_scope();
-        const pattern = try(.ok) self.check_pattern(source.pattern, t, context);
+        const .ok(pattern) = self.check_pattern(source.pattern, t, context) else {
+            if known != .none { return .err(self.lose_track()); }
+            has_failed = true;
+            knows_patterns = false;
+            self.forget_names(source.pattern);
+            _ = self.check_expr(source.body, target.type);
+            // Any arm can run, so what comes after them can too.
+            self.context.is_unsure = false;
+            continue;
+        };
         if coverage.covered(self.gpa, t, earlier.items, pattern) {
-            return .err(self.fail(source.pattern.span, "this can never match, since the arms above handle it", .{}));
+            _ = self.fail(source.pattern.span, "this can never match, since the arms above handle it", .{});
+            return .err(if known == .none { .failed } else { self.lose_track() });
         }
         coverage.flatten(self.gpa, &earlier, pattern);
         if const .some(value) = known {
             if taken != .none || !pattern.matches(value) { continue; }
             self.bind_known(pattern, self.create(value));
-            taken = .some(try(.ok) self.check_expr(source.body, expected));
+            const .ok(body) = self.check_expr(source.body, expected) else { return .err(self.lose_track()); };
+            taken = .some(body);
             continue;
         }
-        arms.append(self.gpa, .{ .pattern = pattern, .body = try(.ok) self.check_expr(source.body, target.type) });
+        const .ok(body) = self.check_expr(source.body, target.type) else {
+            has_failed = true;
+            self.context.is_unsure = false;
+            continue;
+        };
+        arms.append(self.gpa, .{ .pattern = pattern, .body = body });
     }
-    if const .some(what) = coverage.missing(self.gpa, t, earlier.items) {
-        return .err(self.fail(operand.span, "this 'switch' doesn't handle {s}", .{what}));
+    if knows_patterns {
+        if const .some(what) = coverage.missing(self.gpa, t, earlier.items) {
+            return .err(self.fail(operand.span, "this 'switch' doesn't handle {s}", .{what}));
+        }
     }
+    if has_failed { return .err(.failed); }
     if known != .none {
         const .some(body) = taken else { @panic("one of the arms should match"); };
         return .ok(body);
@@ -335,7 +358,8 @@ pub const check_unwrap = fn(
     const .some(else_source) = source.else_ else { @panic("a pattern always has an 'else'"); };
     const is_early = source.is_comptime && !self.context.in_comptime;
     if is_early && source.is_var { return .err(self.unsupported(source.span, "'comptime var' is")); }
-    const operand = try(.ok) if is_early { self.check_comptime(source.value, .none) } else { self.check_expr(source.value, .none) };
+    const checked_operand = if is_early { self.check_comptime(source.value, .none) } else { self.check_expr(source.value, .none) };
+    const .ok(operand) = checked_operand else { return .err(self.may_lose_track()); };
     const t = operand.type;
     if t == .noreturn {
         out.append(self.gpa, .expression(operand));
@@ -370,7 +394,10 @@ pub const check_unwrap = fn(
         } else {
             .any
         };
-        const body = try(.ok) self.check_block(else_source.body, .some(.void));
+        const .ok(body) = self.check_block(else_source.body, .some(.void)) else {
+            self.context.is_unsure = known != .none;
+            return .err(.failed);
+        };
         if body.type != .noreturn {
             const end = else_source.body.span.end;
             return .err(self.fail(.{ .start = end - 1, .end = end }, "this 'else' has to leave, for example with 'return'", .{}));

@@ -1,0 +1,60 @@
+tests/wrong/several.omen:7:19: error: Bird has no field 'wings'
+        const wings = bird.wings;
+                      ^^^^^^^^^^
+tests/wrong/several.omen:8:24: error: Bird has no field 'egg'
+        const .some(egg) = bird.egg else { return 0; };
+                           ^^^^^^^^
+tests/wrong/several.omen:9:23: error: expected u32, found []const u8
+        var weight: u32 = "heavy";
+                          ^^^^^^^
+tests/wrong/several.omen:14:5: error: Bird has nothing named 'fly'
+        bird.fly();
+        ^^^^^^^^^^
+tests/wrong/several.omen:15:12: error: expected u8, found []const u8
+        return "two";
+               ^^^^^
+tests/wrong/several.omen:19:25: error: unknown name 'missing_1'
+        if bird.legs == 2 { missing_1(); } else { missing_2(); }
+                            ^^^^^^^^^
+tests/wrong/several.omen:19:47: error: unknown name 'missing_2'
+        if bird.legs == 2 { missing_1(); } else { missing_2(); }
+                                                  ^^^^^^^^^
+tests/wrong/several.omen:20:27: error: unknown name 'missing_3'
+        while bird.legs > 2 { missing_3(); }
+                              ^^^^^^^^^
+tests/wrong/several.omen:21:31: error: unknown name 'missing_4'
+        for letter in bird.name { missing_4(letter); }
+                                  ^^^^^^^^^
+tests/wrong/several.omen:23:19: error: unknown name 'missing_5'
+            .small => missing_5(),
+                      ^^^^^^^^^
+tests/wrong/several.omen:24:9: error: Size has no variant '.tiny'
+            .tiny => missing_6(),
+            ^^^^^
+tests/wrong/several.omen:24:18: error: unknown name 'missing_6'
+            .tiny => missing_6(),
+                     ^^^^^^^^^
+tests/wrong/several.omen:25:29: error: unknown name 'missing_7'
+            .large | .huge => { missing_7(); },
+                                ^^^^^^^^^
+tests/wrong/several.omen:29:42: error: unknown name 'missing_8'
+            if bird.legs == 2 { break :found missing_8; }
+                                             ^^^^^^^^^
+tests/wrong/several.omen:38:26: error: unknown name 'missing_9'
+        if @sizeOf(T) == 4 { missing_9(); return value; }
+                             ^^^^^^^^^
+tests/wrong/several.omen:51:9: note: needed here
+        _ = decided_early(u32, 1);
+            ^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/several.omen:42:18: error: this only takes a u8
+        if T != u8 { @compileError("this only takes a u8"); }
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/several.omen:52:9: note: needed here
+        _ = refused(u16, 1);
+            ^^^^^^^^^^^^^^^
+tests/wrong/several.omen:46:13: error: unknown name 'Missing'
+        if T == Missing { return value; }
+                ^^^^^^^
+tests/wrong/several.omen:53:9: note: needed here
+        _ = unknown_condition(u16, 1);
+            ^^^^^^^^^^^^^^^^^^^^^^^^^

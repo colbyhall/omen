@@ -1,6 +1,9 @@
 tests/bare/wrong/markers.omen:2:5: error: unknown name 'missing'
         missing(
         ^^^^^^^
+tests/bare/wrong/markers.omen:5:13: error: unknown name 'missing'
+    	const	x = 	missing;
+    	     	    	^^^^^^^
 tests/bare/wrong/markers.omen:7:11: error: unknown name 'missing'
     const x = missing
               ^^^^^^^

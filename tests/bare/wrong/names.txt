@@ -73,6 +73,21 @@ tests/bare/wrong/names.omen:43:5: error: there is already something named 'x'
 tests/bare/wrong/names.omen:42:24: note: declared here
     const more_locals = fn(x: i32) void {
                            ^
+tests/bare/wrong/names.omen:46:9: error: there is already something named 'y'
+            const y = 2;
+            ^^^^^^^^^^^^
+tests/bare/wrong/names.omen:44:5: note: declared here
+        const y = 1;
+        ^^^^^^^^^^^^
+tests/bare/wrong/names.omen:47:9: error: there is already something named 'y'
+            var y: i32 = 3;
+            ^^^^^^^^^^^^^^^
+tests/bare/wrong/names.omen:46:9: note: declared here
+            const y = 2;
+            ^^^^^^^^^^^^
+tests/bare/wrong/names.omen:49:15: error: unknown name 'y_'
+        const z = y_;
+                  ^^
 tests/bare/wrong/names.omen:52:15: error: '_' can only be assigned to
         const x = _;
                   ^

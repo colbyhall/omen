@@ -145,6 +145,8 @@ pub const Entry = union(enum) {
     global: *Declaration,
     // It has a mistake that was already reported.
     broken,
+    // The same for something in a function.
+    broken_local,
 
     // Whether it is in a file or a type, and not in a function.
     const is_declaration = fn(self: Entry) bool { return self == .global || self == .broken; };
@@ -219,6 +221,8 @@ pub const Target = struct {
     // Set for `comptime for`, which `kind` is the block around. This is the block for
     // one round.
     round: ?*typed.Block = .none,
+    // Whether there is a mistake in it, which could be in what decides `type`.
+    is_broken: bool = false,
 };
 
 // What is around the code that is being checked.
@@ -232,6 +236,9 @@ const Context = struct {
     in_comptime: bool = true,
     // Whether the name being declared is in a pattern.
     in_pattern: bool = false,
+    // Set by a mistake in what decides while compiling which code is used. What comes after
+    // it may never run, and then it doesn't have to make sense.
+    is_unsure: bool = false,
     trace: ?*const Trace = .none,
 };
 
@@ -305,6 +312,7 @@ pub const Checker = struct {
     pub const check_method = functions.check_method;
 
     pub const check_block = statements.check_block;
+    pub const forget_names = statements.forget_names;
     pub const check_while = statements.check_while;
     pub const check_for = statements.check_for;
     pub const check_comptime_for = statements.check_comptime_for;
@@ -416,6 +424,18 @@ pub const Checker = struct {
             self.context.trace = one.parent;
         }
         return self.fail(at, format, args);
+    };
+
+    // For something that failed. Nothing after it in the same block is checked then.
+    pub const lose_track = fn(self: *Checker) Failed {
+        self.context.is_unsure = true;
+        return .failed;
+    };
+
+    // The same for something that only decides what is used if its value is known. That is
+    // likely in generic code, and not elsewhere.
+    pub const may_lose_track = fn(self: *Checker) Failed {
+        return if self.context.trace == .none { .failed } else { self.lose_track() };
     };
 
     // For what needs the program to run. Names from inside the standard library would
@@ -609,7 +629,7 @@ pub const Checker = struct {
                 if const .some(global) = declaration.global { return .ok(self.node(span, global.type, .global(global))); }
                 return .ok(self.constant(span, declaration.type, declaration.value));
             },
-            .broken => return .err(.failed),
+            .broken | .broken_local => return .err(.failed),
         }
     };
 

@@ -16,6 +16,8 @@ const Statement = typed.Statement;
 const Target = checker.Target;
 const Type = typed.Type;
 
+// After a mistake in a statement, the ones below it are still checked. The block itself has
+// failed then.
 pub const check_block = fn(self: *Checker, source: *const ast.Block, expected: ?Type) Checked(*Node) {
     self.push_scope();
     defer self.pop_scope();
@@ -31,13 +33,24 @@ pub const check_block = fn(self: *Checker, source: *const ast.Block, expected: ?
     // make sense. After a plain `return` it can only be a mistake, so that is still
     // checked.
     var is_skipped = false;
+    var has_failed = false;
     for statement in source.statements {
-        if !try(.ok) check_statement(self, statement, &statements) { continue; }
+        const .ok(ends) = check_statement(self, statement, &statements) else {
+            if self.context.is_unsure { return .err(.failed); }
+            has_failed = true;
+            forget(self, statement);
+            continue;
+        };
+        if !ends { continue; }
         leaves = true;
         is_skipped = switch statement.kind { .return_(_) | .break_(_) | .continue_(_) => false, _ => true };
         if is_skipped { break; }
     }
     block.statements = statements.items;
+    if has_failed {
+        if const .some(value) = source.value { if !is_skipped { _ = self.check_expr(value, target.type); } }
+        return .err(.failed);
+    }
 
     var t: Type = if leaves { .noreturn } else { .void };
     if is_skipped {
@@ -60,10 +73,41 @@ pub const check_block = fn(self: *Checker, source: *const ast.Block, expected: ?
     return .ok(self.node(source.span, t, .block(block)));
 };
 
+// Makes sure that a statement with a mistake doesn't lead to more of them.
+const forget = fn(self: *Checker, statement: ast.Statement) void {
+    if const .declaration(source) = statement.kind {
+        switch source.target {
+            .name(name) => forget_name(self, name, source.span),
+            .pattern(pattern) => forget_names(self, pattern),
+        }
+    }
+    // There could be a `break` in it.
+    var next = self.context.target;
+    while const .some(target) = next {
+        target.is_broken = true;
+        next = target.parent;
+    }
+};
+
+// Whatever uses these names is fine, as far as anyone can tell.
+pub const forget_names = fn(self: *Checker, pattern: *const ast.Pattern) void {
+    switch pattern.kind {
+        .name(name) => forget_name(self, name.name, name.span),
+        .variant(variant) => if const .some(payload) = variant.payload { forget_names(self, payload); },
+        .any_of(parts) => for one in parts { forget_names(self, one); },
+        .wildcard | .value(_) | .range(_) => {},
+    }
+};
+
+const forget_name = fn(self: *Checker, name: []const u8, span: Span) void {
+    self.context.scope.names.put(self.gpa, name, .{ .entry = .broken_local, .span = span });
+};
+
 // Every value a labeled block can have must be of one type.
 const break_value = fn(self: *Checker, target: *Target, value: *Node) Checked(*Node) {
     if value.type == .noreturn { return .ok(value); }
     if const .some(t) = target.type { return self.coerce(value, t); }
+    if target.is_broken { return .err(.failed); }
     if value.type.is_literal() {
         return .err(self.fail(value.span, "give the result of this block a type, as in 'const x: i32 = ...'", .{}));
     }
@@ -430,7 +474,12 @@ const check_body = fn(self: *Checker, label: ?[]const u8, loop: *typed.Loop, sou
     var target: Target = .{ .parent = outer, .label = label, .kind = .loop(loop) };
     self.context.target = .some(&target);
     defer self.context.target = outer;
-    loop.body = .some(try(.ok) self.coerce(try(.ok) self.check_block(source, .some(.void)), .void));
+    const .ok(checked) = self.check_block(source, .some(.void)) else {
+        // What comes after a loop is there either way.
+        self.context.is_unsure = false;
+        return .err(.failed);
+    };
+    loop.body = .some(try(.ok) self.coerce(checked, .void));
     return .ok;
 };
 
@@ -485,7 +534,8 @@ pub const check_comptime_for = fn(
     const inputs = self.gpa.alloc(KnownInput, sources.len);
     var length: ?u128 = .none;
     for source, name, *input in sources, names, inputs {
-        input.* = try(.ok) known_input(self, source, name.by_pointer);
+        const .ok(known) = known_input(self, source, name.by_pointer) else { return .err(self.may_lose_track()); };
+        input.* = known;
         const .some(len) = input.len else { continue; };
         if const .some(wanted) = length {
             if wanted != len { return .err(self.fail(span, "the inputs of this loop have different lengths", .{})); }
@@ -518,7 +568,8 @@ pub const check_comptime_for = fn(
         var target: Target = .{ .parent = around, .label = label, .kind = .block(outer), .round = .some(round) };
         self.context.target = .some(&target);
         defer self.context.target = around;
-        const checked = try(.ok) self.coerce(try(.ok) self.check_block(body, .some(.void)), .void);
+        const .ok(block) = self.check_block(body, .some(.void)) else { return .err(self.lose_track()); };
+        const checked = try(.ok) self.coerce(block, .void);
         round.statements = single(self, checked);
         // If so, nothing after this runs.
         const ends = checked.type == .noreturn && !round.has_break;

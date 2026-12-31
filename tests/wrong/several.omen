@@ -1,0 +1,54 @@
+// One function can have several mistakes. None of them leads to another one.
+
+const Bird = struct { legs: u8, name: []const u8 };
+const Size = enum { small, large, huge };
+
+const statements = fn(bird: Bird) u8 {
+    const wings = bird.wings;
+    const .some(egg) = bird.egg else { return 0; };
+    var weight: u32 = "heavy";
+    // These are only wrong because of the ones above.
+    weight += wings;
+    const total: bool = wings + egg;
+    if total { return egg; }
+    bird.fly();
+    return "two";
+};
+
+const branches = fn(bird: Bird, size: Size) u8 {
+    if bird.legs == 2 { missing_1(); } else { missing_2(); }
+    while bird.legs > 2 { missing_3(); }
+    for letter in bird.name { missing_4(letter); }
+    switch size {
+        .small => missing_5(),
+        .tiny => missing_6(),
+        .large | .huge => { missing_7(); },
+    }
+    // Without the first `break`, there is no telling what this should be.
+    const count = found: {
+        if bird.legs == 2 { break :found missing_8; }
+        break :found 1;
+    };
+    return count;
+};
+
+// What comes after these may never run.
+const decided_early = fn(comptime T: type, value: T) T {
+    if @sizeOf(T) == 1 { return nothing; }
+    if @sizeOf(T) == 4 { missing_9(); return value; }
+    return value.only_for_structs;
+};
+const refused = fn(comptime T: type, value: T) T {
+    if T != u8 { @compileError("this only takes a u8"); }
+    return value.only_for_structs;
+};
+const unknown_condition = fn(comptime T: type, value: T) T {
+    if T == Missing { return value; }
+    return value.only_for_structs;
+};
+
+const main = fn() void {
+    _ = decided_early(u32, 1);
+    _ = refused(u16, 1);
+    _ = unknown_condition(u16, 1);
+};

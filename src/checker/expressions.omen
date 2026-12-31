@@ -106,8 +106,8 @@ pub const check_expr = fn(self: *Checker, expr: *const ast.Expr, hint: ?Type) Ch
             if const .for_(source) = operand.kind {
                 return self.check_comptime_for(span, source.label, source.names, source.inputs, source.body);
             }
-            if self.context.in_comptime { return self.check_expr(operand, expected); }
-            return self.check_comptime(operand, expected);
+            const checked = if self.context.in_comptime { self.check_expr(operand, expected) } else { self.check_comptime(operand, expected) };
+            return if checked == .ok { checked } else { .err(self.may_lose_track()) };
         },
     }
 };
@@ -226,26 +226,34 @@ const check_if = fn(
     expected: ?Type,
 ) Checked(*Node) {
     // What the condition declares is only there in the first branch.
+    const outer = self.context.scope;
+    defer self.context.scope = outer;
     self.push_scope();
-    const condition = try(.ok) self.check_condition(condition_source);
+    const .ok(condition) = self.check_condition(condition_source) else { return .err(self.may_lose_track()); };
     const then_expected: ?Type = if else_ == .none { .some(.void) } else { expected };
     // The branch that never runs doesn't have to make sense.
     if condition.is_known(true) {
-        const taken = try(.ok) self.check_block(then_source, then_expected);
-        self.pop_scope();
+        const .ok(taken) = self.check_block(then_source, then_expected) else { return .err(self.lose_track()); };
         return if else_ == .none { self.coerce(taken, .void) } else { .ok(taken) };
     }
     if condition.is_known(false) {
-        self.pop_scope();
-        return if const .some(taken) = else_ { self.check_expr(taken, expected) } else { .ok(self.nothing(span)) };
+        self.context.scope = outer;
+        const .some(else_source) = else_ else { return .ok(self.nothing(span)); };
+        const .ok(taken) = self.check_expr(else_source, expected) else { return .err(self.lose_track()); };
+        return .ok(taken);
     }
-    const then = try(.ok) self.check_block(then_source, then_expected);
-    self.pop_scope();
+    const checked_then = self.check_block(then_source, then_expected);
+    self.context.scope = outer;
+    // Either branch can run, so what comes after both can too.
+    self.context.is_unsure = false;
     const .some(else_source) = else_ else {
-        const body = try(.ok) self.coerce(then, .void);
+        const body = try(.ok) self.coerce(try(.ok) checked_then, .void);
         return .ok(self.node(span, .void, .if_(.{ .condition = condition, .then = body, .else_ = .none })));
     };
-    const otherwise = try(.ok) self.check_expr(else_source, expected);
+    const checked_else = self.check_expr(else_source, expected);
+    self.context.is_unsure = false;
+    const then = try(.ok) checked_then;
+    const otherwise = try(.ok) checked_else;
     const t = if const .some(t) = expected { t } else { try(.ok) self.common_type(span, then, otherwise) };
     // A mismatch with `expected` is reported by whoever expected it, except that the
     // branch is a better place to point.
