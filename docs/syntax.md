@@ -726,7 +726,7 @@ path to one of its files, like `std/fs.omen`, it runs those of the library in th
   It is an error if there is nothing with that name. There can be one for each.
 - With `omen docs file.omen --live compiler.wasm`, readers can change the examples in the
   pages and run them. `compiler.wasm` is this compiler for the web, from
-  `omen build --target wasm32-web src/web.omen -o compiler.wasm`. An example is compiled
+  `omen build src/web.omen --target wasm32-web -o compiler.wasm`. An example is compiled
   as the test that it is, so it can use everything in its file. One that needs files,
   other programs or functions from C stays plain text.
 - `@expect(condition)` shows both sides if the condition is a comparison:
@@ -901,12 +901,12 @@ Files:
   };
   ```
 
-  `omen c --target x86_64-linux a.omen` prints the C for another system. It only
+  `omen c a.omen --target x86_64-linux` prints the C for another system. It only
   compiles on the system it was made for.
 
 The web:
 
-- `omen build --target wasm32-web a.omen` writes `omen-out/a.wasm`, or the file after
+- `omen build a.omen --target wasm32-web` writes `omen-out/a.wasm`, or the file after
   `-o`, without a C compiler. The page runs it by calling `main`, which the file exports
   together with its `memory`.
 - An `extern fn` is a function that the page provides, in the module `env`. The

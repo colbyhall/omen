@@ -97,19 +97,19 @@ const add_all = fn(self: *Tests) void {
     self.add(.{ .arguments = &.{ "test", "tests/testing/examples_wrong.omen" }, .exit_code = 1, .stderr = .saved("tests/testing/examples_wrong.txt") });
 
     // Programs without the standard library, which are only compiled.
-    for path in self.files("tests/bare") { self.add(.{ .arguments = self.list(&.{ "c", "--bare", path }), .prints_c = true }); }
+    for path in self.files("tests/bare") { self.add(.{ .arguments = self.list(&.{ "c", path, "--bare" }), .prints_c = true }); }
 
     // The steps of a program. The command also looks for mistakes in them.
     self.add(.{ .arguments = &.{ "ir", "tests/ir/steps.omen" }, .stdout = .saved("tests/ir/steps.txt") });
     const any_steps: Text = .contains(&.{"fn main() void\n"});
     for path in self.files("tests/run") { self.add(.{ .arguments = self.list(&.{ "ir", path }), .stdout = any_steps }); }
-    for path in self.files("tests/bare") { self.add(.{ .arguments = self.list(&.{ "ir", "--bare", path }), .stdout = any_steps }); }
+    for path in self.files("tests/bare") { self.add(.{ .arguments = self.list(&.{ "ir", path, "--bare" }), .stdout = any_steps }); }
     self.add(.{ .arguments = &.{ "ir", "src/main.omen" }, .stdout = any_steps });
-    self.add(.{ .arguments = &.{ "ir", "--tests", "std" } });
+    self.add(.{ .arguments = &.{ "ir", "std", "--tests" } });
 
     // Mistakes.
     for path in self.files("tests/bare/wrong") {
-        self.add(.{ .arguments = self.list(&.{ "c", "--bare", path }), .exit_code = 1, .stderr = self.saved(path) });
+        self.add(.{ .arguments = self.list(&.{ "c", path, "--bare" }), .exit_code = 1, .stderr = self.saved(path) });
     }
     for path in self.files("tests/wrong") {
         self.add(.{ .arguments = self.list(&.{ "c", path }), .exit_code = 1, .stderr = self.saved(path) });
@@ -123,26 +123,26 @@ const add_all = fn(self: *Tests) void {
         .{ .name = "x86_64-linux", .has = &.{ "defined(__linux__)", "defined(__x86_64__)", "\"__errno_location\"" } },
     };
     for system in systems {
-        self.add(.{ .arguments = self.list(&.{ "c", "--target", system.name, "tests/run/builtin.omen" }), .stdout = .contains(system.has) });
+        self.add(.{ .arguments = self.list(&.{ "c", "tests/run/builtin.omen", "--target", system.name }), .stdout = .contains(system.has) });
     }
     // The same processor, so that only the system is wrong.
     const other = @tagName(builtin.arch) ++ if builtin.os == .macos { "-linux" } else { "-macos" };
     self.add(.{
-        .arguments = self.list(&.{ "build", "--target", other, "examples/fib.omen" }),
+        .arguments = self.list(&.{ "build", "examples/fib.omen", "--target", other }),
         .exit_code = 2,
         .stderr = .contains(&.{"'build' only works for this system"}),
     });
 
     // For the web. The programs print the same as everywhere else.
     self.add(.{
-        .arguments = &.{ "build", "--target", "wasm32-web", "tests/wasm/no_system.omen" },
+        .arguments = &.{ "build", "tests/wasm/no_system.omen", "--target", "wasm32-web" },
         .exit_code = 1,
         .stderr = .saved("tests/wasm/no_system.txt"),
     });
     self.add(.{
-        .arguments = &.{ "run", "--target", "wasm32-web", "examples/fib.omen" },
+        .arguments = &.{ "test", "examples/fib.omen", "--target", "wasm32-web" },
         .exit_code = 2,
-        .stderr = .contains(&.{"'run' doesn't work for the web"}),
+        .stderr = .contains(&.{"'test' doesn't work for the web"}),
     });
     if has_node(gpa) {
         const count = self.list_.items.len;
@@ -189,6 +189,28 @@ const add_all = fn(self: *Tests) void {
         .arguments = &.{ "docs", "tests/docs/live.omen", "--live", "tests/docs/live.omen" },
         .exit_code = 1,
         .stderr = .exactly("tests/docs/live.omen isn't a '.wasm' file; make it from src/web.omen\n"),
+    });
+    self.add(.{
+        .arguments = &.{ "docs", "--live", "compiler.wasm", "std" },
+        .exit_code = 2,
+        .stderr = .exactly("the file goes before '--live'\n"),
+    });
+    // The standard library from a folder. The C has the paths of the files.
+    self.add(.{ .arguments = &.{ "c", "examples/fib.omen", "--std", "std" }, .stdout = .contains(&.{"\"std/panic.omen\""}) });
+    self.add(.{
+        .arguments = &.{ "c", "examples/fib.omen", "--std", "examples" },
+        .exit_code = 2,
+        .stderr = .contains(&.{"can't read the standard library in examples"}),
+    });
+    self.add(.{
+        .arguments = &.{ "docs", "std", "--std" },
+        .exit_code = 2,
+        .stderr = .exactly("there has to be a folder after '--std'\n"),
+    });
+    self.add(.{
+        .arguments = &.{ "docs", "std", "--bare" },
+        .exit_code = 2,
+        .stderr = .exactly("'--bare' doesn't work with 'omen docs'\n"),
     });
     self.add(.{ .arguments = &.{ "parse", "examples/calc.omen" }, .stdout = .saved("tests/examples/calc_tree.txt") });
 };

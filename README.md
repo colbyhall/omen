@@ -93,7 +93,7 @@ Then use it:
 | `omen run file.omen` | compiles the file and runs it |
 | `omen test file.omen` | runs the `test` blocks in the file and its imports |
 | `omen build file.omen` | compiles the file to `omen-out/` |
-| `omen build --target wasm32-web file.omen` | compiles the file to WebAssembly in `omen-out/` |
+| `omen build file.omen --target wasm32-web` | compiles the file to WebAssembly in `omen-out/` |
 | `omen docs file.omen` | writes web pages about what is `pub` in the file to `omen-out/` |
 | `omen c file.omen` | prints the generated C |
 | `omen ir file.omen` | prints the small steps that the program is turned into |
@@ -104,7 +104,7 @@ path, like `omen test std/std.omen`, for the files on disk.
 The examples in the pages can run too, with the compiler as WebAssembly:
 
 ```sh
-./omen-out/omen build --target wasm32-web src/web.omen -o omen-out/compiler.wasm
+./omen-out/omen build src/web.omen --target wasm32-web -o omen-out/compiler.wasm
 ./omen-out/omen docs std --live omen-out/compiler.wasm
 ```
 

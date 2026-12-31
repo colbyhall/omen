@@ -42,7 +42,7 @@ compile() {
 out=omen-out/bootstrap
 mkdir -p "$out"
 compile "bootstrap/$arch-$os.c" "$out/saved"
-"$out/saved" build --std std src/main.omen ||
+"$out/saved" build src/main.omen --std std ||
     fail "the saved compiler can't build this source; see the top of bootstrap.sh"
 # A program is named after its file.
 mv omen-out/main omen-out/omen
@@ -61,7 +61,7 @@ echo "it builds itself"
 # All of them are written before any is replaced.
 systems="aarch64-macos x86_64-macos aarch64-linux x86_64-linux"
 for system in $systems; do
-    omen-out/omen c --target "$system" src/main.omen > "$out/$system.c"
+    omen-out/omen c src/main.omen --target "$system" > "$out/$system.c"
 done
 for system in $systems; do mv "$out/$system.c" "bootstrap/$system.c"; done
 echo "saved its C in bootstrap/"

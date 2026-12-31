@@ -26,7 +26,7 @@ const Files = files_.Files;
 const stop = build.stop;
 
 const usage =
-    "usage: omen <command> [--target <system>] [--std <folder>] <file> [for the C compiler...] [-- arguments...]\n"
+    "usage: omen <command> <file> [options] [for the C compiler...] [-- arguments...]\n"
     "\n"
     "  run     compile the file and run it\n"
     "  test    run the 'test' blocks in the file and in what it imports\n"
@@ -37,23 +37,21 @@ const usage =
     "  parse   print the syntax tree\n"
     "  tokens  print the tokens\n"
     "\n"
-    "'run', 'test' and 'build' pass whatever follows the file to the C compiler, such as\n"
+    "'test' and 'docs' also take 'std' as the file, which is the standard library.\n"
+    "\n"
+    "  --std <folder>     read the standard library from there, instead of from the compiler\n"
+    "  --target <system>  for 'c', such as aarch64-macos or x86_64-linux, or for 'build' with\n"
+    "                     wasm32-web, which makes WebAssembly for a web page without any C\n"
+    "  --live <file>      for 'docs': the examples in the pages run. The file is the compiler\n"
+    "                     for the web, from\n"
+    "                     'omen build src/web.omen --target wasm32-web -o compiler.wasm'\n"
+    "  --tests            for 'build' and 'c': make the program that 'omen test' runs\n"
+    "  --bare             for 'c': leave out what the standard library adds to every program,\n"
+    "                     such as the messages when a check fails\n"
+    "\n"
+    "'run', 'test' and 'build' pass whatever else follows the file to the C compiler, like\n"
     "'-lsqlite3' for a library or 'helper.c' for more code. With 'run', what follows\n"
-    "'--' goes to the program.\n"
-    "\n"
-    "'test' and 'docs' also take 'std', which is the standard library.\n"
-    "\n"
-    "With '--live compiler.wasm' after the file, the examples in the pages of 'docs' run.\n"
-    "That is the compiler for the web, which you get with\n"
-    "'omen build --target wasm32-web src/web.omen -o compiler.wasm'.\n"
-    "\n"
-    "'--target' is for 'c'. A system is like 'aarch64-macos' or 'x86_64-linux', and\n"
-    "this one if it is left out. With 'wasm32-web', 'build' makes WebAssembly for a web\n"
-    "page, without any C. '--bare' is for 'c' too. It leaves out what the standard library\n"
-    "adds to every program, such as the messages when a check fails. '--tests' makes the\n"
-    "program that 'omen test' runs.\n"
-    "\n"
-    "'--std' reads the standard library from a folder, instead of the one in the compiler.\n";
+    "'--' goes to the program.\n";
 
 const Command = enum {
     run,
@@ -74,6 +72,33 @@ const Command = enum {
     const only_prints = fn(self: Command) bool { return self == .c || self == .ir; };
 };
 
+// The ones that aren't for the C compiler. They all go after the file.
+const Option = enum {
+    std,
+    target,
+    live,
+    tests,
+    bare,
+
+    const parse = fn(text: []const u8) ?Option {
+        return if std.string.starts_with(text, "--") { Target.variant_of(Option, text[2..]) } else { .none };
+    };
+
+    const works_with = fn(self: Option, command: Command) bool {
+        return switch self {
+            .std | .target => true,
+            .live => command == .docs,
+            .tests => command.only_prints() || command == .build,
+            .bare => command.only_prints(),
+        };
+    };
+
+    // What it needs after it.
+    const wants = fn(self: Option) ?[]const u8 {
+        return switch self { .std => .some("folder"), .target => .some("system"), .live => .some("file"), .tests | .bare => .none };
+    };
+};
+
 const main = fn() void {
     var arena: std.heap.Arena = .init(std.heap.default);
     const gpa = arena.allocator();
@@ -81,66 +106,58 @@ const main = fn() void {
     if args.len < 3 { fail_usage(); }
     const .some(command) = Target.variant_of(Command, args[1]) else { fail_usage(); };
     var files: Files = .{ .gpa = gpa, .for_tests = command == .@"test" };
-    var rest = args[2..];
-    while rest.len > 1 && std.string.starts_with(rest[0], "--") {
-        if command.only_prints() && mem.eql(u8, rest[0], "--bare") {
-            files.is_bare = true;
-            rest = rest[1..];
-            continue;
-        }
-        if (command.only_prints() || command == .build) && mem.eql(u8, rest[0], "--tests") {
-            files.for_tests = true;
-            rest = rest[1..];
-            continue;
-        }
-        if rest.len < 3 { fail_usage(); }
-        if mem.eql(u8, rest[0], "--std") {
-            files.std_from = .some(rest[1]);
-            if const .err(problem) = files.read_file(files_.std_path) {
-                stop(2, "can't read the standard library in {s}: {any}\n", .{ rest[1], problem });
-            }
-            rest = rest[2..];
-            continue;
-        }
-        if !mem.eql(u8, rest[0], "--target") { fail_usage(); }
-        const .some(target) = Target.parse(rest[1]) else {
-            stop(2, "'{s}' isn't a system that omen knows, like 'aarch64-macos', 'x86_64-linux' or 'wasm32-web'\n", .{rest[1]});
-        };
-        if target.is_web() && command != .build && command != .ir {
-            stop(2, "'{s}' doesn't work for the web; 'omen build' makes a '.wasm' file\n", .{@tagName(command)});
-        }
-        if command.needs_host() && !target.is_host() && !target.is_web() {
-            const names = .{ @tagName(command), Target.host.to_text(gpa), target.to_text(gpa) };
-            stop(2, "'{s}' only works for this system, {s}; 'omen c' prints the C for {s}\n", names);
-        }
-        files.target = target;
-        rest = rest[2..];
-    }
-    var for_cc: []const []const u8 = rest[1..];
+    const typed_path = args[2];
+    if std.string.starts_with(typed_path, "-") { stop(2, "the file goes before '{s}'\n", .{typed_path}); }
+    var others: std.ArrayList([]const u8) = .empty;
     var for_program: []const []const u8 = &.{};
-    for arg, i in for_cc, 0.. {
-        if !mem.eql(u8, arg, "--") { continue; }
-        if command != .run { fail_usage(); }
-        for_program = for_cc[i + 1..];
-        for_cc = for_cc[0..i];
-        break;
+    var web_compiler: ?[]const u8 = .none;
+    var i: usize = 3;
+    while i < args.len {
+        const arg = args[i];
+        i += 1;
+        if mem.eql(u8, arg, "--") {
+            if command != .run { fail_usage(); }
+            for_program = args[i..];
+            break;
+        }
+        const .some(option) = Option.parse(arg) else {
+            others.append(gpa, arg);
+            continue;
+        };
+        if !option.works_with(command) { stop(2, "'{s}' doesn't work with 'omen {s}'\n", .{ arg, @tagName(command) }); }
+        var given: []const u8 = "";
+        if const .some(what) = option.wants() {
+            if i == args.len { stop(2, "there has to be a {s} after '{s}'\n", .{ what, arg }); }
+            given = args[i];
+            i += 1;
+        }
+        switch option {
+            .std => {
+                files.std_from = .some(given);
+                if const .err(problem) = files.read_file(files_.std_path) {
+                    stop(2, "can't read the standard library in {s}: {any}\n", .{ given, problem });
+                }
+            },
+            .target => files.target = target_for(gpa, command, given),
+            .live => {
+                const .ok(bytes) = std.fs.read(gpa, given) else .err(problem) { stop(1, "can't read {s}: {any}\n", .{ given, problem }); };
+                if !std.string.starts_with(bytes, "\0asm") { stop(1, "{s} isn't a '.wasm' file; make it from src/web.omen\n", .{given}); }
+                web_compiler = .some(bytes);
+            },
+            .tests => files.for_tests = true,
+            .bare => files.is_bare = true,
+        }
     }
+    const for_cc = others.items;
     // Without a C compiler, there is only a place for the file to give.
     const gives_path = files.target.is_web() && for_cc.len == 2 && mem.eql(u8, for_cc[0], "-o");
-    const is_live = command == .docs && for_cc.len == 2 && mem.eql(u8, for_cc[0], "--live");
-    if for_cc.len > 0 && !gives_path && !is_live && (!command.needs_host() || files.target.is_web()) { fail_usage(); }
-    var web_compiler: ?[]const u8 = .none;
-    if is_live {
-        const .ok(bytes) = std.fs.read(gpa, for_cc[1]) else .err(problem) { stop(1, "can't read {s}: {any}\n", .{ for_cc[1], problem }); };
-        if !std.string.starts_with(bytes, "\0asm") { stop(1, "{s} isn't a '.wasm' file; make it from src/web.omen\n", .{for_cc[1]}); }
-        web_compiler = .some(bytes);
-    }
+    if for_cc.len > 0 && !gives_path && (!command.needs_host() || files.target.is_web()) { fail_usage(); }
 
     // It is part of the compiler, so it can't always have a path.
-    const is_std = (files.for_tests || command == .docs) && mem.eql(u8, rest[0], "std");
-    const path = if is_std { files_.std_path } else { files.first_path(rest[0]) };
+    const is_std = (files.for_tests || command == .docs) && mem.eql(u8, typed_path, "std");
+    const path = if is_std { files_.std_path } else { files.first_path(typed_path) };
     const .ok(source) = files.read_file(path) else .err(problem) {
-        stop(1, "can't read {s}: {any}\n", .{ rest[0], problem });
+        stop(1, "can't read {s}: {any}\n", .{ typed_path, problem });
     };
     if command == .tokens {
         print_tokens(source);
@@ -257,6 +274,20 @@ const Compiling = struct {
         if wrong.len > 0 { std.process.exit(1); }
         return ir_text.program(gpa, lowered, self.files);
     };
+};
+
+const target_for = fn(gpa: mem.Allocator, command: Command, name: []const u8) Target {
+    const .some(target) = Target.parse(name) else {
+        stop(2, "'{s}' isn't a system that omen knows, like 'aarch64-macos', 'x86_64-linux' or 'wasm32-web'\n", .{name});
+    };
+    if target.is_web() && command != .build && command != .ir {
+        stop(2, "'{s}' doesn't work for the web; 'omen build' makes a '.wasm' file\n", .{@tagName(command)});
+    }
+    if command.needs_host() && !target.is_host() && !target.is_web() {
+        const names = .{ @tagName(command), Target.host.to_text(gpa), target.to_text(gpa) };
+        stop(2, "'{s}' only works for this system, {s}; 'omen c' prints the C for {s}\n", names);
+    }
+    return target;
 };
 
 const fail_usage = fn() noreturn {

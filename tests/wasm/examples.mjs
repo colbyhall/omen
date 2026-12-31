@@ -14,7 +14,7 @@ const omen = (...options) => {
     if (status !== 0) { console.error(stdout + stderr); process.exit(2); }
     return stdout.trim();
 };
-const wasm = omen('build', '--target', 'wasm32-web', 'src/web.omen', '-o', 'omen-out/compiler.wasm');
+const wasm = omen('build', 'src/web.omen', '--target', 'wasm32-web', '-o', 'omen-out/compiler.wasm');
 const compiler = await load_compiler(readFileSync(wasm));
 
 const plain = (html) => html.replace(/<[^>]*>/g, '').replace(/&(lt|gt|quot|amp);/g, (_, name) => ({ lt: '<', gt: '>', quot: '"', amp: '&' })[name]);

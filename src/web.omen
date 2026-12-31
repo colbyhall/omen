@@ -1,6 +1,6 @@
 // The compiler for a web page. src/docs/omen.js has the other side of this.
 //
-//   omen build --target wasm32-web src/web.omen -o compiler.wasm
+//   omen build src/web.omen --target wasm32-web -o compiler.wasm
 //
 // Text goes in and out as an address and a length. The page gets memory for it from
 // `room`, and everything stays there until `clear`.

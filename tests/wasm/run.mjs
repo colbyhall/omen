@@ -40,8 +40,8 @@ const run = (module, print, test) => {
 const [path, mode] = process.argv.slice(2);
 const page_path = path.replace(/\.omen$/, '.mjs');
 const page = page_path !== path && existsSync(page_path) ? await import(pathToFileURL(page_path)) : {};
-const options = ['build', '--target', 'wasm32-web'].concat(mode === '--tests' ? ['--tests'] : []);
-const built = spawnSync(compiler, [...options, path], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+const options = ['build', path, '--target', 'wasm32-web'].concat(mode === '--tests' ? ['--tests'] : []);
+const built = spawnSync(compiler, options, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
 if (built.status !== 0) process.exit(2);
 const module = new WebAssembly.Module(readFileSync(built.stdout.trim()));
 if (mode === '--tests') {
