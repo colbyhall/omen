@@ -1,0 +1,338 @@
+// Writes LLVM modules with everything that src/llvm/module.omen can do.
+//
+//   ./omen-out/omen run tests/llvm/module.omen -- /opt/homebrew/opt/llvm/bin
+//
+// It takes the folder with LLVM's programs. The first module is printed by `llvm-dis`, and
+// the second one is compiled and run. What all of it prints is in module.txt.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const function = @import("../../src/llvm/function.omen");
+const llvm = @import("../../src/llvm/module.omen");
+const print = std.io.print;
+const process = std.process;
+const Allocator = std.mem.Allocator;
+const Module = llvm.Module;
+const Ref = llvm.Ref;
+const Type = llvm.Type;
+
+const main = fn() void {
+    var arena: std.heap.Arena = .init(std.heap.default);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const args = process.args(gpa);
+    if args.len != 2 { fail("this takes the folder with LLVM's programs\n", .{}); }
+    const tools = args[1];
+
+    const all = "omen-out/all.bc";
+    write(all, everything(gpa));
+    print("{s}", .{run(gpa, &.{ path_in(gpa, tools, "llvm-dis"), all, "-o", "-" })});
+    // This finds more mistakes than reading it.
+    _ = run(gpa, &.{ path_in(gpa, tools, "opt"), "-passes=verify", "-disable-output", all });
+
+    print("\n---- Running ----\n", .{});
+    const program = "omen-out/llvm-program";
+    write(program ++ ".bc", running(gpa));
+    _ = run(gpa, &.{ path_in(gpa, tools, "opt"), "-passes=verify", "-disable-output", program ++ ".bc" });
+    for level in &.{ "-O0", "-O2" } {
+        const optimized = program ++ ".opt.bc";
+        const pass = if std.mem.eql(u8, level, "-O0") { "-passes=default<O0>" } else { "-passes=default<O2>" };
+        _ = run(gpa, &.{ path_in(gpa, tools, "opt"), pass, program ++ ".bc", "-o", optimized });
+        _ = run(gpa, &.{ path_in(gpa, tools, "llc"), level, "-relocation-model=pic", "-filetype=obj", optimized, "-o", program ++ ".o" });
+        _ = run(gpa, &.{ "cc", program ++ ".o", "-o", program });
+        print("{s}", .{run(gpa, &.{program})});
+    }
+};
+
+const fail = fn(comptime format: []const u8, args: anytype) noreturn {
+    std.debug.print(format, args);
+    process.exit(1);
+};
+
+const path_in = fn(gpa: Allocator, folder: []const u8, name: []const u8) []const u8 {
+    return std.fmt.alloc(gpa, "{s}/{s}", .{ folder, name });
+};
+
+const write = fn(path: []const u8, bytes: []const u8) void {
+    if const .err(problem) = std.fs.write(path, bytes) { fail("can't write {s}: {any}\n", .{ path, problem }); }
+};
+
+const run = fn(gpa: Allocator, arguments: []const []const u8) []const u8 {
+    const .ok(output) = process.capture(gpa, arguments, .{}) else .err(problem) { fail("can't run {s}: {any}\n", .{ arguments[0], problem }); };
+    const is_fine = if const .exited(0) = output.ended { true } else { false };
+    if !is_fine { fail("{s} went wrong: {any}\n{s}", .{ arguments[0], output.ended, output.stderr }); }
+    return output.stdout;
+};
+
+const everything = fn(gpa: Allocator) []const u8 {
+    var m: Module = .{
+        .gpa = gpa,
+        .triple = "arm64-apple-macosx11.0.0",
+        .layout = "e-m:o-i64:64-i128:128-n32:64-S128-Fn32",
+        .source = "all.omen",
+    };
+    const nothing = m.type_of(.void);
+    const bool_ = m.int_type(1);
+    const byte = m.int_type(8);
+    const int = m.int_type(32);
+    const long = m.int_type(64);
+    const wide = m.int_type(128);
+    const half = m.type_of(.half);
+    const float = m.type_of(.float);
+    const double = m.type_of(.double);
+    const pointer = m.type_of(.pointer);
+    const three = m.type_of(.array(.{ .len = 3, .item = m.int_type(16) }));
+    const mixed = m.type_of(.fields(.{ .types = &.{ byte, int, three } }));
+    const packed_ = m.type_of(.fields(.{ .types = &.{ byte, int }, .is_packed = true }));
+
+    // Constants of every kind, and numbers at the ends of their types.
+    const constants: [_]struct { name: []const u8, type: Type, value: Ref } = .{
+        .{ .name = "yes", .type = bool_, .value = m.int(bool_, 1) },
+        .{ .name = "no", .type = bool_, .value = m.int(bool_, 0) },
+        .{ .name = "byte_max", .type = byte, .value = m.int(byte, 255) },
+        .{ .name = "byte_min", .type = byte, .value = m.int(byte, 128) },
+        .{ .name = "long_max", .type = long, .value = m.int(long, 0x7fffffffffffffff) },
+        .{ .name = "long_min", .type = long, .value = m.int(long, 0x8000000000000000) },
+        .{ .name = "long_minus_one", .type = long, .value = m.int(long, 0xffffffffffffffff) },
+        .{ .name = "wide_one", .type = wide, .value = m.int(wide, 1) },
+        .{ .name = "wide_large", .type = wide, .value = m.int(wide, 0x0123456789abcdef_fedcba9876543210) },
+        .{ .name = "wide_min", .type = wide, .value = m.int(wide, 1 << 127) },
+        .{ .name = "wide_minus_one", .type = wide, .value = m.int(wide, 0xffffffffffffffff_ffffffffffffffff) },
+        .{ .name = "a_half", .type = half, .value = m.float(half, 0x3800) },
+        .{ .name = "a_float", .type = float, .value = m.float(float, @bitCast(u32, @cast(f32, -1.5))) },
+        .{ .name = "a_double", .type = double, .value = m.float(double, @bitCast(u64, @cast(f64, 0.1))) },
+        .{ .name = "nothing", .type = pointer, .value = m.zero(pointer) },
+        .{ .name = "anything", .type = mixed, .value = m.undefined_(mixed) },
+        .{ .name = "empty", .type = mixed, .value = m.zero(mixed) },
+        .{ .name = "tight", .type = packed_, .value = m.parts(packed_, &.{ m.int(byte, 1), m.int(int, 2) }) },
+    };
+    for one in constants {
+        _ = m.variable(.{ .name = one.name, .type = one.type, .value = .some(one.value), .is_constant = true });
+    }
+    const small = m.int_type(16);
+    const items = m.parts(three, &.{ m.int(small, 1), m.int(small, 2), m.int(small, 65535) });
+    const value = m.parts(mixed, &.{ m.int(byte, 7), m.int(int, 100000), items });
+    const settings = m.variable(.{ .name = "settings", .type = mixed, .value = .some(value), .alignment = 16 });
+
+    // Text with every kind of byte in it.
+    const text = m.text("crow \"\\\0\xff\n");
+    const text_type = m.type_of(.array(.{ .len = 10, .item = byte }));
+    const crow = m.variable(.{ .name = "text", .type = text_type, .value = .some(text), .is_constant = true, .linkage = .private, .alignment = 1 });
+    const no_text = m.type_of(.array(.{ .len = 0, .item = byte }));
+    _ = m.variable(.{ .name = "no_text", .type = no_text, .value = .some(m.text("")), .is_constant = true, .linkage = .private });
+    _ = m.variable(.{ .name = "row", .type = pointer, .value = .some(m.inside(crow, 2)) });
+    _ = m.variable(.{ .name = "elsewhere", .type = int, .value = .none, .linkage = .external });
+    _ = m.variable(.{ .name = "shared", .type = int, .value = .some(m.int(int, 5)), .linkage = .external });
+    // Two that lead to each other.
+    const left = m.variable(.{ .name = "left", .type = pointer, .value = .none });
+    const right = m.variable(.{ .name = "right", .type = pointer, .value = .some(left) });
+    m.set_value(left, right);
+
+    // Attributes.
+    const stops = m.attributes(.{ .function = &.{ .flag(.no_return), .flag(.no_unwind), .flag(.cold) } });
+    const stop_type = m.type_of(.function(.{ .result = nothing, .params = &.{int} }));
+    const stop = m.function(.{ .name = "stop", .type = stop_type, .linkage = .external, .attributes = stops });
+    const big = m.type_of(.array(.{ .len = 5, .item = long }));
+    _ = m.function(.{
+        .name = "attributes",
+        .type = m.type_of(.function(.{ .result = nothing, .params = &.{ pointer, pointer, byte, byte, pointer } })),
+        .linkage = .external,
+        .attributes = m.attributes(.{
+            .function = &.{ .flag(.no_inline), .text(.{ .name = "frame-pointer", .value = "all" }) },
+            .params = &.{
+                &.{ .type(.{ .flag = .result_place, .type = big }), .number(.{ .flag = .alignment, .value = 8 }) },
+                &.{.type(.{ .flag = .by_value, .type = big })},
+                &.{.flag(.zero_extend)},
+                &.{.flag(.sign_extend)},
+                &.{.flag(.no_alias)},
+            },
+        }),
+    });
+    _ = m.function(.{
+        .name = "result",
+        .type = m.type_of(.function(.{ .result = byte, .params = &.{} })),
+        .linkage = .external,
+        .attributes = m.attributes(.{ .result = &.{.flag(.zero_extend)} }),
+    });
+    const printf_type = m.type_of(.function(.{ .result = int, .params = &.{pointer}, .is_variadic = true }));
+    const printf = m.function(.{ .name = "printf", .type = printf_type, .linkage = .external });
+
+    // Whole numbers and floats.
+    const ints = m.body(m.function(.{ .name = "ints", .type = m.type_of(.function(.{ .result = nothing, .params = &.{ int, int } })) }));
+    ints.param_names[0] = "a";
+    ints.param_names[1] = "b";
+    ints.start(ints.block("start"));
+    const binaries: [_]function.Binary = .{
+        .add, .sub, .mul, .div, .div_signed, .rem, .rem_signed, .shift_left, .shift_right, .shift_right_signed, .both, .either, .one,
+    };
+    for op in binaries { _ = ints.binary(op, .param(0), .param(1)); }
+    const compares: [_]function.Compare = .{
+        .equal, .not_equal, .greater, .greater_equal, .less, .less_equal, .greater_signed, .greater_equal_signed, .less_signed, .less_equal_signed,
+    };
+    for op in compares { _ = ints.compare(op, .param(0), .param(1)); }
+    ints.return_(.none);
+
+    const floats = m.body(m.function(.{ .name = "floats", .type = m.type_of(.function(.{ .result = double, .params = &.{ double, double } })) }));
+    floats.start(floats.block(""));
+    for op in &.{ function.Binary.add, function.Binary.sub, function.Binary.mul, function.Binary.div_signed, function.Binary.rem_signed } {
+        _ = floats.binary(op, .param(0), .param(1));
+    }
+    const float_compares: [_]function.Compare = .{
+        .float_equal, .float_greater, .float_greater_equal, .float_less, .float_less_equal, .float_not_equal,
+    };
+    for op in float_compares { _ = floats.compare(op, .param(0), .param(1)); }
+    floats.return_(.some(floats.negate(.param(0))));
+
+    const casts = m.body(m.function(.{ .name = "casts", .type = m.type_of(.function(.{ .result = nothing, .params = &.{ int, double, pointer } })) }));
+    casts.start(casts.block(""));
+    const conversions: [_]struct { op: function.Cast, from: Ref, to: Type } = .{
+        .{ .op = .truncate, .from = .param(0), .to = byte },
+        .{ .op = .extend, .from = .param(0), .to = wide },
+        .{ .op = .extend_signed, .from = .param(0), .to = long },
+        .{ .op = .float_to_int, .from = .param(1), .to = int },
+        .{ .op = .float_to_signed, .from = .param(1), .to = int },
+        .{ .op = .int_to_float, .from = .param(0), .to = float },
+        .{ .op = .signed_to_float, .from = .param(0), .to = float },
+        .{ .op = .float_truncate, .from = .param(1), .to = half },
+        .{ .op = .float_extend, .from = m.float(float, 0x40000000), .to = double },
+        .{ .op = .pointer_to_int, .from = .param(2), .to = long },
+        .{ .op = .int_to_pointer, .from = .param(0), .to = pointer },
+        .{ .op = .bits, .from = .param(1), .to = long },
+    };
+    for one in conversions { _ = casts.cast(one.op, one.from, one.to); }
+    casts.return_(.none);
+
+    // Memory, whole values and calls. The variables are added late, but come first.
+    const memory = m.body(m.function(.{ .name = "memory", .type = m.type_of(.function(.{ .result = mixed, .params = &.{ pointer, long } })) }));
+    memory.start(memory.block("start"));
+    const field = memory.address_of(mixed, .param(0), &.{ m.int(int, 0), m.int(int, 2), .param(1) });
+    const loaded = memory.load(small, field, 2);
+    const place = memory.local(small, 2, "place");
+    memory.store(loaded, place, 2);
+    const other = memory.local(mixed, 64, "");
+    memory.store(memory.load(mixed, settings, 0), other, 0);
+    const whole = memory.load(mixed, other, 4);
+    const number = memory.part(whole, 1);
+    const changed = memory.with_part(whole, memory.binary(.add, number, m.int(int, 1)), 1);
+    memory.call_nothing(printf_type, printf, &.{ crow, number, .param(1) }, .none);
+    memory.call_nothing(stop_type, .param(0), &.{number}, .none);
+    memory.return_(.some(changed));
+
+    // Every way for a block to end, with blocks that start in another order.
+    const flow = m.body(m.function(.{ .name = "flow", .type = m.type_of(.function(.{ .result = int, .params = &.{ long, bool_ } })), .linkage = .external }));
+    flow.param_names[0] = "which";
+    const start = flow.block("start");
+    const first = flow.block("first");
+    const second = flow.block("second");
+    const after = flow.block("after");
+    const never = flow.block("never");
+    flow.start(start);
+    flow.switch_(long, .param(0), never, &.{
+        .{ .value = m.int(long, 1), .block = first },
+        .{ .value = m.int(long, 0xffffffffffffffff), .block = second },
+        .{ .value = m.int(long, 1 << 40), .block = second },
+    });
+    flow.start(second);
+    flow.branch(.param(1), first, after);
+    flow.start(first);
+    flow.jump(after);
+    flow.start(never);
+    flow.call_nothing(stop_type, stop, &.{m.int(int, 3)}, .none);
+    flow.unreachable_();
+    flow.start(after);
+    flow.return_(.some(flow.select(.param(1), m.int(int, 10), m.int(int, 20))));
+    return m.write();
+};
+
+// Prints a few things that go wrong if a value has the wrong number.
+const running = fn(gpa: Allocator) []const u8 {
+    var m: Module = .{
+        .gpa = gpa,
+        .triple = switch builtin.os {
+            .macos => if builtin.arch == .aarch64 { "arm64-apple-macosx11.0.0" } else { "x86_64-apple-macosx11.0.0" },
+            _ => if builtin.arch == .aarch64 { "aarch64-unknown-linux-gnu" } else { "x86_64-unknown-linux-gnu" },
+        },
+        // The usual one of the system.
+        .layout = "",
+    };
+    const int = m.int_type(32);
+    const pointer = m.type_of(.pointer);
+    const no_params = m.type_of(.function(.{ .result = int, .params = &.{} }));
+    const printf_type = m.type_of(.function(.{ .result = int, .params = &.{pointer}, .is_variadic = true }));
+    const printf = m.function(.{ .name = "printf", .type = printf_type, .linkage = .external });
+    const text = fn(module_: *Module, name: []const u8, value: []const u8) Ref {
+        const t = module_.type_of(.array(.{ .len = value.len, .item = module_.int_type(8) }));
+        return module_.variable(.{ .name = name, .type = t, .value = .some(module_.text(value)), .is_constant = true, .linkage = .private });
+    };
+    const line = text(&m, "line", "%s: %d\n\0");
+
+    // fib(n) with itself.
+    const fib_type = m.type_of(.function(.{ .result = int, .params = &.{int} }));
+    const fib = m.function(.{ .name = "fib", .type = fib_type });
+    const f = m.body(fib);
+    f.start(f.block("start"));
+    const small = f.block("small");
+    const large = f.block("large");
+    f.branch(f.compare(.less, .param(0), m.int(int, 2)), small, large);
+    f.start(large);
+    const a = f.call(fib_type, fib, &.{f.binary(.sub, .param(0), m.int(int, 1))}, .none);
+    const b = f.call(fib_type, fib, &.{f.binary(.sub, .param(0), m.int(int, 2))}, .none);
+    f.return_(.some(f.binary(.add, a, b)));
+    f.start(small);
+    f.return_(.some(.param(0)));
+
+    // The sum of a table, with a loop and variables.
+    const numbers = m.type_of(.array(.{ .len = 4, .item = int }));
+    const table = m.variable(.{
+        .name = "table",
+        .type = numbers,
+        .value = .some(m.parts(numbers, &.{ m.int(int, 10), m.int(int, 200), m.int(int, 3000), m.int(int, 0xffffffff) })),
+        .is_constant = true,
+    });
+    const sum = m.function(.{ .name = "sum", .type = no_params });
+    const s = m.body(sum);
+    const loop = s.block("loop");
+    const round = s.block("round");
+    const done = s.block("done");
+    s.start(s.block("start"));
+    const i = s.local(int, 4, "i");
+    s.store(m.int(int, 0), i, 4);
+    const total = s.local(int, 4, "total");
+    s.store(m.int(int, 0), total, 4);
+    s.jump(loop);
+    s.start(loop);
+    const at = s.load(int, i, 4);
+    s.branch(s.compare(.less, at, m.int(int, 4)), round, done);
+    s.start(round);
+    const item = s.load(int, s.address_of(numbers, table, &.{ m.int(int, 0), at }), 4);
+    s.store(s.binary(.add, s.load(int, total, 4), item), total, 4);
+    s.store(s.binary(.add, at, m.int(int, 1)), i, 4);
+    s.jump(loop);
+    s.start(done);
+    s.return_(.some(s.load(int, total, 4)));
+
+    // Whether an addition fits, which LLVM has a function for.
+    const checked = m.type_of(.fields(.{ .types = &.{ int, m.int_type(1) } }));
+    const add_type = m.type_of(.function(.{ .result = checked, .params = &.{ int, int } }));
+    const add = m.function(.{ .name = "llvm.sadd.with.overflow.i32", .type = add_type, .linkage = .external });
+
+    const p = m.body(m.function(.{ .name = "main", .type = no_params, .linkage = .external }));
+    p.start(p.block("start"));
+    const fib_20 = p.call(fib_type, fib, &.{m.int(int, 20)}, .none);
+    p.call_nothing(printf_type, printf, &.{ line, text(&m, "fib", "fib\0"), fib_20 }, .none);
+    const sum_ = p.call(no_params, sum, &.{}, .none);
+    p.call_nothing(printf_type, printf, &.{ line, text(&m, "sum", "a longer name for sum\0"), sum_ }, .none);
+    for right, n in &.{ m.int(int, 1), m.int(int, 0x7fffffff) }, 0.. {
+        const result = p.call(add_type, add, &.{ sum_, right }, .none);
+        const name = text(&m, std.fmt.alloc(gpa, "add{d}", .{n}), "overflows\0");
+        p.call_nothing(printf_type, printf, &.{ line, name, p.cast(.extend, p.part(result, 1), int) }, .none);
+    }
+    // Skips the first word.
+    const inside = m.inside(text(&m, "end", "not this end\0"), 9);
+    const wide = m.int_type(128);
+    const product = p.binary(.mul, p.cast(.extend_signed, sum_, wide), m.int(wide, 1 << 96));
+    const high = p.cast(.truncate, p.binary(.shift_right, product, m.int(wide, 96)), int);
+    p.call_nothing(printf_type, printf, &.{ line, inside, high }, .none);
+    p.return_(.some(m.int(int, 0)));
+    return m.write();
+};

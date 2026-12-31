@@ -1,0 +1,310 @@
+// Writes a module as bitcode, see module.omen.
+
+const std = @import("std");
+const bits = @import("bits.omen");
+const function = @import("function.omen");
+const module = @import("module.omen");
+const ArrayList = std.ArrayList;
+const Bits = bits.Bits;
+const Function = function.Function;
+const Module = module.Module;
+const Ref = module.Ref;
+const Type = module.Type;
+const alignment_code = function.alignment_code;
+const signed = bits.signed;
+
+const BlockId = enum(u32) {
+    module = 8,
+    attributes = 9,
+    attribute_groups = 10,
+    constants = 11,
+    function = 12,
+    identification = 13,
+    names = 14,
+    types = 17,
+    texts = 23,
+};
+
+const IdentificationCode = enum(u32) { producer = 1, epoch = 2 };
+const ModuleCode = enum(u32) { version = 1, triple = 2, layout = 3, variable = 7, function = 8, source = 16 };
+const TypeCode = enum(u32) {
+    count = 1, void = 2, float = 3, double = 4, int = 7, half = 10, array = 11, fields = 18, function = 21, pointer = 25,
+};
+const ConstantCode = enum(u32) {
+    type = 1, zero = 2, undefined_ = 3, int = 4, wide_int = 5, float = 6, parts = 7, text = 8, inside = 20,
+};
+const AttributeCode = enum(u32) { list = 2, group = 3 };
+const NameCode = enum(u32) { value = 1, block = 2 };
+
+
+// What the names in a file are relative to, and that values are given by how far back they
+// are.
+const format_version = 2;
+
+pub const Writer = struct {
+    module: *Module,
+    out: Bits,
+    // The names of all globals, one after the other.
+    names: ArrayList(u8) = .empty,
+
+    pub const write = fn(m: *Module) []const u8 {
+        var self: Writer = .{ .module = m, .out = .{ .gpa = m.gpa } };
+        // These have to be in the lists before those are written.
+        _ = self.pointer();
+        _ = self.one();
+        _ = m.int_type(8);
+        _ = m.int_type(64);
+
+        for byte in "BC\xc0\xde" { self.out.fixed(byte, 8); }
+        self.out.start(BlockId.identification, 2);
+        self.out.text(IdentificationCode.producer, "omen");
+        self.out.record(IdentificationCode.epoch, &.{0});
+        self.out.end();
+
+        self.out.start(BlockId.module, 2);
+        self.out.record(ModuleCode.version, &.{format_version});
+        self.write_types();
+        self.write_attributes();
+        self.out.text(ModuleCode.triple, m.triple);
+        self.out.text(ModuleCode.layout, m.layout);
+        self.out.text(ModuleCode.source, m.source);
+        for *global in m.globals.items { self.write_global(global); }
+        self.write_constants();
+        for global in m.globals.items {
+            if const .function(f) = global.kind { if const .some(body) = f.body { self.function_body(global.name, body); } }
+        }
+        self.out.end();
+
+        self.out.start(BlockId.texts, 3);
+        self.out.define_blob(@cast(u32, 1));
+        self.out.blob(self.names.items);
+        self.out.end();
+        return self.out.bytes_of();
+    };
+
+    const pointer = fn(self: *Writer) Type { return self.module.type_of(.pointer); };
+
+    // How many of something a local variable is.
+    const one = fn(self: *Writer) Ref { return self.module.int(self.module.int_type(32), 1); };
+
+    // The number of a value that isn't inside of a function.
+    const number_of = fn(self: *const Writer, ref: Ref) u32 {
+        return switch ref {
+            .global(index) => index,
+            .constant(index) => @cast(u32, self.module.globals.items.len) + index,
+            .param(_) | .local(_) | .result(_) => @panic("this belongs to a function"),
+        };
+    };
+
+    const write_types = fn(self: *Writer) void {
+        const gpa = self.module.gpa;
+        self.out.start(BlockId.types, 2);
+        self.out.record(TypeCode.count, &.{self.module.types.items.len});
+        for shape in self.module.types.items {
+            switch shape {
+                .void => self.out.record(TypeCode.void, &.{}),
+                .half => self.out.record(TypeCode.half, &.{}),
+                .float => self.out.record(TypeCode.float, &.{}),
+                .double => self.out.record(TypeCode.double, &.{}),
+                .int(count) => self.out.record(TypeCode.int, &.{count}),
+                .pointer => self.out.record(TypeCode.pointer, &.{0}),
+                .array(array) => self.out.record(TypeCode.array, &.{ array.len, array.item.index }),
+                .fields(f) => {
+                    var list: ArrayList(u64) = .empty;
+                    list.append(gpa, if f.is_packed { 1 } else { 0 });
+                    for t in f.types { list.append(gpa, t.index); }
+                    self.out.record(TypeCode.fields, list.items);
+                },
+                .function(f) => {
+                    var list: ArrayList(u64) = .empty;
+                    list.append(gpa, if f.is_variadic { 1 } else { 0 });
+                    list.append(gpa, f.result.index);
+                    for t in f.params { list.append(gpa, t.index); }
+                    self.out.record(TypeCode.function, list.items);
+                },
+            }
+        }
+        self.out.end();
+    };
+
+    const write_attributes = fn(self: *Writer) void {
+        const gpa = self.module.gpa;
+        if self.module.lists.items.len == 0 { return; }
+        self.out.start(BlockId.attribute_groups, 2);
+        for group, i in self.module.groups.items, 1.. {
+            var list: ArrayList(u64) = .empty;
+            list.append_slice(gpa, &.{ i, group.place });
+            for attribute in group.list {
+                switch attribute {
+                    .flag(flag) => list.append_slice(gpa, &.{ 0, @cast(u32, flag) }),
+                    .number(n) => list.append_slice(gpa, &.{ 1, @cast(u32, n.flag), n.value }),
+                    .type(t) => list.append_slice(gpa, &.{ 6, @cast(u32, t.flag), t.type.index }),
+                    .text(text) => {
+                        // Both end with a 0.
+                        list.append(gpa, 4);
+                        for byte in text.name { list.append(gpa, byte); }
+                        list.append(gpa, 0);
+                        for byte in text.value { list.append(gpa, byte); }
+                        list.append(gpa, 0);
+                    },
+                }
+            }
+            self.out.record(AttributeCode.group, list.items);
+        }
+        self.out.end();
+        self.out.start(BlockId.attributes, 2);
+        for groups in self.module.lists.items {
+            self.out.start_record(AttributeCode.list, groups.len);
+            for id in groups { self.out.number(id, 6); }
+        }
+        self.out.end();
+    };
+
+    const write_global = fn(self: *Writer, global: *const module.Global) void {
+        const start = self.names.items.len;
+        self.names.append_slice(self.module.gpa, global.name);
+        const linkage = @cast(u32, global.linkage);
+        // Whether it is in the program itself, and not in a library that is found when it starts.
+        const is_here = switch global.kind { .variable(v) => v.value != .none, .function(f) => f.body != .none };
+        const is_local: u64 = if is_here { 1 } else { 0 };
+        switch global.kind {
+            .variable(v) => {
+                // The second bit says that the type is the one of the value.
+                const flags: u64 = 2 | if v.is_constant { 1 } else { 0 };
+                const value: u64 = if const .some(ref) = v.value { @cast(u64, self.number_of(ref)) + 1 } else { 0 };
+                // Constants with the same value may be put in the same place.
+                const is_unnamed: u64 = if v.is_constant && global.linkage == .private { 1 } else { 0 };
+                self.out.record(ModuleCode.variable, &.{
+                    start, global.name.len, global.type.index, flags, value, linkage, alignment_code(global.alignment),
+                    // Section, visibility, thread, address, whether something else fills it, Windows, comdat and
+                    // attributes.
+                    0, 0, 0, is_unnamed, 0, 0, 0, 0, is_local,
+                });
+            },
+            .function(f) => {
+                const is_elsewhere: u64 = if f.body == .none { 1 } else { 0 };
+                self.out.record(ModuleCode.function, &.{
+                    // The first 0 is the calling convention of C.
+                    start, global.name.len, global.type.index, 0, is_elsewhere, linkage, f.attributes.index,
+                    // Alignment, section, visibility, garbage collector, address, prologue, Windows, comdat,
+                    // prefix and what handles exceptions.
+                    alignment_code(global.alignment), 0, 0, 0, 0, 0, 0, 0, 0, 0, is_local,
+                });
+            },
+        }
+    };
+
+    const write_constants = fn(self: *Writer) void {
+        const list = self.module.constants.items;
+        self.out.start(BlockId.constants, 3);
+        self.out.define_text(ConstantCode.text);
+        var last: ?Type = .none;
+        for constant in list {
+            const is_same = if const .some(t) = last { t.index == constant.type.index } else { false };
+            if !is_same { self.out.record(ConstantCode.type, &.{constant.type.index}); }
+            last = .some(constant.type);
+            switch constant.kind {
+                .zero => self.out.record(ConstantCode.zero, &.{}),
+                .undefined_ => self.out.record(ConstantCode.undefined_, &.{}),
+                .int(halves) => {
+                    const .int(count) = self.module.shape_of(constant.type) else { @panic("only whole numbers have this"); };
+                    if count <= 64 {
+                        self.out.record(ConstantCode.int, &.{signed(halves[0])});
+                    } else {
+                        self.out.record(ConstantCode.wide_int, &.{ signed(halves[0]), signed(halves[1]) });
+                    }
+                },
+                .float(value) => self.out.record(ConstantCode.float, &.{value}),
+                .parts(items) => {
+                    self.out.start_record(ConstantCode.parts, items.len);
+                    for item in items { self.out.number(self.number_of(item), 6); }
+                },
+                .text(text) => self.out.short_text(text),
+                .inside(i) => self.out.record(ConstantCode.inside, &.{
+                    self.module.int_type(8).index,
+                    self.pointer().index, self.number_of(i.base),
+                    self.module.int_type(64).index, self.number_of(i.offset),
+                }),
+            }
+        }
+        self.out.end();
+    };
+
+    // ---- Functions ----
+
+    const function_body = fn(self: *Writer, name: []const u8, body: *const Function) void {
+        const m = self.module;
+        if body.is_open || body.started != body.places.items.len {
+            const text = std.fmt.alloc(m.gpa, "'{s}' has a block that wasn't written", .{name});
+            @panic(text);
+        }
+        const first = @cast(u32, m.globals.items.len + m.constants.items.len);
+        const params = @cast(u32, body.param_names.len);
+        const numbers: Numbers = .{ .writer = self, .first_param = first, .first_local = first + params, .first_result = first + params + @cast(u32, body.locals.items.len) };
+
+        self.out.start(BlockId.function, 2);
+        self.out.record(@cast(u32, 1), &.{body.places.items.len});
+        for local in body.locals.items {
+            const code = alignment_code(local.alignment);
+            if code >= 32 { @panic("this alignment is too large"); }
+            // The bit says that the type is the one of the variable.
+            const flags = code | 1 << 6;
+            self.out.record(function.Code.local, &.{ local.type.index, m.int_type(32).index, self.number_of(self.one()), flags });
+        }
+        var current = numbers.first_result;
+        for instruction in body.instructions.items {
+            const operands = body.operands.items[instruction.start..instruction.end];
+            self.out.start_record(instruction.code, operands.len);
+            for operand in operands {
+                self.out.number(switch operand {
+                    .number(number) => number,
+                    .value(ref) => current - numbers.of(ref),
+                    .exact(ref) => numbers.of(ref),
+                    .block(block) => place_of(body, block),
+                }, 6);
+            }
+            if instruction.has_result { current += 1; }
+        }
+        self.value_names(body, &numbers);
+        self.out.end();
+    };
+
+    const value_names = fn(self: *Writer, body: *const Function, numbers: *const Numbers) void {
+        self.out.start(BlockId.names, 2);
+        for name, i in body.param_names, 0.. { self.name_record(NameCode.value, numbers.first_param + @cast(u32, i), name); }
+        for local, i in body.locals.items, 0.. { self.name_record(NameCode.value, numbers.first_local + @cast(u32, i), local.name); }
+        for name, i in body.names.items, 0.. {
+            self.name_record(NameCode.block, @cast(u32, place_of(body, .{ .index = @cast(u32, i) })), name);
+        }
+        self.out.end();
+    };
+
+    const name_record = fn(self: *Writer, code: NameCode, number: u32, name: []const u8) void {
+        if name.len == 0 { return; }
+        self.out.start_record(code, name.len + 1);
+        self.out.number(number, 6);
+        for byte in name { self.out.number(byte, 6); }
+    };
+};
+
+const place_of = fn(body: *const Function, block: function.Block) u32 {
+    const .some(place) = body.places.items[block.index] else { @panic("this block never started"); };
+    return place;
+};
+
+// The numbers of the values in one function.
+const Numbers = struct {
+    writer: *const Writer,
+    first_param: u32,
+    first_local: u32,
+    first_result: u32,
+
+    const of = fn(self: *const Numbers, ref: Ref) u32 {
+        return switch ref {
+            .param(index) => self.first_param + index,
+            .local(index) => self.first_local + index,
+            .result(index) => self.first_result + index,
+            .global(_) | .constant(_) => self.writer.number_of(ref),
+        };
+    };
+};

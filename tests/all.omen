@@ -175,6 +175,14 @@ const add_all = fn(self: *Tests) void {
         self.add(.{ .arguments = &.{ "docs", "std" }, .stdout = .exactly("omen-out/std-docs/index.html\n") });
     }
 
+    // The bitcode for LLVM.
+    self.add(.{ .arguments = &.{ "test", "src/llvm/bits.omen" }, .stdout = .contains(&.{" passed\n"}) });
+    if const .some(folder) = llvm_folder() {
+        self.add(.{ .arguments = self.list(&.{ "run", "tests/llvm/module.omen", "--", folder }), .stdout = .saved("tests/llvm/module.txt") });
+    } else {
+        std.io.print("there is no LLVM 21, so nothing reads the bitcode\n", .{});
+    }
+
     // The other commands.
     self.add(.{ .arguments = &.{ "tokens", "tests/tokens/broken.omen" }, .stdout = .saved("tests/tokens/broken.txt") });
     self.add(.{
@@ -233,6 +241,14 @@ const needs_system = fn(path: []const u8) bool {
 const has_node = fn(gpa: Allocator) bool {
     const .ok(output) = process.capture(gpa, &.{ "node", "--version" }, .{}) else { return false; };
     return output.ended == .exited;
+};
+
+// Where the programs of LLVM are. They print the same thing differently in each version.
+const llvm_folder = fn() ?[]const u8 {
+    for folder in &.{ "/opt/homebrew/opt/llvm@21/bin", "/usr/local/opt/llvm@21/bin", "/usr/lib/llvm-21/bin" } {
+        if const .ok(_) = std.fs.info(folder) { return .some(folder); }
+    }
+    return .none;
 };
 
 const large_output = fn(gpa: Allocator) []const u8 {

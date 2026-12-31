@@ -1,0 +1,244 @@
+// What a function of an LLVM module does.
+//
+// It is made of blocks. Each runs from its first instruction to its last, which says where
+// to go on. The first block that starts is where the function begins.
+
+const std = @import("std");
+const module = @import("module.omen");
+const ArrayList = std.ArrayList;
+const Attributes = module.Attributes;
+const Module = module.Module;
+const Ref = module.Ref;
+const Type = module.Type;
+
+pub const Block = struct { index: u32 };
+
+// An instruction is a record in the file, with these after its code.
+pub const Operand = union(enum) {
+    number: u64,
+    // Written as how far back it is.
+    value: Ref,
+    // A few instructions have the number of a value itself.
+    exact: Ref,
+    block: Block,
+};
+
+pub const Instruction = struct { code: Code, start: u32, end: u32, has_result: bool };
+
+pub const Code = enum(u32) {
+    binary = 2, cast = 3, return_ = 10, branch = 11, switch_ = 12, unreachable_ = 15, local = 19, load = 20,
+    part = 26, with_part = 27, compare = 28, select = 29, call = 34, address = 43, store = 44, unary = 56,
+};
+
+// Those that are the same for numbers with and without a sign, or for floats, are only
+// here once.
+pub const Binary = enum(u32) {
+    add = 0, sub = 1, mul = 2,
+    div = 3,
+    // Also of floats.
+    div_signed = 4,
+    rem = 5,
+    // Also of floats.
+    rem_signed = 6,
+    shift_left = 7, shift_right = 8, shift_right_signed = 9,
+    both = 10, either = 11, one = 12,
+};
+
+pub const Cast = enum(u32) {
+    truncate = 0, extend = 1, extend_signed = 2,
+    float_to_int = 3, float_to_signed = 4, int_to_float = 5, signed_to_float = 6,
+    float_truncate = 7, float_extend = 8,
+    pointer_to_int = 9, int_to_pointer = 10,
+    // To a type of the same size.
+    bits = 11,
+};
+
+pub const Compare = enum(u32) {
+    // Of floats. All but `float_not_equal` are false if one of them is NaN.
+    float_equal = 1, float_greater = 2, float_greater_equal = 3, float_less = 4, float_less_equal = 5, float_not_equal = 14,
+    // Of whole numbers and pointers.
+    equal = 32, not_equal = 33,
+    greater = 34, greater_equal = 35, less = 36, less_equal = 37,
+    greater_signed = 38, greater_equal_signed = 39, less_signed = 40, less_equal_signed = 41,
+};
+
+pub const Local = struct { type: Type, alignment: u64, name: []const u8 };
+
+pub const Case = struct { value: Ref, block: Block };
+
+pub const Function = struct {
+    module: *Module,
+    // Empty for those without one.
+    param_names: [][]const u8,
+    locals: ArrayList(Local) = .empty,
+    instructions: ArrayList(Instruction) = .empty,
+    // Of all instructions, each with its part of this.
+    operands: ArrayList(Operand) = .empty,
+    result_count: u32 = 0,
+    // Where each block is in the file, once it has started.
+    places: ArrayList(?u32) = .empty,
+    names: ArrayList([]const u8) = .empty,
+    started: u32 = 0,
+    // Whether the current block can have more instructions.
+    is_open: bool = false,
+
+    // ---- Blocks ----
+
+    // Something can go to it from now on. The name is only for reading the output.
+    pub const block = fn(self: *Function, name: []const u8) Block {
+        const index = @cast(u32, self.places.items.len);
+        self.places.append(self.module.gpa, .none);
+        self.names.append(self.module.gpa, name);
+        return .{ .index = index };
+    };
+
+    // What is added from now on is in this block. The one before has to have ended.
+    pub const start = fn(self: *Function, which: Block) void {
+        if self.is_open { @panic("the last block hasn't ended"); }
+        if self.places.items[which.index] != .none { @panic("this block has started before"); }
+        self.places.items[which.index] = .some(self.started);
+        self.started += 1;
+        self.is_open = true;
+    };
+
+    // ---- The ends of blocks ----
+
+    pub const return_ = fn(self: *Function, value: ?Ref) void {
+        if const .some(ref) = value { self.end(.return_, &.{.value(ref)}); } else { self.end(.return_, &.{}); }
+    };
+
+    pub const jump = fn(self: *Function, to: Block) void { self.end(.branch, &.{.block(to)}); };
+
+    pub const branch = fn(self: *Function, condition: Ref, then: Block, else_: Block) void {
+        self.end(.branch, &.{ .block(then), .block(else_), .value(condition) });
+    };
+
+    // The cases are constants of type `t`.
+    pub const switch_ = fn(self: *Function, t: Type, value: Ref, default: Block, cases: []const Case) void {
+        const gpa = self.module.gpa;
+        var list: ArrayList(Operand) = .empty;
+        list.append_slice(gpa, &.{ .number(t.index), .value(value), .block(default) });
+        for case in cases { list.append_slice(gpa, &.{ .exact(case.value), .block(case.block) }); }
+        self.end(.switch_, list.items);
+    };
+
+    pub const unreachable_ = fn(self: *Function) void { self.end(.unreachable_, &.{}); };
+
+    // ---- Memory ----
+
+    // The address of a variable, which is the same in all of the function. It can be added
+    // anywhere, but its place is made when the function begins.
+    pub const local = fn(self: *Function, t: Type, alignment: u64, name: []const u8) Ref {
+        const index = @cast(u32, self.locals.items.len);
+        self.locals.append(self.module.gpa, .{ .type = t, .alignment = alignment, .name = name });
+        return .local(index);
+    };
+
+    pub const load = fn(self: *Function, t: Type, address: Ref, alignment: u64) Ref {
+        return self.add(.load, &.{ .value(address), .number(t.index), .number(alignment_code(alignment)), .number(0) });
+    };
+
+    pub const store = fn(self: *Function, value: Ref, address: Ref, alignment: u64) void {
+        self.do(.store, &.{ .value(address), .value(value), .number(alignment_code(alignment)), .number(0) });
+    };
+
+    // An address inside of what `base` leads to. It counts items of type `t` first, and
+    // then goes into the item, by field or by index. Fields need an `i32` constant.
+    pub const address_of = fn(self: *Function, t: Type, base: Ref, indexes: []const Ref) Ref {
+        var list: ArrayList(Operand) = .empty;
+        // It stays inside, or at the end.
+        list.append_slice(self.module.gpa, &.{ .number(1), .number(t.index), .value(base) });
+        for index in indexes { list.append(self.module.gpa, .value(index)); }
+        return self.add(.address, list.items);
+    };
+
+    // ---- Values ----
+
+    pub const binary = fn(self: *Function, op: Binary, left: Ref, right: Ref) Ref {
+        return self.add(.binary, &.{ .value(left), .value(right), .number(@cast(u32, op)) });
+    };
+
+    pub const compare = fn(self: *Function, op: Compare, left: Ref, right: Ref) Ref {
+        return self.add(.compare, &.{ .value(left), .value(right), .number(@cast(u32, op)) });
+    };
+
+    // Of a float.
+    pub const negate = fn(self: *Function, value: Ref) Ref { return self.add(.unary, &.{ .value(value), .number(0) }); };
+
+    pub const cast = fn(self: *Function, op: Cast, value: Ref, to: Type) Ref {
+        return self.add(.cast, &.{ .value(value), .number(to.index), .number(@cast(u32, op)) });
+    };
+
+    pub const select = fn(self: *Function, condition: Ref, then: Ref, else_: Ref) Ref {
+        return self.add(.select, &.{ .value(then), .value(else_), .value(condition) });
+    };
+
+    // A field of a struct or an item of an array, which isn't in memory.
+    pub const part = fn(self: *Function, whole: Ref, index: u32) Ref {
+        return self.add(.part, &.{ .value(whole), .number(index) });
+    };
+
+    pub const with_part = fn(self: *Function, whole: Ref, value: Ref, index: u32) Ref {
+        return self.add(.with_part, &.{ .value(whole), .value(value), .number(index) });
+    };
+
+    // `t` is the type of the function, which has a result.
+    pub const call = fn(self: *Function, t: Type, callee: Ref, args: []const Ref, attributes: Attributes) Ref {
+        if self.signature_of(t, args.len).result.index == self.module.type_of(.void).index { @panic("this call has no result"); }
+        return self.add(.call, self.call_operands(t, callee, args, attributes));
+    };
+
+    // For a function without a result, or if that doesn't matter.
+    pub const call_nothing = fn(self: *Function, t: Type, callee: Ref, args: []const Ref, attributes: Attributes) void {
+        const has_result = self.signature_of(t, args.len).result.index != self.module.type_of(.void).index;
+        const operands = self.call_operands(t, callee, args, attributes);
+        if has_result { _ = self.add(.call, operands); } else { self.do(.call, operands); }
+    };
+
+    const signature_of = fn(self: *const Function, t: Type, count: usize) module.Signature {
+        const .function(signature) = self.module.shape_of(t) else { @panic("expected the type of a function"); };
+        if count < signature.params.len || count > signature.params.len && !signature.is_variadic {
+            @panic("this call has the wrong number of arguments");
+        }
+        return signature;
+    };
+
+    const call_operands = fn(self: *Function, t: Type, callee: Ref, args: []const Ref, attributes: Attributes) []const Operand {
+        var list: ArrayList(Operand) = .empty;
+        // Says that the type is part of the record.
+        const flags = 1 << 15;
+        list.append_slice(self.module.gpa, &.{ .number(attributes.index), .number(flags), .number(t.index), .value(callee) });
+        for arg in args { list.append(self.module.gpa, .value(arg)); }
+        return list.items;
+    };
+
+    // ---- Adding them ----
+
+    const add = fn(self: *Function, code: Code, operands: []const Operand) Ref {
+        self.add_record(code, operands, true);
+        self.result_count += 1;
+        return .result(self.result_count - 1);
+    };
+
+    const do = fn(self: *Function, code: Code, operands: []const Operand) void { self.add_record(code, operands, false); };
+
+    const end = fn(self: *Function, code: Code, operands: []const Operand) void {
+        self.add_record(code, operands, false);
+        self.is_open = false;
+    };
+
+    const add_record = fn(self: *Function, code: Code, operands: []const Operand, has_result: bool) void {
+        if !self.is_open { @panic("this isn't in a block"); }
+        const first = @cast(u32, self.operands.items.len);
+        self.operands.append_slice(self.module.gpa, operands);
+        const last = @cast(u32, self.operands.items.len);
+        self.instructions.append(self.module.gpa, .{ .code = code, .start = first, .end = last, .has_result = has_result });
+    };
+};
+
+// 0 for none, and otherwise which power of 2 it is, plus 1.
+pub const alignment_code = fn(alignment: u64) u64 {
+    var result: u64 = 0;
+    while alignment >> @cast(u32, result) != 0 { result += 1; }
+    return result;
+};

@@ -1,0 +1,186 @@
+// The bits of an LLVM bitcode file. It is made of blocks, which have records and other
+// blocks in them. A record is a code that says what it is, and some numbers.
+//
+// The format is described in https://llvm.org/docs/BitCodeFormat.html.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const ArrayList = std.ArrayList;
+
+// What comes next in a block. A block can define more of these for its own records.
+const Next = enum(u32) { end = 0, block = 1, definition = 2, record = 3, first_defined = 4 };
+
+// How a defined record has its numbers.
+const Encoding = enum(u32) { fixed = 1, array = 3, blob = 5 };
+
+pub const Bits = struct {
+    gpa: Allocator,
+    // The lowest bits of a word come first.
+    words: ArrayList(u32) = .empty,
+    // The start of the next word, and how many bits of it there are.
+    rest: u64 = 0,
+    count: u32 = 0,
+    // How many bits a `Next` has here.
+    width: u32 = 2,
+    blocks: ArrayList(Block) = .empty,
+
+    // Its length is in the word before `start`, and only known at the end.
+    const Block = struct { start: usize, width_outside: u32 };
+
+    // The lowest `count` bits of a number, which has nothing above them.
+    pub const fixed = fn(self: *Bits, value: u32, count: u32) void {
+        self.rest |= @cast(u64, value) << self.count;
+        self.count += count;
+        if self.count >= 32 {
+            self.words.append(self.gpa, @truncate(u32, self.rest));
+            self.rest >>= 32;
+            self.count -= 32;
+        }
+    };
+
+    // As many parts of `size` bits as it takes, the lowest first. The highest bit of each
+    // says whether there is more.
+    pub const number = fn(self: *Bits, given: u64, size: u32) void {
+        const more = @cast(u32, 1) << (size - 1);
+        var left = given;
+        while left >= more {
+            self.fixed(@truncate(u32, left) & (more - 1) | more, size);
+            left >>= size - 1;
+        }
+        self.fixed(@truncate(u32, left), size);
+    };
+
+    // Up to the start of a word.
+    pub const align_ = fn(self: *Bits) void { if self.count > 0 { self.fixed(0, 32 - self.count); } };
+
+    const next = fn(self: *Bits, what: Next) void { self.fixed(@cast(u32, what), self.width); };
+
+    // Everything up to `end` is inside of the block. `width` is for the `Next`s in it.
+    pub const start = fn(self: *Bits, id: anytype, width: u32) void {
+        self.next(.block);
+        self.number(@cast(u32, id), 8);
+        self.number(width, 4);
+        self.align_();
+        self.words.append(self.gpa, 0);
+        self.blocks.append(self.gpa, .{ .start = self.words.items.len, .width_outside = self.width });
+        self.width = width;
+    };
+
+    pub const end = fn(self: *Bits) void {
+        self.next(.end);
+        self.align_();
+        const .some(block) = self.blocks.pop() else { @panic("there is no block to end"); };
+        self.words.items[block.start - 1] = @cast(u32, self.words.items.len - block.start);
+        self.width = block.width_outside;
+    };
+
+    pub const record = fn(self: *Bits, code: anytype, values: []const u64) void {
+        self.start_record(code, values.len);
+        for value in values { self.number(value, 6); }
+    };
+
+    // The numbers follow, each with parts of 6 bits.
+    pub const start_record = fn(self: *Bits, code: anytype, count: usize) void {
+        self.next(.record);
+        self.number(@cast(u32, code), 6);
+        self.number(count, 6);
+    };
+
+    pub const text = fn(self: *Bits, code: anytype, bytes: []const u8) void {
+        self.start_record(code, bytes.len);
+        for byte in bytes { self.number(byte, 6); }
+    };
+
+    // Lets `short_text` write records with this code, and takes less space than `text`.
+    // It has to be the only definition in the block, which needs a width of 3 or more.
+    pub const define_text = fn(self: *Bits, code: anytype) void {
+        self.define(code, 3);
+        self.encoding(.array);
+        self.encoding(.fixed);
+        self.number(8, 5);
+    };
+
+    pub const short_text = fn(self: *Bits, bytes: []const u8) void {
+        self.next(.first_defined);
+        self.number(bytes.len, 6);
+        for byte in bytes { self.fixed(byte, 8); }
+    };
+
+    // Lets `blob` write a record with this code. The same goes for this as for
+    // `define_text`.
+    pub const define_blob = fn(self: *Bits, code: anytype) void {
+        self.define(code, 2);
+        self.encoding(.blob);
+    };
+
+    // Whole bytes, which can be used right from the file.
+    pub const blob = fn(self: *Bits, bytes: []const u8) void {
+        self.next(.first_defined);
+        self.number(bytes.len, 6);
+        self.align_();
+        for byte in bytes { self.fixed(byte, 8); }
+        self.align_();
+    };
+
+    // The code never changes, so it isn't written again with each record.
+    const define = fn(self: *Bits, code: anytype, parts: u32) void {
+        if self.width < 3 { @panic("this block has no room for definitions"); }
+        self.next(.definition);
+        self.number(parts, 5);
+        self.fixed(1, 1);
+        self.number(@cast(u32, code), 8);
+    };
+
+    const encoding = fn(self: *Bits, one: Encoding) void {
+        self.fixed(0, 1);
+        self.fixed(@cast(u32, one), 3);
+    };
+
+    // The whole file, once every block has ended.
+    pub const bytes_of = fn(self: *Bits) []const u8 {
+        if self.blocks.items.len > 0 || self.count > 0 { @panic("a block hasn't ended"); }
+        const result = self.gpa.alloc(u8, self.words.items.len * 4);
+        for word, i in self.words.items, 0.. {
+            for part in 0..4 { result[i * 4 + part] = @truncate(u8, word >> (@cast(u32, part) * 8)); }
+        }
+        return result;
+    };
+};
+
+// The sign is in the lowest bit, so that -1 is a small number.
+pub const signed = fn(value: u64) u64 { return if value >> 63 == 0 { value << 1 } else { (0 -% value) << 1 | 1 }; };
+
+const Code = enum(u8) { one = 1, seven = 7 };
+
+test "numbers" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    var bits: Bits = .{ .gpa = arena.allocator() };
+    bits.fixed(0b101, 3);
+    // 27 is 0b11011, so the first part has 0b011 and the second 0b11.
+    bits.number(27, 4);
+    bits.align_();
+    @expectEqual(bits.words.items, &.{0b0011_1011_101});
+    @expectEqual(bits.bytes_of(), &.{ 0xdd, 1, 0, 0 });
+}
+
+test "signs" {
+    @expectEqual(signed(0), 0);
+    @expectEqual(signed(5), 10);
+    @expectEqual(signed(@bitCast(u64, @cast(i64, -1))), 3);
+    @expectEqual(signed(1 << 63), 1);
+}
+
+test "blocks" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    var bits: Bits = .{ .gpa = arena.allocator() };
+    bits.start(Code.seven, 3);
+    bits.record(Code.one, &.{ 2, 300 });
+    bits.end();
+    @expectEqual(bits.width, 2);
+    // The block with its length, and then two words: the record and the end.
+    @expectEqual(bits.words.items.len, 4);
+    @expectEqual(bits.words.items[0], 1 | 7 << 2 | 3 << 10);
+    @expectEqual(bits.words.items[1], 2);
+}
