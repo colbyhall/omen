@@ -32,7 +32,7 @@ pub const Functions = struct {
             .variant(v) => if const .some(payload) = v.payload { self.add_value(payload.*); },
             .pointer(target) => self.add_value(target.*),
             .slice(slice) => self.add_value(slice.array.value),
-            .any(any) => self.add_value(any.value),
+            .any(boxed) => self.add_value(boxed.value),
             // Globals are looked at on their own.
             .int(_) | .float(_) | .bool(_) | .void | .type(_) | .bytes(_) | .global(_) | .undefined_ => {},
         }

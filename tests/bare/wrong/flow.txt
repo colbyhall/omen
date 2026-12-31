@@ -167,8 +167,8 @@ tests/bare/wrong/flow.omen:59:24: error: a function that takes this is generic, 
     const type_generic: fn(type) void = 5;
                            ^^^^
 tests/bare/wrong/flow.omen:60:20: error: a function that takes this is generic, so it has no type of its own
-    const type_any: fn(anytype) void = 5;
-                       ^^^^^^^
+    const type_any: fn(any) void = 5;
+                       ^^^
 tests/bare/wrong/flow.omen:61:23: error: 'a b' can't be a name in C
     const c_name = extern("a b") fn() void;
                           ^^^^^

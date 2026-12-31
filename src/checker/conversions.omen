@@ -194,11 +194,11 @@ pub const unknown_type = fn(self: *Checker, value: *const Node) checker.Failed {
     return self.fail(value.span, text, .{});
 };
 
-// Any value as an `anytype`.
+// Any value as an `any`.
 const box = fn(self: *Checker, value: *Node) *Node {
     const .some(known) = value.constant() else { return self.node(value.span, .any, .box(value)); };
-    const any: Value = .any(self.create(typed.Constant.{ .type = value.type, .value = known }));
-    return self.node(value.span, .any, .constant(any));
+    const boxed: Value = .any(self.create(typed.Constant.{ .type = value.type, .value = known }));
+    return self.node(value.span, .any, .constant(boxed));
 };
 
 const to_void = fn(self: *Checker, value: *Node, to: Type) *Node {

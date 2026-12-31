@@ -6,7 +6,7 @@
 const testing = @import("testing.omen");
 
 /// A number for a value. Two values that are equal have the same one.
-pub const of = fn(value: anytype) u64 { return add(0, value); };
+pub const of = fn(value: any) u64 { return add(0, value); };
 
 /// Whether two values are the same, also for what has no `==`, like strings and structs.
 /// Floats go by `==`.
@@ -61,7 +61,7 @@ pub const mix = fn(hash: u64, x: u64) u64 {
     return (product ^ product >> 32) *% 0xd6e8feb86659fd93 ^ product >> 29;
 };
 
-const add = fn(hash: u64, value: anytype) u64 {
+const add = fn(hash: u64, value: any) u64 {
     const T = @TypeOf(value);
     switch @typeInfo(T) {
         .int(info) => {
@@ -104,7 +104,7 @@ const add = fn(hash: u64, value: anytype) u64 {
     }
 };
 
-const add_items = fn(hash: u64, items: anytype) u64 {
+const add_items = fn(hash: u64, items: any) u64 {
     var result = hash;
     for item in items { result = add(result, item); }
     return result;
@@ -130,7 +130,7 @@ const Shape = union(enum) { circle: u32, square: u32, nothing, nothing_else };
 const Name = struct { first: []const u8, last: []const u8 };
 
 // Whether both agree that these are equal or not.
-const agree = fn(a: anytype, b: @TypeOf(a), are_equal: bool) bool {
+const agree = fn(a: any, b: @TypeOf(a), are_equal: bool) bool {
     return eql(@TypeOf(a), a, b) == are_equal && (of(a) == of(b)) == are_equal;
 };
 

@@ -91,7 +91,7 @@ const Maker = struct {
         self.outputs.append(self.gpa, .{ .name = name, .text = text });
     };
 
-    const format = fn(self: *const Maker, comptime text: []const u8, args: anytype) []const u8 {
+    const format = fn(self: *const Maker, comptime text: []const u8, args: any) []const u8 {
         return std.fmt.alloc(self.gpa, text, args);
     };
 

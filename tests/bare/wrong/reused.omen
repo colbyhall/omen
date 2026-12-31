@@ -13,7 +13,7 @@ const in_parts = fn(key: ??u8) void { switch key { .some(.some(quit)) | .some(.s
 const in_for = fn(items: []u8) void { for quit, *items in items, items { } };
 const in_block = fn() void { var x: i32 = 1; { const x = 2; } };
 const in_param = fn(quit: i32) void { };
-const in_known = fn(comptime quit: i32, in_block: anytype) void { };
+const in_known = fn(comptime quit: i32, in_block: any) void { };
 const uses_known = fn() void { in_known(1, 2); };
 const in_local = fn(x: i32) void { var x: i32 = 2; };
 

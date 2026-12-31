@@ -116,7 +116,7 @@ const Text = struct {
 
     pub const add = fn(self: *Text, more: []const u8) void { self.list.append_slice(self.gpa, more); };
 
-    const print = fn(self: *Text, comptime format: []const u8, args: anytype) void { std.fmt.write(self, format, args); };
+    const print = fn(self: *Text, comptime format: []const u8, args: any) void { std.fmt.write(self, format, args); };
 
     const bytes = fn(self: Text) []const u8 { return self.list.items; };
 };
@@ -149,7 +149,7 @@ const Generator = struct {
     signatures: HashMap(*const Type.Signature, []const u8) = .empty,
     signature_count: u32 = 0,
 
-    const format = fn(self: *Generator, comptime text: []const u8, args: anytype) []const u8 {
+    const format = fn(self: *Generator, comptime text: []const u8, args: any) []const u8 {
         return std.fmt.alloc(self.gpa, text, args);
     };
 
@@ -561,13 +561,13 @@ const Writer = struct {
         self.body(.{ .start = @cast(u32, self.function.source.params.len), .end = @cast(u32, steps.len) });
     };
 
-    const line = fn(self: *Writer, comptime text: []const u8, args: anytype) void {
+    const line = fn(self: *Writer, comptime text: []const u8, args: any) void {
         self.code.add("\n");
         for _ in 0..self.depth { self.code.add("    "); }
         self.code.print(text, args);
     };
 
-    const format = fn(self: *Writer, comptime text: []const u8, args: anytype) []const u8 { return self.g.format(text, args); };
+    const format = fn(self: *Writer, comptime text: []const u8, args: any) []const u8 { return self.g.format(text, args); };
 
     const type_of = fn(self: *const Writer, ref: Ref) Type { return self.function.type_of(ref); };
 

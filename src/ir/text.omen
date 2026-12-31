@@ -60,7 +60,7 @@ const Writer = struct {
 
     pub const add = fn(self: *Writer, bytes: []const u8) void { self.text.append_slice(self.gpa, bytes); };
 
-    const print = fn(self: *Writer, comptime format: []const u8, args: anytype) void { std.fmt.write(self, format, args); };
+    const print = fn(self: *Writer, comptime format: []const u8, args: any) void { std.fmt.write(self, format, args); };
 
     const run = fn(self: *Writer) void {
         const function = self.function;

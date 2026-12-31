@@ -24,7 +24,7 @@ const Dumper = struct {
 
     pub const add = fn(self: *Dumper, bytes: []const u8) void { self.text.append_slice(self.gpa, bytes); };
 
-    const print = fn(self: *Dumper, comptime format: []const u8, args: anytype) void {
+    const print = fn(self: *Dumper, comptime format: []const u8, args: any) void {
         std.fmt.write(self, format, args);
     };
 

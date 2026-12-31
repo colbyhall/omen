@@ -34,7 +34,7 @@ pub const Option = fn(comptime T: type) type {
 
 /// The variant of an enum with this number, if there is one. When there has to be
 /// one, `@cast(E, number)` is shorter.
-pub const enum_from = fn(comptime E: type, number: anytype) ?E {
+pub const enum_from = fn(comptime E: type, number: any) ?E {
     const .@"enum"(info) = @typeInfo(E) else { @compileError("'enum_from' can't make " ++ @typeName(E)); };
     const is_u128 = comptime switch @typeInfo(@TypeOf(number)) {
         .int(from) => from.bits == 128 && !from.signed,
@@ -56,7 +56,7 @@ pub const enum_from = fn(comptime E: type, number: anytype) ?E {
 
 /// A tuple with the arguments that a function takes, which `@call` can pass on. `f` is
 /// the function, or the type of one.
-pub const Args = fn(comptime f: anytype) type {
+pub const Args = fn(comptime f: any) type {
     const F = comptime if @TypeOf(f) == type { f } else { @TypeOf(f) };
     switch @typeInfo(F) {
         .function(info) => return @Tuple(info.params),
@@ -66,7 +66,7 @@ pub const Args = fn(comptime f: anytype) type {
 };
 
 /// What a function returns. `f` is the function, or the type of one.
-pub const Return = fn(comptime f: anytype) type {
+pub const Return = fn(comptime f: any) type {
     const F = comptime if @TypeOf(f) == type { f } else { @TypeOf(f) };
     switch @typeInfo(F) {
         .function(info) => return info.return_type,
@@ -91,7 +91,7 @@ pub const Tag = fn(comptime T: type) type {
 };
 
 /// Which variant a union has. To only check for one, `x == .name` is shorter.
-pub const tag = fn(x: anytype) Tag(@TypeOf(x)) { return @tag(x); };
+pub const tag = fn(x: any) Tag(@TypeOf(x)) { return @tag(x); };
 
 /// What something that can fail returns: `.ok` with its value, or `.err` with what went
 /// wrong. `try(.ok)` passes an error on.

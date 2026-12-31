@@ -129,7 +129,7 @@ const run = fn(gpa: Allocator, arguments: []const []const u8) void {
     fail("'{s}' didn't work", .{string.join(gpa, arguments, " ")});
 };
 
-const fail = fn(comptime format: []const u8, args: anytype) noreturn {
+const fail = fn(comptime format: []const u8, args: any) noreturn {
     std.io.write(.stderr, format ++ "\n", args);
     process.exit(1);
 };

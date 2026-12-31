@@ -9,10 +9,10 @@ pub const TypeInfo = union(enum) {
     noreturn,
     type,
     function: struct { params: []const type, return_type: type },
-    // Has 'comptime' or 'anytype' parameters.
+    // Has 'comptime' or 'any' parameters.
     generic_function,
     // A value of any type, which 'default' below has.
-    anytype,
+    any,
     // Number literals that have no other type yet.
     comptime_int,
     comptime_float,
@@ -29,7 +29,7 @@ pub const TypeInfo = union(enum) {
 
     pub const Int = struct { signed: bool, bits: u16 };
     pub const Pointer = struct { is_const: bool, child: type };
-    pub const Field = struct { name: []const u8, type: type, default: ?anytype = .none };
+    pub const Field = struct { name: []const u8, type: type, default: ?any = .none };
     // The type is 'void' for a variant without a payload.
     pub const UnionField = struct { name: []const u8, type: type };
     pub const EnumField = struct { name: []const u8, value: i128 };

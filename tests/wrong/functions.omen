@@ -2,13 +2,13 @@
 
 const main = fn() void { };
 
-const c1 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const h: fn(i32) void = g; };
-const c2 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const h: fn(u32) i32 = f; };
-const c3 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn(b: bool) noreturn { if b { @panic(""); } }; };
-const c4 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn() noreturn { return; }; };
-const c5 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn(x: noreturn) void { }; };
-const c6 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const T = ?noreturn; };
-const c7 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const T = fn(comptime T: type) void; };
-const c8 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const h = fn() void { var v = f; _ = v(1, 2); }; };
-const c9 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const h = fn() void { var v = g; }; };
-const c10 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const t = fn() type { return i32; }; const h = fn() void { var v = t; }; };
+const c1 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const h: fn(i32) void = g; };
+const c2 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const h: fn(u32) i32 = f; };
+const c3 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn(b: bool) noreturn { if b { @panic(""); } }; };
+const c4 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn() noreturn { return; }; };
+const c5 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn(x: noreturn) void { }; };
+const c6 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const T = ?noreturn; };
+const c7 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const T = fn(comptime T: type) void; };
+const c8 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const h = fn() void { var v = f; _ = v(1, 2); }; };
+const c9 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const h = fn() void { var v = g; }; };
+const c10 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const t = fn() type { return i32; }; const h = fn() void { var v = t; }; };

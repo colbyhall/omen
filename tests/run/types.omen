@@ -25,7 +25,7 @@ const Partial = fn(comptime T: type) type {
     return @Struct(fields);
 };
 
-const apply = fn(to: anytype, change: anytype) void {
+const apply = fn(to: any, change: any) void {
     const .@"struct"(info) = @typeInfo(@TypeOf(change)) else { @compileError("a change is a struct"); };
     comptime for f in info.fields {
         if const .some(value) = @field(change, f.name) { @field(to, f.name) = value; }
@@ -197,7 +197,7 @@ const rounds = fn() usize {
 
 // ---- Values of any type ----
 
-const sum = fn(comptime list: []const anytype) i32 {
+const sum = fn(comptime list: []const any) i32 {
     var total: i32 = 0;
     comptime for item in list {
         switch @typeInfo(@TypeOf(item)) {
@@ -210,13 +210,13 @@ const sum = fn(comptime list: []const anytype) i32 {
 };
 
 const anything = fn() void {
-    const x: anytype = 3;
+    const x: any = 3;
     const y: u8 = x;
     print("{d}\n", .{y + x});
     //== 6
     print("{d}\n", .{sum(&.{ 1, "four", true, @cast(u8, 2), i32 })});
     //== 7
-    print("{any}\n", .{comptime switch @typeInfo(anytype) { .anytype => true, _ => false }});
+    print("{any}\n", .{comptime switch @typeInfo(any) { .any => true, _ => false }});
     //== true
 };
 

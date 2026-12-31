@@ -1,14 +1,14 @@
 // Mistakes around functions with parameters that are only known at each call.
 
 const max = fn(comptime T: type, a: T, b: T) T { return if a > b { a } else { b }; };
-const twice = fn(value: anytype) @TypeOf(value) { return value + value; };
+const twice = fn(value: any) @TypeOf(value) { return value + value; };
 const forgot = fn(T: type) void { };
 const nothing = fn() void { };
 const Pair = struct {
     x: i32,
     f: fn(i32) i32,
-    const set = fn(self: *Pair, value: anytype) void { self.x = value; };
-    const any = fn(self: anytype) i32 { return self.x; };
+    const set = fn(self: *Pair, value: any) void { self.x = value; };
+    const look = fn(self: any) i32 { return self.x; };
     const other = fn(comptime T: type, x: T) T { return x; };
     const none = fn() void { };
 };
@@ -22,8 +22,8 @@ const List = fn(comptime T: type) type {
     };
 };
 const deep = fn(comptime n: u32) u32 { return deep(n + 1); };
-const inner = fn(x: anytype) i32 { return x.missing; };
-const middle = fn(x: anytype) i32 { return inner(x); };
+const inner = fn(x: any) i32 { return x.missing; };
+const middle = fn(x: any) i32 { return inner(x); };
 const only = fn(comptime T: type) type { if T != u8 { @compileError("only for u8, not " ++ @typeName(T)); } return T; };
 const makes_void = fn(comptime T: type) T { };
 const Broken = fn(comptime T: type) type { return struct { a: T, a: T }; };
@@ -47,8 +47,8 @@ const methods2 = fn(p: Pair) void { var q = p; q.set(true); };
 const methods3 = fn(p: Pair) void { var q = p; q.set(1, 2); };
 const methods4 = fn(p: Pair) void { var q = p; q.other(5); };
 const methods5 = fn(p: Pair) void { var q = p; q.none(); };
-const methods6 = fn(p: Pair) void { var q = p; _ = q.any(1); };
-const methods7 = fn(p: Pair) void { var q = p; _ = q.any(); };
+const methods6 = fn(p: Pair) void { var q = p; _ = q.look(1); };
+const methods7 = fn(p: Pair) void { var q = p; _ = q.look(); };
 const methods8 = fn(p: Pair) void { var q = p; q.x(1); };
 const methods9 = fn(p: Pair) void { _ = p.f(1) + p.f(c); };
 const methods10 = fn(p: Pair) void { twice.x = 5; };
@@ -56,15 +56,15 @@ const values1 = fn(a: i32) void { _ = run(twice); };
 const values2 = fn(a: i32) void { var f = twice; };
 const values3 = fn(a: i32) void { const g = &twice; };
 const values4 = fn(a: i32) void { _ = twice == twice; };
-const values5 = fn(a: i32) void { const list: [2]fn(anytype) void = .{ 1, 2 }; };
+const values5 = fn(a: i32) void { const list: [2]fn(any) void = .{ 1, 2 }; };
 const values6 = fn(a: i32) void { const h: fn(comptime i32) void = nothing; };
-const values7 = fn(a: i32) void { _ = [_]anytype; };
-const values8 = fn(a: i32) void { const x: anytype = a; };
+const values7 = fn(a: i32) void { _ = [_]any; };
+const values8 = fn(a: i32) void { const x: any = a; };
 const values9 = fn(a: i32) void { _ = x + 1; };
 const values10 = fn(a: i32) void { _ = if a > 1 { twice } else { max }; };
 const values11 = fn(a: i32) void { var t: type = i32; };
 const values12 = fn(a: i32) void { const u = if a > 1 { i32 } else { u8 }; };
-const values13 = fn(a: i32) void { const size = @sizeOf(anytype); };
+const values13 = fn(a: i32) void { const size = @sizeOf(any); };
 const values14 = fn(a: i32) void { _ = @sizeOf(@TypeOf(twice)); };
 const lists1 = fn(a: i32) void { const x: List(i32) = .{ .item = a }; };
 const lists2 = fn(a: i32) void { const x: List(i32) = .{ .item = a }; _ = x.fine() + x.wrong(); };

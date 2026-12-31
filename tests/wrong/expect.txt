@@ -64,9 +64,9 @@ tests/wrong/expect.omen:15:27: note: needed here
 <std>/hash.omen:13:41: error: a parameter that takes a type has to be 'comptime'
     pub const eql = fn(comptime T: type, a: T, b: T) bool {
                                             ^
-<std>/testing.omen:60:66: note: needed here
-    pub const is_equal = fn(a: anytype, b: @TypeOf(a)) bool { return hash.eql(@TypeOf(a), a, b); };
-                                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/testing.omen:60:62: note: needed here
+    pub const is_equal = fn(a: any, b: @TypeOf(a)) bool { return hash.eql(@TypeOf(a), a, b); };
+                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/wrong/expect.omen:15:27: note: needed here
     const types = fn() void { @expectEqual(Point, i32); };
                               ^^^^^^^^^^^^^^^^^^^^^^^^

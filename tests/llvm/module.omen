@@ -44,7 +44,7 @@ const main = fn() void {
     }
 };
 
-const fail = fn(comptime format: []const u8, args: anytype) noreturn {
+const fail = fn(comptime format: []const u8, args: any) noreturn {
     std.debug.print(format, args);
     process.exit(1);
 };

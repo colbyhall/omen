@@ -92,7 +92,7 @@ const built_in_types = fn(gpa: Allocator, usize_type: Type) HashMap([]const u8, 
         .{ .name = "void", .type = .void },
         .{ .name = "noreturn", .type = .noreturn },
         .{ .name = "type", .type = .type },
-        .{ .name = "anytype", .type = .any },
+        .{ .name = "any", .type = .any },
     };
     var map: HashMap([]const u8, Type) = .empty;
     for one in all { map.put(gpa, one.name, one.type); }
@@ -376,7 +376,7 @@ pub const Checker = struct {
 
     // ---- Helpers ----
 
-    pub const fail = fn(self: *Checker, span: Span, comptime format: []const u8, args: anytype) Failed {
+    pub const fail = fn(self: *Checker, span: Span, comptime format: []const u8, args: any) Failed {
         const message = std.fmt.alloc(self.gpa, format, args);
         for other in self.diagnostics.items {
             if other.span.start == span.start && other.span.end == span.end && mem.eql(u8, other.message, message) { return .failed; }
@@ -402,7 +402,7 @@ pub const Checker = struct {
 
     // For what only the code that uses the standard library can fix. It is shown there,
     // without the way through the library.
-    pub const fail_outside_std = fn(self: *Checker, span: Span, comptime format: []const u8, args: anytype) Failed {
+    pub const fail_outside_std = fn(self: *Checker, span: Span, comptime format: []const u8, args: any) Failed {
         const trace = self.context.trace;
         defer self.context.trace = trace;
         var at = span;
@@ -420,7 +420,7 @@ pub const Checker = struct {
 
     // For what needs the program to run. Names from inside the standard library would
     // mean nothing to whoever uses it.
-    pub const fail_while_compiling = fn(self: *Checker, span: Span, comptime format: []const u8, args: anytype) Failed {
+    pub const fail_while_compiling = fn(self: *Checker, span: Span, comptime format: []const u8, args: any) Failed {
         if self.is_in_std(span) { return self.fail_outside_std(span, "this only works when the program runs, not while compiling", .{}); }
         return self.fail(span, format, args);
     };
@@ -447,7 +447,7 @@ pub const Checker = struct {
         return id;
     };
 
-    pub const create = fn(self: *Checker, value: anytype) *@TypeOf(value) {
+    pub const create = fn(self: *Checker, value: any) *@TypeOf(value) {
         const pointer = self.gpa.create(@TypeOf(value));
         pointer.* = value;
         return pointer;
@@ -458,8 +458,8 @@ pub const Checker = struct {
     };
 
     pub const constant = fn(self: *Checker, span: Span, t: Type, value: Value) *Node {
-        // What is in an `anytype` is known here, so use that. `box` keeps it.
-        if const .any(any) = value { return self.constant(span, any.type, any.value); }
+        // What is in an `any` is known here, so use that. `box` keeps it.
+        if const .any(boxed) = value { return self.constant(span, boxed.type, boxed.value); }
         return self.node(span, t, .constant(value));
     };
 
@@ -592,6 +592,8 @@ pub const Checker = struct {
         }
         if mem.eql(u8, name, "_") { return .err(self.fail(span, "'_' can only be assigned to", .{})); }
         if is_broken { return .err(.failed); }
+        // As in Zig.
+        if mem.eql(u8, name, "anytype") { return .err(self.fail(span, "'anytype' is called 'any' in Omen", .{})); }
         return .err(self.fail(span, "unknown name '{s}'", .{name}));
     };
 

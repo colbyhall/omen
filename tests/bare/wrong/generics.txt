@@ -4,18 +4,18 @@ tests/bare/wrong/generics.omen:3:60: error: bool can't be compared like this
 tests/bare/wrong/generics.omen:35:54: note: needed here
     const calls4 = fn(a: i32, b: u8, c: bool) void { _ = max(bool, c, c); };
                                                          ^^^^^^^^^^^^^^^
-tests/bare/wrong/generics.omen:4:58: error: expected a number, found bool
-    const twice = fn(value: anytype) @TypeOf(value) { return value + value; };
-                                                             ^^^^^
+tests/bare/wrong/generics.omen:4:54: error: expected a number, found bool
+    const twice = fn(value: any) @TypeOf(value) { return value + value; };
+                                                         ^^^^^
 tests/bare/wrong/generics.omen:37:54: note: needed here
     const calls6 = fn(a: i32, b: u8, c: bool) void { _ = twice(c); };
                                                          ^^^^^^^^
 tests/bare/wrong/generics.omen:5:22: error: a parameter that takes a type has to be 'comptime'
     const forgot = fn(T: type) void { };
                          ^^^^
-tests/bare/wrong/generics.omen:10:65: error: expected i32, found bool
-        const set = fn(self: *Pair, value: anytype) void { self.x = value; };
-                                                                    ^^^^^
+tests/bare/wrong/generics.omen:10:61: error: expected i32, found bool
+        const set = fn(self: *Pair, value: any) void { self.x = value; };
+                                                                ^^^^^
 tests/bare/wrong/generics.omen:46:48: note: needed here
     const methods2 = fn(p: Pair) void { var q = p; q.set(true); };
                                                    ^^^^^^^^^^^
@@ -40,18 +40,18 @@ tests/bare/wrong/generics.omen:24:47: note: needed here
 tests/bare/wrong/generics.omen:75:38: note: needed here
     const lists7 = fn(a: i32) void { _ = deep(0); };
                                          ^^^^^^^
-tests/bare/wrong/generics.omen:25:43: error: i32 has no field 'missing'
-    const inner = fn(x: anytype) i32 { return x.missing; };
-                                              ^^^^^^^^^
+tests/bare/wrong/generics.omen:25:39: error: i32 has no field 'missing'
+    const inner = fn(x: any) i32 { return x.missing; };
+                                          ^^^^^^^^^
 tests/bare/wrong/generics.omen:76:75: note: needed here
     const lists8 = fn(a: i32) void { const x: List(i32) = .{ .item = a }; _ = inner(a) + middle(x); };
                                                                               ^^^^^^^^
-tests/bare/wrong/generics.omen:25:43: error: List(i32) has no field 'missing'
-    const inner = fn(x: anytype) i32 { return x.missing; };
-                                              ^^^^^^^^^
-tests/bare/wrong/generics.omen:26:44: note: needed here
-    const middle = fn(x: anytype) i32 { return inner(x); };
-                                               ^^^^^^^^
+tests/bare/wrong/generics.omen:25:39: error: List(i32) has no field 'missing'
+    const inner = fn(x: any) i32 { return x.missing; };
+                                          ^^^^^^^^^
+tests/bare/wrong/generics.omen:26:40: note: needed here
+    const middle = fn(x: any) i32 { return inner(x); };
+                                           ^^^^^^^^
 tests/bare/wrong/generics.omen:76:86: note: needed here
     const lists8 = fn(a: i32) void { const x: List(i32) = .{ .item = a }; _ = inner(a) + middle(x); };
                                                                                          ^^^^^^^^^
@@ -106,9 +106,9 @@ tests/bare/wrong/generics.omen:48:48: error: 'other' doesn't take a Pair first, 
 tests/bare/wrong/generics.omen:49:48: error: 'none' doesn't take a Pair first, so it can't be called on one
     const methods5 = fn(p: Pair) void { var q = p; q.none(); };
                                                    ^^^^^^^^
-tests/bare/wrong/generics.omen:50:52: error: 'any' takes 0 argument(s), found 1
-    const methods6 = fn(p: Pair) void { var q = p; _ = q.any(1); };
-                                                       ^^^^^^^^
+tests/bare/wrong/generics.omen:50:52: error: 'look' takes 0 argument(s), found 1
+    const methods6 = fn(p: Pair) void { var q = p; _ = q.look(1); };
+                                                       ^^^^^^^^^
 tests/bare/wrong/generics.omen:52:48: error: 'x' is a field, not a function
     const methods8 = fn(p: Pair) void { var q = p; q.x(1); };
                                                    ^^^^^^
@@ -131,17 +131,17 @@ tests/bare/wrong/generics.omen:58:39: error: a generic function can't be compare
     const values4 = fn(a: i32) void { _ = twice == twice; };
                                           ^^^^^^^^^^^^^^
 tests/bare/wrong/generics.omen:59:53: error: a function that takes this is generic, so it has no type of its own
-    const values5 = fn(a: i32) void { const list: [2]fn(anytype) void = .{ 1, 2 }; };
-                                                        ^^^^^^^
+    const values5 = fn(a: i32) void { const list: [2]fn(any) void = .{ 1, 2 }; };
+                                                        ^^^
 tests/bare/wrong/generics.omen:60:56: error: a function that takes this is generic, so it has no type of its own
     const values6 = fn(a: i32) void { const h: fn(comptime i32) void = nothing; };
                                                            ^^^
 tests/bare/wrong/generics.omen:61:39: error: '[_]' only works as the type of a declaration
-    const values7 = fn(a: i32) void { _ = [_]anytype; };
-                                          ^^^^^^^^^^
-tests/bare/wrong/generics.omen:62:54: error: a variable can't hold anytype, which only exists while compiling
-    const values8 = fn(a: i32) void { const x: anytype = a; };
-                                                         ^
+    const values7 = fn(a: i32) void { _ = [_]any; };
+                                          ^^^^^^
+tests/bare/wrong/generics.omen:62:50: error: a variable can't hold any, which only exists while compiling
+    const values8 = fn(a: i32) void { const x: any = a; };
+                                                     ^
 tests/bare/wrong/generics.omen:63:39: error: unknown name 'x'
     const values9 = fn(a: i32) void { _ = x + 1; };
                                           ^
@@ -151,9 +151,9 @@ tests/bare/wrong/generics.omen:65:50: error: a variable can't hold a type, which
 tests/bare/wrong/generics.omen:66:46: error: a variable can't hold a type, which only exists while compiling
     const values12 = fn(a: i32) void { const u = if a > 1 { i32 } else { u8 }; };
                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/bare/wrong/generics.omen:67:49: error: anytype only exists while compiling, so it has no size
-    const values13 = fn(a: i32) void { const size = @sizeOf(anytype); };
-                                                    ^^^^^^^^^^^^^^^^
+tests/bare/wrong/generics.omen:67:49: error: any only exists while compiling, so it has no size
+    const values13 = fn(a: i32) void { const size = @sizeOf(any); };
+                                                    ^^^^^^^^^^^^
 tests/bare/wrong/generics.omen:68:40: error: a generic function only exists while compiling, so it has no size
     const values14 = fn(a: i32) void { _ = @sizeOf(@TypeOf(twice)); };
                                            ^^^^^^^^^^^^^^^^^^^^^^^

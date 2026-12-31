@@ -8,3 +8,6 @@ const f3 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const a = 1; const a = 2; re
 const f4 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const i32 = 1; return a; };
 const f5 = fn(a: i32, b: u8, c: bool, d: f64) i32 { var x: i32 = 1; const g = fn() i32 { return x; }; return g(); };
 const c6 = struct { const main = fn() void { x(); }; const f = fn() void { y(); }; const g = fn() z { }; };
+
+// Its name in Zig.
+const from_zig = fn(value: anytype) void {};

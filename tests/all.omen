@@ -380,7 +380,7 @@ const main = fn() void {
     std.io.print("{d} passed\n", .{count});
 };
 
-const fail = fn(comptime format: []const u8, args: anytype) noreturn {
+const fail = fn(comptime format: []const u8, args: any) noreturn {
     std.io.write(.stderr, format, args);
     process.exit(2);
 };
@@ -524,7 +524,7 @@ const Tests = struct {
     };
 
     // The name of the test comes before the first thing that is wrong with it.
-    const report = fn(self: *Tests, one: Test, comptime format: []const u8, args: anytype) void {
+    const report = fn(self: *Tests, one: Test, comptime format: []const u8, args: any) void {
         if !self.has_failed { std.io.print("failed: {s}\n", .{name_of(self.gpa, one)}); }
         self.has_failed = true;
         std.io.print("    " ++ format ++ "\n", args);

@@ -328,7 +328,7 @@ pub const Module = struct {
     pub const write = fn(self: *Module) []const u8 { return Writer.write(self); };
 };
 
-const keep = fn(gpa: Allocator, items: anytype) @TypeOf(items) {
+const keep = fn(gpa: Allocator, items: any) @TypeOf(items) {
     const .slice(info) = @typeInfo(@TypeOf(items)) else { @compileError("'keep' takes a slice"); };
     const copy = gpa.alloc(info.child, items.len);
     std.mem.copy(info.child, copy, items);

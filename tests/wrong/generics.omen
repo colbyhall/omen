@@ -5,10 +5,10 @@ const main = fn() void { };
 const c1 = struct { const f = fn(T: type) void { }; };
 const c2 = struct { const main = fn() void { _ = f(1); }; const f = fn(comptime n: u32, x: u8) u32 { return n; }; };
 const c3 = struct { const main = fn() void { _ = f(1); }; const f = fn(comptime n: u32) u32 { return f(n + 1); }; };
-const c4 = struct { const main = fn() void { f(1); f(true); }; const f = fn(x: anytype) void { nope(x); }; };
+const c4 = struct { const main = fn() void { f(1); f(true); }; const f = fn(x: any) void { nope(x); }; };
 const c5 = struct { const main = fn() void { const L = fn(comptime T: type) type { return struct { x: T }; }; var a = L(u8).{ .x = 1 }; a = L(i8).{ .x = 1 }; }; };
 
 // Says where it was used too.
-const deep1 = fn(x: anytype) void { deep2(x); };
-const deep2 = fn(x: anytype) void { x.y(); };
+const deep1 = fn(x: any) void { deep2(x); };
+const deep2 = fn(x: any) void { x.y(); };
 const deep = fn() void { deep1(true); };

@@ -25,7 +25,7 @@ const values = fn(comptime T: type) [24]T {
 const Sum = struct {
     total: u64 = 0,
 
-    const add = fn(self: *Sum, value: anytype) void { self.total = std.hash.mix(self.total, std.hash.of(value)); };
+    const add = fn(self: *Sum, value: any) void { self.total = std.hash.mix(self.total, std.hash.of(value)); };
 };
 
 const calculate = fn(comptime T: type) u64 {
@@ -57,7 +57,7 @@ const convert = fn(comptime T: type, comptime To: type) u64 {
 };
 
 // Processors write a result that isn't a number with different bits.
-const bits_of = fn(value: anytype) u64 {
+const bits_of = fn(value: any) u64 {
     if value != value { return 1; }
     return if @TypeOf(value) == f32 { @bitCast(u32, value) } else { @bitCast(u64, value) };
 };

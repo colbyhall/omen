@@ -104,8 +104,8 @@ const check_result = fn(checker: *Checker, span: Span, t: Type, value: Value, de
             }
         },
         .any => {
-            const .any(any) = value else { @panic("expected any value"); };
-            return check_result(checker, span, any.type, any.value, depth + 1);
+            const .any(boxed) = value else { @panic("expected any value"); };
+            return check_result(checker, span, boxed.type, boxed.value, depth + 1);
         },
         .array(array) => switch value {
             .aggregate(items) => for item in items { try(.ok) check_result(checker, span, array.child, item, depth + 1); },
@@ -163,7 +163,7 @@ const Interpreter = struct {
     frame: Frame,
     current: u32 = 0,
 
-    const fail = fn(self: *Interpreter, span: Span, comptime format: []const u8, args: anytype) Failed {
+    const fail = fn(self: *Interpreter, span: Span, comptime format: []const u8, args: any) Failed {
         return self.checker.fail(span, format, args);
     };
 
@@ -688,7 +688,7 @@ const has_undefined = fn(value: Value) bool {
             for i in 0..slice.len { if has_undefined(slice.item(i)) { return true; } }
             return false;
         },
-        // The defaults of fields are in an `anytype`, and may have none.
+        // The defaults of fields are in an `any`, and may have none.
         _ => return false,
     }
 };

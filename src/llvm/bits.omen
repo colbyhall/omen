@@ -56,7 +56,7 @@ pub const Bits = struct {
     const next = fn(self: *Bits, what: Next) void { self.fixed(@cast(u32, what), self.width); };
 
     // Everything up to `end` is inside of the block. `width` is for the `Next`s in it.
-    pub const start = fn(self: *Bits, id: anytype, width: u32) void {
+    pub const start = fn(self: *Bits, id: any, width: u32) void {
         self.next(.block);
         self.number(@cast(u32, id), 8);
         self.number(width, 4);
@@ -74,26 +74,26 @@ pub const Bits = struct {
         self.width = block.width_outside;
     };
 
-    pub const record = fn(self: *Bits, code: anytype, values: []const u64) void {
+    pub const record = fn(self: *Bits, code: any, values: []const u64) void {
         self.start_record(code, values.len);
         for value in values { self.number(value, 6); }
     };
 
     // The numbers follow, each with parts of 6 bits.
-    pub const start_record = fn(self: *Bits, code: anytype, count: usize) void {
+    pub const start_record = fn(self: *Bits, code: any, count: usize) void {
         self.next(.record);
         self.number(@cast(u32, code), 6);
         self.number(count, 6);
     };
 
-    pub const text = fn(self: *Bits, code: anytype, bytes: []const u8) void {
+    pub const text = fn(self: *Bits, code: any, bytes: []const u8) void {
         self.start_record(code, bytes.len);
         for byte in bytes { self.number(byte, 6); }
     };
 
     // Lets `short_text` write records with this code, and takes less space than `text`.
     // It has to be the only definition in the block, which needs a width of 3 or more.
-    pub const define_text = fn(self: *Bits, code: anytype) void {
+    pub const define_text = fn(self: *Bits, code: any) void {
         self.define(code, 3);
         self.encoding(.array);
         self.encoding(.fixed);
@@ -108,7 +108,7 @@ pub const Bits = struct {
 
     // Lets `blob` write a record with this code. The same goes for this as for
     // `define_text`.
-    pub const define_blob = fn(self: *Bits, code: anytype) void {
+    pub const define_blob = fn(self: *Bits, code: any) void {
         self.define(code, 2);
         self.encoding(.blob);
     };
@@ -123,7 +123,7 @@ pub const Bits = struct {
     };
 
     // The code never changes, so it isn't written again with each record.
-    const define = fn(self: *Bits, code: anytype, parts: u32) void {
+    const define = fn(self: *Bits, code: any, parts: u32) void {
         if self.width < 3 { @panic("this block has no room for definitions"); }
         self.next(.definition);
         self.number(parts, 5);

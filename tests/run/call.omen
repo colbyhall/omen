@@ -17,14 +17,14 @@ const Point = struct {
 };
 
 // Works with any function.
-const logged = fn(comptime f: anytype, args: Args(f)) Return(f) {
+const logged = fn(comptime f: any, args: Args(f)) Return(f) {
     show(args);
     defer show("done");
     return @call(f, args);
 };
 
 // Runs later, with what it was given.
-const Task = fn(comptime f: anytype) type {
+const Task = fn(comptime f: any) type {
     return struct {
         args: Args(f),
         pub const run = fn(self: @This()) Return(f) { return @call(f, self.args); };

@@ -14,8 +14,8 @@ tests/wrong/export.omen:9:54: error: C can't call a function that is made while 
     const c5 = struct { const f5 = export fn(comptime n: i32) void { }; };
                                                          ^^^
 tests/wrong/export.omen:10:45: error: C can't call a function that is made while compiling, so this has to be one type
-    const c6 = struct { const f6 = export fn(x: anytype) void { }; };
-                                                ^^^^^^^
+    const c6 = struct { const f6 = export fn(x: any) void { }; };
+                                                ^^^
 tests/wrong/export.omen:11:42: error: every program has a 'main' already; use another name, as in 'export("start") fn'
     const c7 = struct { const main_ = export("main") fn() void { }; };
                                              ^^^^^^

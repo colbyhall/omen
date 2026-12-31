@@ -147,7 +147,7 @@
     (.parse(.unexpected_end) => (call print "unexpected end of input\n" (literal)))
     (.parse(.unclosed_paren) => (call print "missing ')'\n" (literal)))
     (.divide_by_zero => (call print "divided by zero\n" (literal)))))))
-(const dump = (fn (value: anytype) void (block
+(const dump = (fn (value: any) void (block
   (const T = (call @TypeOf value))
   (const .struct(new info) = (call @typeInfo T) else (block
     (call @compileError (++ "dump needs a struct, got " (call @typeName T)))))

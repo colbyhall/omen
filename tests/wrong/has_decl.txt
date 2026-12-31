@@ -19,10 +19,10 @@ tests/wrong/has_decl.omen:15:31: error: S needs a 'draw' function
 tests/wrong/has_decl.omen:18:31: note: needed here
     const uses_draw = fn() void { needs_draw(S.{ .x = 1 }); };
                                   ^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/has_decl.omen:21:24: error: '{}' needs NoWriter.format to be a 'fn(self: NoWriter, writer: anytype) void'; '{any}' doesn't use it
+tests/wrong/has_decl.omen:21:24: error: '{}' needs NoWriter.format to be a 'fn(self: NoWriter, writer: any) void'; '{any}' doesn't use it
     const a1 = fn() void { print("{}", .{NoWriter.{}}); };
                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/has_decl.omen:25:24: error: '{}' needs NoFunction.format to be a 'fn(self: NoFunction, writer: anytype) void'; '{any}' doesn't use it
+tests/wrong/has_decl.omen:25:24: error: '{}' needs NoFunction.format to be a 'fn(self: NoFunction, writer: any) void'; '{any}' doesn't use it
     const a3 = fn() void { print("{}", .{NoFunction.{}}); };
                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/wrong/has_decl.omen:31:24: error: '{:.2}' rounds a decimal number, so it can't write Rounded

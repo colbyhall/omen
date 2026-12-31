@@ -166,7 +166,7 @@ pub const Step = struct {
 
         // The rest only works while compiling, so it is never in the program.
         concat: struct { left: Ref, right: Ref },
-        // As an `anytype`.
+        // As an `any`.
         box: Ref,
         // From a list of fields. No kind means `@Tuple`.
         make_type: struct { kind: ?typed.Container.Kind, tag: ?Type.Int, fields: Ref },

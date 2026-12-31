@@ -25,12 +25,12 @@ tests/wrong/data.omen:12:69: error: an enum is stored as an integer, not as f32
 tests/wrong/data.omen:13:71: error: expected []const Field, found a whole number
     const f9 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const S = @Struct(3); return 1; };
                                                                           ^
-tests/wrong/data.omen:14:73: error: a variable can't hold anytype, which only exists while compiling
-    const f10 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: anytype = a; return 1; };
-                                                                            ^
-tests/wrong/data.omen:15:73: error: the type of '.none' isn't known here
-    const f11 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: anytype = .none; return 1; };
-                                                                            ^^^^^
-tests/wrong/data.omen:16:138: error: the type of this isn't known here; use 'comptime for', or a 'comptime' parameter
-    const f12 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return comptime { var t: i32 = 0; const l: [_]anytype = .{ 1, 2 }; for n in l { t = n; } t }; };
-                                                                                                                                             ^
+tests/wrong/data.omen:14:69: error: a variable can't hold any, which only exists while compiling
+    const f10 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: any = a; return 1; };
+                                                                        ^
+tests/wrong/data.omen:15:69: error: the type of '.none' isn't known here
+    const f11 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: any = .none; return 1; };
+                                                                        ^^^^^
+tests/wrong/data.omen:16:134: error: the type of this isn't known here; use 'comptime for', or a 'comptime' parameter
+    const f12 = fn(a: i32, b: u8, c: bool, d: f64) i32 { return comptime { var t: i32 = 0; const l: [_]any = .{ 1, 2 }; for n in l { t = n; } t }; };
+                                                                                                                                         ^

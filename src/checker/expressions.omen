@@ -45,7 +45,7 @@ pub const known_type = fn(self: *Checker, value: *Node) Checked(Type) {
 // `expected` is only a hint; the result can have another type.
 pub const check_expr = fn(self: *Checker, expr: *const ast.Expr, hint: ?Type) Checked(*Node) {
     const span = expr.span;
-    // `anytype` says nothing about what the value should be.
+    // `any` says nothing about what the value should be.
     const is_any = if const .some(t) = hint { t == .any } else { false };
     const expected: ?Type = if is_any { .none } else { hint };
     switch expr.kind {

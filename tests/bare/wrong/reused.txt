@@ -59,7 +59,7 @@ tests/bare/wrong/reused.omen:4:1: note: declared here
     const quit: u8 = 113;
     ^^^^^^^^^^^^^^^^^^^^^
 tests/bare/wrong/reused.omen:16:30: error: there is already something named 'quit'
-    const in_known = fn(comptime quit: i32, in_block: anytype) void { };
+    const in_known = fn(comptime quit: i32, in_block: any) void { };
                                  ^^^^
 tests/bare/wrong/reused.omen:4:1: note: declared here
     const quit: u8 = 113;

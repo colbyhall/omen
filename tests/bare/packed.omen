@@ -62,7 +62,7 @@ const known = comptime {
 };
 
 // Nothing can be printed without the standard library.
-const keep = fn(x: anytype) void { _ = x; };
+const keep = fn(x: any) void { _ = x; };
 
 const main = fn() void {
     var m = make(3, .folder);

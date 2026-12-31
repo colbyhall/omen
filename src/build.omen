@@ -13,7 +13,7 @@ const Allocator = mem.Allocator;
 pub const folder = "omen-out";
 
 // Prints a message and ends the program with this exit code.
-pub const stop = fn(code: u8, comptime format: []const u8, args: anytype) noreturn {
+pub const stop = fn(code: u8, comptime format: []const u8, args: any) noreturn {
     std.io.write(.stderr, format, args);
     process.exit(code);
 };

@@ -10,7 +10,7 @@ const one_argument = @hasDecl(S);
 const later = fn(name: []const u8) bool { return @hasDecl(S, name); };
 const not_yet = @hasDecl(missing, "x");
 
-const needs_draw = fn(shape: anytype) void {
+const needs_draw = fn(shape: any) void {
     const T = @TypeOf(shape);
     if !@hasDecl(T, "draw") { @compileError(@typeName(T) ++ " needs a 'draw' function"); }
     shape.draw();
@@ -19,15 +19,15 @@ const uses_draw = fn() void { needs_draw(S.{ .x = 1 }); };
 
 const NoWriter = struct { pub const format = fn(self: NoWriter) void { }; };
 const a1 = fn() void { print("{}", .{NoWriter.{}}); };
-const Returns = struct { pub const format = fn(self: Returns, writer: anytype) i32 { return 1; }; };
+const Returns = struct { pub const format = fn(self: Returns, writer: any) i32 { return 1; }; };
 const a2 = fn() void { print("{}", .{Returns.{}}); };
 const NoFunction = struct { pub const format = 5; };
 const a3 = fn() void { print("{}", .{NoFunction.{}}); };
-const Changes = struct { pub const format = fn(self: *Changes, writer: anytype) void { }; };
+const Changes = struct { pub const format = fn(self: *Changes, writer: any) void { }; };
 const a4 = fn() void { print("{}", .{Changes.{}}); };
-const NoSelf = struct { pub const format = fn(x: i32, writer: anytype) void { }; };
+const NoSelf = struct { pub const format = fn(x: i32, writer: any) void { }; };
 const a5 = fn() void { print("{}", .{NoSelf.{}}); };
-const Rounded = struct { pub const format = fn(self: Rounded, writer: anytype) void { }; };
+const Rounded = struct { pub const format = fn(self: Rounded, writer: any) void { }; };
 const a6 = fn() void { print("{:.2} {d} {s}", .{ Rounded.{}, 1, "" }); };
 const a7 = fn() void { print("{d}", .{Rounded.{}}); };
 

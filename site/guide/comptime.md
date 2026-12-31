@@ -108,7 +108,7 @@ const main = fn() void {
 ```omen
 const std = @import("std");
 
-const print_fields = fn(value: anytype) void {
+const print_fields = fn(value: any) void {
     const .@"struct"(info) = @typeInfo(@TypeOf(value)) else {
         @compileError("print_fields needs a struct");
     };
@@ -136,14 +136,14 @@ None of this is left in the program. It's as if you had written one `print` for 
 
 ## Your own error messages
 
-`anytype` takes a value of any type. Check first that it has what you need, and call `@compileError` if not. Then whoever uses your function gets an answer they understand, and not a mistake somewhere inside your code.
+`any` takes a value of any type. Check first that it has what you need, and call `@compileError` if not. Then whoever uses your function gets an answer they understand, and not a mistake somewhere inside your code.
 
 This one doesn't compile. Take out the line that draws a `Square`, and run it.
 
 ```omen broken
 const std = @import("std");
 
-const render = fn(shape: anytype) void {
+const render = fn(shape: any) void {
     const T = @TypeOf(shape);
     if !@hasDecl(T, "draw") {
         @compileError(@typeName(T) ++ " needs a 'draw' function");

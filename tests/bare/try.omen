@@ -58,7 +58,7 @@ const quarter_known = fn(n: i32) Result(i64) {
 const generic = fn(comptime T: type, x: T) T { _ = try(.some) x; return .none; };
 
 // Nothing can be printed without the standard library.
-const keep = fn(x: anytype) void { _ = x; };
+const keep = fn(x: any) void { _ = x; };
 
 const main = fn() void {
     for n in @cast(i32, 0)..5 { _ = quarter(n * 60); _ = wider(n); _ = without(n); }

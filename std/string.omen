@@ -512,7 +512,7 @@ test "cut at the first one" {
 }
 
 // Takes all the parts, and expects these.
-const expect_parts = fn(parts: anytype, wanted: []const []const u8) void {
+const expect_parts = fn(parts: any, wanted: []const []const u8) void {
     for part in wanted { @expectEqual(parts.next(), .some(part)); }
     @expectEqual(parts.next(), .none);
     @expectEqual(parts.next(), .none);

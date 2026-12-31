@@ -29,7 +29,7 @@ const parse_port = fn(text: []const u8) std.Result(u16, PortError) {
 };
 
 // Works for any struct. The loop is unrolled by the compiler.
-const print_fields = fn(value: anytype) void {
+const print_fields = fn(value: any) void {
     const .@"struct"(info) = @typeInfo(@TypeOf(value)) else { @compileError("expected a struct"); };
     comptime for field in info.fields {
         print("{s} = {any}\n", .{ field.name, @field(value, field.name) });

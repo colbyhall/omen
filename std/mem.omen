@@ -33,7 +33,7 @@ pub const Allocator = struct {
     /// The same items with room for `count` of them, maybe somewhere else. After
     /// that `items` can't be used anymore. If this returns `.none` nothing changed,
     /// and the way to get more room is to copy them to new memory.
-    pub const remap = fn(self: Allocator, items: anytype, count: usize) ?@TypeOf(items) {
+    pub const remap = fn(self: Allocator, items: any, count: usize) ?@TypeOf(items) {
         const .slice(info) = @typeInfo(@TypeOf(items)) else {
             @compileError("'remap' takes a slice, not " ++ @typeName(@TypeOf(items)));
         };
@@ -51,7 +51,7 @@ pub const Allocator = struct {
     };
 
     /// Frees what `alloc` or `remap` returned, which has to be all of it.
-    pub const free = fn(self: Allocator, items: anytype) void {
+    pub const free = fn(self: Allocator, items: any) void {
         const .slice(info) = @typeInfo(@TypeOf(items)) else {
             @compileError("'free' takes a slice, not " ++ @typeName(@TypeOf(items)) ++ "; use 'destroy' for a pointer");
         };
@@ -67,7 +67,7 @@ pub const Allocator = struct {
     };
 
     /// Frees what `create` returned.
-    pub const destroy = fn(self: Allocator, pointer: anytype) void {
+    pub const destroy = fn(self: Allocator, pointer: any) void {
         const .pointer(info) = @typeInfo(@TypeOf(pointer)) else {
             @compileError("'destroy' takes a pointer, not " ++ @typeName(@TypeOf(pointer)));
         };

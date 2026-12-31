@@ -2,20 +2,20 @@
 //! stopping the program.
 
 /// `a + b`, or none if it doesn't fit. `+%` and `+|` always give a result.
-pub const add = fn(a: anytype, b: @TypeOf(a)) ?@TypeOf(a) {
+pub const add = fn(a: any, b: @TypeOf(a)) ?@TypeOf(a) {
     const result = a +% b;
     // Without an overflow, only adding a negative number makes it smaller.
     return if (result < a) == (b < 0) { .some(result) } else { .none };
 };
 
 /// `a - b`, or none if it doesn't fit.
-pub const sub = fn(a: anytype, b: @TypeOf(a)) ?@TypeOf(a) {
+pub const sub = fn(a: any, b: @TypeOf(a)) ?@TypeOf(a) {
     const result = a -% b;
     return if (result > a) == (b < 0) { .some(result) } else { .none };
 };
 
 /// `a * b`, or none if it doesn't fit.
-pub const mul = fn(a: anytype, b: @TypeOf(a)) ?@TypeOf(a) {
+pub const mul = fn(a: any, b: @TypeOf(a)) ?@TypeOf(a) {
     const T = @TypeOf(a);
     const info = comptime int_info(T);
     if info.bits <= 64 {
