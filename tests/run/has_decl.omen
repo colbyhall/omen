@@ -1,0 +1,76 @@
+// `@hasDecl`, and types that say how `{}` writes them.
+
+const std = @import("std");
+const print = std.io.print;
+const show = @import("../show.omen").show;
+
+const Circle = struct {
+    radius: i32,
+    pub const sides = 0;
+    pub const draw = fn(self: Circle) void { print("circle {d}\n", .{self.radius}); };
+};
+const Plain = struct {
+    draw: i32,
+    const hidden = 1;
+};
+const Color = enum { red, green, pub const default = Color.red; };
+const Shape = union(enum) { circle: Circle, none, pub const empty = Shape.none; };
+
+const draw = fn(shape: anytype) void {
+    if @hasDecl(@TypeOf(shape), "draw") { shape.draw(); } else { print("something\n", .{}); }
+};
+
+// Which of these functions a type has.
+const Interface = struct { draw: bool, resize: bool };
+const functions_of = fn(comptime T: type) Interface {
+    return comptime {
+        var has: Interface = undefined;
+        const .@"struct"(info) = @typeInfo(Interface) else { @compileError("this is a struct"); };
+        comptime for field in info.fields { @field(has, field.name) = @hasDecl(T, field.name); }
+        has
+    };
+};
+
+const List = fn(comptime T: type) type {
+    return struct {
+        item: T,
+        pub const Item = T;
+        // The item can have a `format` of its own too.
+        pub const format = fn(self: @This(), writer: anytype) void { std.fmt.write(writer, "<{}>", .{self.item}); };
+    };
+};
+
+const Celsius = struct {
+    degrees: f64,
+    pub const format = fn(self: Celsius, writer: anytype) void { std.fmt.write(writer, "{d:.1} °C", .{self.degrees}); };
+};
+
+// Without `pub` it is for something else, so `{}` leaves it alone.
+const Report = struct {
+    pages: i32,
+    const format = fn(self: Report, title: []const u8) void { print("{s}: {d}\n", .{ title, self.pages }); };
+};
+
+const main = fn() void {
+    // Fields and variants don't count, and neither do names around the type.
+    show(.{ @hasDecl(Circle, "draw"), @hasDecl(Circle, "sides"), @hasDecl(Circle, "radius"), @hasDecl(Circle, "Plain") }); //== .{ true, true, false, false }
+    show(.{ @hasDecl(Plain, "draw"), @hasDecl(Plain, "hidden") }); //== .{ false, true }
+    show(.{ @hasDecl(Color, "default"), @hasDecl(Color, "red"), @hasDecl(Shape, "empty"), @hasDecl(Shape, "circle") }); //== .{ true, false, true, false }
+    // Works for any type, and for files. What is private to another file isn't there.
+    show(.{ @hasDecl(i32, "x"), @hasDecl([]const u8, "len"), @hasDecl(?i32, "some") }); //== .{ false, false, false }
+    show(.{ @hasDecl(std, "fmt"), @hasDecl(std.fmt, "write"), @hasDecl(std.fmt, "write_any") }); //== .{ true, true, false }
+    show(.{ @hasDecl(List(u8), "Item"), @hasDecl(List(u8), "item") }); //== .{ true, false }
+
+    draw(Circle.{ .radius = 3 }); //== circle 3
+    draw(Plain.{ .draw = 1 }); //== something
+    draw(5); //== something
+    show(functions_of(Circle)); //== .{ .draw = true, .resize = false }
+
+    const today: Celsius = .{ .degrees = 21.46 };
+    print("{} {any}\n", .{ today, today }); //== 21.5 °C .{ .degrees = 21.46 }
+    print("{} {}\n", .{ List(Celsius).{ .item = today }, List(i32).{ .item = 5 } }); //== <21.5 °C> <5>
+    print("{}\n", .{.{ .name = "a", .now = today }}); //== .{ .name = "a", .now = 21.5 °C }
+    const report: Report = .{ .pages = 7 };
+    report.format("pages"); //== pages: 7
+    print("{}\n", .{report}); //== .{ .pages = 7 }
+};

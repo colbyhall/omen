@@ -371,10 +371,15 @@ pub const Checker = struct {
         }
         var trace: ArrayList(Span) = .empty;
         var next = self.context.trace;
+        // Places inside the standard library say little without the code that uses it.
+        var only_std = self.is_in_std(span);
         while const .some(one) = next {
             const count = trace.items.len;
-            if count == 5 { break; }
+            if count >= 5 && !only_std { break; }
             next = one.parent;
+            const in_std = self.is_in_std(one.span);
+            if !in_std { only_std = false; }
+            if count >= 5 && in_std { continue; }
             // Recursion would only repeat the same place.
             if count > 0 && std.hash.eql(Span, trace.items[count - 1], one.span) { continue; }
             trace.append(self.gpa, one.span);
@@ -594,6 +599,17 @@ pub const Checker = struct {
             },
             .broken => return .err(.failed),
         }
+    };
+
+    // Whether `namespace_member` would find something that can be used here.
+    pub const has_declaration = fn(self: *Checker, t: Type, name: []const u8) Checked(bool) {
+        const .container(container) = t else { return .ok(false); };
+        const .some(source) = self.sources.get(container) else { return .ok(false); };
+        const .some(found) = source.scope.names.get(name) else {
+            return if source.scope.is_broken { .err(.failed) } else { .ok(false) };
+        };
+        const .global(declaration) = found.entry else { return .err(.failed); };
+        return .ok(declaration.is_pub || self.context.scope.find_file() == source.scope.find_file());
     };
 
     // Something declared inside a type, such as `Point.origin`.

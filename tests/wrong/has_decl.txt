@@ -1,0 +1,96 @@
+tests/wrong/has_decl.omen:7:26: error: expected a type, found a whole number
+    const no_type = @hasDecl(5, "x");
+                             ^
+tests/wrong/has_decl.omen:8:29: error: expected []const u8, found a whole number
+    const no_text = @hasDecl(S, 5);
+                                ^
+tests/wrong/has_decl.omen:9:22: error: '@hasDecl' takes 2 argument(s), found 1
+    const one_argument = @hasDecl(S);
+                         ^^^^^^^^^^^
+tests/wrong/has_decl.omen:10:62: error: 'name' isn't known while compiling
+    const later = fn(name: []const u8) bool { return @hasDecl(S, name); };
+                                                                 ^^^^
+tests/wrong/has_decl.omen:11:26: error: unknown name 'missing'
+    const not_yet = @hasDecl(missing, "x");
+                             ^^^^^^^
+tests/wrong/has_decl.omen:15:31: error: S needs a 'draw' function
+        if !@hasDecl(T, "draw") { @compileError(@typeName(T) ++ " needs a 'draw' function"); }
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/has_decl.omen:18:31: note: needed here
+    const uses_draw = fn() void { needs_draw(S.{ .x = 1 }); };
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/has_decl.omen:21:24: error: '{}' needs NoWriter.format to be a 'fn(self: NoWriter, writer: anytype) void'; '{any}' doesn't use it
+    const a1 = fn() void { print("{}", .{NoWriter.{}}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/has_decl.omen:25:24: error: '{}' needs NoFunction.format to be a 'fn(self: NoFunction, writer: anytype) void'; '{any}' doesn't use it
+    const a3 = fn() void { print("{}", .{NoFunction.{}}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/has_decl.omen:31:24: error: '{:.2}' rounds a decimal number, so it can't write Rounded
+    const a6 = fn() void { print("{:.2} {d} {s}", .{ Rounded.{}, 1, "" }); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/has_decl.omen:32:24: error: '{d}' can't write Rounded
+    const a7 = fn() void { print("{d}", .{Rounded.{}}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:333:9: error: this value isn't used; assign it to '_' to ignore it
+            value.format(writer);
+            ^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:268:62: note: needed here
+            .usual => { if is_text { writer.add(value); } else { write_any(writer, value, true); } },
+                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:213:27: note: needed here
+        if style.width == 0 { write_plain(writer, style, value); return; }
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:71:30: note: needed here
+                .value(value) => write_value(writer, value.style, args[value.index]),
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/io.omen:15:13: note: needed here
+                fmt.write(&output, format, args);
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/debug.omen:5:5: note: needed here
+        io.write(.stderr, format, args);
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/has_decl.omen:23:24: note: needed here
+    const a2 = fn() void { print("{}", .{Returns.{}}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:333:9: error: 'format' changes this, so it has to be a 'var'
+            value.format(writer);
+            ^^^^^
+<std>/fmt.omen:268:62: note: needed here
+            .usual => { if is_text { writer.add(value); } else { write_any(writer, value, true); } },
+                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:213:27: note: needed here
+        if style.width == 0 { write_plain(writer, style, value); return; }
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:71:30: note: needed here
+                .value(value) => write_value(writer, value.style, args[value.index]),
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/io.omen:15:13: note: needed here
+                fmt.write(&output, format, args);
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/debug.omen:5:5: note: needed here
+        io.write(.stderr, format, args);
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/has_decl.omen:27:24: note: needed here
+    const a4 = fn() void { print("{}", .{Changes.{}}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:333:9: error: 'format' doesn't take a NoSelf first, so it can't be called on one
+            value.format(writer);
+            ^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:268:62: note: needed here
+            .usual => { if is_text { writer.add(value); } else { write_any(writer, value, true); } },
+                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:213:27: note: needed here
+        if style.width == 0 { write_plain(writer, style, value); return; }
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/fmt.omen:71:30: note: needed here
+                .value(value) => write_value(writer, value.style, args[value.index]),
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/io.omen:15:13: note: needed here
+                fmt.write(&output, format, args);
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<std>/debug.omen:5:5: note: needed here
+        io.write(.stderr, format, args);
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/has_decl.omen:29:24: note: needed here
+    const a5 = fn() void { print("{}", .{NoSelf.{}}); };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^

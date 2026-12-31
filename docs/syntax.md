@@ -348,6 +348,18 @@ const max = fn(a: anytype, b: @TypeOf(a)) @TypeOf(a) {
 };
 ```
 
+`@hasDecl(T, "draw")` is whether a type has a function or constant with that name. Fields
+and variants don't count, and neither does something private to another file. It works for
+any type, and is `false` for those that can't have any.
+
+```zig
+const render = fn(shape: anytype) void {
+    const T = @TypeOf(shape);
+    if !@hasDecl(T, "draw") { @compileError(@typeName(T) ++ " needs a 'draw' function"); }
+    shape.draw();
+};
+```
+
 ### `comptime for`
 
 `comptime for` unrolls a loop at compile time. It replaces Zig's `inline for`.
@@ -870,6 +882,24 @@ The standard library so far:
 
   Any character can be used instead of a space, right before the `<`, `^` or `>`.
   Rounding goes by the digits that `{d}` shows, and up from a 5: 2.675 becomes 2.68.
+- A struct, an enum or a union can say how `{}` writes it, also when it is part of
+  something else. `{any}` doesn't use that, and still shows what is in it.
+
+  ```zig
+  const Celsius = struct {
+      degrees: f64,
+
+      pub const format = fn(self: Celsius, writer: anytype) void {
+          std.fmt.write(writer, "{d:.1} °C", .{self.degrees});
+      };
+  };
+
+  print("{}", .{today});       // 21.5 °C
+  print("{any}", .{today});    // .{ .degrees = 21.46 }
+  ```
+
+  It has to be `pub`. The same value can be written more than once to find out how much
+  room it needs, so `format` should always write the same.
 - Printing only works when the program runs, not while compiling.
 - What goes to stdout is collected and written in large pieces: when there is
   enough of it, when the program ends or panics, and before anything goes to

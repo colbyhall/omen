@@ -28,7 +28,8 @@ const Piece = union(enum) {
 
 // Writes `format` with the values in `args`, which is a literal like `.{ a, b }`.
 //
-//   {}     anything: text as it is, and the rest like `{any}`
+//   {}     anything: text as it is, and the rest like `{any}`, except for types that have
+//          their own `format`, see below
 //   {s}    text
 //   {d}    a number
 //   {e}    a decimal number with an exponent, such as `1.5e3`
@@ -45,6 +46,13 @@ const Piece = union(enum) {
 //   {d:8.2}    both: `    3.14`
 //
 // `{{` and `}}` stand for a single brace.
+//
+// A struct, an enum or a union can say how `{}` writes it, also when it is part of
+// something else:
+//
+//   pub const format = fn(self: Celsius, writer: anytype) void {
+//       std.fmt.write(writer, "{d:.1} °C", .{self.degrees});
+//   };
 //
 // The text goes to `writer` in pieces. That is a pointer to any type with
 //
@@ -257,8 +265,8 @@ const write_plain = fn(writer: anytype, comptime style: Style, value: anytype) v
     }
     const is_text = T == []const u8 || T == []u8;
     switch style.kind {
-        .usual => { if is_text { writer.add(value); } else { write_any(writer, value); } },
-        .any => write_any(writer, value),
+        .usual => { if is_text { writer.add(value); } else { write_any(writer, value, true); } },
+        .any => write_any(writer, value, false),
         .text => {
             if is_text { writer.add(value); } else { mismatch("s", T); }
         },
@@ -314,8 +322,17 @@ const write_float = fn(writer: anytype, value: anytype, has_exponent: bool) void
     writer.add(float.write(&buffer, value, has_exponent));
 };
 
-const write_any = fn(writer: anytype, value: anytype) void {
+// Unless `uses_format`, this shows what is in a type, even if that has its own `format`.
+const write_any = fn(writer: anytype, value: anytype, comptime uses_format: bool) void {
     const T = @TypeOf(value);
+    if uses_format && @hasDecl(T, "format") {
+        if @typeInfo(@TypeOf(T.format)) != .generic_function {
+            const name = @typeName(T);
+            @compileError("'{}' needs " ++ name ++ ".format to be a 'fn(self: " ++ name ++ ", writer: anytype) void'; '{any}' doesn't use it");
+        }
+        value.format(writer);
+        return;
+    }
     switch @typeInfo(T) {
         .int(_) => write_int(writer, value, 10),
         .float(_) => write_float(writer, value, false),
@@ -325,10 +342,10 @@ const write_any = fn(writer: anytype, value: anytype) void {
                 write_quoted(writer, value);
             } else {
                 writer.add("&");
-                write_items(writer, value);
+                write_items(writer, value, uses_format);
             }
         },
-        .array(_) => write_items(writer, &value),
+        .array(_) => write_items(writer, &value, uses_format),
         .@"enum"(_) => { writer.add("."); writer.add(@tagName(value)); },
         .@"union"(info) => {
             writer.add(".");
@@ -337,7 +354,7 @@ const write_any = fn(writer: anytype, value: anytype) void {
                 if field.type != void {
                     if const .some(payload) = @variant(value, field.name) {
                         writer.add("(");
-                        write_any(writer, payload);
+                        write_any(writer, payload, uses_format);
                         writer.add(")");
                     }
                 }
@@ -346,7 +363,7 @@ const write_any = fn(writer: anytype, value: anytype) void {
         .optional(_) => {
             if const .some(payload) = value {
                 writer.add(".some(");
-                write_any(writer, payload);
+                write_any(writer, payload, uses_format);
                 writer.add(")");
             } else {
                 writer.add(".none");
@@ -357,7 +374,7 @@ const write_any = fn(writer: anytype, value: anytype) void {
             comptime for field, i in info.fields, 0.. {
                 writer.add(if i > 0 { ", " } else { " " });
                 if !info.is_tuple { writer.add("." ++ field.name ++ " = "); }
-                write_any(writer, @field(value, field.name));
+                write_any(writer, @field(value, field.name), uses_format);
             }
             writer.add(if info.fields.len > 0 { " }" } else { "}" });
         },
@@ -367,11 +384,11 @@ const write_any = fn(writer: anytype, value: anytype) void {
     }
 };
 
-const write_items = fn(writer: anytype, items: anytype) void {
+const write_items = fn(writer: anytype, items: anytype, comptime uses_format: bool) void {
     writer.add(".{");
     for item, i in items, 0.. {
         writer.add(if i > 0 { ", " } else { " " });
-        write_any(writer, item);
+        write_any(writer, item, uses_format);
     }
     writer.add(if items.len > 0 { " }" } else { "}" });
 };
@@ -531,6 +548,43 @@ test "any" {
     const numbers: [2]u8 = .{ 1, 2 };
     const words: []const []const u8 = &.{ "a", "b" };
     expect_text("{any} {any} {any}", .{ numbers, words, words[0..0] }, ".{ 1, 2 } &.{ \"a\", \"b\" } &.{}");
+}
+
+// Written in their own way.
+const Celsius = struct {
+    degrees: f64,
+
+    pub const format = fn(self: Celsius, writer: anytype) void { write(writer, "{d:.1} °C", .{self.degrees}); };
+};
+const Suit = enum {
+    hearts,
+    spades,
+
+    pub const format = fn(self: *const Suit, writer: anytype) void { writer.add(if self.* == .hearts { "♥" } else { "♠" }); };
+};
+const Path = union(enum) {
+    root,
+    inside: struct { folder: *const Path, name: []const u8 },
+
+    pub const format = fn(self: Path, writer: anytype) void {
+        const .inside(inside) = self else { return; };
+        write(writer, "{}/{s}", .{ inside.folder.*, inside.name });
+    };
+};
+
+test "a format of its own" {
+    const today: Celsius = .{ .degrees = 21.46 };
+    expect_text("{} {}{} [{}]", .{ today, Suit.hearts, Suit.spades, Path.root }, "21.5 °C ♥♠ []");
+    // It can use itself again.
+    const usr: Path = .inside(.{ .folder = &.root, .name = "usr" });
+    expect_text("{}", .{Path.inside(.{ .folder = &usr, .name = "bin" })}, "/usr/bin");
+    // Anywhere inside something else.
+    const maybe: ?Suit = .some(.spades);
+    const list: [2]Suit = .{ .hearts, .spades };
+    expect_text("{} {} {}", .{ .{ .now = today, .name = "a" }, maybe, list }, ".{ .now = 21.5 °C, .name = \"a\" } .some(♠) .{ ♥, ♠ }");
+    expect_text("[{:8}] [{:*<3}] [{:^3}]", .{ today, Suit.hearts, Suit.spades }, "[ 21.5 °C] [♥**] [ ♠ ]");
+    // `{any}` still shows what is in it.
+    expect_text("{any} {any} {any}", .{ today, Suit.hearts, maybe }, ".{ .degrees = 21.46 } .hearts .some(.spades)");
 }
 
 test "into" {

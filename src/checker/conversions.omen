@@ -258,6 +258,7 @@ const Builtin = enum {
     panic,
     typeName,
     field,
+    hasDecl,
     tagName,
     variant,
     compileError,
@@ -286,7 +287,7 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
         return .err(self.fail(span, "'@{s}' is unknown or not supported by the compiler yet", .{name}));
     };
     const count: usize = switch builtin {
-        .cast | .truncate | .bitCast | .ptrCast | .field | .variant | .Enum | .call | .expectEqual => 2,
+        .cast | .truncate | .bitCast | .ptrCast | .field | .variant | .Enum | .call | .hasDecl | .expectEqual => 2,
         _ => 1,
     };
     if args.len != count { return .err(self.fail(span, "'@{s}' takes {d} argument(s), found {d}", .{ name, count, args.len })); }
@@ -320,6 +321,11 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
         .field => {
             const base = try(.ok) self.check_expr(args[0], .none);
             return self.field_of(span, base, try(.ok) self.known_string(args[1]));
+        },
+        .hasDecl => {
+            const t = try(.ok) self.type_value(args[0]);
+            const has = try(.ok) self.has_declaration(t, try(.ok) self.known_string(args[1]));
+            return .ok(self.constant(span, .bool, .bool(has)));
         },
         .compileError => {
             const message = try(.ok) self.check_as(args[0], self.string_type());
