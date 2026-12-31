@@ -11,6 +11,7 @@ const std = @import("std");
 const code_ = @import("wasm/code.omen");
 const Files = @import("files.omen").Files;
 const ir = @import("ir.omen");
+const layout_ = @import("layout.omen");
 const Number = @import("number.omen").Number;
 const typed = @import("typed.omen");
 const Writer = @import("wasm/function.omen").Writer;
@@ -20,8 +21,10 @@ const HashMap = std.HashMap;
 const Code = code_.Code;
 const Container = typed.Container;
 const Kind = code_.Kind;
+const Layouts = layout_.Layouts;
 const Type = typed.Type;
 const Value = typed.Value;
+const number_of = layout_.number_of;
 
 // As much as a program has on most systems.
 const stack_size = 1 << 23;
@@ -32,12 +35,9 @@ const page_name = "env";
 
 // Nothing is freed, so `gpa` should be an arena.
 pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files) []const u8 {
-    var g: Generator = .{ .gpa = gpa, .files = files, .program = source.source };
+    var g: Generator = .{ .gpa = gpa, .files = files, .program = source.source, .layouts = .{ .gpa = gpa, .pointer_size = 4 } };
     for *function in source.functions { g.bodies.put(gpa, function.source, function); }
-    for layout in source.source.layouts {
-        const known = g.layout(layout.type);
-        if known.size != layout.size || known.alignment != layout.alignment { @panic("the checker has another layout"); }
-    }
+    g.layouts.confirm(source.source.layouts);
     g.add_imports();
     // Constants can have the address of a global.
     for global in g.program.globals { g.globals.put(gpa, global, g.reserve(g.layout(global.type))); }
@@ -106,24 +106,7 @@ pub const stored = fn(t: Type) Stored {
     };
 };
 
-// The number of a constant that is stored as a whole number, but isn't an address.
-pub const number_of = fn(t: Type, value: Value) Number {
-    return switch value {
-        .int(int) => int,
-        .bool(b) => if b { .of(1) } else { .zero },
-        .variant(variant) => {
-            const .container(container) = t else { @panic("expected an enum"); };
-            if container.kind == .@"enum" { container.fields[variant.index].tag_value } else { .zero }
-        },
-        .undefined_ => .zero,
-        _ => @panic("this isn't a number"),
-    };
-};
-
 pub const Layout = struct { size: u32, alignment: u32 };
-
-// How a struct or a union is stored. For a union, the value is always at the same place.
-const Shape = struct { size: u32, alignment: u32, offsets: []const u32 };
 
 // A function in the output.
 pub const What = union(enum) {
@@ -164,7 +147,7 @@ pub const Generator = struct {
     globals: HashMap(*const typed.Global, u32) = .empty,
     // Where constants are, by their bytes.
     statics: HashMap([]const u8, u32) = .empty,
-    shapes: HashMap(*const Container, Shape) = .empty,
+    layouts: Layouts,
     file_names: HashMap(usize, u32) = .empty,
 
     // ---- Functions ----
@@ -335,65 +318,12 @@ pub const Generator = struct {
     // ---- Layout ----
 
     pub const layout = fn(self: *Generator, t: Type) Layout {
-        const same = fn(size: u32) Layout { return .{ .size = size, .alignment = size }; };
-        switch stored(t) {
-            .nothing => return .{ .size = 0, .alignment = 1 },
-            .int(int) | .wide(int) => return same(int.bits / 8),
-            .float(bits) => return same(bits / 8),
-            .slice => return .{ .size = 8, .alignment = 4 },
-            .memory => {},
-        }
-        switch t {
-            .array(array) => {
-                const child = self.layout(array.child);
-                // It is the same as in C, which has no arrays of length 0.
-                const count = if array.len == 0 { 1 } else { array.len };
-                return .{ .size = child.size * @cast(u32, count), .alignment = child.alignment };
-            },
-            .container(container) => {
-                const shape = self.shape_of(container);
-                return .{ .size = shape.size, .alignment = shape.alignment };
-            },
-            _ => @panic("nothing else is in memory"),
-        }
-    };
-
-    const shape_of = fn(self: *Generator, container: *const Container) Shape {
-        if const .some(known) = self.shapes.get(container) { return known; }
-        const offsets = self.gpa.alloc(u32, container.fields.len);
-        var size: u32 = 0;
-        var alignment: u32 = 1;
-        const is_union = container.kind == .@"union";
-        for field, *offset in container.fields, offsets {
-            offset.* = 0;
-            if field.type == .void { continue; }
-            const one = self.layout(field.type);
-            alignment = std.algo.max(alignment, one.alignment);
-            if is_union {
-                size = std.algo.max(size, one.size);
-            } else {
-                offset.* = align(size, one.alignment);
-                size = offset.* + one.size;
-            }
-        }
-        size = align(std.algo.max(size, 1), alignment);
-        if is_union {
-            const tag_size: u32 = container.tag.bits / 8;
-            const start = align(tag_size, alignment);
-            for *offset in offsets { offset.* = start; }
-            alignment = std.algo.max(alignment, tag_size);
-            size = align(start + size, alignment);
-        }
-        const shape: Shape = .{ .size = size, .alignment = alignment, .offsets = offsets };
-        self.shapes.put(self.gpa, container, shape);
-        return shape;
+        const known = self.layouts.of(t);
+        return .{ .size = @cast(u32, known.size), .alignment = @cast(u32, known.alignment) };
     };
 
     // Of a field in a struct, or the value of a union.
-    pub const offset_of = fn(self: *Generator, t: Type, index: u32) u32 {
-        const .container(container) = t else { @panic("only structs and unions have fields"); };
-        return self.shape_of(container).offsets[index];
-    };
+    pub const offset_of = fn(self: *Generator, t: Type, index: u32) u32 { return @cast(u32, self.layouts.offset_of(t, index)); };
 
     // ---- What is in memory from the start ----
 
@@ -673,4 +603,4 @@ pub const instruction = fn(name: []const u8) ?Instruction {
 };
 
 // The next multiple of `alignment`, which is a power of two.
-pub const align = fn(size: u32, alignment: u32) u32 { return (size + (alignment - 1)) & ~(alignment - 1); };
+pub const align = fn(size: u32, alignment: u32) u32 { return @cast(u32, layout_.align(size, alignment)); };

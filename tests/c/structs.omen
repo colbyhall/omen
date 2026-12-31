@@ -1,0 +1,59 @@
+// Structs of many shapes, to and from C. Each kind of processor puts them in other
+// registers, so C looks at every field and sends back others.
+const std = @import("std");
+
+const Three = struct { x: f32, y: f32, z: f32 };
+const Four = struct { a: f64, b: f64, c: f64, d: f64 };
+const Mixed = struct { x: f32, n: i32, y: f64 };
+const Small = struct { a: u8, b: i16 };
+const Long = struct { a: i64, b: u8 };
+const Large = struct { a: i64, inner: Three, b: i8 };
+const Wide = struct { n: u128 };
+
+const three = extern fn(Three, f32) Three;
+const four = extern fn(i32, Four) Four;
+const mixed = extern fn(Mixed, Mixed) Mixed;
+const small = extern fn(Small, Small) Small;
+const long = extern("long_two") fn(Long) Long;
+const large = extern fn(u8, Large, f64) Large;
+const wide = extern fn(i32, Wide, u128) Wide;
+// More than there are registers for.
+const many = extern fn(i64, i64, i64, i64, i64, Long, i64, i64, Long, i8, i16, f32) i64;
+const many_floats = extern fn(f64, f64, f64, f64, f64, f64, f64, Three, f64, Four, f32) f64;
+
+// C calls these.
+const from_c = export fn(count: i32, a: Three, b: Large, c: Long, d: Mixed, e: Small) Long {
+    std.io.print("{d} {any} {any}\n", .{ count, a, b });
+    std.io.print("{any} {any} {any}\n", .{ c, d, e });
+    return .{ .a = c.a + b.a, .b = c.b + 1 };
+};
+const call_back = extern fn(fn(Large) Large, Large) Large;
+const turn = fn(from: Large) Large { return .{ .a = -from.a, .inner = .{ .x = from.inner.z, .y = from.inner.y, .z = from.inner.x }, .b = -from.b }; };
+const call_omen = extern fn() Long;
+
+const main = fn() void {
+    std.io.print("{any}\n", .{three(.{ .x = 1, .y = 2, .z = 3 }, 10)});
+    //== .{ .x = 30, .y = 20, .z = 10 }
+    std.io.print("{any}\n", .{four(2, .{ .a = 1, .b = 2, .c = 3, .d = 4 })});
+    //== .{ .a = 8, .b = 6, .c = 4, .d = 2 }
+    std.io.print("{any}\n", .{mixed(.{ .x = 1, .n = -2, .y = 3 }, .{ .x = 10, .n = 20, .y = 30 })});
+    //== .{ .x = 11, .n = 18, .y = 33 }
+    std.io.print("{any}\n", .{small(.{ .a = 1, .b = -2 }, .{ .a = 3, .b = 4 })});
+    //== .{ .a = 4, .b = 2 }
+    std.io.print("{any}\n", .{long(.{ .a = -5, .b = 200 })});
+    //== .{ .a = 200, .b = 5 }
+    std.io.print("{any}\n", .{large(7, .{ .a = 1, .inner = .{ .x = 2, .y = 3, .z = 4 }, .b = -5 }, 0.5)});
+    //== .{ .a = 8, .inner = .{ .x = 4, .y = 3.5, .z = 2 }, .b = 5 }
+    std.io.print("{any}\n", .{wide(1, .{ .n = 1 << 100 }, 1 << 70)});
+    //== .{ .n = 1267650600228229401496703205378 }
+    std.io.print("{d}\n", .{many(1, 2, 3, 4, 5, .{ .a = 6, .b = 7 }, 8, 9, .{ .a = 10, .b = 11 }, -12, -13, 14)});
+    //== 389
+    std.io.print("{d}\n", .{many_floats(1, 2, 3, 4, 5, 6, 7, .{ .x = 8, .y = 9, .z = 10 }, 11, .{ .a = 12, .b = 13, .c = 14, .d = 15 }, 16)});
+    //== 1496
+    std.io.print("{any}\n", .{call_back(turn, .{ .a = 1, .inner = .{ .x = 2, .y = 3, .z = 4 }, .b = 5 })});
+    //== .{ .a = -1, .inner = .{ .x = 4, .y = 3, .z = 2 }, .b = -5 }
+    std.io.print("{any}\n", .{call_omen()});
+    //== 1 .{ .x = 2, .y = 3, .z = 4 } .{ .a = 5, .inner = .{ .x = 6, .y = 7, .z = 8 }, .b = 9 }
+    //== .{ .a = 10, .b = 11 } .{ .x = 12, .n = 13, .y = 14 } .{ .a = 15, .b = 16 }
+    //== .{ .a = 15, .b = 12 }
+};

@@ -79,6 +79,8 @@ pub const Flag = enum(u32) {
     // The callee gets a copy of what the pointer leads to.
     by_value = 3,
     no_alias = 9,
+    // LLVM knows what 'malloc' does, for example, and would leave it out if it can.
+    not_builtin = 10,
     no_inline = 14,
     no_return = 17,
     no_unwind = 18,
@@ -190,6 +192,17 @@ pub const Module = struct {
         return self.constant(self.type_of(.pointer), .inside(.{ .base = base, .offset = at }));
     };
 
+    // Whether all bits of a constant are 0. False if in doubt.
+    pub const is_zero = fn(self: *const Module, ref: Ref) bool {
+        const .constant(index) = ref else { return false; };
+        return switch self.constants.items[index].kind {
+            .zero => true,
+            .int(halves) => halves[0] == 0 && halves[1] == 0,
+            .float(value) => value == 0,
+            _ => false,
+        };
+    };
+
     const constant = fn(self: *Module, t: Type, kind: Kind) Ref {
         const wanted: Constant = .{ .type = t, .kind = kind };
         if const .some(found) = self.constant_indexes.get(wanted) { return .constant(found); }
@@ -229,9 +242,12 @@ pub const Module = struct {
         });
     };
 
-    // Constants can have each other's address, so the value may only come after `variable`.
-    pub const set_value = fn(self: *Module, ref: Ref, value: Ref) void {
-        if const .variable(*found) = self.global_of(ref).kind { found.value = .some(value); } else { @panic("expected a variable"); }
+    // Constants can have each other's address, so the value and its type may only come after
+    // `variable`.
+    pub const set_value = fn(self: *Module, ref: Ref, t: Type, value: Ref) void {
+        const global = self.global_of(ref);
+        global.type = t;
+        if const .variable(*found) = global.kind { found.value = .some(value); } else { @panic("expected a variable"); }
     };
 
     pub const FunctionOptions = struct {

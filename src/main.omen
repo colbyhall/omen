@@ -13,6 +13,7 @@ const ir_check = @import("ir/check.omen");
 const ir_text = @import("ir/text.omen");
 const live_ = @import("docs/live.omen");
 const Live = live_.Live;
+const llvm = @import("llvm.omen");
 const lower = @import("lower.omen");
 const lsp = @import("lsp.omen");
 const messages = @import("messages.omen");
@@ -36,6 +37,7 @@ const usage =
     "  docs    write pages about what is 'pub' in the file to omen-out/\n"
     "  c       print the generated C\n"
     "  ir      print the small steps that a program is turned into\n"
+    "  llvm    print what LLVM gets, with its program 'llvm-dis'\n"
     "  parse   print the syntax tree\n"
     "  tokens  print the tokens\n"
     "  lsp     tell an editor about mistakes while you type; the editor starts this\n"
@@ -49,6 +51,8 @@ const usage =
     "                     for the web, from\n"
     "                     'omen build src/web.omen --target wasm32-web -o compiler.wasm'\n"
     "  --tests            for 'build' and 'c': make the program that 'omen test' runs\n"
+    "  --llvm             for 'run', 'test' and 'build': make the program with LLVM instead\n"
+    "                     of C. This isn't finished\n"
     "  --bare             for 'c': leave out what the standard library adds to every program,\n"
     "                     such as the messages when a check fails\n"
     "\n"
@@ -63,6 +67,7 @@ const Command = enum {
     docs,
     c,
     ir,
+    llvm,
     parse,
     tokens,
     lsp,
@@ -71,12 +76,12 @@ const Command = enum {
     const needs_host = fn(self: Command) bool {
         return switch self {
             .run | .@"test" | .build => true,
-            .docs | .c | .ir | .parse | .tokens | .lsp => false,
+            .docs | .c | .ir | .llvm | .parse | .tokens | .lsp => false,
         };
     };
 
     // Whether this looks at a whole program, but doesn't run it.
-    const only_prints = fn(self: Command) bool { return self == .c || self == .ir; };
+    const only_prints = fn(self: Command) bool { return self == .c || self == .ir || self == .llvm; };
 };
 
 // The ones that aren't for the C compiler. They all go after the file.
@@ -86,6 +91,7 @@ const Option = enum {
     live,
     tests,
     bare,
+    llvm,
 
     const parse = fn(text: []const u8) ?Option {
         return if std.string.starts_with(text, "--") { Target.variant_of(Option, text[2..]) } else { .none };
@@ -97,12 +103,13 @@ const Option = enum {
             .live => command == .docs,
             .tests => command.only_prints() || command == .build,
             .bare => command.only_prints(),
+            .llvm => command.needs_host(),
         };
     };
 
     // What it needs after it.
     const wants = fn(self: Option) ?[]const u8 {
-        return switch self { .std => .some("folder"), .target => .some("system"), .live => .some("file"), .tests | .bare => .none };
+        return switch self { .std => .some("folder"), .target => .some("system"), .live => .some("file"), .tests | .bare | .llvm => .none };
     };
 };
 
@@ -121,6 +128,7 @@ const main = fn() void {
     var others: std.ArrayList([]const u8) = .empty;
     var for_program: []const []const u8 = &.{};
     var web_compiler: ?[]const u8 = .none;
+    var output: Output = switch command { .ir => .ir, .llvm => .llvm, _ => .c };
     var i: usize = if takes_file { 3 } else { 2 };
     while i < args.len {
         const arg = args[i];
@@ -156,6 +164,7 @@ const main = fn() void {
             },
             .tests => files.for_tests = true,
             .bare => files.is_bare = true,
+            .llvm => output = .llvm,
         }
     }
     const for_cc = others.items;
@@ -195,10 +204,16 @@ const main = fn() void {
         return;
     }
 
-    var job: Compiling = .{ .files = &files, .makes_ir = command == .ir };
+    var job: Compiling = .{ .files = &files, .output = if files.target.is_web() && output != .ir { .wasm } else { output } };
     deep.run(Compiling.run, &job);
     for mistake in job.mistakes { print_diagnostic(gpa, &files, mistake); }
     if job.mistakes.len > 0 { std.process.exit(1); }
+    if command == .llvm {
+        const start = build.path_of(gpa, path, files.for_tests);
+        const place = if files.target.is_host() { start } else { std.fmt.alloc(gpa, "{s}-{s}", .{ start, files.target.to_text(gpa) }) };
+        std.io.print("{s}", .{build.llvm_text(gpa, place, job.code)});
+        return;
+    }
     if command.only_prints() {
         std.io.print("{s}", .{job.code});
         return;
@@ -214,7 +229,8 @@ const main = fn() void {
         std.io.print("there are no tests\n", .{});
         return;
     }
-    const program = build.program(gpa, path, files.for_tests, job.code, for_cc);
+    const language: build.Language = if output == .llvm { .bitcode } else { .c };
+    const program = build.program(gpa, build.path_of(gpa, path, files.for_tests), language, job.code, for_cc);
     if command == .run { std.process.exit(build.run(gpa, program, for_program)); }
     if command == .@"test" && !build.run_tests(gpa, program, job.tests) { std.process.exit(1); }
 };
@@ -263,9 +279,12 @@ const Finding = struct {
     };
 };
 
+// What to make from a program.
+const Output = enum { ir, c, llvm, wasm };
+
 const Compiling = struct {
     files: *Files,
-    makes_ir: bool,
+    output: Output,
     // Set when this is done. There is only code without mistakes.
     code: []const u8 = "",
     tests: []const typed.Test = &.{},
@@ -277,12 +296,11 @@ const Compiling = struct {
         const gpa = self.files.gpa;
         switch checker.check(gpa, self.files) {
             .ok(program) => {
-                self.code = if self.makes_ir {
-                    self.steps(program)
-                } else if self.files.target.is_web() {
-                    wasm.generate(gpa, lower.program(gpa, program), self.files)
-                } else {
-                    c.generate(gpa, lower.program(gpa, program), self.files)
+                self.code = switch self.output {
+                    .ir => self.steps(program),
+                    .c => c.generate(gpa, lower.program(gpa, program), self.files),
+                    .llvm => llvm.generate(gpa, lower.program(gpa, program), self.files),
+                    .wasm => wasm.generate(gpa, lower.program(gpa, program), self.files),
                 };
                 self.tests = program.tests;
             },

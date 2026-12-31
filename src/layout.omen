@@ -1,0 +1,109 @@
+// How types are stored: the size of each, and where the fields are. It is the same as in
+// C.
+
+const std = @import("std");
+const Number = @import("number.omen").Number;
+const typed = @import("typed.omen");
+const Allocator = std.mem.Allocator;
+const Container = typed.Container;
+const HashMap = std.HashMap;
+const Type = typed.Type;
+const Value = typed.Value;
+
+// In bytes.
+pub const Layout = struct { size: u64, alignment: u64 };
+
+// For a union, the value is always at the same place.
+const Shape = struct { layout: Layout, offsets: []const u64 };
+
+pub const Layouts = struct {
+    gpa: Allocator,
+    pointer_size: u64,
+    shapes: HashMap(*const Container, Shape) = .empty,
+
+    pub const of = fn(self: *Layouts, t: Type) Layout {
+        const same = fn(size: u64) Layout { return .{ .size = size, .alignment = size }; };
+        switch t {
+            .void | .noreturn => return .{ .size = 0, .alignment = 1 },
+            .int(int) => return same(int.bits / 8),
+            .float(bits) => return same(bits / 8),
+            .bool => return same(1),
+            .pointer(_) | .many_pointer(_) | .function(_) => return same(self.pointer_size),
+            .slice(_) => return .{ .size = self.pointer_size * 2, .alignment = self.pointer_size },
+            .array(array) => {
+                const child = self.of(array.child);
+                // C has no arrays of length 0.
+                return .{ .size = child.size * if array.len == 0 { 1 } else { array.len }, .alignment = child.alignment };
+            },
+            .container(container) => {
+                if t.is_nullable() { return same(self.pointer_size); }
+                if container.kind == .@"enum" { return self.of(.int(container.tag)); }
+                if const .some(int) = container.backing { return self.of(.int(int)); }
+                return self.shape_of(container).layout;
+            },
+            .comptime_int | .comptime_float | .type | .any | .generic_function => @panic("this type only exists while compiling"),
+        }
+    };
+
+    // Of a field in a struct, or the value of a union.
+    pub const offset_of = fn(self: *Layouts, t: Type, index: u32) u64 {
+        const .container(container) = t else { @panic("only structs and unions have fields"); };
+        return self.shape_of(container).offsets[index];
+    };
+
+    // Stops if the checker thinks that a type is stored in another way.
+    pub const confirm = fn(self: *Layouts, layouts: []const typed.Layout) void {
+        for layout in layouts {
+            const known = self.of(layout.type);
+            if known.size != layout.size || known.alignment != layout.alignment { @panic("the checker has another layout"); }
+        }
+    };
+
+    const shape_of = fn(self: *Layouts, container: *const Container) Shape {
+        if const .some(known) = self.shapes.get(container) { return known; }
+        const offsets = self.gpa.alloc(u64, container.fields.len);
+        var size: u64 = 0;
+        var alignment: u64 = 1;
+        const is_union = container.kind == .@"union";
+        for field, *offset in container.fields, offsets {
+            offset.* = 0;
+            if field.type == .void { continue; }
+            const one = self.of(field.type);
+            alignment = std.algo.max(alignment, one.alignment);
+            if is_union {
+                size = std.algo.max(size, one.size);
+            } else {
+                offset.* = align(size, one.alignment);
+                size = offset.* + one.size;
+            }
+        }
+        size = align(std.algo.max(size, 1), alignment);
+        if is_union {
+            const tag_size: u64 = container.tag.bits / 8;
+            const start = align(tag_size, alignment);
+            for *offset in offsets { offset.* = start; }
+            alignment = std.algo.max(alignment, tag_size);
+            size = align(start + size, alignment);
+        }
+        const shape: Shape = .{ .layout = .{ .size = size, .alignment = alignment }, .offsets = offsets };
+        self.shapes.put(self.gpa, container, shape);
+        return shape;
+    };
+};
+
+// The next multiple of `alignment`, which is a power of two.
+pub const align = fn(size: u64, alignment: u64) u64 { return (size + (alignment - 1)) & ~(alignment - 1); };
+
+// The number of a constant that is stored as a whole number, but isn't an address.
+pub const number_of = fn(t: Type, value: Value) Number {
+    return switch value {
+        .int(int) => int,
+        .bool(b) => if b { .of(1) } else { .zero },
+        .variant(variant) => {
+            const .container(container) = t else { @panic("expected an enum"); };
+            if container.kind == .@"enum" { container.fields[variant.index].tag_value } else { .zero }
+        },
+        .undefined_ => .zero,
+        _ => @panic("this isn't a number"),
+    };
+};

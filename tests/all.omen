@@ -4,6 +4,7 @@
 //   ./omen-out/omen run tests/all.omen -- panic     only those with this in their name
 //   ./omen-out/omen run tests/all.omen -- --save    first look at what is printed now,
 //                                                   since from then on that is right
+//   ./omen-out/omen run tests/all.omen -- --llvm    make the programs with LLVM instead of C
 //
 // It tests the compiler in omen-out/omen. The programs run a second time as WebAssembly
 // if there is a `node`. What a program should do is in its comments:
@@ -78,6 +79,7 @@ const add_all = fn(self: *Tests) void {
     self.add(.{ .arguments = &.{ "run", "tests/output/large.omen" }, .stdout = .exactly(large_output(gpa)) });
     // With code in C.
     self.add(.{ .arguments = &.{ "run", "tests/c/main.omen", "tests/c/helper.c" }, .stdout = self.comments("tests/c/main.omen") });
+    self.add(.{ .arguments = &.{ "run", "tests/c/structs.omen", "tests/c/structs.c" }, .stdout = self.comments("tests/c/structs.omen") });
     self.add(.{
         .arguments = &.{ "run", "tests/c/wrong_enum.omen", "tests/c/wrong_enum.c" },
         .exit_code = 1,
@@ -119,11 +121,11 @@ const add_all = fn(self: *Tests) void {
     }
 
     // Other systems.
-    const systems: [_]struct { name: []const u8, has: []const []const u8 } = .{
-        .{ .name = "aarch64-macos", .has = &.{ "defined(__APPLE__)", "defined(__aarch64__)", "\"__error\"" } },
-        .{ .name = "x86_64-macos", .has = &.{ "defined(__APPLE__)", "defined(__x86_64__)", "\"__error\"" } },
-        .{ .name = "aarch64-linux", .has = &.{ "defined(__linux__)", "defined(__aarch64__)", "\"__errno_location\"" } },
-        .{ .name = "x86_64-linux", .has = &.{ "defined(__linux__)", "defined(__x86_64__)", "\"__errno_location\"" } },
+    const systems: [_]struct { name: []const u8, triple: []const u8, has: []const []const u8 } = .{
+        .{ .name = "aarch64-macos", .triple = "arm64-apple", .has = &.{ "defined(__APPLE__)", "defined(__aarch64__)", "\"__error\"" } },
+        .{ .name = "x86_64-macos", .triple = "x86_64-apple", .has = &.{ "defined(__APPLE__)", "defined(__x86_64__)", "\"__error\"" } },
+        .{ .name = "aarch64-linux", .triple = "aarch64-unknown-linux", .has = &.{ "defined(__linux__)", "defined(__aarch64__)", "\"__errno_location\"" } },
+        .{ .name = "x86_64-linux", .triple = "x86_64-unknown-linux", .has = &.{ "defined(__linux__)", "defined(__x86_64__)", "\"__errno_location\"" } },
     };
     for system in systems {
         self.add(.{ .arguments = self.list(&.{ "c", "tests/run/builtin.omen", "--target", system.name }), .stdout = .contains(system.has) });
@@ -179,6 +181,10 @@ const add_all = fn(self: *Tests) void {
     self.add(.{ .arguments = &.{ "test", "src/llvm/bits.omen" }, .stdout = .contains(&.{" passed\n"}) });
     if const .some(folder) = llvm_folder() {
         self.add(.{ .arguments = self.list(&.{ "run", "tests/llvm/module.omen", "--", folder }), .stdout = .saved("tests/llvm/module.txt") });
+        for system in systems {
+            const wanted = std.fmt.alloc(gpa, "\ntarget triple = \"{s}", .{system.triple});
+            self.add(.{ .arguments = self.list(&.{ "llvm", "tests/run/builtin.omen", "--target", system.name }), .stdout = .contains(self.list(&.{wanted})) });
+        }
     } else {
         std.io.print("there is no LLVM 21, so nothing reads the bitcode\n", .{});
     }
@@ -272,6 +278,8 @@ const main = fn() void {
     for argument in process.args(gpa)[1..] {
         if mem.eql(u8, argument, "--save") {
             self.saves = true;
+        } else if mem.eql(u8, argument, "--llvm") {
+            self.uses_llvm = true;
         } else if string.starts_with(argument, "-") {
             fail("'{s}' isn't an option; see the top of tests/all.omen\n", .{argument});
         } else {
@@ -314,6 +322,7 @@ const Tests = struct {
     // Only tests with one of these in their name run, if there are any.
     words: ArrayList([]const u8) = .empty,
     saves: bool = false,
+    uses_llvm: bool = false,
     list_: ArrayList(Test) = .empty,
     // What the programs are called, which run at the same time in the same folder.
     programs: ArrayList([]const u8) = .empty,
@@ -389,7 +398,15 @@ const Tests = struct {
     const start = fn(self: *Tests, one: Test) process.Child {
         var arguments: ArrayList([]const u8) = .empty;
         if one.is_web { arguments.append_slice(self.gpa, &.{ "node", one.web_script }); } else { arguments.append(self.gpa, compiler); }
-        arguments.append_slice(self.gpa, one.arguments);
+        const command = one.arguments[0];
+        if self.uses_llvm && !one.is_web && (mem.eql(u8, command, "run") || mem.eql(u8, command, "test")) {
+            // Before a '--', what follows is for the program.
+            arguments.append_slice(self.gpa, one.arguments[0..2]);
+            arguments.append(self.gpa, "--llvm");
+            arguments.append_slice(self.gpa, one.arguments[2..]);
+        } else {
+            arguments.append_slice(self.gpa, one.arguments);
+        }
         const streams: process.Streams = .{ .stdin = .ignore, .stdout = .pipe, .stderr = .pipe };
         const .ok(child) = process.spawn(arguments.items, streams, .{ .timeout_ms = .some(time_limit_ms) }) else .err(problem) {
             fail("can't run {s}: {any}\n", .{ arguments.items[0], problem });

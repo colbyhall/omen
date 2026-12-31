@@ -24,6 +24,7 @@ const Step = ir.Step;
 const Stored = wasm.Stored;
 const Type = typed.Type;
 const Value = typed.Value;
+const number_of = @import("../layout.omen").number_of;
 const stored = wasm.stored;
 
 // An address that is in a variable, or 0 without one, and what to add to it.
@@ -949,7 +950,7 @@ pub const Writer = struct {
         };
         const size = self.g.layout(child).size;
         if const .some(value) = self.known(i.index) {
-            const index = @truncate(u32, wasm.number_of(self.type_of(i.index), value).to_bits());
+            const index = @truncate(u32, number_of(self.type_of(i.index), value).to_bits());
             // An address has to stay below what is added to it, which is known to be right
             // only for small numbers.
             if index < 1 << 16 && size < 1 << 12 { return moved(start, index * size); }
@@ -1151,7 +1152,7 @@ pub const Writer = struct {
 
     const case_number = fn(self: *Writer, ref: Ref) Number {
         const .some(value) = self.known(ref) else { @panic("cases are constants"); };
-        return wasm.number_of(self.type_of(ref), value);
+        return number_of(self.type_of(ref), value);
     };
 
     // Whether a number is one of these, including both ends.
@@ -1477,7 +1478,7 @@ pub const Writer = struct {
     const divide = fn(self: *Writer, how: Step.Math, int: Int, left: Ref, right: Ref, span: Span) void {
         const what = stored(.int(int));
         const minus_one: Number = .{ .is_negative = true, .size = 1 };
-        const by: ?Number = if const .some(value) = self.known(right) { .some(wasm.number_of(.int(int), value)) } else { .none };
+        const by: ?Number = if const .some(value) = self.known(right) { .some(number_of(.int(int), value)) } else { .none };
         self.keep();
         const can_be_zero = if const .some(number) = by { number.eql(.zero) } else { true };
         if can_be_zero {
@@ -1514,7 +1515,7 @@ pub const Writer = struct {
             _ => @panic("only whole numbers say how far"),
         };
         self.keep();
-        const by: ?u128 = if const .some(value) = self.known(right) { .some(wasm.number_of(.int(count_type), value).to_bits()) } else { .none };
+        const by: ?u128 = if const .some(value) = self.known(right) { .some(number_of(.int(count_type), value).to_bits()) } else { .none };
         if const .some(count) = by {
             if count >= int.bits {
                 self.stop("shift by too many bits", span);

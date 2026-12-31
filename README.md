@@ -97,7 +97,11 @@ Then use it:
 | `omen docs file.omen` | writes web pages about what is `pub` in the file to `omen-out/` |
 | `omen c file.omen` | prints the generated C |
 | `omen ir file.omen` | prints the small steps that the program is turned into |
+| `omen llvm file.omen` | prints what LLVM gets, if LLVM 21 is installed |
 | `omen lsp` | tells an editor about mistakes while you type |
+
+With `--llvm` at the end, `run`, `test` and `build` use LLVM instead of generating C. This
+still needs `cc` for now, or `clang` on Linux.
 
 `omen test std` and `omen docs std` are about the standard library in the compiler. Use a
 path, like `omen test std/std.omen`, for the files on disk.

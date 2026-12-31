@@ -126,7 +126,7 @@ const everything = fn(gpa: Allocator) []const u8 {
     // Two that lead to each other.
     const left = m.variable(.{ .name = "left", .type = pointer, .value = .none });
     const right = m.variable(.{ .name = "right", .type = pointer, .value = .some(left) });
-    m.set_value(left, right);
+    m.set_value(left, pointer, right);
 
     // Attributes.
     const stops = m.attributes(.{ .function = &.{ .flag(.no_return), .flag(.no_unwind), .flag(.cold) } });
