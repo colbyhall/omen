@@ -4,8 +4,6 @@
 // writes any statements it needs to `out` first, and returns a C expression for the
 // value. C also leaves the order of operands open, so `operands` saves earlier ones
 // to a variable when a later one has effects.
-//
-// This is a port of src/c.zig, which has to write exactly the same.
 
 const std = @import("std");
 const Files = @import("files.omen").Files;
@@ -108,7 +106,7 @@ pub const generate = fn(gpa: Allocator, program: typed.Program, files: *const Fi
     for f in files.list.items { file.print("    {s},\n", .{quoted(gpa, f.path)}); }
     file.add("};\n");
     file.add(files.target.guard(gpa));
-    file.add(@embedFile("../src/runtime.h"));
+    file.add(@embedFile("runtime.h"));
     file.add("\n");
     const parts: [_][]const u8 = .{
         g.forward.bytes(), g.definitions.bytes(), layouts.bytes(), g.helpers.bytes(),

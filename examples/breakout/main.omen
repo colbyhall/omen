@@ -1,6 +1,6 @@
 // Breakout, with SDL 3. Move with the arrow keys or A and D.
 //
-//   zig build run -- run examples/breakout/main.omen -L/opt/homebrew/lib -lSDL3
+//   ./omen-out/omen run examples/breakout/main.omen -L/opt/homebrew/lib -lSDL3
 
 const std = @import("std");
 const sdl = @import("sdl.omen");

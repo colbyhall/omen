@@ -1,0 +1,3 @@
+tests/testing/same_name.omen:3:6: error: this file already has a test with this name
+    test "one" { @expect(false); }
+         ^^^^^

@@ -1,4 +1,4 @@
-// `@expect` and the like. What they print comes from src/std/testing.omen. See
+// `@expect` and the like. What they print comes from std/testing.omen. See
 // checker.omen.
 
 const std = @import("std");

@@ -1,0 +1,12 @@
+tests/bare/wrong/unsupported.omen:8:12: error: pointers into the value of a labeled 'switch' are not supported by the compiler yet
+            .n(*n) => n.* = 1,
+               ^^
+tests/bare/wrong/unsupported.omen:14:19: error: a labeled 'switch' on a type is not supported by the compiler yet
+        again: switch T {
+                      ^
+tests/bare/wrong/unsupported.omen:19:31: note: needed here
+    const uses_type = fn() void { on_type(i32); };
+                                  ^^^^^^^^^^^^
+tests/bare/wrong/unsupported.omen:22:26: error: f64 can't be matched against a value
+        return switch u { .f(1.5) => true, _ => false };
+                             ^^^

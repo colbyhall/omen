@@ -1,7 +1,7 @@
 // Evaluates arithmetic such as "2 * (3 + 4)".
 //
 // Shows most of the syntax in docs/syntax.md. Try it with
-// `zig build run -- run examples/calc.omen`.
+// `./omen-out/omen run examples/calc.omen`.
 
 const std = @import("std");
 const print = std.debug.print;

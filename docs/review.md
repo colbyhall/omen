@@ -1,7 +1,6 @@
 # Code review
 
-What to fix once the compiler in Zig is gone. Until then, both compilers have to
-give the same messages, so every fix would have to be written twice.
+What the review of the compiler found, and what is left to fix.
 
 ## From text to syntax tree
 

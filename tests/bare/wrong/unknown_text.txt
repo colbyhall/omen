@@ -1,0 +1,3 @@
+tests/bare/wrong/unknown_text.omen:4:48: error: this text has to be known while compiling
+    const stops = fn(b: bool) void { @compileError(if b { "a" } else { "b" }); };
+                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^

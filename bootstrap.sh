@@ -6,9 +6,9 @@
 #   ./bootstrap.sh save     the same, then save its C in bootstrap/
 #
 # bootstrap/ has the C that an earlier version of the compiler wrote for itself. That
-# version compiles today's source, so compiler/ and src/std/ can only use what it
-# understands. To use something new in them, first add it to the compiler without
-# using it, then run `./bootstrap.sh save`.
+# version compiles today's source, so src/ and std/ can only use what it understands.
+# To use something new in them, first add it to the compiler without using it, then run
+# `./bootstrap.sh save`.
 set -eu
 cd "$(dirname "$0")"
 
@@ -42,16 +42,18 @@ compile() {
 out=omen-out/bootstrap
 mkdir -p "$out"
 compile "bootstrap/$arch-$os.c" "$out/saved"
-"$out/saved" build --std src/std compiler/omen.omen ||
+"$out/saved" build --std std src/main.omen ||
     fail "the saved compiler can't build this source; see the top of bootstrap.sh"
+# A program is named after its file.
+mv omen-out/main omen-out/omen
 echo "built omen-out/omen"
 [ "${1:-build}" != build ] || exit 0
 
 # The saved version made this compiler. Once that has made one too, the C has to stay
 # the same.
-omen-out/omen c compiler/omen.omen > "$out/second.c"
+omen-out/omen c src/main.omen > "$out/second.c"
 compile "$out/second.c" "$out/second"
-"$out/second" c compiler/omen.omen > "$out/third.c"
+"$out/second" c src/main.omen > "$out/third.c"
 cmp "$out/second.c" "$out/third.c" || fail "the compiler doesn't build itself the same way twice"
 echo "it builds itself"
 [ "$1" = save ] || exit 0
@@ -59,7 +61,7 @@ echo "it builds itself"
 # All of them are written before any is replaced.
 systems="aarch64-macos x86_64-macos aarch64-linux x86_64-linux"
 for system in $systems; do
-    omen-out/omen c --target "$system" compiler/omen.omen > "$out/$system.c"
+    omen-out/omen c --target "$system" src/main.omen > "$out/$system.c"
 done
 for system in $systems; do mv "$out/$system.c" "bootstrap/$system.c"; done
 echo "saved its C in bootstrap/"

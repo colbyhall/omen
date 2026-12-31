@@ -1,8 +1,5 @@
 // Turns source text into tokens. Problems are reported as `invalid_*` tokens, so
 // that the parser can point at them.
-//
-// This has to give the same tokens as src/tokenizer.zig, which `zig build test`
-// checks.
 
 const std = @import("std");
 const string = std.string;

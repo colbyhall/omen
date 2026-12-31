@@ -1,0 +1,23 @@
+// What the compiler can't do yet, and values that a pattern can't have.
+
+const U = union(enum) { n: i32, f: f64, none };
+
+const pointer = fn(u: U) void {
+    var v = u;
+    again: switch v {
+        .n(*n) => n.* = 1,
+        _ => continue :again .none,
+    }
+};
+
+const on_type = fn(comptime T: type) void {
+    again: switch T {
+        i32 => continue :again u8,
+        _ => {},
+    }
+};
+const uses_type = fn() void { on_type(i32); };
+
+const decimal = fn(u: U) bool {
+    return switch u { .f(1.5) => true, _ => false };
+};

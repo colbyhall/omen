@@ -7,4 +7,4 @@ To install it, run `./package.sh`, then in VS Code pick
 `omen.vsix`.
 
 The keywords and tokens in `syntaxes/omen.tmLanguage.json` follow
-`src/tokenizer.zig`, so a new keyword has to be added in both.
+`src/tokenizer.omen`, so a new keyword has to be added in both.

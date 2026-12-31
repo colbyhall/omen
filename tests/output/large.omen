@@ -1,4 +1,4 @@
-// More than fits in the buffer, in small and in large pieces. build.zig has what
+// More than fits in the buffer, in small and in large pieces. tests/all.omen has what
 // this should print.
 const std = @import("std");
 

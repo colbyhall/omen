@@ -1,5 +1,5 @@
-// The compiler, written in its own language. It writes the same C as the one in src/,
-// also for itself, and has the same commands.
+// The compiler, written in its own language. It turns a program into C, and hands that
+// to a C compiler.
 
 const std = @import("std");
 const build = @import("build.omen");

@@ -4,8 +4,6 @@
 // The code only says that a `}` is missing somewhere, but the indentation usually tells
 // where: a `{` is closed by a `}` below the start of its line. In the same way it tells
 // where a `{` is missing.
-//
-// This has to do the same as src/braces.zig, which `zig build test` checks.
 
 const std = @import("std");
 const tokenizer = @import("tokenizer.omen");

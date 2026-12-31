@@ -68,11 +68,9 @@ test "ports" {
 ## Status
 
 Omen is young, and anything can change. The compiler is written in Omen and compiles
-itself. It generates C. The first compiler was written in Zig, and is still here to
-check the new one against.
+itself. It generates C.
 
-Omen is developed on macOS. Programs for Linux compile, but they haven't been tested
-there yet.
+Omen is developed on macOS. Every change is also tested on Linux, on x86-64 and ARM.
 
 ## Getting started
 
@@ -109,10 +107,9 @@ There is also a Breakout game, which needs SDL 3. With Homebrew on an Apple sili
 |---|---|
 | `docs/syntax.md` | the whole language, and why it is the way it is |
 | `examples/` | programs to read and run |
-| `compiler/` | the compiler, in Omen |
+| `src/` | the compiler |
+| `std/` | the standard library |
 | `bootstrap/` | the compiler as C, which `bootstrap.sh` starts from |
-| `src/` | the first compiler, in Zig |
-| `src/std/` | the standard library, in Omen |
 | `editors/vscode/` | syntax highlighting for VS Code |
 | `tests/` | programs that should work, fail or stop, with what they should print |
 
@@ -125,8 +122,13 @@ Run every test, or only those with a word in their name:
 
 What a program should print is in its comments, and what the compiler should say about
 one with mistakes is in a `.txt` file next to it. The top of `tests/all.omen` has more
-about that. `zig build test` also checks that both compilers agree, and needs
-[Zig](https://ziglang.org) 0.16.0.
+about that. `./bootstrap.sh check` checks that the compiler still builds itself.
+
+After changing the compiler, build it again with `./bootstrap.sh`, or with itself:
+
+```sh
+./omen-out/omen build src/main.omen -o omen-out/omen
+```
 
 The compiler and the standard library can only use what the compiler in `bootstrap/`
 understands. To use something newer in them, add it to the compiler first and run

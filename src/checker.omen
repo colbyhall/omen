@@ -4,9 +4,7 @@
 // An expression whose value is known has a `constant` node. Types are values like
 // any other, so `const Id = u32;` needs nothing special.
 //
-// This is a port of src/checker.zig. It has to give the same program and the same
-// messages. What neither of them can do yet ends in
-// `unsupported`.
+// What it can't do yet ends in `unsupported`.
 //
 // The parts that check something are in the folder checker/, by topic. They are
 // functions of `Checker` like the ones here.

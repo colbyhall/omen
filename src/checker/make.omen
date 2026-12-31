@@ -1,5 +1,5 @@
 // Types as data: `@typeInfo`, and `@Struct` and the like, which go the other way. The
-// data follows src/builtin.omen. See checker.omen.
+// data follows builtin.omen. See checker.omen.
 
 const std = @import("std");
 const ast = @import("../ast.omen");

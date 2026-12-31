@@ -48,7 +48,7 @@ const Test = struct {
 const add_all = fn(self: *Tests) void {
     const gpa = self.gpa;
     // What is next to the code it is about.
-    self.add(.{ .arguments = &.{ "test", "compiler/omen.omen" }, .stdout = .contains(&.{" passed\n"}) });
+    self.add(.{ .arguments = &.{ "test", "src/main.omen" }, .stdout = .contains(&.{" passed\n"}) });
     self.add(.{ .arguments = &.{ "test", "std" }, .stdout = .contains(&.{" passed\n"}) });
 
     // Whole programs.
@@ -78,6 +78,7 @@ const add_all = fn(self: *Tests) void {
     // `test` blocks.
     self.add(.{ .arguments = &.{ "test", "tests/testing/passing.omen" }, .stdout = .exactly("8 passed\n") });
     self.add(.{ .arguments = &.{ "test", "tests/testing/failing.omen" }, .exit_code = 1, .stdout = .saved("tests/testing/failing.txt") });
+    self.add(.{ .arguments = &.{ "test", "tests/testing/same_name.omen" }, .exit_code = 1, .stderr = .saved("tests/testing/same_name.txt") });
 
     // Programs without the standard library, which are only compiled.
     for path in self.files("tests/bare") { self.add(.{ .arguments = self.list(&.{ "c", "--bare", path }), .prints_c = true }); }

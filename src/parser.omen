@@ -2,10 +2,6 @@
 //
 // After a mistake, it goes on with the next statement, `switch` arm or member. The tree
 // says what couldn't be read, so that nothing complains about that again.
-//
-// This has to give the same trees and messages as src/parser.zig. `zig build test`
-// compares the trees of our own files, and most of the tests below are the same as in
-// src/parser_test.zig.
 
 const std = @import("std");
 const ast = @import("ast.omen");

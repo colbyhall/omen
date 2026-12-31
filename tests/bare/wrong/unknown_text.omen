@@ -1,0 +1,4 @@
+// This is only found once everything else is right.
+
+const main = fn() void { stops(true); };
+const stops = fn(b: bool) void { @compileError(if b { "a" } else { "b" }); };
