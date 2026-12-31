@@ -3,9 +3,10 @@
 //
 //   node tests/wasm/examples.mjs [--save] site tests/docs/live.omen
 //
-// `site` is the whole website: std, the guide and the programs in the sandbox. It makes the
-// compiler for the web first. It prints how many ran for each, and what is wrong with the
-// ones that didn't pass. `--save` puts what the examples in the guide print into its files.
+// `site` is the whole website: std, the guide, the reference and the programs in the
+// sandbox. It makes the compiler for the web first. It prints how many ran for each, and
+// what is wrong with the ones that didn't pass. `--save` puts what the examples in the
+// guide and the reference print into their files.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -69,13 +70,16 @@ for (const path of paths) {
     console.log(`${path}: ${count} ran, and ${others} can't`);
 }
 
-// The guide and the front page. Each example has what it prints right after it, which is
+// The guide, the reference and the front page. Each example has what it prints right after it, which is
 // also what the page shows before anyone runs it.
 const editor = readFileSync(`${site}/std/editor.js`, 'utf8');
 const { find_lines, pack, unpack } = await import('data:text/javascript,' + encodeURIComponent(editor));
-const pages = [['site/front.md', 'index.html'], ...readdirSync('site/guide').filter((name) => name.endsWith('.md'))
-    .map((name) => [`site/guide/${name}`, `guide/${name.replace('.md', '.html')}`])];
-for (const [path, page] of pages) {
+const pages = [['site/front.md', 'index.html']];
+const files_in = (folder) => readdirSync(folder).filter((name) => name.endsWith('.md'));
+for (const name of files_in('site/guide')) pages.push([`site/guide/${name}`, `guide/${name.replace('.md', '.html')}`]);
+// All of these are in one page.
+for (const name of files_in('site/reference')) pages.push([`site/reference/${name}`, 'reference/index.html', name.replace('.md', '')]);
+for (const [path, page, topic] of pages) {
     const text = readFileSync(path, 'utf8');
     let saved = '';
     let at = 0;
@@ -96,16 +100,19 @@ for (const [path, page] of pages) {
         examples.push({ name, code, prints });
     }
     if (saves) { writeFileSync(path, saved + text.slice(at)); continue; }
-    const html = readFileSync(`${site}/${page}`, 'utf8');
+    const whole_page = readFileSync(`${site}/${page}`, 'utf8');
+    const [, html] = topic ? whole_page.match(new RegExp(`(<h2 id="${topic}">.*?)(<h2 id=|</main>)`, 's')) ?? [, ''] : [, whole_page];
     const boxes = [...html.matchAll(/<div class="example" data-program[^>]*><pre class="look">(.*?)<\/pre><pre class="out[^>]*>(.*?)<\/pre>/gs)];
     check(examples.length > 0 && boxes.length === examples.length, page, `it has ${boxes.length} of ${examples.length} examples`);
     for (const [i, { name, code, prints }] of examples.entries()) {
         check(plain(boxes[i]?.[1] ?? '') === code && plain(boxes[i]?.[2] ?? '') === prints, name, 'the page shows something else');
         check(await unpack(await pack(code)) === code, name, 'its link to the sandbox is wrong');
     }
-    check(!html.includes('{{'), page, 'something is missing in it');
+    check(!whole_page.includes('{{'), page, 'something is missing in it');
+    const ids = [...whole_page.matchAll(/ id="([^"]+)"/g)].map(([, id]) => id);
+    for (const [i, id] of ids.entries()) check(ids.indexOf(id) === i, page, `two things in it are at '#${id}'`);
     // Links to other pages of the website, and to headings.
-    for (const [, address] of html.matchAll(/ (?:href|src)="([^"]+)"/g)) {
+    for (const [, address] of whole_page.matchAll(/ (?:href|src)="([^"]+)"/g)) {
         if (/^(https?|mailto):/.test(address)) continue;
         const { pathname, hash } = new URL(address, `http://site/${page}`);
         const file = `${site}${pathname}${pathname.endsWith('/') ? 'index.html' : ''}`;

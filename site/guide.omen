@@ -1,6 +1,7 @@
-// Turns the chapters in site/guide/ into pages, and site/front.md into the front page.
+// Turns the chapters in site/guide/ into pages, everything in site/reference/ into one page,
+// and site/front.md into the front page.
 //
-// A chapter is Markdown. It starts with its name after a `# `, and its first paragraph goes
+// A chapter of the guide, or a topic of the reference, is Markdown. It starts with its name after a `# `, and its first paragraph goes
 // into the sky. An example is a whole program, with what it prints right after it:
 //
 //   ```omen           a program that works
@@ -9,8 +10,14 @@
 //   ```output         what the program before it prints, or what is wrong with it
 //
 // tests/wasm/examples.mjs runs all of them.
+//
+// The guide teaches the language, and the reference is for looking things up. A topic of it
+// is at the name of its file, as in `reference/#types`, and a heading like "### `@cast`" is
+// where every `@cast` in a text leads to. site/reference.md is the start of that page.
 
 const std = @import("std");
+const Builtin = @import("../src/checker/conversions.omen").Builtin;
+const checker = @import("../src/checker.omen");
 const html_ = @import("../src/docs/html.omen");
 const markdown = @import("../src/docs/markdown.omen");
 const string = std.string;
@@ -29,16 +36,20 @@ pub const parts: [_]Part = .{
 
 pub const Part = struct { name: []const u8, chapters: []const []const u8 };
 
+// What the reference is about, in the order of the page. The others are still to come.
+pub const topics: [_][]const u8 = .{ "types", "at-functions" };
+
 pub const Chapter = struct {
     // The name of its file, without `.md`.
     file: []const u8,
-    part: []const u8,
+    // Only in the guide.
+    part: ?Part = .none,
     name: []const u8,
     intro: markdown.Block,
     blocks: []const markdown.Block,
 };
 
-pub const parse = fn(gpa: Allocator, file: []const u8, part: []const u8, text: []const u8) ?Chapter {
+pub const parse = fn(gpa: Allocator, file: []const u8, part: ?Part, text: []const u8) ?Chapter {
     const blocks = markdown.parse(gpa, text);
     if blocks.len < 2 { return .none; }
     const .heading(name) = blocks[0] else { return .none; };
@@ -50,6 +61,7 @@ pub const parse = fn(gpa: Allocator, file: []const u8, part: []const u8, text: [
 pub const Site = struct {
     gpa: Allocator,
     chapters: []const Chapter,
+    topics: []const Chapter,
     // The search.js of the docs, which has the address of every name in std.
     index: []const u8,
     version: []const u8,
@@ -57,7 +69,8 @@ pub const Site = struct {
     pub const page_of = fn(self: *const Site, index: usize) []const u8 {
         const chapter = self.chapters[index];
         var toc: Html = .{ .gpa = self.gpa };
-        var text = self.text_of(chapter, "../", &toc);
+        var text: Html = .{ .gpa = self.gpa };
+        self.add_text(&text, &toc, .{ .site = self, .root = "../" }, chapter);
         text.raw("<div class=\"next\">");
         if index > 0 { self.neighbor(&text, "Before", self.chapters[index - 1]); }
         if index + 1 < self.chapters.len { self.neighbor(&text, "Next", self.chapters[index + 1]); }
@@ -65,7 +78,9 @@ pub const Site = struct {
         return self.fill(chapter, .{
             .name = std.fmt.alloc(self.gpa, "{s} – Omen guide", .{chapter.name}),
             .kind = "guide",
-            .root = "../",
+            .place = .some(.guide),
+            .names = .{ .site = self, .root = "../" },
+            .menu = "All pages",
             .nav = self.nav(chapter),
             .text = text.done(),
             .toc = std.fmt.alloc(self.gpa, "<h2>On this page</h2><ul>{s}</ul>", .{toc.done()}),
@@ -73,13 +88,47 @@ pub const Site = struct {
         });
     };
 
+    // `start` is what comes before the topics.
+    pub const reference_page = fn(self: *const Site, start: Chapter) []const u8 {
+        const names: Names = .{ .site = self, .root = "../", .is_reference = true };
+        var contents: Html = .{ .gpa = self.gpa };
+        var text: Html = .{ .gpa = self.gpa };
+        for topic in self.topics {
+            contents.raw("<h2>");
+            contents.anchor(std.fmt.alloc(self.gpa, "#{s}", .{topic.file}), topic.name);
+            contents.raw("</h2><ul>");
+            text.raw(std.fmt.alloc(self.gpa, "<h2 id=\"{s}\">", .{topic.file}));
+            text.text(topic.name);
+            text.raw("</h2>");
+            text.block_of(names, topic.intro);
+            self.add_text(&text, &contents, names, topic);
+            contents.raw("</ul>");
+        }
+        text.raw(std.fmt.alloc(self.gpa, "<script type=\"module\" src=\"contents.js?v={s}\"></script>", .{self.version}));
+        return self.fill(start, .{
+            .name = "Omen reference",
+            .kind = "reference",
+            .place = .some(.reference),
+            .names = names,
+            .menu = "Contents",
+            .nav = contents.done(),
+            .text = text.done(),
+            .toc = "",
+            .after = "",
+        });
+    };
+
     pub const front_page = fn(self: *const Site, front: Chapter) []const u8 {
+        const names: Names = .{ .site = self, .root = "" };
         var toc: Html = .{ .gpa = self.gpa };
-        const text = self.text_of(front, "", &toc);
+        var text: Html = .{ .gpa = self.gpa };
+        self.add_text(&text, &toc, names, front);
         return self.fill(front, .{
             .name = "Omen, a small systems language",
             .kind = "front",
-            .root = "",
+            .place = .none,
+            .names = names,
+            .menu = "All pages",
             .nav = "",
             .text = text.done(),
             .toc = "",
@@ -87,24 +136,43 @@ pub const Site = struct {
         });
     };
 
+    // The heading in the reference that explains something.
+    const explained = fn(self: *const Site, name: []const u8) ?[]const u8 {
+        for topic in self.topics {
+            for block in topic.blocks {
+                const .heading(h) = block else { continue; };
+                if std.mem.eql(u8, plain_text(self.gpa, h.text), name) { return .some(id_of(self.gpa, name)); }
+            }
+        }
+        return .none;
+    };
+
     // For search.js of the docs. The addresses in there start from `std/`.
     pub const search_entries = fn(self: *const Site) []const u8 {
         var text: ArrayList(u8) = .empty;
         for chapter in self.chapters {
-            self.search_entry(&text, chapter.name, chapter, "");
-            for block in chapter.blocks {
-                const .heading(h) = block else { continue; };
-                const id = std.fmt.alloc(self.gpa, "#{s}", .{id_of(self.gpa, h.text)});
-                self.search_entry(&text, plain_text(self.gpa, h.text), chapter, id);
-            }
+            const page = std.fmt.alloc(self.gpa, "../guide/{s}.html", .{chapter.file});
+            self.add_entry(&text, chapter.name, "guide", page);
+            self.add_headings(&text, chapter, "guide", page);
+        }
+        for topic in self.topics {
+            self.add_entry(&text, topic.name, "reference", std.fmt.alloc(self.gpa, "../reference/#{s}", .{topic.file}));
+            self.add_headings(&text, topic, "reference", "../reference/");
         }
         return text.items;
     };
 
-    const search_entry = fn(self: *const Site, text: *ArrayList(u8), name: []const u8, chapter: Chapter, id: []const u8) void {
-        const address = std.fmt.alloc(self.gpa, "../guide/{s}.html{s}", .{ chapter.file, id });
-        text.append_slice(self.gpa, std.fmt.alloc(self.gpa, "[{s},\"guide\",{s}],\n", .{
-            html_.quoted(self.gpa, name), html_.quoted(self.gpa, address),
+    const add_headings = fn(self: *const Site, text: *ArrayList(u8), chapter: Chapter, kind: []const u8, page: []const u8) void {
+        for block in chapter.blocks {
+            const .heading(h) = block else { continue; };
+            const address = std.fmt.alloc(self.gpa, "{s}#{s}", .{ page, id_of(self.gpa, h.text) });
+            self.add_entry(text, plain_text(self.gpa, h.text), kind, address);
+        }
+    };
+
+    const add_entry = fn(self: *const Site, text: *ArrayList(u8), name: []const u8, kind: []const u8, address: []const u8) void {
+        text.append_slice(self.gpa, std.fmt.alloc(self.gpa, "[{s},\"{s}\",{s}],\n", .{
+            html_.quoted(self.gpa, name), kind, html_.quoted(self.gpa, address),
         }));
     };
 
@@ -113,7 +181,11 @@ pub const Site = struct {
     const Parts = struct {
         name: []const u8,
         kind: []const u8,
-        root: []const u8,
+        // None for the front page.
+        place: ?Place,
+        names: Names,
+        // What `nav` is called.
+        menu: []const u8,
         nav: []const u8,
         text: []const u8,
         toc: []const u8,
@@ -124,23 +196,23 @@ pub const Site = struct {
     const fill = fn(self: *const Site, chapter: Chapter, around: Parts) []const u8 {
         const gpa = self.gpa;
         var intro: Html = .{ .gpa = gpa };
-        const names: Names = .{ .site = self, .root = around.root };
-        intro.block_of(names, chapter.intro);
+        const root = around.names.root;
+        intro.block_of(around.names, chapter.intro);
         intro.raw(around.after);
         const .paragraph(about) = chapter.intro else { @panic("'parse' made sure of this"); };
-        const here: ?Place = if around.root.len == 0 { .none } else { .some(.guide) };
         const given: [_]struct { name: []const u8, value: []const u8 } = .{
             .{ .name = "name", .value = html_.escape(gpa, around.name) },
             .{ .name = "title", .value = html_.escape(gpa, chapter.name) },
             .{ .name = "about", .value = html_.escape(gpa, plain_text(gpa, about)) },
             .{ .name = "kind", .value = around.kind },
-            .{ .name = "home", .value = if around.root.len == 0 { "./" } else { around.root } },
-            .{ .name = "links", .value = links(gpa, around.root, here) },
+            .{ .name = "home", .value = if root.len == 0 { "./" } else { root } },
+            .{ .name = "links", .value = links(gpa, root, around.place) },
             .{ .name = "intro", .value = intro.done() },
+            .{ .name = "menu", .value = around.menu },
             .{ .name = "nav", .value = around.nav },
             .{ .name = "toc", .value = around.toc },
             .{ .name = "version", .value = self.version },
-            .{ .name = "root", .value = around.root },
+            .{ .name = "root", .value = root },
             // The last one, since code can have anything in it.
             .{ .name = "text", .value = around.text },
         };
@@ -153,9 +225,10 @@ pub const Site = struct {
         var html: Html = .{ .gpa = self.gpa };
         var part: []const u8 = "";
         for chapter in self.chapters {
-            if !std.mem.eql(u8, chapter.part, part) {
+            const .some(around) = chapter.part else { continue; };
+            if !std.mem.eql(u8, around.name, part) {
                 if part.len > 0 { html.raw("</ul>"); }
-                part = chapter.part;
+                part = around.name;
                 html.raw("<h2>");
                 html.text(part);
                 html.raw("</h2><ul>");
@@ -174,17 +247,20 @@ pub const Site = struct {
         html.raw("</b></span>");
     };
 
-    const text_of = fn(self: *const Site, chapter: Chapter, root: []const u8, toc: *Html) Html {
-        var html: Html = .{ .gpa = self.gpa };
-        const names: Names = .{ .site = self, .root = root };
+    // Without its name and its intro. The headings also go into `toc`.
+    const add_text = fn(self: *const Site, html: *Html, toc: *Html, names: Names, chapter: Chapter) void {
         for block, i in chapter.blocks, 0.. {
             if const .heading(h) = block {
-                const tag = if h.level > 2 { "h3" } else { "h2" };
+                const is_entry = h.level > 2;
+                // In the reference, the topics are above them.
+                const tag = if names.is_reference { if is_entry { "h4" } else { "h3" } } else if is_entry { "h3" } else { "h2" };
                 const id = id_of(self.gpa, h.text);
                 html.raw(std.fmt.alloc(self.gpa, "<{s} id=\"{s}\">", .{ tag, id }));
                 html.pieces(names, h.text);
                 html.raw(std.fmt.alloc(self.gpa, "</{s}>", .{tag}));
-                if h.level == 2 { toc.entry(std.fmt.alloc(self.gpa, "#{s}", .{id}), plain_text(self.gpa, h.text), false, false); }
+                if !is_entry || names.is_reference {
+                    toc.entry(std.fmt.alloc(self.gpa, "#{s}", .{id}), plain_text(self.gpa, h.text), is_entry, false);
+                }
                 continue;
             }
             const .code(c) = block else { html.block_of(names, block); continue; };
@@ -197,7 +273,7 @@ pub const Site = struct {
                 html.raw("</pre>");
                 continue;
             }
-            html.raw(std.fmt.alloc(self.gpa, "<div class=\"example\" data-program data-sandbox=\"{s}play/\"", .{root}));
+            html.raw(std.fmt.alloc(self.gpa, "<div class=\"example\" data-program data-sandbox=\"{s}play/\"", .{names.root}));
             html.raw(if is_broken { " data-broken>" } else { ">" });
             html.raw("<pre class=\"look\">");
             html.code(c.text, 0, &.{});
@@ -209,7 +285,6 @@ pub const Site = struct {
             }
             html.raw("</div>");
         }
-        return html;
     };
 };
 
@@ -219,14 +294,21 @@ const output_after = fn(blocks: []const markdown.Block, index: usize) ?[]const u
     return if std.mem.eql(u8, c.language, "output") { .some(c.text) } else { .none };
 };
 
-// Finds the names of std in the text of a chapter, like `std.ArrayList`.
+// Finds what the text of a chapter names, like `std.ArrayList` or `@cast`.
 const Names = struct {
     site: *const Site,
     root: []const u8,
+    // Whether this is in the reference itself.
+    is_reference: bool = false,
 
     pub const look_up = fn(self: Names, name: []const u8) ?[]const u8 {
-        if !string.starts_with(name, "std.") { return .none; }
         const gpa = self.site.gpa;
+        if string.starts_with(name, "@") {
+            const id = try(.some) self.site.explained(name);
+            if self.is_reference { return .some(std.fmt.alloc(gpa, "#{s}", .{id})); }
+            return .some(std.fmt.alloc(gpa, "{s}reference/#{s}", .{ self.root, id }));
+        }
+        if !string.starts_with(name, "std.") { return .none; }
         const entry = try(.some) string.cut(self.site.index, std.fmt.alloc(gpa, "[{s},", .{html_.quoted(gpa, name)}));
         // The kind comes first, and then the address.
         const rest = try(.some) string.cut(entry.after, ",\"");
@@ -237,12 +319,13 @@ const Names = struct {
 
 // ---- Links ----
 
-pub const Place = enum { guide, library, sandbox };
+pub const Place = enum { guide, reference, library, sandbox };
 
 // The ones at the top of every page. `root` leads to the front page.
 pub const links = fn(gpa: Allocator, root: []const u8, here: ?Place) []const u8 {
     const all: [_]struct { place: Place, name: []const u8, address: []const u8 } = .{
         .{ .place = .guide, .name = "Guide", .address = "guide/first-program.html" },
+        .{ .place = .reference, .name = "Reference", .address = "reference/" },
         .{ .place = .library, .name = "Library", .address = "std/" },
         .{ .place = .sandbox, .name = "Sandbox", .address = "play/" },
     };
@@ -258,9 +341,10 @@ pub const links = fn(gpa: Allocator, root: []const u8, here: ?Place) []const u8 
 
 const address_of = fn(gpa: Allocator, chapter: Chapter) []const u8 { return std.fmt.alloc(gpa, "{s}.html", .{chapter.file}); };
 
-// "Run a function early" is at `#run-a-function-early`.
+// "Run a function early" is at `#run-a-function-early`, and "`@cast`" at `#cast`.
 const id_of = fn(gpa: Allocator, heading: []const u8) []const u8 {
-    return html_.slug(gpa, string.to_lower(gpa, plain_text(gpa, heading)));
+    const name = plain_text(gpa, heading);
+    return html_.slug(gpa, string.to_lower(gpa, if string.starts_with(name, "@") { name[1..] } else { name }));
 };
 
 const plain_text = fn(gpa: Allocator, text: []const u8) []const u8 {
@@ -274,3 +358,37 @@ const plain_text = fn(gpa: Allocator, text: []const u8) []const u8 {
     }
     return result.items;
 };
+
+test "the reference has every function with an '@'" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const page = @embedFile("reference/at-functions.md");
+    const .@"enum"(functions) = @typeInfo(Builtin) else { @compileError("expected an enum"); };
+    comptime for one in functions.fields {
+        // In the list at the top, and as an entry.
+        check_has(page, "\n| `@" ++ one.name ++ "` |");
+        check_has(page, "\n### `@" ++ one.name ++ "`\n");
+    }
+    var count: usize = 0;
+    for block in markdown.parse(arena.allocator(), page) { if const .heading(h) = block { if h.level == 3 { count += 1; } } }
+    @expectEqual(count, functions.fields.len);
+
+    const .@"union"(kinds) = @typeInfo(std.TypeInfo) else { @compileError("expected a union"); };
+    comptime for one in kinds.fields { check_has(page, "\n| `." ++ one.name ++ "` |"); }
+}
+
+const check_has = fn(page: []const u8, text: []const u8) void {
+    if string.contains(page, text) { return; }
+    std.debug.print("the reference doesn't have '{s}'\n", .{string.trim(text)});
+    @panic("it has to be complete");
+};
+
+test "the reference has every type with a name" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const .some(list) = string.cut(@embedFile("reference/types.md"), "And these are made") else { @panic("it has a list"); };
+    const names = checker.built_in_types(gpa, .int(.{ .is_signed = false, .bits = 64, .is_size = true }));
+    var each = names.iterator();
+    while const .some(entry) = each.next() { check_has(list.before, std.fmt.alloc(gpa, "`{s}`", .{entry.key})); }
+}

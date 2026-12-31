@@ -67,7 +67,7 @@ tests/bare/wrong/builtins.omen:26:18: error: this number is too big
 tests/bare/wrong/builtins.omen:27:19: error: this never finishes, so it has no type
     const W = @TypeOf(never());
                       ^^^^^^^
-tests/bare/wrong/builtins.omen:28:11: error: '@This' takes no arguments
+tests/bare/wrong/builtins.omen:28:11: error: '@This' takes 0 argument(s), found 1
     const X = @This(5);
               ^^^^^^^^
 tests/bare/wrong/builtins.omen:29:11: error: '@This' has to be called

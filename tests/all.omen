@@ -64,6 +64,9 @@ const add_all = fn(self: *Tests) void {
     // The files in the folder, instead of the ones in the compiler.
     self.add(.{ .arguments = &.{ "test", "std/fs.omen" }, .stdout = .contains(&.{" passed\n"}) });
 
+    // Whether the reference on the website has everything.
+    self.add(.{ .arguments = &.{ "test", "site/guide.omen" }, .stdout = .contains(&.{" passed\n"}) });
+
     // Whole programs.
     for path in self.files("tests/run") { self.add(.{ .arguments = self.list(&.{ "run", path }), .stdout = self.comments(path) }); }
     for path in self.files("tests/panic") {

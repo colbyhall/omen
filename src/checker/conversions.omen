@@ -244,7 +244,8 @@ pub const int_value = fn(self: *Checker, span: Span, t: Type, value: Number) Che
 
 // ---- Builtins ----
 
-const Builtin = enum {
+pub const Builtin = enum {
+    This,
     import,
     cast,
     truncate,
@@ -282,17 +283,18 @@ const builtin_named = fn(name: []const u8) ?Builtin {
 };
 
 pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args: []const *ast.Expr, expected: ?Type) Checked(*Node) {
-    if std.mem.eql(u8, name, "This") { return check_this(self, span, args); }
     const .some(builtin) = builtin_named(name) else {
         return .err(self.fail(span, "'@{s}' is unknown or not supported by the compiler yet", .{name}));
     };
     const count: usize = switch builtin {
         .cast | .truncate | .bitCast | .ptrCast | .field | .variant | .Enum | .call | .hasDecl | .expectEqual => 2,
+        .This => 0,
         _ => 1,
     };
     if args.len != count { return .err(self.fail(span, "'@{s}' takes {d} argument(s), found {d}", .{ name, count, args.len })); }
 
     switch builtin {
+        .This => return check_this(self, span),
         .import => return .ok(self.constant(span, .type, .type(try(.ok) self.import(span, try(.ok) self.known_string(args[0]))))),
         .TypeOf => {
             const value = try(.ok) self.check_expr(args[0], .none);
@@ -380,8 +382,7 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
     }
 };
 
-const check_this = fn(self: *Checker, span: Span, args: []const *ast.Expr) Checked(*Node) {
-    if args.len != 0 { return .err(self.fail(span, "'@This' takes no arguments", .{})); }
+const check_this = fn(self: *Checker, span: Span) Checked(*Node) {
     var scope = self.context.scope;
     while true {
         if const .some(container) = scope.container { return .ok(self.constant(span, .type, .type(.container(container)))); }

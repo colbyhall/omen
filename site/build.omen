@@ -2,8 +2,9 @@
 //
 //   ./omen-out/omen run site/build.omen
 //
-// `guide/` has the chapters of site/guide/, `std/` the pages of `omen docs`, and `play/` is
-// the sandbox. They all use the compiler, the editor and the style from `std/`.
+// `guide/` has the chapters in site/guide/, `reference/` is one page with everything in
+// site/reference/, `std/` has the pages of `omen docs`, and `play/` is the sandbox. They all
+// use the compiler, the editor and the style from `std/`.
 
 const std = @import("std");
 const guide = @import("guide.omen");
@@ -24,18 +25,26 @@ const main = fn() void {
     run(gpa, &.{ omen, "build", "src/web.omen", "--target", "wasm32-web", "-o", compiler });
     run(gpa, &.{ omen, "docs", "std", "--live", compiler });
 
-    const version = version_of(gpa, &.{ from, "examples", "site/play", "site/guide", "site" });
+    const version = version_of(gpa, &.{ from, "examples", "site/play", "site/guide", "site/reference", "site" });
     var index = read(gpa, path_in(gpa, from, "search.js"));
-    const site_: guide.Site = .{ .gpa = gpa, .chapters = read_chapters(gpa), .index = index, .version = version };
+    const site_: guide.Site = .{
+        .gpa = gpa,
+        .chapters = read_chapters(gpa),
+        .topics = read_topics(gpa),
+        .index = index,
+        .version = version,
+    };
 
-    // The guide and the front page.
+    // The guide, the reference and the front page.
     for chapter, i in site_.chapters, 0.. {
         write(gpa, std.fmt.alloc(gpa, "guide/{s}.html", .{chapter.file}), site_.page_of(i));
     }
     write(gpa, "guide/guide.css", read(gpa, "site/guide/guide.css"));
-    write(gpa, "index.html", site_.front_page(read_chapter(gpa, "site/front.md", "")));
+    write(gpa, "reference/index.html", site_.reference_page(read_chapter(gpa, "site/reference.md", .none)));
+    write(gpa, "reference/contents.js", read(gpa, "site/reference/contents.js"));
+    write(gpa, "index.html", site_.front_page(read_chapter(gpa, "site/front.md", .none)));
 
-    // The docs of std. The search there also finds the guide.
+    // The docs of std. The search there also finds the guide and the reference.
     for name in names_in(gpa, from) {
         const text = read(gpa, path_in(gpa, from, name));
         write(gpa, path_in(gpa, "std", name), if string.ends_with(name, ".html") { std_page(gpa, name, text, version) } else { text });
@@ -68,12 +77,22 @@ const version_of = fn(gpa: Allocator, folders: []const []const u8) []const u8 {
 const read_chapters = fn(gpa: Allocator) []const guide.Chapter {
     var chapters: std.ArrayList(guide.Chapter) = .empty;
     for part in guide.parts {
-        for file in part.chapters { chapters.append(gpa, read_chapter(gpa, std.fmt.alloc(gpa, "site/guide/{s}.md", .{file}), part.name)); }
+        for file in part.chapters {
+            chapters.append(gpa, read_chapter(gpa, std.fmt.alloc(gpa, "site/guide/{s}.md", .{file}), .some(part)));
+        }
     }
     return chapters.items;
 };
 
-const read_chapter = fn(gpa: Allocator, path: []const u8, part: []const u8) guide.Chapter {
+const read_topics = fn(gpa: Allocator) []const guide.Chapter {
+    var topics: std.ArrayList(guide.Chapter) = .empty;
+    for file in guide.topics {
+        topics.append(gpa, read_chapter(gpa, std.fmt.alloc(gpa, "site/reference/{s}.md", .{file}), .none));
+    }
+    return topics.items;
+};
+
+const read_chapter = fn(gpa: Allocator, path: []const u8, part: ?guide.Part) guide.Chapter {
     const .some(slash) = string.find_last(path, "/") else { @panic("it is in a folder"); };
     const file = path[slash + 1..path.len - ".md".len];
     const .some(chapter) = guide.parse(gpa, file, part, read(gpa, path)) else {

@@ -97,5 +97,5 @@ footer a{text-decoration-color:currentColor}footer a:hover{color:inherit}
 .menu{display:block;border-bottom:1px solid var(--line);margin:0 -20px 26px;padding:0 20px}.menu summary{min-height:48px;display:flex;align-items:center;font-weight:600;cursor:pointer}.menu summary::after{content:"+";margin-left:auto;font-size:22px}.menu[open] summary::after{content:"–"}
 .menu .in{columns:2;column-gap:24px;padding-bottom:18px;font-size:16px}.menu h2{font-size:15px;margin:0 0 4px;break-after:avoid}.menu ul{list-style:none;margin:0 0 14px;padding:0}.menu li{color:var(--soft)}.menu li>*{display:block;padding:6px 0}.menu [aria-current]{font-weight:700;color:var(--red)}.menu .m{font-family:var(--mono);font-size:14px}
 main{padding-top:0}}
-@media(max-width:560px){.top>div{flex-wrap:wrap;padding-block:4px 10px;gap:0 18px}.top .find{flex:1 0 100%}.top{position:static}html{scroll-padding-top:16px}}
+@media(max-width:560px){.top>div{flex-wrap:wrap;padding-block:4px 10px;gap:0 18px}.top .name{order:-2}.top .find{order:-1;flex:1 1 calc(100% - 150px)}.top{position:static}html{scroll-padding-top:16px}}
 @media(prefers-reduced-motion:no-preference){html:focus-within{scroll-behavior:smooth}.flock g{animation:drift 9s ease-in-out infinite alternate}.flock g:nth-child(2n){animation-duration:13s}@keyframes drift{to{translate:-14px 7px}}}

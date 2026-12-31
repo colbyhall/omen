@@ -70,7 +70,7 @@ pub const check = fn(gpa: Allocator, files: *Files) std.Result(typed.Program, []
     return .ok(program);
 };
 
-const built_in_types = fn(gpa: Allocator, usize_type: Type) HashMap([]const u8, Type) {
+pub const built_in_types = fn(gpa: Allocator, usize_type: Type) HashMap([]const u8, Type) {
     const .int(size) = usize_type else { @panic("a size is a whole number"); };
     const Named = struct { name: []const u8, type: Type };
     const all: [_]Named = .{
