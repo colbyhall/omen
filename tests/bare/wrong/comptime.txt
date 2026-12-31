@@ -55,9 +55,9 @@ tests/bare/wrong/comptime.omen:24:79: error: there is no item 9, since the lengt
 tests/bare/wrong/comptime.omen:25:12: note: needed here
     const c9 = at_array(9);
                ^^^^^^^^^^^
-tests/bare/wrong/comptime.omen:26:60: error: there is no item 2, since the length is 2
+tests/bare/wrong/comptime.omen:26:58: error: there is no item 2, since the length is 2
     const at_many = fn(p: [*]const u8, i: usize) u8 { return p[i]; };
-                                                               ^
+                                                             ^^^^
 tests/bare/wrong/comptime.omen:27:13: note: needed here
     const c10 = at_many("abc"[1..].ptr, 2);
                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -79,9 +79,9 @@ tests/bare/wrong/comptime.omen:31:88: error: this slice has no room for 3 item(s
 tests/bare/wrong/comptime.omen:32:13: note: needed here
     const c13 = longer();
                 ^^^^^^^^
-tests/bare/wrong/comptime.omen:34:52: error: division by zero
+tests/bare/wrong/comptime.omen:34:48: error: division by zero
     const divide = fn(a: i32, b: i32) i32 { return a / b + a % b; };
-                                                       ^
+                                                   ^^^^^
 tests/bare/wrong/comptime.omen:35:13: note: needed here
     const c14 = divide(1, 0);
                 ^^^^^^^^^^^^
@@ -97,15 +97,15 @@ tests/bare/wrong/comptime.omen:36:42: error: 256 doesn't fit in u8
 tests/bare/wrong/comptime.omen:110:22: note: needed here
     comptime { const n = add(255, 1); }
                          ^^^^^^^^^^^
-tests/bare/wrong/comptime.omen:38:50: error: can't shift u8 by 8 bits
+tests/bare/wrong/comptime.omen:38:45: error: can't shift u8 by 8 bits
     const shift = fn(a: u8, b: i32) u8 { return a << b; };
-                                                     ^
+                                                ^^^^^^
 tests/bare/wrong/comptime.omen:39:13: note: needed here
     const c16 = shift(1, 8);
                 ^^^^^^^^^^^
-tests/bare/wrong/comptime.omen:38:50: error: can't shift u8 by -1 bits
+tests/bare/wrong/comptime.omen:38:45: error: can't shift u8 by -1 bits
     const shift = fn(a: u8, b: i32) u8 { return a << b; };
-                                                     ^
+                                                ^^^^^^
 tests/bare/wrong/comptime.omen:40:13: note: needed here
     const c17 = shift(1, -1);
                 ^^^^^^^^^^^^

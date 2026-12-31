@@ -660,22 +660,27 @@ const Writer = struct {
             .param(_) => @panic("these are only at the start"),
             .var_(name) => self.declare(pointee(step.type), self.variable(name, n)),
             .store(s) => self.line("{s} = {s};", .{ self.target(s.to), self.value(s.value) }),
-            .undefine(at) => self.line("RT_UNDEFINED({s});", .{self.target(at)}),
+            .undefine(at) => self.undefine(self.child_of(at), self.target(at)),
+            .undefined_ => {
+                const name = self.format("t{d}", .{n});
+                self.declare(step.type, name);
+                self.undefine(step.type, name);
+            },
             .splat(one) => {
                 const .array(array) = step.type else { @panic("only arrays are filled"); };
                 self.declare(step.type, self.format("t{d}", .{n}));
                 self.line("for (uint64_t i = 0; i < {d}; i++) t{d}.items[i] = {s};", .{ array.len, n, self.value(one) });
             },
-            .check_index(c) => self.line("rt_index({s}, {s}, {s});", .{ self.value(c.index), self.value(c.len), self.g.place(step.position) }),
+            .check_index(c) => self.line("rt_index({s}, {s}, {s});", .{ self.value(c.index), self.value(c.len), self.g.place(step.span.start) }),
             .check_slice(c) => {
-                const place = self.g.place(step.position);
+                const place = self.g.place(step.span.start);
                 self.line("rt_check_part({s}, {s}, {s}, {s});", .{ self.value(c.start), self.value(c.end), self.value(c.len), place });
             },
-            .check_aligned(c) => self.line("rt_aligned({s}, {d}, {s});", .{ self.value(c.pointer), c.alignment, self.g.place(step.position) }),
-            .check_enum(one) => self.line("{s};", .{self.g.check_enums(self.type_of(one), self.value(one), self.g.place(step.position))}),
+            .check_aligned(c) => self.line("rt_aligned({s}, {d}, {s});", .{ self.value(c.pointer), c.alignment, self.g.place(step.span.start) }),
+            .check_enum(one) => self.line("{s};", .{self.g.check_enums(self.type_of(one), self.value(one), self.g.place(step.span.start))}),
             .panic(message) => {
                 const text = self.value(message);
-                self.line("rt_panic_text({s}.ptr, {s}.len, {s});", .{ text, text, self.g.place(step.position) });
+                self.line("rt_panic_text({s}.ptr, {s}.len, {s});", .{ text, text, self.g.place(step.span.start) });
             },
             .block(inside) => {
                 self.line("{{", .{});
@@ -708,9 +713,16 @@ const Writer = struct {
             .return_(result) => if result.is_none() { self.line("return;", .{}); } else { self.line("return {s};", .{self.value(result)}); },
             .unreachable => self.line("__builtin_unreachable();", .{}),
             .call(_) | .call_value(_) => self.write_call(n, step),
+            .unexpected => {},
             _ => self.set(n, step.type, self.expression(step)),
         }
         return n + 1;
+    };
+
+    const undefine = fn(self: *Writer, t: Type, place: []const u8) void {
+        // Nothing else can be in a `bool`, so any value has to be one of these.
+        if t == .bool { return self.line("{s} = true;", .{place}); }
+        self.line("RT_UNDEFINED({s});", .{place});
     };
 
     const set = fn(self: *Writer, n: u32, t: Type, text: []const u8) void {
@@ -901,7 +913,7 @@ const Writer = struct {
             .add | .sub | .mul | .div | .rem | .shift_left | .shift_right => true,
             _ => false,
         };
-        const place = if can_stop { self.format(", {s}", .{self.g.place(step.position)}) } else { "" };
+        const place = if can_stop { self.format(", {s}", .{self.g.place(step.span.start)}) } else { "" };
         return self.format("rt_{s}_{s}({s}, {s}{s})", .{ helper, t.to_text(self.g.gpa), left, right, place });
     };
 
@@ -909,7 +921,7 @@ const Writer = struct {
     const cast = fn(self: *Writer, step: ir.Step, from: Type, given: []const u8) []const u8 {
         const t = step.type;
         if t == .float { return self.format("({s}){s}", .{ self.g.c_type(t), given }); }
-        const place = self.g.place(step.position);
+        const place = self.g.place(step.span.start);
         const name = t.to_text(self.g.gpa);
         const stored = switch from {
             .int(int) => int,

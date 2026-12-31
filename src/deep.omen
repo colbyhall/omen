@@ -1,5 +1,5 @@
-// Runs something with a lot of stack. Nested code, and code that runs while compiling,
-// can go deeper than the normal stack has room for.
+// Runs something with a lot of stack, since nested code can go deeper than the normal
+// stack has room for.
 
 const std = @import("std");
 

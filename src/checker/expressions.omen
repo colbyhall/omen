@@ -37,7 +37,7 @@ pub const return_type = fn(self: *Checker, expr: *const ast.Expr) Checked(Type) 
     return self.known_type(value);
 };
 
-pub const known_type = fn(self: *Checker, value: *const Node) Checked(Type) {
+pub const known_type = fn(self: *Checker, value: *Node) Checked(Type) {
     const .type(t) = try(.ok) self.value_of(value) else { @panic("expected a type"); };
     return .ok(t);
 };

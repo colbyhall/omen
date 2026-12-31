@@ -23,34 +23,51 @@ const Ref = ir.Ref;
 const Type = typed.Type;
 const Value = typed.Value;
 
-// Nothing is freed, so `gpa` should be an arena.
+// Nothing is freed by any of these, so `gpa` should be an arena.
 pub const program = fn(gpa: Allocator, source: typed.Program) ir.Program {
     var functions: ArrayList(ir.Function) = .empty;
     var next_id = source.next_id;
     for function in source.functions {
-        if function.extern_name != .none { continue; }
-        var addressed: HashMap(*Local, bool) = .empty;
-        while true {
-            const known = addressed.count;
-            var lowering: Lowering = .{ .gpa = gpa, .function = function, .addressed = addressed, .next_id = next_id };
-            lowering.run();
-            next_id = lowering.next_id;
-            addressed = lowering.addressed;
-            // This found a constant that needs an address, so it has to be in a `var` from
-            // the start.
-            if addressed.count > known { continue; }
-            functions.append(gpa, .{
-                .source = function,
-                .steps = lowering.steps.items,
-                .constants = lowering.constants.items,
-                .refs = lowering.refs.items,
-                .arms = lowering.arms.items,
-                .cases = lowering.cases.items,
-            });
-            break;
-        }
+        if function.extern_name == .none { functions.append(gpa, lower(gpa, function, .program, &next_id)); }
     }
     return .{ .source = source, .functions = functions.items };
+};
+
+// For running a function while compiling. `next_id` is the first id that nothing has yet.
+pub const known_function = fn(gpa: Allocator, source: *const typed.Function, next_id: *u32) ir.Function {
+    return lower(gpa, source, .function, next_id);
+};
+
+// A function that returns the value of `node`.
+pub const expression = fn(gpa: Allocator, node: *typed.Node, next_id: *u32) ir.Function {
+    const source = gpa.create(typed.Function);
+    source.* = .{ .id = 0, .name = "", .return_type = node.type, .body = .some(node) };
+    return lower(gpa, source, .expression, next_id);
+};
+
+// What the steps are for: the program, or running something while compiling.
+const Purpose = enum { program, function, expression };
+
+const lower = fn(gpa: Allocator, function: *const typed.Function, purpose: Purpose, next_id: *u32) ir.Function {
+    var addressed: HashMap(*Local, bool) = .empty;
+    while true {
+        const known = addressed.count;
+        var lowering: Lowering = .{ .gpa = gpa, .function = function, .purpose = purpose, .addressed = addressed, .next_id = next_id };
+        lowering.run();
+        addressed = lowering.addressed;
+        // This found a constant that needs an address, so it has to be in a `var` from
+        // the start.
+        if addressed.count > known { continue; }
+        return .{
+            .source = function,
+            .steps = lowering.steps.items,
+            .constants = lowering.constants.items,
+            .constant_spans = lowering.constant_spans.items,
+            .refs = lowering.refs.items,
+            .arms = lowering.arms.items,
+            .cases = lowering.cases.items,
+        };
+    }
 };
 
 // Something that is in memory, or only a value.
@@ -87,8 +104,12 @@ const Branches = struct {
 const Lowering = struct {
     gpa: Allocator,
     function: *const typed.Function,
+    purpose: Purpose,
+    // What is being turned into steps.
+    at: ast.Span = .{ .start = 0, .end = 0 },
     steps: ArrayList(ir.Step) = .empty,
     constants: ArrayList(typed.Constant) = .empty,
+    constant_spans: ArrayList(ast.Span) = .empty,
     refs: ArrayList(Ref) = .empty,
     arms: ArrayList(ir.Arm) = .empty,
     cases: ArrayList(ir.Case) = .empty,
@@ -110,7 +131,9 @@ const Lowering = struct {
     prepared: HashMap(*Local, bool) = .empty,
 
     pointers: HashMap(Type.Pointer, Type) = .empty,
-    next_id: u32,
+    // The enums with the variants of unions that don't have one from the checker yet.
+    tags: HashMap(*typed.Container, Type) = .empty,
+    next_id: *u32,
 
     const run = fn(self: *Lowering) void {
         const .some(body) = self.function.body else { @panic("this function wasn't checked"); };
@@ -123,16 +146,17 @@ const Lowering = struct {
             const .some(param) = self.values.get(local) else { @panic("it was just added"); };
             if self.needs_address(local) { self.bind(local, param, start); }
         }
-        _ = self.eval(body);
+        const result = self.eval(body);
         if self.function.return_type == .noreturn { self.stop_here(body.span); }
-        self.finish(.return_(.none), body.span);
+        // Only `return` gives a function its value.
+        self.finish(.return_(if self.purpose == .expression { result } else { .none }), body.span);
     };
 
     // ---- Steps ----
 
     const emit = fn(self: *Lowering, kind: Kind, t: Type, span: ast.Span) Ref {
         if self.has_ended { return .none; }
-        self.steps.append(self.gpa, .{ .kind = kind, .type = t, .position = span.start });
+        self.steps.append(self.gpa, .{ .kind = kind, .type = t, .span = span });
         if t == .noreturn { self.has_ended = true; }
         return if t == .void || t == .noreturn { .none } else { .of_step(self.steps.items.len - 1) };
     };
@@ -149,6 +173,7 @@ const Lowering = struct {
     const constant = fn(self: *Lowering, t: Type, found: Value) Ref {
         if self.has_ended { return .none; }
         self.constants.append(self.gpa, .{ .type = t, .value = found });
+        self.constant_spans.append(self.gpa, self.at);
         return .of_constant(self.constants.items.len - 1);
     };
 
@@ -278,7 +303,7 @@ const Lowering = struct {
     const begin_condition = fn(self: *Lowering, node: *const Node) Branches {
         const .matches(matches) = node.kind else { return self.begin_if(self.eval(node), node.span); };
         const place = self.find_for(matches.operand, matches.pattern.*);
-        return self.begin_match(matches.pattern.*, place, matches.operand.type, node.span);
+        return self.begin_match(matches.pattern.*, place, matches.operand.type, matches.operand.span);
     };
 
     // ---- Locals ----
@@ -313,8 +338,10 @@ const Lowering = struct {
         switch node.kind {
             .local(local) => {
                 if const .some(at) = self.addresses.get(local) { return .at(at); }
-                const .some(found) = self.values.get(local) else { @panic("a local is declared before it is used"); };
-                return .value(found);
+                if const .some(found) = self.values.get(local) { return .value(found); }
+                // It is from the function around code that runs while compiling.
+                self.finish(.mistake(std.fmt.alloc(self.gpa, "'{s}' isn't known while compiling", .{local.name})), span);
+                return .value(.none);
             },
             .global(global) => return .at(self.constant(self.pointer_to(global.type, false), .global(global))),
             .field(f) => switch self.find(f.base) {
@@ -427,20 +454,23 @@ const Lowering = struct {
     const tag_type = fn(self: *Lowering, t: Type) Type {
         const .container(container) = t else { @panic("only unions have a tag"); };
         if const .some(found) = container.tag_enum { return found; }
+        if const .some(found) = self.tags.get(container) { return found; }
         const fields = self.gpa.alloc(typed.Container.Field, container.fields.len);
         for *field, from in fields, container.fields {
             field.* = .{ .name = from.name, .type = .void, .tag_value = from.tag_value };
         }
         const made = self.gpa.create(typed.Container);
         made.* = .{
-            .id = self.next_id,
+            .id = self.next_id.*,
             .name = std.fmt.alloc(self.gpa, "Tag({s})", .{t.to_text(self.gpa)}),
             .kind = .@"enum",
             .fields = fields,
             .tag = container.tag,
         };
-        self.next_id += 1;
-        container.tag_enum = .some(.container(made));
+        self.next_id.* += 1;
+        // While compiling, `@tag` can still ask for one with everything that a type has.
+        if self.purpose == .program { container.tag_enum = .some(.container(made)); }
+        self.tags.put(self.gpa, container, .container(made));
         return .container(made);
     };
 
@@ -473,7 +503,8 @@ const Lowering = struct {
                 for one in patterns[1..] { result = self.math(.either, result, self.flat_test(one, subject, span), .bool, span); }
                 return result;
             },
-            .any | .bind(_) | .type(_) => @panic("this isn't tested while the program runs"),
+            .type(wanted) => return self.compare(.equal, subject, self.constant(t, .type(wanted)), span),
+            .any | .bind(_) => @panic("this always matches"),
         }
     };
 
@@ -552,6 +583,7 @@ const Lowering = struct {
     // Adds the steps for `node`, and returns its value.
     const eval = fn(self: *Lowering, node: *const Node) Ref {
         if self.has_ended { return .none; }
+        self.at = node.span;
         const result = self.eval_inner(node);
         if node.type == .noreturn { self.stop_here(node.span); }
         return result;
@@ -567,9 +599,9 @@ const Lowering = struct {
         const span = node.span;
         const t = node.type;
         switch node.kind {
-            .undefined_ => return self.undefined_value(t, span),
+            .undefined_ => return self.emit(.undefined_, t, span),
             .constant(found) => return switch found {
-                .undefined_ => self.undefined_value(t, span),
+                .undefined_ => self.emit(.undefined_, t, span),
                 .void => .none,
                 _ => self.constant(t, found),
             },
@@ -661,7 +693,10 @@ const Lowering = struct {
                 self.finish(.panic(self.eval(operand)), span);
                 return .none;
             },
-            .unexpected(call) => return self.eval(call),
+            .unexpected(call) => {
+                self.add(.unexpected, span);
+                return self.eval(call);
+            },
             .if_(branches) => return self.eval_if(node, branches),
             .block(block) => return self.eval_block(node, block),
             .switch_(switch_) => return self.eval_switch(node, switch_),
@@ -670,16 +705,19 @@ const Lowering = struct {
                 return .none;
             },
             .matches(_) => @panic("a pattern is only used as a condition"),
-            .concat(_) | .compile_error(_) | .box(_) | .make_type(_) => @panic("this only exists while compiling"),
+            .concat(sides) => {
+                const left = self.eval(sides.left);
+                return self.emit(.concat(.{ .left = left, .right = self.eval(sides.right) }), t, span);
+            },
+            .box(operand) => return self.emit(.box(self.eval(operand)), t, span),
+            .make_type(source) => {
+                return self.emit(.make_type(.{ .kind = source.kind, .tag = source.tag, .fields = self.eval(source.fields) }), t, span);
+            },
+            .compile_error(operand) => {
+                self.finish(.compile_error(self.eval(operand)), span);
+                return .none;
+            },
         }
-    };
-
-    const undefined_value = fn(self: *Lowering, t: Type, span: ast.Span) Ref {
-        // Nothing else can be in a `bool`, so any value has to be one of these.
-        if t == .bool { return self.constant(t, .bool(true)); }
-        const at = self.new_var("", t, span);
-        self.add(.undefine(at), span);
-        return self.emit(.load(at), t, span);
     };
 
     // The same bits as another type.
@@ -826,10 +864,15 @@ const Lowering = struct {
         }
     };
 
-    const target_of = fn(self: *const Lowering, target: typed.Target) Target {
+    // None if that is outside of the code that runs while compiling.
+    const target_of = fn(self: *const Lowering, target: typed.Target) ?Target {
         const id = switch target { .block(block) => block.id, .loop(loop) => loop.id, .switch_(switch_) => switch_.id };
-        const .some(found) = self.targets.get(id) else { @panic("a jump goes to something around it"); };
-        return found;
+        return self.targets.get(id);
+    };
+
+    const leave_expression = fn(self: *Lowering) void {
+        const .some(body) = self.function.body else { @panic("this is what runs"); };
+        self.finish(.mistake("this runs while compiling, so it can't leave the code around it"), body.span);
     };
 
     // ---- `switch` ----
@@ -866,7 +909,7 @@ const Lowering = struct {
             self.flat_switch(source, place, result, span);
         } else {
             for arm in source.arms {
-                var branches = self.begin_match(arm.pattern, place, t, arm.body.span);
+                var branches = self.begin_match(arm.pattern, place, t, source.operand.span);
                 self.store_result(result, arm.body);
                 self.leave(step, arm.body.span);
                 self.begin_else(&branches, span);
@@ -896,7 +939,7 @@ const Lowering = struct {
 
     const flat_switch = fn(self: *Lowering, source: *const typed.Switch, place: Place, result: ?Ref, span: ast.Span) void {
         const t = source.operand.type;
-        const subject = self.tested(place, t, span);
+        const subject = self.tested(place, t, source.operand.span);
         const step = self.open(.switch_(.{ .value = subject, .arms = Lowering.nothing }), span);
         var arms: ArrayList(ir.Arm) = .empty;
         var goes_on = false;
@@ -935,7 +978,11 @@ const Lowering = struct {
                 const one = self.constant(t, .bool(b));
                 .{ .first = one, .last = one }
             },
-            .any | .bind(_) | .type(_) => @panic("this isn't a case"),
+            .type(wanted) => {
+                const one = self.constant(t, .type(wanted));
+                .{ .first = one, .last = one }
+            },
+            .any | .bind(_) => @panic("this isn't a case"),
         };
         self.cases.append(self.gpa, range);
     };
@@ -1061,7 +1108,7 @@ const Lowering = struct {
         switch statement {
             .declare(d) => {
                 const span = d.value.span;
-                if d.value.kind == .undefined_ && d.local.type != .bool {
+                if d.value.kind == .undefined_ {
                     const at = self.new_var(d.local.name, d.local.type, span);
                     self.addresses.put(self.gpa, d.local, at);
                     return self.add(.undefine(at), span);
@@ -1104,12 +1151,13 @@ const Lowering = struct {
                 const target = self.find(a.target);
                 if self.has_ended { return; }
                 const .at(at) = target else { @panic("only something in memory can change"); };
-                if a.value.kind == .undefined_ && a.value.type != .bool { return self.add(.undefine(at), span); }
+                if a.value.kind == .undefined_ { return self.add(.undefine(at), span); }
                 self.store(at, self.eval(a.value), span);
             },
             .expression(node) => _ = self.eval(node),
             .return_(node) => {
-                const nowhere: ast.Span = .{ .start = self.last_position(), .end = 0 };
+                if self.purpose == .expression { return self.leave_expression(); }
+                const nowhere = self.last_span();
                 const .some(found) = node else {
                     self.run_defers(0, .none, nowhere);
                     return self.finish(.return_(.none), nowhere);
@@ -1119,15 +1167,15 @@ const Lowering = struct {
                 self.finish(.return_(result), found.span);
             },
             .break_(b) => {
-                const target = self.target_of(b.target);
-                const span: ast.Span = .{ .start = self.last_position(), .end = 0 };
+                const .some(target) = self.target_of(b.target) else { return self.leave_expression(); };
+                const span = self.last_span();
                 if const .some(node) = b.value { self.store_result(target.result, node); }
                 self.run_defers(target.first_defer, .none, span);
                 self.leave(target.step, span);
             },
             .continue_(c) => {
-                const target = self.target_of(c.target);
-                const span: ast.Span = .{ .start = self.last_position(), .end = 0 };
+                const .some(target) = self.target_of(c.target) else { return self.leave_expression(); };
+                const span = self.last_span();
                 if const .some(node) = c.value { self.store_result(target.operand, node); }
                 self.run_defers(target.first_defer, .none, span);
                 self.finish(.repeat(target.step), span);
@@ -1136,10 +1184,10 @@ const Lowering = struct {
     };
 
     // These statements don't say where they are.
-    const last_position = fn(self: *const Lowering) u32 {
+    const last_span = fn(self: *const Lowering) ast.Span {
         const count = self.steps.items.len;
-        if count > 0 { return self.steps.items[count - 1].position; }
-        return if const .some(body) = self.function.body { body.span.start } else { 0 };
+        if count > 0 { return self.steps.items[count - 1].span; }
+        return if const .some(body) = self.function.body { body.span } else { self.at };
     };
 };
 
@@ -1162,6 +1210,7 @@ const is_flat = fn(pattern: Pattern) bool {
 // Whether some value matches both of these flat patterns.
 const overlap = fn(a: Pattern, b: Pattern) bool {
     if const .variant(x) = a { return if const .variant(y) = b { x.index == y.index } else { false }; }
+    if const .type(x) = a { return if const .type(y) = b { x.eql(y) } else { false }; }
     if const .bool(x) = a { return if const .bool(y) = b { x == y } else { false }; }
     const .range(x) = a else { return false; };
     const .range(y) = b else { return false; };

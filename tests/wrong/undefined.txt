@@ -58,7 +58,7 @@ tests/wrong/undefined.omen:26:73: error: this is used before it has a value
 tests/wrong/undefined.omen:27:70: error: this is used before it has a value
     const read_optional = comptime { var s: S = .{}; if const .some(x) = s.c { x } else { 0 } };
                                                                          ^^^
-tests/wrong/undefined.omen:28:62: error: this is used before it has a value
+tests/wrong/undefined.omen:28:62: error: 'x' is used before it has a value
     const read_switch = comptime { var x: u8 = undefined; switch x { 1 => 2, _ => 3 } };
                                                                  ^
 tests/wrong/undefined.omen:29:64: error: 'x' is used before it has a value

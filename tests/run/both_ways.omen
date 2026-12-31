@@ -1,0 +1,159 @@
+// The same code has to give the same result while compiling and in the program.
+
+const std = @import("std");
+const print = std.io.print;
+
+const Shape = union(enum) { circle: i32, box: struct { w: i32, h: i32 }, group: struct { left: *const Shape, right: *const Shape }, empty };
+const Mode = packed struct(u32) { on: bool, level: u8 = 0, kind: Kind = .low };
+const Kind = enum(u8) { low, high = 5 };
+
+// Changes items in place, and swaps through pointers.
+const sorted = fn(from: [7]i32) [7]i32 {
+    var items = from;
+    std.algo.sort(&items);
+    return items;
+};
+
+// Every way out of a loop, and `defer` at each of them.
+const ways_out = fn(n: u32) [4]u32 {
+    var seen: [4]u32 = @splat(0);
+    outer: for i in 0..n {
+        defer seen[0] += 1;
+        for j in 0..n {
+            defer seen[1] += 1;
+            if j > i { continue :outer; }
+            if i + j == 7 { break :outer; }
+            if (i * j) % 3 == 2 { continue; }
+            seen[2] += j;
+        }
+    }
+    seen[3] = found: {
+        var k: u32 = 0;
+        while true { if k * k > n { break :found k; } else { k += 1; } }
+    };
+    return seen;
+};
+
+const step = fn(value: u32) std.Result(u32, Kind) {
+    if value > 90 { return .err(.high); }
+    return .ok(value * 3);
+};
+
+const climb = fn(start: u32, undone: *u32) std.Result(u32, Kind) {
+    defer(.err(_)) undone.* += 1;
+    defer(.ok(100..=300)) undone.* += 10;
+    var value = start;
+    for _ in 0..3 { value = try(.ok) step(value); }
+    return .ok(value);
+};
+
+const climbs = fn() [6]u32 {
+    var undone: u32 = 0;
+    var results: [6]u32 = @splat(0);
+    const starts: [3]u32 = .{ 1, 5, 20 };
+    for start, i in starts, 0.. {
+        results[i] = switch climb(start, &undone) { .ok(v) => v, .err(.low) => 1, .err(.high) => 2 };
+        results[i + 3] = undone;
+    }
+    return results;
+};
+
+// Patterns with several parts, names inside of `a | b` and pointers into a union.
+const area = fn(shape: *const Shape) i32 {
+    return switch shape.* {
+        .circle(1 | 2) => 1,
+        .circle(r) => 3 * r * r,
+        .box(b) => b.w * b.h,
+        .group(g) => area(g.left) + area(g.right),
+        .empty => 0,
+    };
+};
+
+const grow = fn(shape: Shape) Shape {
+    var copy = shape;
+    switch copy {
+        .circle(*r) => r.* += 1,
+        .box(*b) => { b.w *= 2; b.h -= 1; },
+        _ => {},
+    }
+    return copy;
+};
+
+const areas = fn() [4]i32 {
+    const small: Shape = .circle(2);
+    const box: Shape = .box(.{ .w = 3, .h = 4 });
+    const both: Shape = .group(.{ .left = &box, .right = &small });
+    return .{ area(&both), area(&grow(small)), area(&grow(box)), area(&.empty) };
+};
+
+// A labeled `switch` that goes on with another value.
+const count_words = fn(text: []const u8) u32 {
+    const State = enum { space, word, end };
+    var i: usize = 0;
+    var count: u32 = 0;
+    state: switch State.space {
+        .space => {
+            if i == text.len { continue :state .end; }
+            i += 1;
+            continue :state if text[i - 1] == ' ' { .space } else { .word };
+        },
+        .word => {
+            if i == text.len || text[i] == ' ' {
+                count += 1;
+                continue :state .space;
+            }
+            i += 1;
+            continue :state .word;
+        },
+        .end => {},
+    }
+    return count;
+};
+
+// A pointer from an earlier round of a loop.
+const chain = fn() i32 {
+    const Link = struct { value: i32, next: ?*const Link };
+    const a: Link = .{ .value = 1, .next = .none };
+    const b: Link = .{ .value = 2, .next = .some(&a) };
+    const c: Link = .{ .value = 4, .next = .some(&b) };
+    var sum: i32 = 0;
+    var at: ?*const Link = .some(&c);
+    while const .some(link) = at {
+        sum = sum * 10 + link.value;
+        at = link.next;
+    }
+    return sum;
+};
+
+const packed_ = fn() [4]u32 {
+    var mode: Mode = .{ .on = true };
+    if mode.on && mode.level == 0 || mode.kind == .high { mode.level = 200; }
+    mode.on = !mode.on;
+    return .{ @bitCast(u32, mode), mode.level, if mode.on { 1 } else { 0 }, if mode.kind == .low { 7 } else { 8 } };
+};
+
+const numbers = fn(a: i32, b: i32) [8]i32 {
+    var shorter: []const i32 = &.{ a, b, a, b };
+    shorter.len -= 1;
+    return .{ a / b, a % b, -a, a -% b, ~a, a << 3, @cast(i32, 2.75 * @cast(f64, b)), @cast(i32, shorter.len) };
+};
+
+const main = fn() void {
+    const items: [7]i32 = .{ 5, -2, 9, 5, 0, 31, -7 };
+    //== .{ -7, -2, 0, 5, 5, 9, 31 } true
+    print("{any} {any}\n", .{ sorted(items), std.mem.eql(i32, &sorted(items), &comptime sorted(.{ 5, -2, 9, 5, 0, 31, -7 })) });
+    //== .{ 5, 18, 10, 3 } .{ 5, 18, 10, 3 }
+    print("{any} {any}\n", .{ ways_out(6), comptime ways_out(6) });
+    //== .{ 27, 135, 2, 0, 10, 11 } .{ 27, 135, 2, 0, 10, 11 }
+    print("{any} {any}\n", .{ climbs(), comptime climbs() });
+    //== .{ 13, 27, 18, 0 } .{ 13, 27, 18, 0 }
+    print("{any} {any}\n", .{ areas(), comptime areas() });
+    //== 3 3
+    print("{d} {d}\n", .{ count_words(" one two  three "), comptime count_words(" one two  three ") });
+    //== 421 421
+    print("{d} {d}\n", .{ chain(), comptime chain() });
+    //== .{ 400, 200, 0, 7 } .{ 400, 200, 0, 7 }
+    print("{any} {any}\n", .{ packed_(), comptime packed_() });
+    //== .{ -3, -2, 17, -22, 16, -136, 13, 3 } .{ -3, -2, 17, -22, 16, -136, 13, 3 }
+    print("{any} {any}\n", .{ numbers(-17, 5), comptime numbers(-17, 5) });
+};

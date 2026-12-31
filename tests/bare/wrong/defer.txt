@@ -94,9 +94,9 @@ tests/bare/wrong/defer.omen:40:83: error: three
 tests/bare/wrong/defer.omen:41:66: error: two
     const failing = fn(n: i32) Result { defer(.err(e)) { if e == 2 { @compileError("two"); } } return if n == 1 { .err(2) } else { .none }; };
                                                                      ^^^^^^^^^^^^^^^^^^^^
-tests/bare/wrong/defer.omen:43:55: error: division by zero
+tests/bare/wrong/defer.omen:43:51: error: division by zero
     const divide = fn(n: i32) i32 { defer { const y = 1 / n; _ = y; } return n; };
-                                                          ^
+                                                      ^^^^^
 tests/bare/wrong/defer.omen:44:26: note: needed here
     const divided = comptime divide(0);
                              ^^^^^^^^^

@@ -54,7 +54,7 @@ const Checker = struct {
     const fail = fn(self: *Checker, text: []const u8) void {
         if self.mistake != .none { return; }
         const steps = self.function.steps;
-        const position = if self.current < steps.len { steps[self.current].position } else { 0 };
+        const position = if self.current < steps.len { steps[self.current].span.start } else { 0 };
         self.mistake = .some(.{ .function = self.function.source, .step = self.current, .position = position, .text = text });
     };
 
@@ -94,6 +94,7 @@ const Checker = struct {
                 self.expect(fits(self.type_of(s.value), self.child(s.to)), "the value has another type than the place for it");
                 self.no_value(t);
             },
+            .undefined_ => self.expect(t != .void && t != .noreturn, "this has a value"),
             .undefine(at) => {
                 _ = self.child(at);
                 self.no_value(t);
@@ -259,6 +260,8 @@ const Checker = struct {
                 goes_on.* = false;
             },
             .unreachable => goes_on.* = false,
+            .unexpected => self.no_value(t),
+            .concat(_) | .box(_) | .make_type(_) | .compile_error(_) | .mistake(_) => self.fail("this only works while compiling"),
             .call(call) => {
                 const callee = call.function;
                 const args = self.function.list(call.args);
@@ -436,13 +439,13 @@ const mistake_in = fn(steps: []const ir.Step, constants: []const typed.Constant)
         .{ .first = .of_constant(1), .last = .of_constant(1) },
         .{ .first = .of_constant(2), .last = .of_constant(2) },
     };
-    const function: ir.Function = .{ .source = &source, .steps = steps, .constants = constants, .refs = &.{}, .arms = arms, .cases = cases };
+    const function: ir.Function = .{ .source = &source, .steps = steps, .constants = constants, .constant_spans = &.{}, .refs = &.{}, .arms = arms, .cases = cases };
     const functions: [_]ir.Function = .{function};
     const mistakes = program(arena.allocator(), .{ .source = undefined, .functions = functions[0..1] });
     return if mistakes.len == 0 { "" } else { mistakes[0].text };
 };
 
-const step_of = fn(kind: ir.Step.Kind, t: Type) ir.Step { return .{ .kind = kind, .type = t, .position = 0 }; };
+const step_of = fn(kind: ir.Step.Kind, t: Type) ir.Step { return .{ .kind = kind, .type = t, .span = .{ .start = 0, .end = 0 } }; };
 
 const seven: typed.Constant = .{ .type = Type.u32_, .value = .int(.of(7)) };
 const yes: typed.Constant = .{ .type = .bool, .value = .bool(true) };

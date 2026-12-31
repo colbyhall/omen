@@ -15,6 +15,7 @@ const files_ = @import("files.omen");
 const parser = @import("parser.omen");
 const typed = @import("typed.omen");
 const interpreter = @import("interpreter.omen");
+const ir = @import("ir.omen");
 const verify = @import("verify.omen");
 const conversions = @import("checker/conversions.omen");
 const data = @import("checker/data.omen");
@@ -38,9 +39,8 @@ const Span = ast.Span;
 const Type = typed.Type;
 const Value = typed.Value;
 
-// `failed` means that what is wrong is already in the list of messages. `jump` only
-// happens inside the interpreter, which then knows where to go on.
-pub const Failed = enum { failed, jump };
+// What is wrong is already in the list of messages.
+pub const Failed = enum { failed };
 
 // For what the compiler looks up by itself.
 const nowhere: Span = .{ .start = 0, .end = 0 };
@@ -243,6 +243,8 @@ pub const Checker = struct {
     diagnostics: ArrayList(Diagnostic) = .empty,
     pending: ArrayList(*Pending) = .empty,
     bodies: HashMap(*const typed.Function, *Pending) = .empty,
+    // The steps of functions that ran while compiling.
+    steps: HashMap(*const typed.Function, *const ir.Function) = .empty,
     generics: HashMap(*const typed.Function, *Generic) = .empty,
     comptime_blocks: ArrayList(ComptimeBlock) = .empty,
     tests: ArrayList(typed.Test) = .empty,
@@ -467,13 +469,13 @@ pub const Checker = struct {
     // ---- Known values ----
 
     // The value of an expression, which may have to run now to find out.
-    pub const value_of = fn(self: *Checker, value: *const Node) Checked(Value) {
+    pub const value_of = fn(self: *Checker, value: *Node) Checked(Value) {
         if const .some(known) = value.constant() { return .ok(known); }
         return interpreter.run(self, value);
     };
 
     // What something starts with, which can be nothing yet.
-    pub const first_value = fn(self: *Checker, value: *const Node) Checked(Value) {
+    pub const first_value = fn(self: *Checker, value: *Node) Checked(Value) {
         if value.kind == .undefined_ { return interpreter.undefined_of(self, value.span, value.type); }
         return self.value_of(value);
     };

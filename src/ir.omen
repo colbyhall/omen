@@ -1,4 +1,5 @@
-// A checked program as small steps, which every kind of output is made from.
+// A checked program as small steps, which every kind of output is made from. Code that
+// runs while compiling is run from them too.
 //
 // `defer`, patterns, `for`, `try` and `&&` are gone by now, and so are packed structs,
 // which are whole numbers here.
@@ -9,6 +10,7 @@
 // The steps of a function are one array, with the inside of an `if` right after it. A
 // function doesn't point to anything in another one, so each can be made and used alone.
 
+const ast = @import("ast.omen");
 const typed = @import("typed.omen");
 const Type = typed.Type;
 
@@ -25,6 +27,8 @@ pub const Function = struct {
     steps: []const Step,
     // What the steps use. Each has its own part of these lists.
     constants: []const typed.Constant,
+    // Where each constant is in the source.
+    constant_spans: []const ast.Span,
     refs: []const Ref,
     arms: []const Arm,
     cases: []const Case,
@@ -70,8 +74,8 @@ pub const Step = struct {
     kind: Kind,
     // Of its value. `void` if it has none, and `noreturn` if nothing after it runs.
     type: Type,
-    // Where the code for it is.
-    position: u32,
+    // The code that it is for.
+    span: ast.Span,
 
     pub const Kind = union(enum) {
         // Which one it is.
@@ -102,6 +106,9 @@ pub const Step = struct {
         load_tag: Ref,
         len: Ref,
         ptr: Ref,
+
+        // `undefined`: anything could be in it.
+        undefined_,
 
         // Whole values. This has every field of a struct, or every item of an array.
         make: Part,
@@ -150,8 +157,23 @@ pub const Step = struct {
         return_: Ref,
         // This can't be reached, whatever the program does.
         unreachable,
-        call: struct { function: *const typed.Function, args: Part },
+        call: struct { function: *typed.Function, args: Part },
         call_value: struct { callee: Ref, args: Part },
+
+        // An `@expect` went wrong. While compiling, this is a mistake in the code. The program
+        // does nothing here, since what comes next says more about it.
+        unexpected,
+
+        // The rest only works while compiling, so it is never in the program.
+        concat: struct { left: Ref, right: Ref },
+        // As an `anytype`.
+        box: Ref,
+        // From a list of fields. No kind means `@Tuple`.
+        make_type: struct { kind: ?typed.Container.Kind, tag: ?Type.Int, fields: Ref },
+        // With a string.
+        compile_error: Ref,
+        // This code can't run while compiling, for this reason.
+        mistake: []const u8,
     };
 
     pub const Member = struct { base: Ref, index: u32 };

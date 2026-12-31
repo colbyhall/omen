@@ -210,18 +210,18 @@ pub const fold_int = fn(self: *Checker, span: Span, op: Tag, t: Type, a: Number,
 };
 
 // For the interpreter, which finds out what is on both sides only later.
-pub const fold = fn(self: *Checker, span: Span, binary: Node.Binary, t: Type, a: Value, b: Value) Checked(Value) {
-    const op = binary.op;
+// `right_span` is where the right one is.
+pub const fold = fn(self: *Checker, span: Span, op: Tag, right_span: Span, t: Type, a: Value, b: Value) Checked(Value) {
     if const .float(x) = a {
         const y = float_of(b);
         if op == .slash && t == .comptime_float && y.value == 0 {
-            return .err(self.fail(binary.right.span, "division by zero", .{}));
+            return .err(self.fail(right_span, "division by zero", .{}));
         }
         return fold_float(self, span, op, t, x, y);
     }
     const amount = int_of(b);
-    if (op == .slash || op == .percent) && amount.size == 0 { return .err(self.fail(binary.right.span, "division by zero", .{})); }
-    if op == .less_less || op == .greater_greater { try(.ok) check_shift(self, binary.right.span, t, amount); }
+    if (op == .slash || op == .percent) && amount.size == 0 { return .err(self.fail(right_span, "division by zero", .{})); }
+    if op == .less_less || op == .greater_greater { try(.ok) check_shift(self, right_span, t, amount); }
     return self.fold_int(span, op, t, int_of(a), amount);
 };
 

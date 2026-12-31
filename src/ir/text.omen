@@ -119,6 +119,7 @@ const Writer = struct {
             },
             .load(at) => self.with("load", &.{at}),
             .store(s) => self.with("store", &.{ s.to, s.value }),
+            .undefined_ => self.print("undefined {s}", .{t}),
             .undefine(at) => self.with("undefine", &.{at}),
             .field_at(m) => self.member("field_at", m),
             .payload_at(m) => self.member("payload_at", m),
@@ -190,6 +191,8 @@ const Writer = struct {
             .repeat(target) => self.print("repeat @{d}", .{self.numbers[target]}),
             .return_(result) => self.with("return", &.{result}),
             .unreachable => self.add("unreachable"),
+            .unexpected => self.add("unexpected"),
+            .concat(_) | .box(_) | .make_type(_) | .compile_error(_) | .mistake(_) => @panic("this only works while compiling"),
             .call(call) => self.call_text(self.names.of(call.function), call.args),
             .call_value(call) => self.call_text(self.ref_text(call.callee), call.args),
         }
