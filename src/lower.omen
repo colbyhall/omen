@@ -1046,6 +1046,10 @@ const Lowering = struct {
             self.panic_if(differ, "the inputs of this loop have different lengths", body.span);
         }
         const .some(count) = length else { @panic("one of the inputs has an end"); };
+        for input, start in inputs, starts {
+            const .range(range) = input.items else { continue; };
+            if range.end == .none { self.check_open_range(start, count, range.start.span); }
+        }
 
         const counter = self.new_var("", self.usize_type, span);
         self.store(counter, self.size(0), span);
@@ -1079,6 +1083,27 @@ const Lowering = struct {
 
     const is_zero = fn(self: *const Lowering, ref: Ref) bool {
         return if const .some(.int(number)) = self.known(ref) { number.eql(.zero) } else { false };
+    };
+
+    // Stops the program if there are fewer than `count` numbers from `start` on.
+    const check_open_range = fn(self: *Lowering, start: Ref, count: Ref, span: ast.Span) void {
+        if self.has_ended { return; }
+        const t = self.type_of(start);
+        const .int(int) = t else { @panic("a range has whole numbers"); };
+        const has_size = bit_count(t) >= bit_count(self.usize_type) && !int.is_signed;
+        if has_size && self.is_zero(start) { return; }
+        const own = unsigned(bit_count(t));
+        const distance = self.math(.sub_wrap, self.constant(t, .int(int.max())), start, t, span);
+        // Without the first one.
+        const others = self.emit(.bit_cast(distance), own, span);
+        const larger = if bit_count(own) > bit_count(self.usize_type) { own } else { self.usize_type };
+        const most = self.resize(others, larger, span);
+        const wanted = self.resize(count, larger, span);
+        var branches = self.begin_if(self.compare(.greater, wanted, most, span), span);
+        const last = self.math(.sub_wrap, wanted, self.constant(larger, .int(.of(1))), larger, span);
+        self.panic_if(self.compare(.not_equal, last, most, span), "the numbers of this range get too large for their type", span);
+        self.begin_else(&branches, span);
+        self.end_if(branches);
     };
 
     // How many numbers there are from `start` up to `end`.

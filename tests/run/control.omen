@@ -122,7 +122,18 @@ pub const main = fn() void {
     for word in &.{ "a", "crow" } { show(word.len); } //= 1 4
     for f in &.{ int, reset_to } { show(f(4)); } //= 8 4
     comptime for T in &.{ u8, u32 } { show(@sizeOf(T)); } //= 1 4
+
+    // A range without an end can use every number of its type, but not more.
+    for _, n in "abc", most - 2.. { show(n); } //= 253 254 255
+    for _, n in "", most.. { show(n); }
+    for _, n in "ab", lowest.. { show(n); } //= -128 -127
+    const largest: u64 = 18_446_744_073_709_551_614;
+    for _, n in "ab", largest + most / 255 - 1.. { show(n); } //= 18446744073709551614 18446744073709551615
+    const wide: i128 = -1;
+    for _, n in "abc"[0..bytes / 128], wide.. { show(n); } //= -1 0
 };
+
+const lowest: i8 = -128;
 
 const short: i32 = 2;
 const reset_to = fn(n: i32) i32 { return n; };

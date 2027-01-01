@@ -800,6 +800,8 @@ Chosen while writing the type checker, not yet confirmed.
   length, so it needs another input next to it. `a..b` traps if `b` is below `a`.
 - `a..=b` goes up to and including `b`, like in a pattern. `1..=0` has nothing in it, so
   `1..=count` works when the count is 0, and anything lower than that traps.
+- The numbers of `first..` have to fit in its type for as long as the loop goes on. That is
+  checked when the loop starts too. Whatever is already known while compiling is an error.
 - `for x in &.{ 3, 5, 7 }` goes over a list that is written right there. The items have
   one type together, which is `i64` for plain numbers and `f64` for those with a fraction.
   For another type, declare the list first, as in `const list: [_]u8 = .{ 3, 5, 7 };`.

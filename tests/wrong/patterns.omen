@@ -1,4 +1,4 @@
-// Patterns where every part needs the same name.
+// Patterns with more than one part.
 
 const main = fn() void { };
 
@@ -17,3 +17,7 @@ const f2 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n(x) | .n(
 const f3 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .none | .n(x) => {}, _ => {} } };
 const f4 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n(x) | .e(x) => {}, _ => {} } };
 const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n(3 | x) => {}, _ => {} } };
+const f8 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch i { 1 | 1 => {}, _ => {} } };
+const f9 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch o { .some(1..=4 | 5..=9 | 3..=7) => {}, _ => {} } };
+const f10 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { if const .n(x) | .n(x) = u { } };
+const overlap = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch i { 1..=5 | 4..=9 | 0 => {}, _ => {} } };

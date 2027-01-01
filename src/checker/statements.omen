@@ -463,12 +463,26 @@ const known_input = fn(self: *Checker, source: ast.Input, by_pointer: bool) Chec
     if t == .comptime_int { t = self.usize_type; }
     if t != .int { return .err(self.fail(span, "a range needs whole numbers, found {s}", .{self.text_of(t)})); }
     const first = typed.int_of(try(.ok) self.value_of(try(.ok) self.coerce(start, t)));
-    const .some(last) = end else { return .ok(.{ .type = t, .first = first, .len = .none }); };
-    var len = typed.int_of(try(.ok) self.value_of(try(.ok) self.coerce(last, t))).sub(first);
-    if range.is_inclusive { if const .some(before_last) = len { len = before_last.add(.of(1)); } }
+    const .some(end_node) = end else { return .ok(.{ .type = t, .first = first, .len = .none }); };
+    const last = typed.int_of(try(.ok) self.value_of(try(.ok) self.coerce(end_node, t)));
+    const count = try(.ok) range_count(self, span, first, last, range.is_inclusive);
+    return .ok(.{ .type = t, .first = first, .len = .some(count) });
+};
+
+// How many numbers there are in `first..last`.
+const range_count = fn(self: *Checker, span: Span, first: Number, last: Number, is_inclusive: bool) Checked(u128) {
+    var len = last.sub(first);
+    if is_inclusive { if const .some(before_last) = len { len = before_last.add(.of(1)); } }
     const .some(count) = len else { return .err(self.fail(span, "this range is too long", .{})); };
     if count.is_negative { return .err(self.fail(span, "this range ends before it starts", .{})); }
-    return .ok(.{ .type = t, .first = first, .len = .some(count.size) });
+    const .int(size) = self.usize_type else { @panic("a size is a whole number"); };
+    if !size.fits(count) { return .err(self.fail(span, "this range is too long", .{})); }
+    return .ok(count.size);
+};
+
+const known_length = fn(items: *const Node) ?u128 {
+    if const .array(array) = items.type { return .some(array.len); }
+    return if const .some(.slice(slice)) = items.constant() { .some(slice.len) } else { .none };
 };
 
 // Repeats the body once for each item, with the item as a constant. So the items can be
@@ -537,6 +551,29 @@ const single = fn(self: *Checker, node: *Node) []const Statement {
     return statements;
 };
 
+const same_length = fn(self: *Checker, span: Span, length: ?u128, own: ?u128) Checked(void) {
+    const .some(wanted) = length else { return .ok; };
+    const .some(found) = own else { return .ok; };
+    if wanted == found { return .ok; }
+    return .err(self.fail(span, "the inputs of this loop have different lengths", .{}));
+};
+
+// Whether the last number of each range without an end fits in its type.
+const check_open_ranges = fn(self: *Checker, inputs: []const typed.Loop.Input, count: u128) Checked(void) {
+    if count == 0 { return .ok; }
+    for input in inputs {
+        const .range(range) = input.items else { continue; };
+        if range.end != .none { continue; }
+        const .some(.int(first)) = range.start.constant() else { continue; };
+        const span = range.start.span;
+        const .some(last) = first.add(.of(count - 1)) else {
+            return .err(self.fail(span, "the numbers of this range get too large for their type", .{}));
+        };
+        _ = try(.ok) self.int_value(span, input.local.type, last);
+    }
+    return .ok;
+};
+
 pub const check_for = fn(
     self: *Checker,
     span: Span,
@@ -549,10 +586,16 @@ pub const check_for = fn(
     defer self.pop_scope();
     const inputs = self.gpa.alloc(typed.Loop.Input, sources.len);
     var has_length = false;
+    // Only if it is known.
+    var length: ?u128 = .none;
     for source, name, *input in sources, names, inputs {
+        var own: ?u128 = .none;
+        defer if length == .none { length = own; }
         const .range(range) = source else .value(value) {
             const items = try(.ok) self.check_items(value);
             if items.type == .noreturn { return .ok(items); }
+            own = known_length(items);
+            try(.ok) same_length(self, value.span, length, own);
             const slice = try(.ok) self.as_slice(items);
             const .slice(p) = slice.type else { @panic("expected a slice"); };
             const t = if name.by_pointer { self.derive(.pointer(p.*)) } else { p.child };
@@ -578,11 +621,19 @@ pub const check_for = fn(
         if t == .noreturn { return .ok(start); }
         if t != .int { return .err(self.fail(start_span, "a range needs whole numbers, found {s}", .{self.text_of(t)})); }
         start = try(.ok) self.coerce(start, t);
-        if const .some(value) = end { end = .some(try(.ok) self.coerce(value, t)); }
+        if const .some(value) = end {
+            const last = try(.ok) self.coerce(value, t);
+            end = .some(last);
+            if const .some(.int(from)) = start.constant() {
+                if const .some(.int(to)) = last.constant() { own = .some(try(.ok) range_count(self, start_span, from, to, range.is_inclusive)); }
+            }
+            try(.ok) same_length(self, start_span, length, own);
+        }
         input.local = self.new_local(name.name, t, false);
         input.items = .range(.{ .start = start, .end = end, .is_inclusive = range.is_inclusive });
     }
     if !has_length { return .err(self.fail(span, "this loop has no end; give one of its ranges an end", .{})); }
+    if const .some(count) = length { try(.ok) check_open_ranges(self, inputs, count); }
     for name, input in names, inputs {
         if std.mem.eql(u8, name.name, "_") { continue; }
         try(.ok) self.declare(name.span, name.name, .local(input.local));
