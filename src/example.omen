@@ -1,7 +1,7 @@
 // Compiles one example from the docs. It is the test that it came from, in the file that
 // it is in, so it can use every name there. Only its body may be another one.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const checker = @import("checker.omen");
 const files_ = @import("files.omen");
 const parser = @import("parser.omen");

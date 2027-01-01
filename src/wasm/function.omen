@@ -5,7 +5,7 @@
 // call's part of the stack. A place can be used by several values, if the bodies that they
 // are in don't run at the same time.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const code_ = @import("code.omen");
 const ir = @import("../ir.omen");
 const typed = @import("../typed.omen");

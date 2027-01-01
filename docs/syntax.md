@@ -691,10 +691,16 @@ const .ok(ast) = parse(src) else .err(e) { return .err(e); };
 
 - Other variants are returned by name, so the function's return type needs a
   variant with the same name and payload type. Otherwise it is a compile error.
-- Nothing is converted. When the payload types differ, use `else`.
+- A payload that is an enum or a union can go into a larger union. That needs a variant
+  with the same name and payload for each one it has. `std.Errors` makes such a type out
+  of smaller ones. Nothing else is converted; when the payload types differ otherwise,
+  use `else`.
 - It counts as a return, so `defer(<pattern>)` runs.
 
 There is no `catch`; `switch` and `else` cover it.
+
+`main` is a `fn() void`, or returns a `std.Result(void, E)`. An error is then printed to
+stderr, like `error: .not_found`, and the exit code is 1.
 
 ### Cleanup
 
@@ -771,7 +777,8 @@ path to one of its files, like `std/fs.omen`, it runs those of the library in th
   is stopped.
 - What a test prints is only shown if it fails.
 - `std.testing.gpa` is an allocator that fails the test if it doesn't free
-  everything.
+  everything. `std.testing.Failing` is one that works as often as its `left` says, and
+  then has no memory.
 
 ## Proposed
 
@@ -974,7 +981,6 @@ Memory:
 - `@ptrCast` can't remove `const`. It traps if the pointer isn't aligned for the
   new type.
 - `@sizeOf(T)` and `@alignOf(T)` give what C uses.
-- Running out of memory stops the program, so allocating never fails.
 
 More built-in functions:
 
@@ -987,6 +993,8 @@ More built-in functions:
 The standard library so far:
 
 - `std.Option(T)`, which is `?T`, and `std.Result(T, E)` with `.ok` and `.err`.
+- `std.Errors(&.{ A, B })` is a union with the variants of all these unions and enums. A
+  name can be in several of them if it holds the same everywhere.
 - `std.Args(f)` and `std.Return(f)` are what a function takes and returns, for `@call`.
 - `std.enum_from(E, number)` is the variant with that number, as an `?E`.
 - `std.tag(x)` is the variant that a union or an option has, without what it holds:
@@ -1042,8 +1050,12 @@ The standard library so far:
   `std.fmt.into`.
 - `std.mem.Allocator` has `alloc`, `free`, `create`, `destroy` and `remap`.
   `remap(items, count)` makes room for `count` items, which may move them. It
-  returns `.none` if copying them to new memory would be just as good. Running
-  out of memory stops the program.
+  returns `.none` if copying them to new memory would be just as good.
+- Running out of memory is an error, which every function passes on that needs some:
+  the allocator, lists and maps, `std.string.join`, `std.fmt.alloc` and so on.
+  `std.mem.Result(T)` is a `std.Result` with only that error, `std.mem.Error`. The
+  errors of `std.fs` and `std.process` have an `out_of_memory` too. What failed has
+  changed nothing, so a list or a map can still be used.
 - `std.heap.default` is the memory of the operating system. `std.heap.Arena`
   frees everything at once.
 - An `Allocator` is a pointer to its owner, if it needs one, and one to a table
@@ -1058,10 +1070,11 @@ The standard library so far:
           return .{ .owner = .some(self), .vtable = &.{ .alloc = alloc, .remap = remap, .free = free } };
       };
 
-      const alloc = fn(owner: ?*void, size: usize, alignment: usize) [*]u8 {
+      const alloc = fn(owner: ?*void, size: usize, alignment: usize) ?[*]u8 {
           const self = self_of(owner);
+          const .ok(bytes) = self.child.alloc_bytes(size, alignment) else { return .none; };
           self.used += size;
-          return self.child.alloc_bytes(size, alignment);
+          return .some(bytes);
       };
       const remap = fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8 {
           const self = self_of(owner);
@@ -1088,7 +1101,7 @@ The standard library so far:
   var list: std.ArrayList(u32) = .empty;
   defer list.deinit(gpa);
 
-  list.append(gpa, 4);
+  try(.ok) list.append(gpa, 4);
   for item in list.items { ... }
   ```
 
@@ -1103,8 +1116,9 @@ The standard library so far:
   var ages: std.HashMap([]const u8, u32) = .empty;
   defer ages.deinit(gpa);
 
-  ages.put(gpa, "ada", 36);
-  ages.get_or_put(gpa, "bob", 0).* += 1;   // a pointer, to 0 if it is new
+  try(.ok) ages.put(gpa, "ada", 36);
+  const bob = try(.ok) ages.get_or_put(gpa, "bob", 0);   // a pointer, to 0 if it is new
+  bob.* += 1;
   if const .some(age) = ages.get("ada") { ... }
 
   var entries = ages.iterator();
@@ -1124,7 +1138,7 @@ The standard library so far:
   algo.sort_by(players, higher_score);            // fn(a: Player, b: Player) bool
   algo.sort_with(order, ByScore.{ .scores = scores });
 
-  algo.sort_stable(gpa, numbers);                 // also `_by_field`, `_by`, `_with`
+  try(.ok) algo.sort_stable(gpa, numbers);        // also `_by_field`, `_by`, `_with`
   ```
 
   - `sort` may change the order of equal items, and needs no memory. `sort_stable`

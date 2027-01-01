@@ -1,0 +1,123 @@
+// What the compiler uses of the standard library, as it was before getting memory could
+// fail: here the program stops instead. A file that passes on errors imports `std` itself.
+// Once all of them do, this folder can go.
+
+const std = @import("std");
+
+pub const ArrayList = @import("array_list.omen").ArrayList;
+pub const HashMap = @import("hash_map.omen").HashMap;
+pub const Result = std.Result;
+pub const TypeInfo = std.TypeInfo;
+pub const debug = std.debug;
+pub const hash = std.hash;
+pub const io = std.io;
+pub const math = std.math;
+pub const tag = std.tag;
+
+const must = fn(comptime T: type, result: std.mem.Result(T)) T {
+    const .ok(value) = result else { stop(); };
+    return value;
+};
+const stop = fn() noreturn { @panic("out of memory"); };
+
+pub const mem = struct {
+    pub const copy = std.mem.copy;
+    pub const eql = std.mem.eql;
+
+    pub const Allocator = struct {
+        real: std.mem.Allocator,
+
+        const Self = @This();
+
+        pub const alloc = fn(self: Self, comptime T: type, count: usize) []T { return must([]T, self.real.alloc(T, count)); };
+        pub const create = fn(self: Self, comptime T: type) *T { return must(*T, self.real.create(T)); };
+        pub const remap = fn(self: Self, items: any, count: usize) ?@TypeOf(items) { return self.real.remap(items, count); };
+        pub const free = fn(self: Self, items: any) void { self.real.free(items); };
+        pub const destroy = fn(self: Self, pointer: any) void { self.real.destroy(pointer); };
+    };
+};
+const Allocator = mem.Allocator;
+
+pub const heap = struct {
+    pub const default: Allocator = .{ .real = std.heap.default };
+
+    pub const Arena = struct {
+        real: std.heap.Arena,
+
+        pub const init = fn(child: Allocator) Arena { return .{ .real = .init(child.real) }; };
+        pub const deinit = fn(self: *Arena) void { self.real.deinit(); };
+        pub const allocator = fn(self: *Arena) Allocator { return .{ .real = self.real.allocator() }; };
+    };
+};
+
+pub const testing = struct {
+    pub const gpa: Allocator = .{ .real = std.testing.gpa };
+};
+
+pub const algo = struct {
+    pub const contains = std.algo.contains;
+    pub const max = std.algo.max;
+    pub const min = std.algo.min;
+    pub const sort = std.algo.sort;
+    pub const sort_by = std.algo.sort_by;
+    pub const sort_stable_by = fn(gpa: Allocator, items: any, comptime comes_first: any) void {
+        const .ok = std.algo.sort_stable_by(gpa.real, items, comes_first) else { stop(); };
+    };
+};
+
+pub const fmt = struct {
+    pub const parse_float = std.fmt.parse_float;
+    pub const parse_int = std.fmt.parse_int;
+    pub const write = std.fmt.write;
+    pub const alloc = fn(gpa: Allocator, comptime format: []const u8, args: any) []u8 {
+        return must([]u8, std.fmt.alloc(gpa.real, format, args));
+    };
+};
+
+pub const string = struct {
+    pub const contains = std.string.contains;
+    pub const cut = std.string.cut;
+    pub const ends_with = std.string.ends_with;
+    pub const find = std.string.find;
+    pub const find_last = std.string.find_last;
+    pub const lines = std.string.lines;
+    pub const split = std.string.split;
+    pub const starts_with = std.string.starts_with;
+    pub const trim = std.string.trim;
+    pub const trim_end = std.string.trim_end;
+    pub const trim_start = std.string.trim_start;
+    pub const words = std.string.words;
+
+    pub const to_lower = fn(gpa: Allocator, text: []const u8) []u8 { return must([]u8, std.string.to_lower(gpa.real, text)); };
+    pub const join = fn(gpa: Allocator, parts: []const []const u8, separator: []const u8) []u8 {
+        return must([]u8, std.string.join(gpa.real, parts, separator));
+    };
+    pub const replace = fn(gpa: Allocator, text: []const u8, old: []const u8, new: []const u8) []u8 {
+        return must([]u8, std.string.replace(gpa.real, text, old, new));
+    };
+};
+
+// There are none of these on the web.
+pub const fs = if has_system { struct {
+    pub const Error = std.fs.Error;
+    pub const Result = std.fs.Result;
+    pub const info = std.fs.info;
+    pub const make_path = std.fs.make_path;
+    pub const write = std.fs.write;
+    pub const read = fn(gpa: Allocator, path: []const u8) std.fs.Result([]u8) { return std.fs.read(gpa.real, path); };
+    pub const list = fn(gpa: Allocator, path: []const u8) std.fs.Result([]std.fs.Entry) { return std.fs.list(gpa.real, path); };
+} } else {
+    struct {}
+};
+pub const process = if has_system { struct {
+    pub const Ended = std.process.Ended;
+    pub const exit = std.process.exit;
+    pub const run = std.process.run;
+    pub const args = fn(gpa: Allocator) [][]const u8 { return must([][]const u8, std.process.args(gpa.real)); };
+    pub const capture = fn(gpa: Allocator, arguments: []const []const u8, options: std.process.Options) std.process.Result(std.process.Output) {
+        return std.process.capture(gpa.real, arguments, options);
+    };
+} } else {
+    struct {}
+};
+const has_system = @import("builtin").os != .web;

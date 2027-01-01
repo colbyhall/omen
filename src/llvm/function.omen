@@ -3,7 +3,7 @@
 // It is made of blocks. Each runs from its first instruction to its last, which says where
 // to go on. The first block that starts is where the function begins.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const module = @import("module.omen");
 const ArrayList = std.ArrayList;
 const Attributes = module.Attributes;

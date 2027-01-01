@@ -1,0 +1,12 @@
+const std = @import("std");
+
+const Error = union(enum) { not_ready: u32 };
+const wait = fn() std.Result(void, Error) { return .err(.not_ready(3)); };
+
+const main = fn() std.Result(void, std.Errors(&.{ Error, std.fs.Error })) {
+    defer std.io.print("after\n", .{});
+    std.io.print("before\n", .{});
+    try(.ok) wait();
+    std.io.print("never\n", .{});
+    return .ok;
+};

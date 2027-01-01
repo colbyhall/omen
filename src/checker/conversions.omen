@@ -1,6 +1,6 @@
 // Turning one type into another, by itself or with a builtin. See checker.omen.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
 const operators = @import("operators.omen");

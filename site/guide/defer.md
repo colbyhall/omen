@@ -35,18 +35,20 @@ A function with several places to return would have to clean up at each of them.
 const std = @import("std");
 const print = std.io.print;
 
-const count_words = fn(gpa: std.mem.Allocator, text: []const u8) ?usize {
-    const lower = std.string.to_lower(gpa, text);
+const WordError = std.Errors(&.{ std.mem.Error, union(enum) { secret } });
+
+const count_words = fn(gpa: std.mem.Allocator, text: []const u8) std.Result(usize, WordError) {
+    const lower = try(.ok) std.string.to_lower(gpa, text);
     defer {
         gpa.free(lower);
         print("(freed) ", .{});
     }
 
-    if std.string.contains(lower, "secret") { return .none; }
+    if std.string.contains(lower, "secret") { return .err(.secret); }
     var count: usize = 0;
     var words = std.string.words(lower);
     while words.next() != .none { count += 1; }
-    return .some(count);
+    return .ok(count);
 };
 
 const main = fn() void {
@@ -57,8 +59,8 @@ const main = fn() void {
 ```
 
 ```output
-(freed) .some(5)
-(freed) .none
+(freed) .ok(5)
+(freed) .err(.secret)
 ```
 
 It belongs to the block that it's in, and not to the whole function. In a loop, it runs at the end of each round, also after a `continue` or a `break`.
@@ -80,7 +82,7 @@ const Image = struct {
 
     // The caller has to call 'deinit'.
     const init = fn(gpa: Allocator, width: usize, data: []const u8) std.Result(Image, []const u8) {
-        const pixels = gpa.alloc(u8, data.len);
+        const .ok(pixels) = gpa.alloc(u8, data.len) else { return .err("there is no memory left"); };
         defer(.err) {
             gpa.free(pixels);
             print("(freed) ", .{});

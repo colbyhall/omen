@@ -1,7 +1,10 @@
 const std = @import("std");
 const gpa = std.heap.default;
 
-const alloc = export fn(size: usize) [*]u8 { return gpa.alloc(u8, size).ptr; };
+const alloc = export fn(size: usize) ?[*]u8 {
+    const .ok(bytes) = gpa.alloc(u8, size) else { return .none; };
+    return .some(bytes.ptr);
+};
 const free = export fn(start: [*]u8, size: usize) void { gpa.free(start[0..size]); };
 
 const count_words = export fn(start: [*]const u8, size: usize) usize {

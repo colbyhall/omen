@@ -2,7 +2,7 @@
 // lists, tables, code in lines of its own, and `code`, [links](address), **bold** and
 // *italic* inside text.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const string = std.string;
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;

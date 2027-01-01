@@ -1,7 +1,7 @@
 // Patterns, and what uses them: conditions, `switch`, and `const` with `else`. See
 // checker.omen.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
 const coverage = @import("../coverage.omen");
@@ -457,15 +457,56 @@ const pass_on = fn(self: *Checker, span: Span, function: *typed.Function, t: Typ
     };
     const wanted = container.fields[to_index].type;
     if !wanted.eql(field.type) {
+        if const .some(value) = try(.ok) widened(self, span, field.type, wanted, payload) {
+            return .ok(return_of(self, span, self.node(span, to, .variant(.{ .index = to_index, .payload = value }))));
+        }
         const names = .{ field.name, self.text_of(field.type), self.text_of(to), self.text_of(wanted) };
         return .err(self.fail(span, "'try' can't pass on '.{s}': it holds {s}, but in {s} it holds {s}", names));
     }
 
-    const value = variant_of(self, span, to, to_index, field.type, payload);
+    return .ok(return_of(self, span, variant_of(self, span, to, to_index, field.type, payload)));
+};
+
+const return_of = fn(self: *Checker, span: Span, value: *Node) *Node {
     const statements = self.gpa.alloc(Statement, 1);
     statements[0] = .return_(.some(value));
     const block = self.create(typed.Block.{ .id = self.new_id(), .statements = statements });
-    return .ok(self.node(span, .noreturn, .block(block)));
+    return self.node(span, .noreturn, .block(block));
+};
+
+// The same variant in `to`, which has to have all of those in `from` and can have more.
+const widened = fn(self: *Checker, span: Span, from: Type, to: Type, payload: Payload) Checked(?*Node) {
+    const .some(small) = from.variants() else { return .ok(.none); };
+    const .some(large) = to.variants() else { return .ok(.none); };
+    try(.ok) self.resolve_fields(small, span);
+    try(.ok) self.resolve_fields(large, span);
+    for field in small.fields {
+        const .some(at) = large.find(field.name) else {
+            const text = "'try' can't pass on this {s}, since {s} has no '.{s}'";
+            return .err(self.fail(span, text, .{ self.text_of(from), self.text_of(to), field.name }));
+        };
+        if !large.fields[at].type.eql(field.type) { return .ok(.none); }
+    }
+    const operand = switch payload {
+        .local(local) => self.node(span, from, .local(local)),
+        .known(known) => {
+            const .some(value) = known else { @panic("it holds something"); };
+            self.constant(span, from, value.*)
+        },
+    };
+    const arms = self.gpa.alloc(typed.Switch.Arm, small.fields.len);
+    for field, *arm, i in small.fields, arms, 0.. {
+        const local = self.new_local(field.name, field.type, false);
+        const held: ?*const Pattern = if field.type == .void { .none } else {
+            .some(self.create(Pattern.bind(.{ .local = local, .by_pointer = false })))
+        };
+        const .some(at) = large.find(field.name) else { @panic("it was found above"); };
+        arm.* = .{
+            .pattern = .variant(.{ .index = @cast(u32, i), .payload = held }),
+            .body = variant_of(self, span, to, at, field.type, .local(local)),
+        };
+    }
+    return .ok(.some(self.switch_on(span, to, operand, arms)));
 };
 
 const variant_of = fn(self: *Checker, span: Span, t: Type, index: u32, held: Type, payload: Payload) *Node {

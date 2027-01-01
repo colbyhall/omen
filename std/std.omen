@@ -93,6 +93,41 @@ pub const Tag = fn(comptime T: type) type {
 /// Which variant a union has. To only check for one, `x == .name` is shorter.
 pub const tag = fn(x: any) Tag(@TypeOf(x)) { return @tag(x); };
 
+/// A union with the variants of all these unions and enums. One with the same name can be
+/// in several of them if it holds the same everywhere.
+///
+/// `try` passes an error on to a larger type like this by itself.
+pub const Errors = fn(comptime types: []const type) type {
+    var fields: []const TypeInfo.UnionField = &.{};
+    comptime for T in types {
+        comptime for field in variants_of(T) {
+            const .some(i) = place_of(fields, field.name) else {
+                fields = fields ++ &.{field};
+                continue;
+            };
+            if fields[i].type != field.type {
+                @compileError("'" ++ field.name ++ "' holds " ++ @typeName(field.type) ++ " in one of these, and something else in another");
+            }
+        }
+    }
+    return @Union(fields);
+};
+const variants_of = fn(comptime T: type) []const TypeInfo.UnionField {
+    switch @typeInfo(T) {
+        .@"union"(info) => return info.fields,
+        .@"enum"(info) => {
+            var fields: []const TypeInfo.UnionField = &.{};
+            comptime for field in info.fields { fields = fields ++ &.{TypeInfo.UnionField.{ .name = field.name, .type = void }}; }
+            return fields;
+        },
+        _ => @compileError("'Errors' takes unions and enums, not " ++ @typeName(T)),
+    }
+};
+const place_of = fn(fields: []const TypeInfo.UnionField, name: []const u8) ?usize {
+    for field, i in fields, 0.. { if mem.eql(u8, field.name, name) { return .some(i); } }
+    return .none;
+};
+
 /// What something that can fail returns: `.ok` with its value, or `.err` with what went
 /// wrong. `try(.ok)` passes an error on.
 pub const Result = fn(comptime T: type, comptime E: type) type {
@@ -170,4 +205,21 @@ test "Option and Result" {
     // The same every time, with a name that is easy to read.
     @expect(Result(i32, u8) == Result(i32, u8));
     @expectEqual(@typeName(Result(i32, []const u8)), "Result(i32, []const u8)");
+}
+
+test Errors {
+    const LineError = union(enum) { no_number: usize };
+    const LoadError = Errors(&.{ mem.Error, LineError });
+
+    const check = fn(line: usize) Result(void, LineError) {
+        return if line > 2 { .err(.no_number(line)) } else { .ok };
+    };
+    const load = fn(gpa: mem.Allocator, lines: usize) Result([]u8, LoadError) {
+        // Both kinds of errors fit in the larger one.
+        const memory = try(.ok) gpa.alloc(u8, lines);
+        defer(.err) gpa.free(memory);
+        for line in 1..=lines { try(.ok) check(line); }
+        return .ok(memory);
+    };
+    @expectEqual(load(testing.gpa, 5), .err(.no_number(3)));
 }

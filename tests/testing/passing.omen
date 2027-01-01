@@ -55,7 +55,7 @@ test "memory" {
     const gpa = std.testing.gpa;
     var list: std.ArrayList(usize) = .empty;
     defer list.deinit(gpa);
-    for i in 0..1000 { list.append(gpa, i); }
+    for i in 0..1000 { try(.ok) list.append(gpa, i); }
     @expectEqual(list.items[999], 999);
 }
 

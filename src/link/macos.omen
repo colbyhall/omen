@@ -4,7 +4,7 @@
 // Xcode, so this asks the system instead, and writes files with only what the program uses.
 // With code in C there is a C compiler, and then Apple's files are there too.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const builtin = @import("builtin");
 const build = @import("../build.omen");
 const link = @import("../link.omen");

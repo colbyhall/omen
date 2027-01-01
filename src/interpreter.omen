@@ -7,7 +7,7 @@
 //
 // Calls don't use the stack of the compiler, since each has a `Frame` of its own.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const ast = @import("ast.omen");
 const checker_ = @import("checker.omen");
 const conversions = @import("checker/conversions.omen");

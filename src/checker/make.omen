@@ -1,7 +1,7 @@
 // Types as data: `@typeInfo`, and `@Struct` and the like, which go the other way. The
 // data follows builtin.omen. See checker.omen.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
 const interpreter = @import("../interpreter.omen");

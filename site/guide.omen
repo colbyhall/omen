@@ -15,7 +15,7 @@
 // is at the name of its file, as in `reference/#types`, and a heading like "### `@cast`" is
 // where every `@cast` in a text leads to. site/reference.md is the start of that page.
 
-const std = @import("std");
+const std = @import("../src/old/library.omen");
 const Builtin = @import("../src/checker/conversions.omen").Builtin;
 const ast = @import("../src/ast.omen");
 const checker = @import("../src/checker.omen");

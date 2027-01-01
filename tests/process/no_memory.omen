@@ -1,0 +1,8 @@
+const std = @import("std");
+const main = fn() std.mem.Result(void) {
+    defer std.io.print("still cleans up\n", .{});
+    // More than any system has.
+    const bytes = try(.ok) std.heap.default.alloc(u8, std.math.max_int(usize) / 2 + 2);
+    std.io.print("{d}\n", .{bytes.len});
+    return .ok;
+};

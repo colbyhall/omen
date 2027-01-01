@@ -48,31 +48,32 @@ pub const sort_with = fn(items: any, order: any) void {
 };
 
 /// Like `sort`, but equal items keep their order.
-pub const sort_stable = fn(gpa: Allocator, items: any) void {
-    sort_stable_with(gpa, items, Natural(ItemOf(@TypeOf(items))).{});
+pub const sort_stable = fn(gpa: Allocator, items: any) mem.Result(void) {
+    return sort_stable_with(gpa, items, Natural(ItemOf(@TypeOf(items))).{});
 };
 
 /// Like `sort_by_field`, but equal items keep their order.
-pub const sort_stable_by_field = fn(gpa: Allocator, items: any, comptime name: []const u8) void {
-    sort_stable_with(gpa, items, ByField(ItemOf(@TypeOf(items)), name).{});
+pub const sort_stable_by_field = fn(gpa: Allocator, items: any, comptime name: []const u8) mem.Result(void) {
+    return sort_stable_with(gpa, items, ByField(ItemOf(@TypeOf(items)), name).{});
 };
 
 /// Like `sort_by`, but equal items keep their order.
-pub const sort_stable_by = fn(gpa: Allocator, items: any, comptime comes_first: any) void {
-    sort_stable_with(gpa, items, By(ItemOf(@TypeOf(items)), comes_first).{});
+pub const sort_stable_by = fn(gpa: Allocator, items: any, comptime comes_first: any) mem.Result(void) {
+    return sort_stable_with(gpa, items, By(ItemOf(@TypeOf(items)), comes_first).{});
 };
 
 /// Like `sort_with`, but equal items keep their order.
-pub const sort_stable_with = fn(gpa: Allocator, items: any, order: any) void {
+pub const sort_stable_with = fn(gpa: Allocator, items: any, order: any) mem.Result(void) {
     const slice = changeable(items);
-    if was_easy(slice, order) { return; }
+    if was_easy(slice, order) { return .ok; }
     if slice.len <= few {
         insertion_sort(slice, order);
-        return;
+        return .ok;
     }
-    const room = gpa.alloc(ItemOf(@TypeOf(items)), slice.len / 2);
+    const room = try(.ok) gpa.alloc(ItemOf(@TypeOf(items)), slice.len / 2);
     defer gpa.free(room);
     merge_sort(slice, room, order);
+    return .ok;
 };
 
 /// Whether no item comes before the one in front of it.
@@ -545,7 +546,7 @@ test "every way to sort" {
             sort_by(items, by_key);
             @expect(is_right(items, before, false));
             mem.copy(Item, items, before);
-            sort_stable_by(testing.gpa, items, by_key);
+            try(.ok) sort_stable_by(testing.gpa, items, by_key);
             @expect(is_right(items, before, true));
 
             // The parts of those, which don't always run.
@@ -576,12 +577,12 @@ test "sort uses the usual order" {
     sort(&flags);
     @expectEqual(flags, .{ false, true, true });
     var numbers: [4]f32 = .{ 2.5, -1, 0, 2 };
-    sort_stable(testing.gpa, &numbers);
+    try(.ok) sort_stable(testing.gpa, &numbers);
     @expectEqual(numbers, .{ -1, 0, 2, 2.5 });
     var items: [2]Item = .{ .{ .key = 2, .place = 0 }, .{ .key = 1, .place = 1 } };
     sort_by_field(&items, "key");
     @expect(items[0].key == 1);
-    sort_stable_by_field(testing.gpa, &items, "place");
+    try(.ok) sort_stable_by_field(testing.gpa, &items, "place");
     @expect(items[0].key == 2);
 }
 
@@ -695,4 +696,15 @@ test "while compiling" {
         numbers
     };
     for number, i in sorted, 0.. { @expect(number == i); }
+}
+
+test "no memory" {
+    var failing: testing.Failing = .{ .left = 0 };
+    var items: [200]u32 = undefined;
+    for *item, i in items, 0.. { item.* = @cast(u32, i * 37 % 200); }
+    const before = items;
+    @expectEqual(sort_stable(failing.allocator(), &items), .err(.out_of_memory));
+    @expectEqual(items, before);
+    // Few items need none.
+    try(.ok) sort_stable(failing.allocator(), items[0..3]);
 }

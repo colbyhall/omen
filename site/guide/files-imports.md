@@ -112,12 +112,12 @@ This is `total.omen`. It gets the name of a file, and adds up the birds in it:
 const std = @import("std");
 const sightings = @import("sightings.omen");
 
-const main = fn() void {
+const main = fn() std.mem.Result(void) {
     var arena: std.heap.Arena = .init(std.heap.default);
     defer arena.deinit();
     const gpa = arena.allocator();
 
-    const args = std.process.args(gpa);
+    const args = try(.ok) std.process.args(gpa);
     if args.len != 2 {
         std.debug.print("usage: {s} <file>\n", .{args[0]});
         std.process.exit(2);
@@ -138,6 +138,7 @@ const main = fn() void {
         total += found.count;
     }
     std.io.print("{d} birds\n", .{total});
+    return .ok;
 };
 ```
 
@@ -153,7 +154,7 @@ skipped: it rained
 ```
 
 - `fs.read` returns everything in the file. It needs memory for that, and here an [arena](allocators.md) frees all of it at the end.
-- Much can go wrong with files, even in a program that is right. So it returns a [result](errors.md), and the error says what happened. Without the file, the program prints `can't read march.txt: .not_found`.
+- Much can go wrong with files, even in a program that is right. So it returns a [result](errors.md), and the error says what happened. Without the file, the program prints `can't read march.txt: .not_found`. That there is no memory for it is one of these errors too.
 - `args[0]` is the name of the program itself. What you gave it comes after that.
 - `std.debug.print` is for messages to whoever runs it. They go to another place than the result, so they aren't mixed if you send the result to a file.
 

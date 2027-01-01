@@ -269,28 +269,28 @@ pub const Words = struct {
 // ---- Making new ones ----
 
 /// All parts in one string, with `separator` between them.
-pub const join = fn(gpa: Allocator, parts: []const []const u8, separator: []const u8) []u8 {
-    if parts.len == 0 { return &.{}; }
+pub const join = fn(gpa: Allocator, parts: []const []const u8, separator: []const u8) mem.Result([]u8) {
+    if parts.len == 0 { return .ok(&.{}); }
     var len = separator.len * (parts.len - 1);
     for part in parts { len += part.len; }
-    var out: Filler = .{ .rest = gpa.alloc(u8, len) };
+    var out: Filler = .{ .rest = try(.ok) gpa.alloc(u8, len) };
     const text = out.rest;
     for part, i in parts, 0.. {
         if i > 0 { out.add(separator); }
         out.add(part);
     }
-    return text;
+    return .ok(text);
 };
 
 /// A copy with `new` everywhere that `old` was. What was put in isn't looked at again.
-pub const replace = fn(gpa: Allocator, text: []const u8, old: []const u8, new: []const u8) []u8 {
+pub const replace = fn(gpa: Allocator, text: []const u8, old: []const u8, new: []const u8) mem.Result([]u8) {
     if old.len == 0 { @panic("'replace' needs something to look for"); }
     var count: usize = 0;
     var parts = split(text, old);
     while parts.next() != .none { count += 1; }
     count -= 1;
 
-    var out: Filler = .{ .rest = gpa.alloc(u8, text.len - old.len * count + new.len * count) };
+    var out: Filler = .{ .rest = try(.ok) gpa.alloc(u8, text.len - old.len * count + new.len * count) };
     const result = out.rest;
     parts = split(text, old);
     if const .some(first) = parts.next() { out.add(first); }
@@ -298,21 +298,21 @@ pub const replace = fn(gpa: Allocator, text: []const u8, old: []const u8, new: [
         out.add(new);
         out.add(part);
     }
-    return result;
+    return .ok(result);
 };
 
 /// A copy with upper case letters.
-pub const to_upper = fn(gpa: Allocator, text: []const u8) []u8 {
-    const result = gpa.alloc(u8, text.len);
+pub const to_upper = fn(gpa: Allocator, text: []const u8) mem.Result([]u8) {
+    const result = try(.ok) gpa.alloc(u8, text.len);
     for *slot, char in result, text { slot.* = upper(char); }
-    return result;
+    return .ok(result);
 };
 
 /// A copy with lower case letters.
-pub const to_lower = fn(gpa: Allocator, text: []const u8) []u8 {
-    const result = gpa.alloc(u8, text.len);
+pub const to_lower = fn(gpa: Allocator, text: []const u8) mem.Result([]u8) {
+    const result = try(.ok) gpa.alloc(u8, text.len);
     for *slot, char in result, text { slot.* = lower(char); }
-    return result;
+    return .ok(result);
 };
 
 // Fills memory from the start.
@@ -379,14 +379,14 @@ test words {
 
 test join {
     const gpa = testing.gpa;
-    const text = join(gpa, &.{ "owl", "crow", "wren" }, ", ");
+    const text = try(.ok) join(gpa, &.{ "owl", "crow", "wren" }, ", ");
     defer gpa.free(text);
     @expectEqual(text, "owl, crow, wren");
 }
 
 test replace {
     const gpa = testing.gpa;
-    const text = replace(gpa, "one fish, two fish", "fish", "birds");
+    const text = try(.ok) replace(gpa, "one fish, two fish", "fish", "birds");
     defer gpa.free(text);
     @expectEqual(text, "one birds, two birds");
 }
@@ -550,44 +550,53 @@ test "words and spaces" {
 
 test "join a few or none" {
     const gpa = testing.gpa;
-    const names = join(gpa, &.{ "ada", "", "cy" }, ", ");
+    const names = try(.ok) join(gpa, &.{ "ada", "", "cy" }, ", ");
     defer gpa.free(names);
     @expectEqual(names, "ada, , cy");
-    const one = join(gpa, &.{"ada"}, ", ");
+    const one = try(.ok) join(gpa, &.{"ada"}, ", ");
     defer gpa.free(one);
     @expectEqual(one, "ada");
-    const none = join(gpa, &.{}, ", ");
+    const none = try(.ok) join(gpa, &.{}, ", ");
     defer gpa.free(none);
     @expectEqual(none, "");
 }
 
 test "replace with longer and shorter" {
     const gpa = testing.gpa;
-    const longer = replace(gpa, "\ta\tb", "\t", "    ");
+    const longer = try(.ok) replace(gpa, "\ta\tb", "\t", "    ");
     defer gpa.free(longer);
     @expectEqual(longer, "    a    b");
-    const shorter = replace(gpa, "aaaaa", "aa", "b");
+    const shorter = try(.ok) replace(gpa, "aaaaa", "aa", "b");
     defer gpa.free(shorter);
     @expectEqual(shorter, "bba");
-    const gone = replace(gpa, "xx", "x", "");
+    const gone = try(.ok) replace(gpa, "xx", "x", "");
     defer gpa.free(gone);
     @expectEqual(gone, "");
     // What was put in isn't replaced again.
-    const doubled = replace(gpa, "a", "a", "aa");
+    const doubled = try(.ok) replace(gpa, "a", "a", "aa");
     defer gpa.free(doubled);
     @expectEqual(doubled, "aa");
 }
 
 test "upper and lower case" {
     const gpa = testing.gpa;
-    const loud = to_upper(gpa, "Caf\xc3\xa9 [z]{");
+    const loud = try(.ok) to_upper(gpa, "Caf\xc3\xa9 [z]{");
     defer gpa.free(loud);
     @expectEqual(loud, "CAF\xc3\xa9 [Z]{");
-    const quiet = to_lower(gpa, "ABC-xyz@[");
+    const quiet = try(.ok) to_lower(gpa, "ABC-xyz@[");
     defer gpa.free(quiet);
     @expectEqual(quiet, "abc-xyz@[");
 }
 
 test "while compiling" {
     @expectEqual(comptime find("omen 0.1", " "), .some(4));
+}
+
+test "no memory" {
+    var failing: testing.Failing = .{ .left = 0 };
+    const gpa = failing.allocator();
+    @expectEqual(join(gpa, &.{ "a", "b" }, ", "), .err(.out_of_memory));
+    @expectEqual(replace(gpa, "abc", "b", "x"), .err(.out_of_memory));
+    @expectEqual(to_upper(gpa, "abc"), .err(.out_of_memory));
+    @expectEqual(to_lower(gpa, "ABC"), .err(.out_of_memory));
 }

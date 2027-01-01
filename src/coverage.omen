@@ -1,7 +1,7 @@
 // Works out whether the arms of a `switch` handle every value, and whether an arm can
 // run at all.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const Number = @import("number.omen").Number;
 const typed = @import("typed.omen");
 const Allocator = std.mem.Allocator;

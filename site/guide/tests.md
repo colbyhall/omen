@@ -92,7 +92,7 @@ What a test prints is only shown if it fails. So you can leave a `print` in ther
 
 ## Memory
 
-Use `std.testing.gpa` in tests, and not `std.heap.default`. It's an allocator that fails the test if something wasn't freed. The chapter about [allocators](allocators.md) has an example.
+Use `std.testing.gpa` in tests, and not `std.heap.default`. It's an allocator that fails the test if something wasn't freed. The chapter about [allocators](allocators.md) has an example, and one for an allocator that runs out of memory.
 
 To get that for everything, write functions so that they take the allocator from whoever calls them. Then the program gives them one, and the test another one.
 

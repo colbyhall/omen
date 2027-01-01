@@ -85,12 +85,12 @@ pub const into = fn(buffer: []u8, comptime format: []const u8, args: any) ?[]u8 
 };
 
 /// Writes to new memory, which has exactly the right size. `gpa.free` frees it.
-pub const alloc = fn(gpa: mem.Allocator, comptime format: []const u8, args: any) []u8 {
+pub const alloc = fn(gpa: mem.Allocator, comptime format: []const u8, args: any) mem.Result([]u8) {
     var length = Length.{};
     write(&length, format, args);
-    var writer = Fixed.{ .buffer = gpa.alloc(u8, length.used) };
+    var writer = Fixed.{ .buffer = try(.ok) gpa.alloc(u8, length.used) };
     write(&writer, format, args);
-    return writer.buffer;
+    return .ok(writer.buffer);
 };
 
 const Length = struct {
@@ -507,7 +507,7 @@ test into {
 
 test alloc {
     const gpa = testing.gpa;
-    const text = alloc(gpa, "{s} is {d:.1} years old", .{ "ada", 36.5 });
+    const text = try(.ok) alloc(gpa, "{s} is {d:.1} years old", .{ "ada", 36.5 });
     defer gpa.free(text);
     @expectEqual(text, "ada is 36.5 years old");
 }
@@ -531,7 +531,7 @@ const Point = struct { x: i32, y: f32 = 0.5 };
 const Shape = union(enum) { circle: f64, dot: Point, nothing };
 
 const expect_text = fn(comptime format: []const u8, args: any, wanted: []const u8) void {
-    const text = alloc(testing.gpa, format, args);
+    const .ok(text) = alloc(testing.gpa, format, args) else { @panic("there is no memory for it"); };
     defer testing.gpa.free(text);
     @expectEqual(text, wanted);
 };
@@ -726,4 +726,9 @@ test "while compiling" {
         "" ++ text
     };
     @expectEqual(text, "42");
+}
+
+test "no memory" {
+    var failing: testing.Failing = .{ .left = 0 };
+    @expectEqual(alloc(failing.allocator(), "{d}", .{5}), .err(.out_of_memory));
 }

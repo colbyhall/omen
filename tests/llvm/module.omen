@@ -5,7 +5,7 @@
 // It takes the folder with LLVM's programs. The first module is printed by `llvm-dis`, and
 // the second one is compiled and run. What all of it prints is in module.txt.
 
-const std = @import("std");
+const std = @import("../../src/old/library.omen");
 const builtin = @import("builtin");
 const function = @import("../../src/llvm/function.omen");
 const llvm = @import("../../src/llvm/module.omen");

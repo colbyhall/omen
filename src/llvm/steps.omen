@@ -3,7 +3,7 @@
 // Something in memory never changes once it is the value of a step. So reading it from a
 // variable makes a copy, which LLVM leaves out if it can.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const checked = @import("checked.omen");
 const function = @import("function.omen");
 const ir = @import("../ir.omen");

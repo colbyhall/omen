@@ -1,7 +1,7 @@
 // Finds mistakes in steps, which would be mistakes in the compiler. Every kind of output
 // can count on what this looks at.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const coverage = @import("../coverage.omen");
 const ir = @import("../ir.omen");
 const lower = @import("../lower.omen");

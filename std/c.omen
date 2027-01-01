@@ -7,11 +7,11 @@ const testing = @import("testing.omen");
 
 /// A copy with a zero at the end, which is part of the length. Pass its `ptr`
 /// to C, and the whole of it to `free`.
-pub const string = fn(gpa: mem.Allocator, source: []const u8) []u8 {
-    const copy = gpa.alloc(u8, source.len + 1);
+pub const string = fn(gpa: mem.Allocator, source: []const u8) mem.Result([]u8) {
+    const copy = try(.ok) gpa.alloc(u8, source.len + 1);
     mem.copy(u8, copy[0..source.len], source);
     copy[source.len] = 0;
-    return copy;
+    return .ok(copy);
 };
 
 /// Everything up to the zero. This is the same memory, not a copy.
@@ -24,7 +24,7 @@ pub const text = fn(pointer: [*]const u8) []const u8 {
 // ---- Tests ----
 
 test "to C and back" {
-    const copy = string(testing.gpa, "abc");
+    const copy = try(.ok) string(testing.gpa, "abc");
     defer testing.gpa.free(copy);
     @expectEqual(copy, "abc\0");
     @expectEqual(text(copy.ptr), "abc");

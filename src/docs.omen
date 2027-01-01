@@ -4,7 +4,7 @@
 // This only reads the code. Nothing is checked or run, so the type of a constant is only
 // known if it is written out.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const ast = @import("ast.omen");
 const tokenizer = @import("tokenizer.omen");
 const files_ = @import("files.omen");

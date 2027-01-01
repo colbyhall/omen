@@ -4,7 +4,7 @@
 // Operands become steps in the order that they are written, and a value never changes
 // afterwards, so nothing else has to think about the order.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const ast = @import("ast.omen");
 const conversions = @import("checker/conversions.omen");
 const ir = @import("ir.omen");

@@ -6,7 +6,7 @@
 // site/reference/, `std/` has the pages of `omen docs`, and `play/` is the sandbox. They all
 // use the compiler, the editor and the style from `std/`.
 
-const std = @import("std");
+const std = @import("../src/old/library.omen");
 const guide = @import("guide.omen");
 const fs = std.fs;
 const process = std.process;

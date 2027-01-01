@@ -2,9 +2,9 @@
 const std = @import("std");
 const show = @import("../show.omen").show;
 
-const main = fn() void {
+const main = fn() std.mem.Result(void) {
     const gpa = std.heap.default;
-    const args = std.process.args(gpa);
+    const args = try(.ok) std.process.args(gpa);
     defer gpa.free(args);
     show(args[0]); //== omen-out/args
     show(args.len); //== 7
@@ -12,8 +12,9 @@ const main = fn() void {
     std.io.print("\n", .{}); //== [one][two words][][é][--][-x]
 
     // The strings are still there without the list.
-    const again = std.process.args(gpa);
+    const again = try(.ok) std.process.args(gpa);
     const word = again[1];
     gpa.free(again);
     show(word); //== one
+    return .ok;
 };

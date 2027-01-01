@@ -1,7 +1,7 @@
 // Turns source text into tokens. Problems are reported as `invalid_*` tokens, so
 // that the parser can point at them.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const string = std.string;
 
 pub const Tag = enum {

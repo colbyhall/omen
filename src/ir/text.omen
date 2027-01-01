@@ -3,7 +3,7 @@
 // A value is called `%1`, `%2` and so on, and a block or loop `@1`. Constants are written
 // as they would be in the source.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const ir = @import("../ir.omen");
 const typed = @import("../typed.omen");
 const Files = @import("../files.omen").Files;

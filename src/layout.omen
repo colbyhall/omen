@@ -1,7 +1,7 @@
 // How types are stored: the size of each, and where the fields are. It is the same as in
 // C.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const Number = @import("number.omen").Number;
 const typed = @import("typed.omen");
 const Allocator = std.mem.Allocator;

@@ -1,0 +1,21 @@
+tests/wrong/errors.omen:11:62: error: 'try' can't pass on this Small, since anonymous has no '.number'
+    const f1 = fn() Result(void, union(enum) { empty }) { return try(.ok) small(); };
+                                                                 ^^^^^^^^^^^^^^^^
+tests/wrong/errors.omen:12:75: error: 'try' can't pass on '.err': it holds Small, but in Result(void, anonymous) it holds anonymous
+    const f2 = fn() Result(void, union(enum) { empty, number: u64 }) { return try(.ok) small(); };
+                                                                              ^^^^^^^^^^^^^^^^
+tests/wrong/errors.omen:13:53: error: 'try' can't pass on this Color, since anonymous has no '.green'
+    const f3 = fn() Result(void, enum { red }) { return try(.ok) color(); };
+                                                        ^^^^^^^^^^^^^^^^
+tests/wrong/errors.omen:14:71: error: 'try' can't pass on '.err': it holds []const u8, but in Result(void, Errors(...)) it holds Errors(...)
+    const f4 = fn() Result(void, std.Errors(&.{ Small, Color })) { return try(.ok) text(); };
+                                                                          ^^^^^^^^^^^^^^^
+tests/wrong/errors.omen:15:51: error: 'try' can't pass on '.err': it holds Small, but in Result(void, []const u8) it holds []const u8
+    const f5 = fn() Result(void, []const u8) { return try(.ok) small(); };
+                                                      ^^^^^^^^^^^^^^^^
+tests/wrong/errors.omen:17:15: error: 'number' holds i32 in one of these, and something else in another
+    const twice = std.Errors(&.{ Small, union(enum) { number: i32 } });
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/errors.omen:18:18: error: 'Errors' takes unions and enums, not u32
+    const no_union = std.Errors(&.{ Small, u32 });
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

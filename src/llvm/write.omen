@@ -1,6 +1,6 @@
 // Writes a module as bitcode, see module.omen.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const bits = @import("bits.omen");
 const function = @import("function.omen");
 const module = @import("module.omen");

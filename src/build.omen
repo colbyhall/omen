@@ -1,6 +1,6 @@
 // What `omen build`, `omen run` and `omen test` do with the generated code.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const builtin = @import("builtin");
 const files = @import("files.omen");
 const link = @import("link.omen");

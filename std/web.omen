@@ -60,38 +60,45 @@ pub const Memory = struct {
     // What isn't used, by the power of two that is its size.
     var unused: [32]?*Block = @splat(.none);
 
-    pub const alloc = fn(owner: ?*void, size: usize, alignment: usize) [*]u8 {
-        const order = order_of(size, alignment);
+    pub const alloc = fn(owner: ?*void, size: usize, alignment: usize) ?[*]u8 {
+        const order = try(.some) order_of(size, alignment);
         if order > page_order { return alloc_pages(order, alignment); }
         var larger = order;
         while larger < page_order && unused[larger] == .none { larger += 1; }
-        const block = if const .some(found) = take(larger) { found } else { new_pages(1) };
+        const block = if const .some(found) = take(larger) { found } else { try(.some) new_pages(1) };
         give_back_rest(block, larger, order);
-        return block;
+        return .some(block);
     };
 
     pub const remap = fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8 {
-        const old = order_of(bytes.len, alignment);
-        const new = order_of(size, alignment);
+        const old = used_order(bytes, alignment);
+        const new = try(.some) order_of(size, alignment);
         if new <= old {
             give_back_rest(bytes.ptr, old, new);
             return .some(bytes.ptr);
         }
         // The same as on other systems.
         if alignment > usual_alignment { return .none; }
-        const larger = alloc(owner, size, alignment);
+        const larger = try(.some) alloc(owner, size, alignment);
         std.mem.copy(u8, larger[0..bytes.len], bytes);
         give_back(bytes.ptr, old);
         return .some(larger);
     };
 
-    pub const free = fn(owner: ?*void, bytes: []u8, alignment: usize) void { give_back(bytes.ptr, order_of(bytes.len, alignment)); };
+    pub const free = fn(owner: ?*void, bytes: []u8, alignment: usize) void { give_back(bytes.ptr, used_order(bytes, alignment)); };
 
-    const order_of = fn(size: usize, alignment: usize) u32 {
+    // `.none` if there is no room for that much.
+    const order_of = fn(size: usize, alignment: usize) ?u32 {
         const needed = std.algo.max(size, alignment);
         var order: u32 = 3;
         while order < 31 && needed > @cast(usize, 1) << order { order += 1; }
-        if needed > @cast(usize, 1) << order { @panic("out of memory"); }
+        if needed > @cast(usize, 1) << order { return .none; }
+        return .some(order);
+    };
+
+    // For memory that came from here.
+    const used_order = fn(bytes: []u8, alignment: usize) u32 {
+        const .some(order) = order_of(bytes.len, alignment) else { @panic("there was room for this"); };
         return order;
     };
 
@@ -117,44 +124,44 @@ pub const Memory = struct {
         }
     };
 
-    const alloc_pages = fn(order: u32, alignment: usize) [*]u8 {
+    const alloc_pages = fn(order: u32, alignment: usize) ?[*]u8 {
         const count = @cast(usize, 1) << (order - page_order);
         if alignment <= page_size {
-            return if const .some(found) = take(order) { found } else { new_pages(count) };
+            return if const .some(found) = take(order) { .some(found) } else { new_pages(count) };
         }
         // This is so rare that it can cost some memory.
         const past = page_count() * page_size % alignment;
-        if past > 0 { _ = new_pages((alignment - past) / page_size); }
+        if past > 0 { _ = try(.some) new_pages((alignment - past) / page_size); }
         return new_pages(count);
     };
 
-    const new_pages = fn(count: usize) [*]u8 {
+    const new_pages = fn(count: usize) ?[*]u8 {
         const first = add_pages(count);
-        if first == std.math.max_int(usize) { @panic("out of memory"); }
+        if first == std.math.max_int(usize) { return .none; }
         // Where it starts, as a pointer.
         var address = first * page_size;
-        return @ptrCast(*[*]u8, &address).*;
+        return .some(@ptrCast(*[*]u8, &address).*);
     };
 };
 
 // ---- Tests ----
 
 test "blocks are used again" {
-    const first = Memory.alloc(.none, 100, 8);
+    const first = try(.some) Memory.alloc(.none, 100, 8);
     Memory.free(.none, first[0..100], 8);
-    const second = Memory.alloc(.none, 128, 1);
+    const second = try(.some) Memory.alloc(.none, 128, 1);
     @expect(&first[0] == &second[0]);
     // The second half is free now.
     const smaller = try(.some) Memory.remap(.none, second[0..128], 1, 64);
     @expect(&smaller[0] == &first[0]);
-    const other = Memory.alloc(.none, 60, 4);
+    const other = try(.some) Memory.alloc(.none, 60, 4);
     @expect(&other[0] == &first[64]);
     Memory.free(.none, smaller[0..64], 1);
     Memory.free(.none, other[0..60], 4);
 }
 
 test "a block only moves if it has no room" {
-    const memory = Memory.alloc(.none, 100, 8);
+    const memory = try(.some) Memory.alloc(.none, 100, 8);
     memory[99] = 5;
     const same = try(.some) Memory.remap(.none, memory[0..100], 8, 128);
     @expect(&same[0] == &memory[0]);
@@ -165,10 +172,19 @@ test "a block only moves if it has no room" {
 }
 
 test "more than a page" {
-    const memory = Memory.alloc(.none, 1000000, 8)[0..1000000];
+    const memory = (try(.some) Memory.alloc(.none, 1000000, 8))[0..1000000];
     for *byte, i in memory, 0.. { byte.* = @truncate(u8, i); }
     var sum: usize = 0;
     for byte in memory { sum += byte; }
     @expectEqual(sum, 127493856);
     Memory.free(.none, memory, 8);
+}
+
+test "no memory" {
+    @expect(Memory.alloc(.none, std.math.max_int(usize), 8) == .none);
+    const memory = try(.some) Memory.alloc(.none, 100, 8);
+    memory[99] = 5;
+    @expect(Memory.remap(.none, memory[0..100], 8, std.math.max_int(usize) - 50) == .none);
+    @expectEqual(memory[99], 5);
+    Memory.free(.none, memory[0..100], 8);
 }

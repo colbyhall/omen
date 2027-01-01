@@ -1,6 +1,6 @@
 // Expressions of every kind, most of which are checked elsewhere. See checker.omen.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
 const operators = @import("operators.omen");

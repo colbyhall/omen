@@ -1,6 +1,6 @@
 // The system that a program is compiled for.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const builtin = @import("builtin");
 const string = std.string;
 const Allocator = std.mem.Allocator;

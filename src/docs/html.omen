@@ -1,6 +1,6 @@
 // Writes HTML: text, code with colors, and what is in Markdown.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const markdown = @import("markdown.omen");
 const tokenizer = @import("../tokenizer.omen");
 const string = std.string;

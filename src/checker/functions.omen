@@ -1,6 +1,6 @@
 // Functions, and calls of them. See checker.omen.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
 const typed = @import("../typed.omen");

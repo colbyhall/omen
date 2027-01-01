@@ -3,7 +3,7 @@
 // That is glibc, as on Debian, Ubuntu, Fedora and Arch. A program only runs on systems with
 // the same version of it or a later one.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const build = @import("../build.omen");
 const files = @import("../files.omen");
 const link = @import("../link.omen");

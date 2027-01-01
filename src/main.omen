@@ -1,7 +1,7 @@
 // The compiler, written in its own language. It turns a program into C for a C compiler,
 // or into bitcode for LLVM. For the web it writes WebAssembly by itself.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const build = @import("build.omen");
 const c = @import("c.omen");
 const checker = @import("checker.omen");

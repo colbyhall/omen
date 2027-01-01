@@ -1,6 +1,6 @@
 // Finds the examples in the docs that a page can run, for `omen docs file.omen --live compiler.wasm`.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const docs_ = @import("../docs.omen");
 const example = @import("../example.omen");
 const files_ = @import("../files.omen");

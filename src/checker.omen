@@ -9,7 +9,7 @@
 // The parts that check something are in the folder checker/, by topic. They are
 // functions of `Checker` like the ones here.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const ast = @import("ast.omen");
 const files_ = @import("files.omen");
 const parser = @import("parser.omen");
@@ -687,6 +687,12 @@ pub const Checker = struct {
             .none
         };
         const file_type = try(.ok) self.new_file(file);
+        const wrapped: ?*typed.Function = if runner == .none && !self.files.is_bare {
+            // A mistake in it is already in the list.
+            if const .ok(function) = self.wrap_main(file_type) { function } else { .none }
+        } else {
+            .none
+        };
         // Not all of them import each other.
         if self.tests_std() && self.files.example == .none {
             for one in files_.std_files { if one.works_on(self.files.target) { _ = try(.ok) self.std_file(one.path); } }
@@ -722,7 +728,10 @@ pub const Checker = struct {
         var finite: HashMap(*const typed.Container, bool) = .empty;
         for source in self.containers.items { try(.ok) self.check_finite(&finite, source, .container(source.container)); }
 
-        const main: ?*typed.Function = if runner == .none { .some(try(.ok) self.find_main(file_type)) } else { .none };
+        const main: ?*typed.Function = if runner != .none { .none } else {
+            const found = try(.ok) self.find_main(file_type, wrapped != .none);
+            if wrapped != .none { wrapped } else { .some(found) }
+        };
         // Only what `main` ends up using is part of the program. The rest may be for
         // use while compiling.
         var used: verify.Functions = .{ .gpa = self.gpa };
@@ -771,7 +780,30 @@ pub const Checker = struct {
         });
     };
 
-    const find_main = fn(self: *Checker, file_type: Type) Checked(*typed.Function) {
+    // For a `main` that returns a `std.Result(void, E)`: the function in the library that
+    // calls it, and shows the error.
+    const wrap_main = fn(self: *Checker, file_type: Type) Checked(?*typed.Function) {
+        const .container(container) = file_type else { @panic("a file is a struct"); };
+        const .some(source) = self.sources.get(container) else { @panic("a file has a scope"); };
+        const .some(found) = source.scope.names.get("main") else { return .ok(.none); };
+        const .global(declaration) = found.entry else { return .ok(.none); };
+        const span = declaration.source.span;
+        try(.ok) self.resolve(declaration, span);
+        const .function(signature) = declaration.type else { return .ok(.none); };
+        const .function(function) = declaration.value else { return .ok(.none); };
+        if signature.params.len > 0 || function.extern_name != .none { return .ok(.none); }
+        const .some(result) = signature.return_type.variants() else { return .ok(.none); };
+        try(.ok) self.resolve_fields(result, span);
+        const .some(ok) = result.find("ok") else { return .ok(.none); };
+        if result.find("err") == .none || result.fields.len != 2 || result.fields[ok].type != .void { return .ok(.none); }
+
+        const runs = try(.ok) self.std_member("start.omen", "run");
+        const call = try(.ok) self.call_function(span, runs, .some(self.constant(span, declaration.type, .function(function))), &.{});
+        const .call(made) = call.kind else { @panic("this is a call"); };
+        return .ok(.some(made.function));
+    };
+
+    const find_main = fn(self: *Checker, file_type: Type, is_wrapped: bool) Checked(*typed.Function) {
         const .container(container) = file_type else { @panic("a file is a struct"); };
         const .some(source) = self.sources.get(container) else { @panic("a file has a scope"); };
         const missing = "the program needs a 'main' function";
@@ -779,8 +811,9 @@ pub const Checker = struct {
         const .global(declaration) = found.entry else { return .err(self.fail(.{ .start = 0, .end = 0 }, missing, .{})); };
         const span = declaration.source.span;
         const .function(function) = declaration.value else { return .err(self.fail(span, "'main' must be a function", .{})); };
-        if !declaration.type.eql(self.function_type(&.{}, .void)) {
-            return .err(self.fail(span, "'main' must be 'fn() void'", .{}));
+        if !is_wrapped && !declaration.type.eql(self.function_type(&.{}, .void)) {
+            const or_result = if self.files.is_bare { "" } else { ", or return a 'std.Result(void, E)'" };
+            return .err(self.fail(span, "'main' must be 'fn() void'{s}", .{or_result}));
         }
         if function.extern_name != .none { return .err(self.fail(span, "'main' can't be a C function", .{})); }
         return .ok(function);

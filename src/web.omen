@@ -5,7 +5,7 @@
 // Text goes in and out as an address and a length. The page gets memory for it from
 // `room`, and everything stays there until `clear`.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const checker = @import("checker.omen");
 const example = @import("example.omen");
 const files_ = @import("files.omen");

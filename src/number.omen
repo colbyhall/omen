@@ -1,7 +1,7 @@
 // The whole numbers that the compiler calculates with. One can be as large as the
 // largest `u128` in either direction, so every type of the language fits.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const math = std.math;
 const Allocator = std.mem.Allocator;
 

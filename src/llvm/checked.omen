@@ -1,6 +1,6 @@
 // Math that also says whether the result fits.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const llvm = @import("../llvm.omen");
 const Function = @import("function.omen").Function;
 const Generator = llvm.Generator;

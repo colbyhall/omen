@@ -1,7 +1,7 @@
 // Prints the syntax tree as nested lists, for debugging and tests. Anything with a
 // body goes over several lines; everything else stays on one.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const ast = @import("ast.omen");
 const text_of = @import("tokenizer.omen").text_of;
 const Allocator = std.mem.Allocator;

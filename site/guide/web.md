@@ -124,7 +124,10 @@ Only numbers can go from one side to the other. For a text, the page writes its 
 const std = @import("std");
 const gpa = std.heap.default;
 
-const alloc = export fn(size: usize) [*]u8 { return gpa.alloc(u8, size).ptr; };
+const alloc = export fn(size: usize) ?[*]u8 {
+    const .ok(bytes) = gpa.alloc(u8, size) else { return .none; };
+    return .some(bytes.ptr);
+};
 const free = export fn(start: [*]u8, size: usize) void { gpa.free(start[0..size]); };
 
 const count_words = export fn(start: [*]const u8, size: usize) usize {
@@ -143,6 +146,7 @@ With that, a function in JavaScript can hide all of it. `omen` is `instance.expo
 export const count_words = (omen, text) => {
   const bytes = new TextEncoder().encode(text);
   const start = omen.alloc(bytes.length);
+  if (start === 0 && bytes.length > 0) throw new Error('there is no memory left');
   new Uint8Array(omen.memory.buffer, start, bytes.length).set(bytes);
   const count = omen.count_words(start, bytes.length);
   omen.free(start, bytes.length);
@@ -152,7 +156,7 @@ export const count_words = (omen, text) => {
 
 `count_words(omen, 'one crow, two owls')` is 4.
 
-A pointer is only a number for JavaScript, the position in `memory`. To return a text, do it the other way around: return where it is, and read it from there, as `write` does. Make the `Uint8Array` right before you use it. When the program needs more memory, the old one stops working.
+A pointer is only a number for JavaScript, the position in `memory`. A `.none` is 0. To return a text, do it the other way around: return where it is, and read it from there, as `write` does. Make the `Uint8Array` right before you use it. When the program needs more memory, the old one stops working.
 
 ## What is different
 

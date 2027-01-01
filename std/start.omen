@@ -1,0 +1,13 @@
+//! What the compiler calls for a `main` that returns a result.
+
+const builtin = @import("builtin");
+const debug = @import("debug.omen");
+const os = if builtin.os == .web { @import("web.omen") } else { @import("os.omen") };
+
+/// For a `main` that returns a `std.Result(void, E)`.
+pub const run = fn(main: any) void {
+    const .ok = main() else .err(problem) {
+        debug.print("error: {}\n", .{problem});
+        os.exit(1);
+    };
+};

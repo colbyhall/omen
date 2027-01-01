@@ -1,6 +1,6 @@
 // Values with parts: fields, items, variants, and pointers to them. See checker.omen.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
 const conversions = @import("conversions.omen");

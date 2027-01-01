@@ -1,7 +1,7 @@
 // Turns what `omen docs` found into web pages: one for each module, for each type with
 // functions, and for each file with source that they link to.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const docs_ = @import("../docs.omen");
 const files_ = @import("../files.omen");
 const html_ = @import("html.omen");

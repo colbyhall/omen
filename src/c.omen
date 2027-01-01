@@ -4,7 +4,7 @@
 // closer to where they are used, but `cc -O1` keeps track of where each one ends, and that
 // gets in the way of joining code. Some programs were 20% slower.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const Files = @import("files.omen").Files;
 const ir = @import("ir.omen");
 const has_enum = @import("lower.omen").has_enum;

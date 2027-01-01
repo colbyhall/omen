@@ -3,7 +3,7 @@
 // After a mistake, it goes on with the next statement, `switch` arm or member. The tree
 // says what couldn't be read, so that nothing complains about that again.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const ast = @import("ast.omen");
 const braces = @import("braces.omen");
 const dump = @import("dump.omen");

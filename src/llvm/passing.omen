@@ -3,7 +3,7 @@
 //
 // Functions in Omen follow the same rules, since C can call any of them through a pointer.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const layout_ = @import("../layout.omen");
 const module = @import("module.omen");
 const typed = @import("../typed.omen");

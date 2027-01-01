@@ -4,7 +4,7 @@
 // are always in memory, and what stands for them is their address. LLVM finds out itself
 // which of them don't have to be.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const files_ = @import("files.omen");
 const function = @import("llvm/function.omen");
 const ir = @import("ir.omen");

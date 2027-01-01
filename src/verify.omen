@@ -2,7 +2,7 @@
 // something that only exists while compiling, such as a type, and no function may return
 // a pointer to its own variables.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const checker_ = @import("checker.omen");
 const typed = @import("typed.omen");
 const Allocator = std.mem.Allocator;

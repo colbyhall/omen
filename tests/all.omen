@@ -25,6 +25,7 @@ const process = std.process;
 const string = std.string;
 const mem = std.mem;
 const Allocator = mem.Allocator;
+const Result = mem.Result;
 const ArrayList = std.ArrayList;
 
 const compiler = "omen-out/omen";
@@ -56,107 +57,119 @@ const Test = struct {
 
 const Written = struct { path: []const u8, saved: []const u8 };
 
-const add_all = fn(self: *Tests) void {
+const add_all = fn(self: *Tests) Result(void) {
     const gpa = self.gpa;
     // What is next to the code it is about.
-    self.add(.{ .arguments = &.{ "test", "src/main.omen" }, .stdout = .contains(&.{" passed\n"}) });
-    self.add(.{ .arguments = &.{ "test", "std" }, .stdout = .contains(&.{" passed\n"}) });
+    try(.ok) self.add(.{ .arguments = &.{ "test", "src/main.omen" }, .stdout = .contains(&.{" passed\n"}) });
+    try(.ok) self.add(.{ .arguments = &.{ "test", "std" }, .stdout = .contains(&.{" passed\n"}) });
     // The files in the folder, instead of the ones in the compiler.
-    self.add(.{ .arguments = &.{ "test", "std/fs.omen" }, .stdout = .contains(&.{" passed\n"}) });
+    try(.ok) self.add(.{ .arguments = &.{ "test", "std/fs.omen" }, .stdout = .contains(&.{" passed\n"}) });
 
     // Whether the reference on the website has everything.
-    self.add(.{ .arguments = &.{ "test", "site/guide.omen" }, .stdout = .contains(&.{" passed\n"}) });
+    try(.ok) self.add(.{ .arguments = &.{ "test", "site/guide.omen" }, .stdout = .contains(&.{" passed\n"}) });
 
     // Whole programs.
-    for path in self.files("tests/run") { self.add(.{ .arguments = self.list(&.{ "run", path }), .stdout = self.comments(path) }); }
-    for path in self.files("tests/panic") {
-        const source = self.read(path);
+    for path in try(.ok) self.files("tests/run") { try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "run", path }), .stdout = try(.ok) self.comments(path) }); }
+    for path in try(.ok) self.files("tests/panic") {
+        const source = try(.ok) self.read(path);
         const .some(message) = string.cut(source, "//# ") else { fail("{s} doesn't say what it stops with\n", .{path}); };
         // Either the message, or the place and the message.
         const has_place = string.contains(message.after, "panic: ");
-        const wanted = std.fmt.alloc(gpa, "{s}{s}", .{ if has_place { "" } else { "panic: " }, message.after });
-        self.add(.{ .arguments = self.list(&.{ "run", path }), .exit_code = 1, .stdout = self.comments(path), .stderr = .contains(self.list(&.{wanted})) });
+        const wanted = try(.ok) std.fmt.alloc(gpa, "{s}{s}", .{ if has_place { "" } else { "panic: " }, message.after });
+        try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "run", path }), .exit_code = 1, .stdout = try(.ok) self.comments(path), .stderr = .contains(try(.ok) self.list(&.{wanted})) });
     }
-    self.add(.{ .arguments = &.{ "run", "examples/calc.omen" }, .stderr = .saved("tests/examples/calc.txt") });
-    for name in example_names { self.add(.{
-        .arguments = self.list(&.{ "run", std.fmt.alloc(gpa, "examples/{s}.omen", .{name}) }),
-        .stdout = .saved(std.fmt.alloc(gpa, "tests/examples/{s}.txt", .{name})),
+    try(.ok) self.add(.{ .arguments = &.{ "run", "examples/calc.omen" }, .stderr = .saved("tests/examples/calc.txt") });
+    for name in example_names { try(.ok) self.add(.{
+        .arguments = try(.ok) self.list(&.{ "run", try(.ok) std.fmt.alloc(gpa, "examples/{s}.omen", .{name}) }),
+        .stdout = .saved(try(.ok) std.fmt.alloc(gpa, "tests/examples/{s}.txt", .{name})),
     }); }
-    self.add(.{ .arguments = &.{ "run", "tests/output/large.omen" }, .stdout = .exactly(large_output(gpa)) });
+    try(.ok) self.add(.{ .arguments = &.{ "run", "tests/output/large.omen" }, .stdout = .exactly(try(.ok) large_output(gpa)) });
     // With code in C.
-    self.add(.{ .arguments = &.{ "run", "tests/c/main.omen", "tests/c/helper.c" }, .stdout = self.comments("tests/c/main.omen") });
-    self.add(.{ .arguments = &.{ "run", "tests/c/structs.omen", "tests/c/structs.c" }, .stdout = self.comments("tests/c/structs.omen") });
+    try(.ok) self.add(.{ .arguments = &.{ "run", "tests/c/main.omen", "tests/c/helper.c" }, .stdout = try(.ok) self.comments("tests/c/main.omen") });
+    try(.ok) self.add(.{ .arguments = &.{ "run", "tests/c/structs.omen", "tests/c/structs.c" }, .stdout = try(.ok) self.comments("tests/c/structs.omen") });
     // These two are in the reference.
-    self.add(.{ .arguments = &.{ "run", "tests/c/library.omen" }, .stdout = .exactly(".{ 10, 20, 30 } 4\n") });
-    self.add(.{
+    try(.ok) self.add(.{ .arguments = &.{ "run", "tests/c/library.omen" }, .stdout = .exactly(".{ 10, 20, 30 } 4\n") });
+    try(.ok) self.add(.{
         .arguments = &.{ "run", "tests/c/nest.omen", "tests/c/nest.c" },
         .stdout = .exactly("egg number 1\negg number 2\n.{ .x = 1.5, .y = 2 }\n"),
     });
-    self.add(.{
+    try(.ok) self.add(.{
         .arguments = &.{ "run", "tests/c/wrong_enum.omen", "tests/c/wrong_enum.c" },
         .exit_code = 1,
         .stderr = .contains(&.{"tests/c/wrong_enum.omen:4:49: panic: no variant of Color has this number"}),
     });
     // The programs in the guide.
-    self.add(.{
+    try(.ok) self.add(.{
         .arguments = &.{ "run", "tests/guide/birds/watch.omen" },
         .stdout = .exactly(".{ .bird = \"owl\", .count = 1 }\n.some(.{ .bird = \"crow\", .count = 12 })\n.none\n"),
     });
-    self.add(.{
+    try(.ok) self.add(.{
         .arguments = &.{ "run", "tests/guide/birds/total.omen", "--", "tests/guide/birds/march.txt" },
         .stdout = .exactly("49 birds\n"),
         .stderr = .exactly("skipped: it rained\n"),
     });
-    self.add(.{ .arguments = &.{ "run", "tests/guide/birds/notes.omen" }, .stdout = .exactly("24 bytes\n") });
-    self.add(.{
+    try(.ok) self.add(.{ .arguments = &.{ "run", "tests/guide/birds/notes.omen" }, .stdout = .exactly("24 bytes\n") });
+    try(.ok) self.add(.{
         .arguments = &.{ "test", "tests/guide/price.omen" },
         .exit_code = 1,
-        .stdout = .exactly(string.replace(gpa, self.read("tests/guide/price.txt"), "    price.omen", "    tests/guide/price.omen")),
+        .stdout = .exactly(try(.ok) string.replace(gpa, try(.ok) self.read("tests/guide/price.txt"), "    price.omen", "    tests/guide/price.omen")),
     });
-    self.add(.{ .arguments = &.{ "test", "tests/guide/price_fixed.omen" }, .stdout = .exactly("2 passed\n") });
-    self.add(.{ .arguments = &.{ "test", "tests/guide/average.omen" }, .stdout = .exactly("1 passed\n") });
-    self.add(.{ .arguments = &.{ "run", "tests/guide/c/greeting.omen" }, .stdout = .exactly("Hello, whoever you are!\n") });
-    self.add(.{ .arguments = &.{ "run", "tests/guide/c/price.omen", "tests/guide/c/price.c" }, .stdout = .exactly("bread: 3.50\n") });
+    try(.ok) self.add(.{ .arguments = &.{ "test", "tests/guide/price_fixed.omen" }, .stdout = .exactly("2 passed\n") });
+    try(.ok) self.add(.{ .arguments = &.{ "test", "tests/guide/average.omen" }, .stdout = .exactly("1 passed\n") });
+    try(.ok) self.add(.{ .arguments = &.{ "run", "tests/guide/c/greeting.omen" }, .stdout = .exactly("Hello, whoever you are!\n") });
+    try(.ok) self.add(.{ .arguments = &.{ "run", "tests/guide/c/price.omen", "tests/guide/c/price.c" }, .stdout = .exactly("bread: 3.50\n") });
     // Only macOS always has this library.
     if builtin.os == .macos {
-        self.add(.{
+        try(.ok) self.add(.{
             .arguments = &.{ "run", "tests/guide/c/birds.omen", "-lsqlite3" },
             .stdout = .exactly("0\n0\n19\nerror: no such table: sen\n"),
         });
     }
     // It needs a library, so it is only compiled.
-    self.add(.{ .arguments = &.{ "c", "examples/breakout/main.omen" }, .prints_c = true });
-    self.add(.{
+    try(.ok) self.add(.{ .arguments = &.{ "c", "examples/breakout/main.omen" }, .prints_c = true });
+    try(.ok) self.add(.{
         .arguments = &.{ "run", "tests/process/args.omen", "--", "one", "two words", "", "é", "--", "-x" },
-        .stdout = self.comments("tests/process/args.omen"),
+        .stdout = try(.ok) self.comments("tests/process/args.omen"),
     });
-    self.add(.{ .arguments = &.{ "run", "tests/process/exit.omen" }, .exit_code = 3, .stdout = .exactly("no line end") });
-    self.add(.{ .arguments = &.{ "run", "tests/process/run.omen" }, .stdout = self.comments("tests/process/run.omen") });
+    try(.ok) self.add(.{ .arguments = &.{ "run", "tests/process/exit.omen" }, .exit_code = 3, .stdout = .exactly("no line end") });
+    try(.ok) self.add(.{ .arguments = &.{ "run", "tests/process/run.omen" }, .stdout = try(.ok) self.comments("tests/process/run.omen") });
+    try(.ok) self.add(.{
+        .arguments = &.{ "run", "tests/process/main_error.omen" },
+        .exit_code = 1,
+        .stdout = .exactly("before\nafter\n"),
+        .stderr = .exactly("error: .not_ready(3)\n"),
+    });
+    try(.ok) self.add(.{
+        .arguments = &.{ "run", "tests/process/no_memory.omen" },
+        .exit_code = 1,
+        .stdout = .exactly("still cleans up\n"),
+        .stderr = .exactly("error: .out_of_memory\n"),
+    });
 
     // `test` blocks.
-    self.add(.{ .arguments = &.{ "test", "tests/testing/passing.omen" }, .stdout = .exactly("8 passed\n") });
-    self.add(.{ .arguments = &.{ "test", "tests/testing/failing.omen" }, .exit_code = 1, .stdout = .saved("tests/testing/failing.txt") });
-    self.add(.{ .arguments = &.{ "test", "tests/testing/same_name.omen" }, .exit_code = 1, .stderr = .saved("tests/testing/same_name.txt") });
-    self.add(.{ .arguments = &.{ "test", "tests/testing/examples.omen" }, .exit_code = 1, .stdout = .saved("tests/testing/examples.txt") });
-    self.add(.{ .arguments = &.{ "test", "tests/testing/examples_wrong.omen" }, .exit_code = 1, .stderr = .saved("tests/testing/examples_wrong.txt") });
+    try(.ok) self.add(.{ .arguments = &.{ "test", "tests/testing/passing.omen" }, .stdout = .exactly("8 passed\n") });
+    try(.ok) self.add(.{ .arguments = &.{ "test", "tests/testing/failing.omen" }, .exit_code = 1, .stdout = .saved("tests/testing/failing.txt") });
+    try(.ok) self.add(.{ .arguments = &.{ "test", "tests/testing/same_name.omen" }, .exit_code = 1, .stderr = .saved("tests/testing/same_name.txt") });
+    try(.ok) self.add(.{ .arguments = &.{ "test", "tests/testing/examples.omen" }, .exit_code = 1, .stdout = .saved("tests/testing/examples.txt") });
+    try(.ok) self.add(.{ .arguments = &.{ "test", "tests/testing/examples_wrong.omen" }, .exit_code = 1, .stderr = .saved("tests/testing/examples_wrong.txt") });
 
     // Programs without the standard library, which are only compiled.
-    for path in self.files("tests/bare") { self.add(.{ .arguments = self.list(&.{ "c", path, "--bare" }), .prints_c = true }); }
+    for path in try(.ok) self.files("tests/bare") { try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "c", path, "--bare" }), .prints_c = true }); }
 
     // The steps of a program. The command also looks for mistakes in them.
-    self.add(.{ .arguments = &.{ "ir", "tests/ir/steps.omen" }, .stdout = .saved("tests/ir/steps.txt") });
-    const any_steps: Text = .contains(&.{"fn main() void\n"});
-    for path in self.files("tests/run") { self.add(.{ .arguments = self.list(&.{ "ir", path }), .stdout = any_steps }); }
-    for path in self.files("tests/bare") { self.add(.{ .arguments = self.list(&.{ "ir", path, "--bare" }), .stdout = any_steps }); }
-    self.add(.{ .arguments = &.{ "ir", "src/main.omen" }, .stdout = any_steps });
-    self.add(.{ .arguments = &.{ "ir", "std", "--tests" } });
+    try(.ok) self.add(.{ .arguments = &.{ "ir", "tests/ir/steps.omen" }, .stdout = .saved("tests/ir/steps.txt") });
+    const any_steps: Text = .contains(&.{"fn main() "});
+    for path in try(.ok) self.files("tests/run") { try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "ir", path }), .stdout = any_steps }); }
+    for path in try(.ok) self.files("tests/bare") { try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "ir", path, "--bare" }), .stdout = any_steps }); }
+    try(.ok) self.add(.{ .arguments = &.{ "ir", "src/main.omen" }, .stdout = any_steps });
+    try(.ok) self.add(.{ .arguments = &.{ "ir", "std", "--tests" } });
 
     // Mistakes.
-    for path in self.files("tests/bare/wrong") {
-        self.add(.{ .arguments = self.list(&.{ "c", path, "--bare" }), .exit_code = 1, .stderr = self.saved(path) });
+    for path in try(.ok) self.files("tests/bare/wrong") {
+        try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "c", path, "--bare" }), .exit_code = 1, .stderr = try(.ok) self.saved(path) });
     }
-    for path in self.files("tests/wrong") {
-        self.add(.{ .arguments = self.list(&.{ "c", path }), .exit_code = 1, .stderr = self.saved(path) });
+    for path in try(.ok) self.files("tests/wrong") {
+        try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "c", path }), .exit_code = 1, .stderr = try(.ok) self.saved(path) });
     }
 
     // Other systems.
@@ -167,23 +180,23 @@ const add_all = fn(self: *Tests) void {
         .{ .name = "x86_64-linux", .triple = "x86_64-unknown-linux", .has = &.{ "defined(__linux__)", "defined(__x86_64__)", "\"__errno_location\"" } },
     };
     for system in systems {
-        self.add(.{ .arguments = self.list(&.{ "c", "tests/run/builtin.omen", "--target", system.name }), .stdout = .contains(system.has) });
+        try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "c", "tests/run/builtin.omen", "--target", system.name }), .stdout = .contains(system.has) });
     }
     // The same processor, so that only the system is wrong.
     const other = @tagName(builtin.arch) ++ if builtin.os == .macos { "-linux" } else { "-macos" };
-    self.add(.{
-        .arguments = self.list(&.{ "build", "examples/fib.omen", "--target", other }),
+    try(.ok) self.add(.{
+        .arguments = try(.ok) self.list(&.{ "build", "examples/fib.omen", "--target", other }),
         .exit_code = 2,
         .stderr = .contains(&.{"'build' only works for this system"}),
     });
 
     // For the web. The programs print the same as everywhere else.
-    self.add(.{
+    try(.ok) self.add(.{
         .arguments = &.{ "build", "tests/wasm/no_system.omen", "--target", "wasm32-web" },
         .exit_code = 1,
         .stderr = .saved("tests/wasm/no_system.txt"),
     });
-    self.add(.{
+    try(.ok) self.add(.{
         .arguments = &.{ "test", "examples/fib.omen", "--target", "wasm32-web" },
         .exit_code = 2,
         .stderr = .contains(&.{"'test' doesn't work for the web"}),
@@ -194,21 +207,21 @@ const add_all = fn(self: *Tests) void {
             const one = self.list_.items[i];
             if one.arguments.len != 2 || !mem.eql(u8, one.arguments[0], "run") || needs_system(one.arguments[1]) { continue; }
             const path = one.arguments[1];
-            self.add(.{
-                .arguments = self.list(&.{path}),
+            try(.ok) self.add(.{
+                .arguments = try(.ok) self.list(&.{path}),
                 .is_web = true,
                 .exit_code = one.exit_code,
                 .stdout = one.stdout,
                 .stderr = one.stderr,
             });
         }
-        self.add(.{ .arguments = &.{"tests/wasm/calls.omen"}, .is_web = true, .stdout = self.comments("tests/wasm/calls.omen") });
-    // These two are in the guide.
-    self.add(.{ .arguments = &.{"tests/guide/web/ball.omen"}, .is_web = true, .stdout = .exactly("the ball is ready\n") });
-    self.add(.{ .arguments = &.{"tests/guide/web/words.omen"}, .is_web = true });
-        self.add(.{ .arguments = &.{ "std", "--tests" }, .is_web = true, .stdout = .contains(&.{" passed\n"}) });
+        try(.ok) self.add(.{ .arguments = &.{"tests/wasm/calls.omen"}, .is_web = true, .stdout = try(.ok) self.comments("tests/wasm/calls.omen") });
+        // These two are in the guide.
+        try(.ok) self.add(.{ .arguments = &.{"tests/guide/web/ball.omen"}, .is_web = true, .stdout = .exactly("the ball is ready\n") });
+        try(.ok) self.add(.{ .arguments = &.{"tests/guide/web/words.omen"}, .is_web = true });
+        try(.ok) self.add(.{ .arguments = &.{ "std", "--tests" }, .is_web = true, .stdout = .contains(&.{" passed\n"}) });
         // The compiler itself, as the pages use it. This also makes the whole website.
-        self.add(.{
+        try(.ok) self.add(.{
             .arguments = &.{ "site", "tests/docs/live.omen" },
             .is_web = true,
             .web_script = "tests/wasm/examples.mjs",
@@ -216,16 +229,16 @@ const add_all = fn(self: *Tests) void {
         });
     } else {
         std.io.print("there is no 'node', so nothing runs as it would on the web\n", .{});
-        self.add(.{ .arguments = &.{ "docs", "std" }, .stdout = .exactly("omen-out/std-docs/index.html\n") });
+        try(.ok) self.add(.{ .arguments = &.{ "docs", "std" }, .stdout = .exactly("omen-out/std-docs/index.html\n") });
     }
 
     // The bitcode for LLVM.
-    self.add(.{ .arguments = &.{ "test", "src/llvm/bits.omen" }, .stdout = .contains(&.{" passed\n"}) });
+    try(.ok) self.add(.{ .arguments = &.{ "test", "src/llvm/bits.omen" }, .stdout = .contains(&.{" passed\n"}) });
     if const .some(folder) = llvm_folder() {
-        self.add(.{ .arguments = self.list(&.{ "run", "tests/llvm/module.omen", "--", folder }), .stdout = .saved("tests/llvm/module.txt") });
+        try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "run", "tests/llvm/module.omen", "--", folder }), .stdout = .saved("tests/llvm/module.txt") });
         for system in systems {
-            const wanted = std.fmt.alloc(gpa, "\ntarget triple = \"{s}", .{system.triple});
-            self.add(.{ .arguments = self.list(&.{ "llvm", "tests/run/builtin.omen", "--target", system.name }), .stdout = .contains(self.list(&.{wanted})) });
+            const wanted = try(.ok) std.fmt.alloc(gpa, "\ntarget triple = \"{s}", .{system.triple});
+            try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "llvm", "tests/run/builtin.omen", "--target", system.name }), .stdout = .contains(try(.ok) self.list(&.{wanted})) });
         }
     } else {
         std.io.print("there is no LLVM 21, so nothing reads the bitcode\n", .{});
@@ -233,60 +246,60 @@ const add_all = fn(self: *Tests) void {
 
     // Without LLVM inside, C is the default.
     if !self.is_inside {
-        self.add(.{
+        try(.ok) self.add(.{
             .arguments = &.{ "build", "examples/fib.omen", "--release" },
             .exit_code = 2,
             .stderr = .contains(&.{"'--release' only works with '--llvm'"}),
         });
-        self.add(.{
+        try(.ok) self.add(.{
             .arguments = &.{ "build", "tests/link/missing.omen" },
             .exit_code = 1,
             .stderr = .contains(&.{"can't build this with C; check the names of every 'extern fn'"}),
         });
     }
     // Only a C compiler takes '-O0' without any code in C.
-    self.add(.{ .arguments = &.{ "run", "tests/link/with_c.omen", "--c", "-O0" }, .stdout = self.comments("tests/link/with_c.omen") });
-    self.add(.{
+    try(.ok) self.add(.{ .arguments = &.{ "run", "tests/link/with_c.omen", "--c", "-O0" }, .stdout = try(.ok) self.comments("tests/link/with_c.omen") });
+    try(.ok) self.add(.{
         .arguments = &.{ "build", "examples/fib.omen", "--llvm", "--c" },
         .exit_code = 2,
         .stderr = .exactly("'--llvm' and '--c' don't work together\n"),
     });
-    self.add(.{
+    try(.ok) self.add(.{
         .arguments = &.{ "build", "examples/fib.omen", "--c", "--release" },
         .exit_code = 2,
         .stderr = .contains(&.{"'--release' only works with '--llvm'"}),
     });
-    self.add(.{
+    try(.ok) self.add(.{
         .arguments = &.{ "build", "examples/fib.omen", "--target", "wasm32-web", "--release" },
         .exit_code = 2,
         .stderr = .exactly("'--llvm', '--c' and '--release' aren't for the web\n"),
     });
     if self.uses_llvm || self.is_inside || has_linker() {
         // What comes with the library from `pkg-config` changes nothing.
-        self.add(.{
-            .arguments = self.with_llvm(&.{ "run", "tests/link/zlib.omen", "-I/nowhere", "-DZLIB", "-pthread", "-lz" }),
-            .stdout = self.comments("tests/link/zlib.omen"),
+        try(.ok) self.add(.{
+            .arguments = try(.ok) self.with_llvm(&.{ "run", "tests/link/zlib.omen", "-I/nowhere", "-DZLIB", "-pthread", "-lz" }),
+            .stdout = try(.ok) self.comments("tests/link/zlib.omen"),
         });
         const path = "tests/link/libraries.omen";
-        if builtin.os == .macos { self.add(.{ .arguments = self.with_llvm(&.{ "run", path, "-lsqlite3", "-lz", "-framework", "Cocoa" }), .stdout = self.comments(path) }); }
-        self.add(.{
-            .arguments = self.with_llvm(&.{ "run", "tests/link/missing.omen" }),
+        if builtin.os == .macos { try(.ok) self.add(.{ .arguments = try(.ok) self.with_llvm(&.{ "run", path, "-lsqlite3", "-lz", "-framework", "Cocoa" }), .stdout = try(.ok) self.comments(path) }); }
+        try(.ok) self.add(.{
+            .arguments = try(.ok) self.with_llvm(&.{ "run", "tests/link/missing.omen" }),
             .exit_code = 1,
             .stderr = .contains(&.{ "undefined symbol: ", "strlenn\n", "check the names of every 'extern fn'" }),
         });
-        self.add(.{
-            .arguments = self.with_llvm(&.{ "build", "tests/link/missing.omen", "-g" }),
+        try(.ok) self.add(.{
+            .arguments = try(.ok) self.with_llvm(&.{ "build", "tests/link/missing.omen", "-g" }),
             .exit_code = 2,
             .stderr = .exactly("'-g' is for code in C, and there is none; with '--c', all of the program is\n"),
         });
-        self.add(.{ .arguments = self.with_llvm(&.{ "test", "std/process.omen", "--release" }), .stdout = .contains(&.{" passed\n"}) });
+        try(.ok) self.add(.{ .arguments = try(.ok) self.with_llvm(&.{ "test", "std/process.omen", "--release" }), .stdout = .contains(&.{" passed\n"}) });
     } else {
         std.io.print("there is no linker from LLVM, so nothing is linked with it\n", .{});
     }
 
     // The other commands.
-    self.add(.{ .arguments = &.{ "tokens", "tests/tokens/broken.omen" }, .stdout = .saved("tests/tokens/broken.txt") });
-    self.add(.{
+    try(.ok) self.add(.{ .arguments = &.{ "tokens", "tests/tokens/broken.omen" }, .stdout = .saved("tests/tokens/broken.txt") });
+    try(.ok) self.add(.{
         .arguments = &.{ "docs", "tests/docs/birds.omen" },
         .stdout = .exactly("omen-out/birds-docs/index.html\n"),
         .written = &.{
@@ -296,35 +309,36 @@ const add_all = fn(self: *Tests) void {
             .{ .path = "omen-out/birds-docs/birds.places.html", .saved = "tests/docs/pages/birds.places.html" },
         },
     });
-    self.add(.{ .arguments = &.{ "docs", "tests/docs/broken.omen" }, .exit_code = 1, .stderr = .saved("tests/docs/broken.txt") });
-    self.add(.{
+    try(.ok) self.add(.{ .arguments = &.{ "docs", "tests/docs/broken.omen" }, .exit_code = 1, .stderr = .saved("tests/docs/broken.txt") });
+    try(.ok) self.add(.{
         .arguments = &.{ "docs", "tests/docs/live.omen", "--live", "tests/docs/live.omen" },
         .exit_code = 1,
         .stderr = .exactly("tests/docs/live.omen isn't a '.wasm' file; make it from src/web.omen\n"),
     });
-    self.add(.{
+    try(.ok) self.add(.{
         .arguments = &.{ "docs", "--live", "compiler.wasm", "std" },
         .exit_code = 2,
         .stderr = .exactly("the file goes before '--live'\n"),
     });
     // The standard library from a folder. The C has the paths of the files.
-    self.add(.{ .arguments = &.{ "c", "examples/fib.omen", "--std", "std" }, .stdout = .contains(&.{"\"std/panic.omen\""}) });
-    self.add(.{
+    try(.ok) self.add(.{ .arguments = &.{ "c", "examples/fib.omen", "--std", "std" }, .stdout = .contains(&.{"\"std/panic.omen\""}) });
+    try(.ok) self.add(.{
         .arguments = &.{ "c", "examples/fib.omen", "--std", "examples" },
         .exit_code = 2,
         .stderr = .contains(&.{"can't read the standard library in examples"}),
     });
-    self.add(.{
+    try(.ok) self.add(.{
         .arguments = &.{ "docs", "std", "--std" },
         .exit_code = 2,
         .stderr = .exactly("there has to be a folder after '--std'\n"),
     });
-    self.add(.{
+    try(.ok) self.add(.{
         .arguments = &.{ "docs", "std", "--bare" },
         .exit_code = 2,
         .stderr = .exactly("'--bare' doesn't work with 'omen docs'\n"),
     });
-    self.add(.{ .arguments = &.{ "parse", "examples/calc.omen" }, .stdout = .saved("tests/examples/calc_tree.txt") });
+    try(.ok) self.add(.{ .arguments = &.{ "parse", "examples/calc.omen" }, .stdout = .saved("tests/examples/calc_tree.txt") });
+    return .ok;
 };
 
 const example_names: [_][]const u8 = .{ "fib", "hello", "words", "collatz" };
@@ -333,7 +347,7 @@ const example_names: [_][]const u8 = .{ "fib", "hello", "words", "collatz" };
 const needs_system = fn(path: []const u8) bool {
     const names: [_][]const u8 = .{
         "tests/c/", "tests/guide/birds/notes.omen", "tests/guide/c/", "tests/panic/enum_from_c.omen", "tests/panic/fs_",
-        "tests/process/", "tests/run/builtin.omen", "tests/run/call.omen", "tests/run/noreturn.omen", "tests/run/output.omen", "tests/run/std.omen",
+        "tests/process/args.omen", "tests/process/exit.omen", "tests/process/main_error.omen", "tests/process/run.omen", "tests/run/builtin.omen", "tests/run/call.omen", "tests/run/noreturn.omen", "tests/run/output.omen", "tests/run/std.omen",
     };
     for name in names { if string.starts_with(path, name) { return true; } }
     return false;
@@ -363,21 +377,21 @@ const llvm_folder = fn() ?[]const u8 {
     return .none;
 };
 
-const large_output = fn(gpa: Allocator) []const u8 {
+const large_output = fn(gpa: Allocator) Result([]const u8) {
     var text: ArrayList(u8) = .empty;
-    for i in 0..5000 { text.append_slice(gpa, std.fmt.alloc(gpa, "line {d}\n", .{i})); }
+    for i in 0..5000 { try(.ok) text.append_slice(gpa, try(.ok) std.fmt.alloc(gpa, "line {d}\n", .{i})); }
     const xs: [20000]u8 = @splat('x');
-    text.append_slice(gpa, std.fmt.alloc(gpa, "<{s}>\n{s}{s}x\n", .{ xs[0..xs.len], xs[0..8192], xs[0..8192] }));
-    return text.items;
+    try(.ok) text.append_slice(gpa, try(.ok) std.fmt.alloc(gpa, "<{s}>\n{s}{s}x\n", .{ xs[0..xs.len], xs[0..8192], xs[0..8192] }));
+    return .ok(text.items);
 };
 
 // ---- Running them ----
 
-const main = fn() void {
+const main = fn() Result(void) {
     var arena: std.heap.Arena = .init(std.heap.default);
     const gpa = arena.allocator();
     var self: Tests = .{ .gpa = gpa };
-    for argument in process.args(gpa)[1..] {
+    for argument in (try(.ok) process.args(gpa))[1..] {
         if mem.eql(u8, argument, "--save") {
             self.saves = true;
         } else if mem.eql(u8, argument, "--llvm") {
@@ -389,23 +403,23 @@ const main = fn() void {
         } else if string.starts_with(argument, "-") {
             fail("'{s}' isn't an option; see the top of tests/all.omen\n", .{argument});
         } else {
-            self.words.append(gpa, argument);
+            try(.ok) self.words.append(gpa, argument);
         }
     }
     if const .err(problem) = std.fs.info(compiler) { fail("can't find {s}: {any}; run ./bootstrap.sh first\n", .{ compiler, problem }); }
     if self.is_release && !self.is_inside { self.uses_llvm = true; }
-    add_all(&self);
-    self.choose();
+    try(.ok) add_all(&self);
+    try(.ok) self.choose();
 
     // Always a few at once. They are waited for in order, so that the output is always
     // in the same order too.
     var children: ArrayList(process.Child) = .empty;
     for one, i in self.list_.items, 0.. {
         while children.items.len < self.list_.items.len && children.items.len < i + at_once {
-            children.append(gpa, self.start(self.list_.items[children.items.len]));
+            try(.ok) children.append(gpa, try(.ok) self.start(self.list_.items[children.items.len]));
         }
         const .ok(output) = children.items[i].collect(gpa) else .err(problem) { fail("can't wait for {s}: {any}\n", .{ compiler, problem }); };
-        self.check(one, output);
+        try(.ok) self.check(one, output);
         std.io.flush();
     }
 
@@ -417,6 +431,7 @@ const main = fn() void {
         process.exit(1);
     }
     std.io.print("{d} passed\n", .{count});
+    return .ok;
 };
 
 const fail = fn(comptime format: []const u8, args: any) noreturn {
@@ -441,159 +456,163 @@ const Tests = struct {
     // Whether the test that is checked now has failed.
     has_failed: bool = false,
 
-    const add = fn(self: *Tests, one: Test) void {
+    const add = fn(self: *Tests, one: Test) Result(void) {
         if mem.eql(u8, one.arguments[0], "run") {
             const path = one.arguments[1];
             const start_ = if const .some(slash) = string.find_last(path, "/") { slash + 1 } else { 0 };
             const name = path[start_..];
             for other in self.programs.items { if mem.eql(u8, other, name) { fail("two test programs are called '{s}'\n", .{name}); } }
-            self.programs.append(self.gpa, name);
+            try(.ok) self.programs.append(self.gpa, name);
         }
-        self.list_.append(self.gpa, one);
+        try(.ok) self.list_.append(self.gpa, one);
+        return .ok;
     };
 
     // Leaves only the ones with one of the words in their name.
-    const choose = fn(self: *Tests) void {
-        if self.words.items.len == 0 { return; }
+    const choose = fn(self: *Tests) Result(void) {
+        if self.words.items.len == 0 { return .ok; }
         var wanted: ArrayList(Test) = .empty;
         for one in self.list_.items {
-            const name = name_of(self.gpa, one);
-            for word in self.words.items { if string.contains(name, word) { wanted.append(self.gpa, one); break; } }
+            const name = try(.ok) name_of(self.gpa, one);
+            for word in self.words.items { if string.contains(name, word) { try(.ok) wanted.append(self.gpa, one); break; } }
         }
         self.list_ = wanted;
+        return .ok;
     };
 
     // A list that is still there later.
-    const list = fn(self: *Tests, items: []const []const u8) []const []const u8 {
-        const copy = self.gpa.alloc([]const u8, items.len);
+    const list = fn(self: *Tests, items: []const []const u8) Result([]const []const u8) {
+        const copy = try(.ok) self.gpa.alloc([]const u8, items.len);
         mem.copy([]const u8, copy, items);
-        return copy;
+        return .ok(copy);
     };
 
     // Asks for LLVM, if that isn't the default.
-    const with_llvm = fn(self: *Tests, arguments: []const []const u8) []const []const u8 {
+    const with_llvm = fn(self: *Tests, arguments: []const []const u8) Result([]const []const u8) {
         var all: ArrayList([]const u8) = .empty;
-        all.append_slice(self.gpa, arguments);
-        if !self.is_inside { all.append(self.gpa, "--llvm"); }
-        return all.items;
+        try(.ok) all.append_slice(self.gpa, arguments);
+        if !self.is_inside { try(.ok) all.append(self.gpa, "--llvm"); }
+        return .ok(all.items);
     };
 
     // Every program in a folder, but not in the folders in it.
-    const files = fn(self: *Tests, folder: []const u8) []const []const u8 {
+    const files = fn(self: *Tests, folder: []const u8) Result([]const []const u8) {
         const .ok(entries) = std.fs.list(self.gpa, folder) else .err(problem) { fail("can't list {s}: {any}\n", .{ folder, problem }); };
         var paths: ArrayList([]const u8) = .empty;
         for entry in entries {
-            if string.ends_with(entry.name, ".omen") { paths.append(self.gpa, std.fmt.alloc(self.gpa, "{s}/{s}", .{ folder, entry.name })); }
+            if string.ends_with(entry.name, ".omen") { try(.ok) paths.append(self.gpa, try(.ok) std.fmt.alloc(self.gpa, "{s}/{s}", .{ folder, entry.name })); }
         }
-        return paths.items;
+        return .ok(paths.items);
     };
 
-    const read = fn(self: *Tests, path: []const u8) []const u8 {
+    const read = fn(self: *Tests, path: []const u8) Result([]const u8) {
         const .ok(text) = std.fs.read(self.gpa, path) else .err(problem) { fail("can't read {s}: {any}\n", .{ path, problem }); };
-        return text;
+        return .ok(text);
     };
 
     // What the program prints, from its comments.
-    const comments = fn(self: *Tests, path: []const u8) Text {
+    const comments = fn(self: *Tests, path: []const u8) Result(Text) {
         var output: ArrayList(u8) = .empty;
-        var lines = string.lines(self.read(path));
+        var lines = string.lines(try(.ok) self.read(path));
         while const .some(line) = lines.next() {
             if const .some(whole) = string.cut(line, "//== ") {
-                output.append_slice(self.gpa, whole.after);
-                output.append(self.gpa, '\n');
+                try(.ok) output.append_slice(self.gpa, whole.after);
+                try(.ok) output.append(self.gpa, '\n');
             } else if const .some(values) = string.cut(line, "//= ") {
-                output.append_slice(self.gpa, string.replace(self.gpa, values.after, " ", "\n"));
-                output.append(self.gpa, '\n');
+                try(.ok) output.append_slice(self.gpa, try(.ok) string.replace(self.gpa, values.after, " ", "\n"));
+                try(.ok) output.append(self.gpa, '\n');
             }
         }
-        return .exactly(output.items);
+        return .ok(.exactly(output.items));
     };
 
-    const saved = fn(self: *Tests, path: []const u8) Text {
-        return .saved(std.fmt.alloc(self.gpa, "{s}.txt", .{path[0..path.len - ".omen".len]}));
+    const saved = fn(self: *Tests, path: []const u8) Result(Text) {
+        return .ok(.saved(try(.ok) std.fmt.alloc(self.gpa, "{s}.txt", .{path[0..path.len - ".omen".len]})));
     };
 
-    const start = fn(self: *Tests, one: Test) process.Child {
+    const start = fn(self: *Tests, one: Test) Result(process.Child) {
         var arguments: ArrayList([]const u8) = .empty;
-        if one.is_web { arguments.append_slice(self.gpa, &.{ "node", one.web_script }); } else { arguments.append(self.gpa, compiler); }
+        if one.is_web { try(.ok) arguments.append_slice(self.gpa, &.{ "node", one.web_script }); } else { try(.ok) arguments.append(self.gpa, compiler); }
         const command = one.arguments[0];
         var takes_options = !one.is_web && (mem.eql(u8, command, "run") || mem.eql(u8, command, "test"));
         for argument in one.arguments { if mem.eql(u8, argument, "--c") { takes_options = false; } }
         if takes_options {
             // After a '--', everything is for the program.
-            arguments.append_slice(self.gpa, one.arguments[0..2]);
-            if self.uses_llvm { arguments.append(self.gpa, "--llvm"); }
-            if self.is_release { arguments.append(self.gpa, "--release"); }
-            arguments.append_slice(self.gpa, one.arguments[2..]);
+            try(.ok) arguments.append_slice(self.gpa, one.arguments[0..2]);
+            if self.uses_llvm { try(.ok) arguments.append(self.gpa, "--llvm"); }
+            if self.is_release { try(.ok) arguments.append(self.gpa, "--release"); }
+            try(.ok) arguments.append_slice(self.gpa, one.arguments[2..]);
         } else {
-            arguments.append_slice(self.gpa, one.arguments);
+            try(.ok) arguments.append_slice(self.gpa, one.arguments);
         }
         const streams: process.Streams = .{ .stdin = .ignore, .stdout = .pipe, .stderr = .pipe };
         const .ok(child) = process.spawn(arguments.items, streams, .{ .timeout_ms = .some(time_limit_ms) }) else .err(problem) {
             fail("can't run {s}: {any}\n", .{ arguments.items[0], problem });
         };
-        return child;
+        return .ok(child);
     };
 
-    const check = fn(self: *Tests, one: Test, output: process.Output) void {
+    const check = fn(self: *Tests, one: Test, output: process.Output) Result(void) {
         self.has_failed = false;
         switch output.ended {
             .exited(code) => if code != one.exit_code {
-                self.report(one, "its exit code is {d} instead of {d}", .{ code, one.exit_code });
+                try(.ok) self.report(one, "its exit code is {d} instead of {d}", .{ code, one.exit_code });
             },
-            .signal(number) => self.report(one, "it was stopped by signal {d}", .{number}),
-            .timed_out => self.report(one, "it took too long", .{}),
+            .signal(number) => try(.ok) self.report(one, "it was stopped by signal {d}", .{number}),
+            .timed_out => try(.ok) self.report(one, "it took too long", .{}),
         }
         // If it ended in another way, all of what it printed can be about that.
         const ended_well = !self.has_failed;
         if one.prints_c {
-            if ended_well { self.check_c(one, output.stdout); }
+            if ended_well { try(.ok) self.check_c(one, output.stdout); }
         } else {
-            self.compare(one, "stdout", output.stdout, one.stdout, ended_well);
+            try(.ok) self.compare(one, "stdout", output.stdout, one.stdout, ended_well);
         }
-        self.compare(one, "stderr", output.stderr, one.stderr, ended_well);
+        try(.ok) self.compare(one, "stderr", output.stderr, one.stderr, ended_well);
         for file in one.written {
             if const .ok(text) = std.fs.read(self.gpa, file.path) {
-                self.compare(one, file.path, text, .saved(file.saved), ended_well);
+                try(.ok) self.compare(one, file.path, text, .saved(file.saved), ended_well);
             } else {
-                self.report(one, "it didn't write {s}", .{file.path});
+                try(.ok) self.report(one, "it didn't write {s}", .{file.path});
             }
         }
         if self.has_failed { self.failed += 1; }
+        return .ok;
     };
 
     // The name of the test comes before the first thing that is wrong with it.
-    const report = fn(self: *Tests, one: Test, comptime format: []const u8, args: any) void {
-        if !self.has_failed { std.io.print("failed: {s}\n", .{name_of(self.gpa, one)}); }
+    const report = fn(self: *Tests, one: Test, comptime format: []const u8, args: any) Result(void) {
+        if !self.has_failed { std.io.print("failed: {s}\n", .{try(.ok) name_of(self.gpa, one)}); }
         self.has_failed = true;
         std.io.print("    " ++ format ++ "\n", args);
+        return .ok;
     };
 
-    const compare = fn(self: *Tests, one: Test, name: []const u8, found: []const u8, wanted: Text, can_save: bool) void {
+    const compare = fn(self: *Tests, one: Test, name: []const u8, found: []const u8, wanted: Text, can_save: bool) Result(void) {
         const text = switch wanted {
             .exactly(text) => text,
             .contains(parts) => {
                 for part in parts {
                     if string.contains(found, part) { continue; }
-                    self.report(one, "{s} should have this in it:", .{name});
+                    try(.ok) self.report(one, "{s} should have this in it:", .{name});
                     print_indented(part);
                     std.io.print("    but it is:\n", .{});
                     print_indented(found);
-                    return;
+                    return .ok;
                 }
-                return;
+                return .ok;
             },
             .saved(path) => {
                 const before: []const u8 = if const .ok(text) = std.fs.read(self.gpa, path) { text } else { "" };
                 if self.saves && can_save && !mem.eql(u8, before, found) {
                     if const .err(problem) = std.fs.write(path, found) { fail("can't write {s}: {any}\n", .{ path, problem }); }
                     self.saved_count += 1;
-                    return;
+                    return .ok;
                 }
                 before
             },
         };
-        if mem.eql(u8, found, text) { return; }
+        if mem.eql(u8, found, text) { return .ok; }
 
         // Only the first line that isn't the same. The others are often wrong because
         // of that one.
@@ -605,30 +624,32 @@ const Tests = struct {
             const wanted_line = wanted_lines.next();
             const is_same = if const .some(a) = found_line { if const .some(b) = wanted_line { mem.eql(u8, a, b) } else { false } } else { false };
             if is_same { number += 1; continue; }
-            self.report(one, "line {d} of {s} isn't right", .{ number, name });
+            try(.ok) self.report(one, "line {d} of {s} isn't right", .{ number, name });
             print_line("wanted", wanted_line);
             print_line("found ", found_line);
-            return;
+            return .ok;
         }
+        return .ok;
     };
 
     // Only looks for mistakes in it.
-    const check_c = fn(self: *Tests, one: Test, code: []const u8) void {
+    const check_c = fn(self: *Tests, one: Test, code: []const u8) Result(void) {
         const path = "omen-out/all-check.c";
         if const .err(problem) = std.fs.write(path, code) { fail("can't write {s}: {any}\n", .{ path, problem }); }
         const .ok(output) = process.capture(self.gpa, &.{ "cc", "-std=c11", "-w", "-fsyntax-only", path }, .{}) else .err(problem) {
             fail("can't run the C compiler 'cc': {any}\n", .{problem});
         };
-        if const .exited(0) = output.ended { return; }
-        self.report(one, "the C compiler doesn't accept its C:", .{});
+        if const .exited(0) = output.ended { return .ok; }
+        try(.ok) self.report(one, "the C compiler doesn't accept its C:", .{});
         print_indented(output.stderr);
+        return .ok;
     };
 };
 
 // How to run it by hand.
-const name_of = fn(gpa: Allocator, one: Test) []const u8 {
-    const arguments = string.join(gpa, one.arguments, " ");
-    return if one.is_web { std.fmt.alloc(gpa, "node {s} {s}", .{ one.web_script, arguments }) } else { std.fmt.alloc(gpa, "omen {s}", .{arguments}) };
+const name_of = fn(gpa: Allocator, one: Test) Result([]const u8) {
+    const arguments = try(.ok) string.join(gpa, one.arguments, " ");
+    return .ok(if one.is_web { try(.ok) std.fmt.alloc(gpa, "node {s} {s}", .{ one.web_script, arguments }) } else { try(.ok) std.fmt.alloc(gpa, "omen {s}", .{arguments}) });
 };
 
 const print_line = fn(name: []const u8, line: ?[]const u8) void {

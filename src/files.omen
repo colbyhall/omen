@@ -1,7 +1,7 @@
 // Every file of a program. Each has its own range of positions, so a position alone
 // says which file it is in.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const builtin = @import("builtin");
 const Target = @import("target.omen").Target;
 const math = std.math;
@@ -43,6 +43,7 @@ pub const std_files: [_]StdFile = .{
     .{ .path = std_folder ++ "/os.omen", .source = @embedFile("../std/os.omen"), .needs = .system },
     .{ .path = std_folder ++ "/panic.omen", .source = @embedFile("../std/panic.omen") },
     .{ .path = std_folder ++ "/process.omen", .source = @embedFile("../std/process.omen"), .needs = .system },
+    .{ .path = std_folder ++ "/start.omen", .source = @embedFile("../std/start.omen") },
     .{ .path = std_folder ++ "/string.omen", .source = @embedFile("../std/string.omen") },
     .{ .path = std_folder ++ "/testing.omen", .source = @embedFile("../std/testing.omen") },
     .{ .path = std_folder ++ "/web.omen", .source = @embedFile("../std/web.omen"), .needs = .web },

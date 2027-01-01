@@ -23,11 +23,11 @@
   (field op : Op)
   (field open)
   (field close)))
-(const LexError = (union(enum)
+(const LexError = (call (field std Errors) (& (literal (field (field std mem) Error) (union(enum)
   (field bad_character : (struct
     (field at : usize)
     (field found : u8)))
-  (field bad_number : usize)))
+  (field bad_number : usize))))))
 (const is_number_part = (fn (c: u8) bool (block
   (return (switch c
     ('0'..='9' | == '.' => true)
@@ -57,7 +57,7 @@
         (value (call .number value))))
       (_ => (block
         (return (call .err (call .bad_character (literal .at=i .found=c))))))))
-    (call (field tokens append) gpa token)
+    (try .ok (call (field tokens append) gpa token))
     (+= i 1)))
   (return (call .ok tokens)))))
 (const Expr = (union(enum)
@@ -67,10 +67,10 @@
     (field op : Op)
     (field left : *Expr)
     (field right : *Expr)))))
-(const ParseError = (union(enum)
+(const ParseError = (call (field std Errors) (& (literal (field (field std mem) Error) (union(enum)
   (field unexpected_token : Token)
   (field unexpected_end)
-  (field unclosed_paren)))
+  (field unclosed_paren))))))
 (const Parser = (struct
   (field arena : Allocator)
   (field tokens : []const Token)
@@ -87,17 +87,17 @@
         (break)))
       (+= (field self pos) 1)
       (const right = (try .ok (call (field self parse_expr) (+ (call (field op precedence)) 1))))
-      (= left (call (field self create) (call .binary (literal .op=op .left=left .right=right))))))
+      (= left (try .ok (call (field self create) (call .binary (literal .op=op .left=left .right=right)))))))
     (return (call .ok left)))))
   (const parse_operand = (fn (self: *Parser) (call Result *Expr ParseError) (block
     (const .some(new token) = (call (field self peek)) else (block
       (return (call .err .unexpected_end))))
     (+= (field self pos) 1)
     (return (switch token
-      (.number(new n) => (call .ok (call (field self create) (call .number n))))
+      (.number(new n) => (call (field self create) (call .number n)))
       (.op(.sub) => (block
         (const operand = (try .ok (call (field self parse_operand))))
-        (value (call .ok (call (field self create) (call .negate operand))))))
+        (value (call (field self create) (call .negate operand)))))
       (.open => (block
         (const inner = (try .ok (call (field self parse_expr) 1)))
         (const .some(.close) = (call (field self peek)) else (block
@@ -109,14 +109,12 @@
     (if (== (field self pos) (field (field self tokens) len)) (block
       (return .none)))
     (return (call .some (index (field self tokens) (field self pos)))))))
-  (const create = (fn (self: *Parser, value: Expr) *Expr (block
-    (const expr = (call (field (field self arena) create) Expr))
+  (const create = (fn (self: *Parser, value: Expr) (call Result *Expr ParseError) (block
+    (const expr = (try .ok (call (field (field self arena) create) Expr)))
     (= (deref expr) value)
-    (return expr))))))
-(const CalcError = (union(enum)
-  (field lex : LexError)
-  (field parse : ParseError)
-  (field divide_by_zero)))
+    (return (call .ok expr)))))))
+(const CalcError = (call (field std Errors) (& (literal LexError ParseError (union(enum)
+  (field divide_by_zero))))))
 (const eval = (fn (expr: *const Expr) (call Result f64 CalcError) (block
   (return (switch (deref expr)
     (.number(new n) => (call .ok n))
@@ -130,23 +128,21 @@
         (return (call .err .divide_by_zero))))
       (value (call .ok (call (field (field b op) apply) left right))))))))))
 (const calculate = (fn (gpa: Allocator, src: []const u8) (call Result f64 CalcError) (block
-  (const .ok(new tokens) = (call tokenize gpa src) else .err(new e) (block
-    (return (call .err (call .lex e)))))
+  (const tokens = (try .ok (call tokenize gpa src)))
   (defer (call (field tokens deinit) gpa))
   (var arena = (call (field (field (field std heap) Arena) init) gpa))
   (defer (call (field arena deinit)))
   (var parser = (literal Parser .arena=(call (field arena allocator)) .tokens=(field tokens items)))
-  (const .ok(new expr) = (call (field parser parse)) else .err(new e) (block
-    (return (call .err (call .parse e)))))
-  (return (call eval expr)))))
+  (return (call eval (try .ok (call (field parser parse))))))))
 (const report = (fn (e: CalcError) void (block
   (switch e
-    (.lex(.bad_character(new c)) => (call print "unexpected '{c}' at {d}\n" (literal (field c found) (field c at))))
-    (.lex(.bad_number(new at)) => (call print "bad number at {d}\n" (literal at)))
-    (.parse(.unexpected_token(new token)) => (call print "unexpected {any}\n" (literal token)))
-    (.parse(.unexpected_end) => (call print "unexpected end of input\n" (literal)))
-    (.parse(.unclosed_paren) => (call print "missing ')'\n" (literal)))
-    (.divide_by_zero => (call print "divided by zero\n" (literal)))))))
+    (.bad_character(new c) => (call print "unexpected '{c}' at {d}\n" (literal (field c found) (field c at))))
+    (.bad_number(new at) => (call print "bad number at {d}\n" (literal at)))
+    (.unexpected_token(new token) => (call print "unexpected {any}\n" (literal token)))
+    (.unexpected_end => (call print "unexpected end of input\n" (literal)))
+    (.unclosed_paren => (call print "missing ')'\n" (literal)))
+    (.divide_by_zero => (call print "divided by zero\n" (literal)))
+    (.out_of_memory => (call print "there is no memory for it\n" (literal)))))))
 (const dump = (fn (value: any) void (block
   (const T = (call @TypeOf value))
   (const .struct(new info) = (call @typeInfo T) else (block

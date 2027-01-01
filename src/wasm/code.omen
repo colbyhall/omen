@@ -1,6 +1,6 @@
 // The bytes of a WebAssembly file: numbers, instructions and types.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
 

@@ -1,0 +1,116 @@
+// `std.ArrayList` as it was; see library.omen.
+
+const mem = @import("std").mem;
+const Allocator = @import("library.omen").mem.Allocator;
+
+/// A list that grows, stored as one array. It starts out as
+/// `ArrayList(T).empty`, and every call that takes an allocator needs the same one.
+pub const ArrayList = fn(comptime T: type) type {
+    return struct {
+        const Self = @This();
+
+        /// The items, which can be changed. Adding more can move them, so a pointer or
+        /// slice into this doesn't last.
+        items: []T,
+        /// How many items there is room for.
+        capacity: usize,
+
+        /// A list without items, which has no memory yet.
+        pub const empty = Self.{ .items = &.{}, .capacity = 0 };
+
+        /// Frees the memory. The list can't be used after this.
+        pub const deinit = fn(self: Self, gpa: Allocator) void {
+            gpa.free(self.memory());
+        };
+
+        /// Adds an item at the end.
+        pub const append = fn(self: *Self, gpa: Allocator, item: T) void {
+            self.reserve(gpa, 1);
+            self.items.len += 1;
+            self.items[self.items.len - 1] = item;
+        };
+
+        /// Adds all of these at the end. They can't be part of the list itself.
+        pub const append_slice = fn(self: *Self, gpa: Allocator, items: []const T) void {
+            self.reserve(gpa, items.len);
+            const start = self.items.len;
+            self.items.len += items.len;
+            mem.copy(T, self.items[start..], items);
+        };
+
+        /// Puts an item at `index`, and moves the ones from there on up by one.
+        pub const insert = fn(self: *Self, gpa: Allocator, index: usize, item: T) void {
+            if index > self.items.len { @panic("inserting after the end of a list"); }
+            self.reserve(gpa, 1);
+            self.items.len += 1;
+            var i = self.items.len - 1;
+            while i > index {
+                self.items[i] = self.items[i - 1];
+                i -= 1;
+            }
+            self.items[index] = item;
+        };
+
+        /// Takes out the last item and returns it, or `.none` if there are no items.
+        pub const pop = fn(self: *Self) ?T {
+            if self.items.len == 0 { return .none; }
+            const item = self.items[self.items.len - 1];
+            self.items.len -= 1;
+            return .some(item);
+        };
+
+        /// Takes out the item at `index`, and moves the ones after it down by one.
+        pub const remove = fn(self: *Self, index: usize) T {
+            const item = self.items[index];
+            for i in index + 1..self.items.len { self.items[i - 1] = self.items[i]; }
+            self.items.len -= 1;
+            return item;
+        };
+
+        /// Takes out the item at `index`, and puts the last one there. That's faster
+        /// than `remove`, but changes the order.
+        pub const swap_remove = fn(self: *Self, index: usize) T {
+            const item = self.items[index];
+            self.items[index] = self.items[self.items.len - 1];
+            self.items.len -= 1;
+            return item;
+        };
+
+        /// Takes out everything, but keeps the memory.
+        pub const clear = fn(self: *Self) void { self.items.len = 0; };
+
+        /// Makes room for `count` more items.
+        pub const reserve = fn(self: *Self, gpa: Allocator, count: usize) void {
+            const needed = self.items.len + count;
+            if needed <= self.capacity { return; }
+            var capacity = if self.capacity < 4 { 8 } else { self.capacity * 2 };
+            if capacity < needed { capacity = needed; }
+            self.move(gpa, capacity);
+        };
+
+        /// Turns the list into a slice to free with `gpa.free`. The list is empty after
+        /// this, and can be used again.
+        pub const to_slice = fn(self: *Self, gpa: Allocator) []T {
+            self.move(gpa, self.items.len);
+            const items = self.items;
+            self.* = .empty;
+            return items;
+        };
+
+        // All the memory, including what isn't used yet.
+        const memory = fn(self: Self) []T { return self.items.ptr[0..self.capacity]; };
+
+        // Changes the capacity, which has to be enough for the items.
+        const move = fn(self: *Self, gpa: Allocator, capacity: usize) void {
+            const count = self.items.len;
+            const moved = if const .some(moved) = gpa.remap(self.memory(), capacity) { moved } else {
+                const moved = gpa.alloc(T, capacity);
+                mem.copy(T, moved[0..count], self.items);
+                gpa.free(self.memory());
+                moved
+            };
+            self.items = moved[0..count];
+            self.capacity = capacity;
+        };
+    };
+};

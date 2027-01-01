@@ -1,7 +1,7 @@
 // The program after checking: every name resolved, every node with a type, and
 // every conversion spelled out. This is what C is generated from.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const ast = @import("ast.omen");
 const Number = @import("number.omen").Number;
 const Tag = @import("tokenizer.omen").Tag;

@@ -5,7 +5,7 @@
 // where: a `{` is closed by a `}` below the start of its line. In the same way it tells
 // where a `{` is missing.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const tokenizer = @import("tokenizer.omen");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;

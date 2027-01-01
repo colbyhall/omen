@@ -121,6 +121,7 @@ pub const Error = union(enum) {
     not_directory,
     not_empty,
     no_space,
+    out_of_memory,
     too_many_open,
     /// The number that the system has for it.
     other: i32,
@@ -146,6 +147,7 @@ const error_of = fn(number: i32) Error {
         21 => .is_directory,
         20 => .not_directory,
         28 => .no_space,
+        12 => .out_of_memory,
         // By this program, or by all of them.
         24 | 23 => .too_many_open,
         _ => .other(number),

@@ -1,7 +1,7 @@
 // `@expect` and the like. What they print comes from std/testing.omen. See
 // checker.omen.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
 const typed = @import("../typed.omen");

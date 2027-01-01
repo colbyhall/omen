@@ -114,7 +114,7 @@ const known = fn() void {
 
     var map: std.HashMap(Flags, i32) = .empty;
     defer map.deinit(std.heap.default);
-    map.put(std.heap.default, .all, 1);
+    const .ok = map.put(std.heap.default, .all, 1) else { return; };
     print("{any} {any}\n", .{ map.get(.all), map.get(@bitCast(Flags, 0xffffffff - 0xfff80000 + 0x80000000)) });
     //== .some(1) .none
 };

@@ -3,7 +3,7 @@
 //
 // The format is described in https://llvm.org/docs/BitCodeFormat.html.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
 

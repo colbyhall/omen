@@ -7,7 +7,7 @@
 // The codes are from LLVMBitCodes.h. To see a file as text, use `llvm-dis file.bc -o -`,
 // and `llvm-bcanalyzer -dump file.bc` if that can't read it.
 
-const std = @import("std");
+const std = @import("../old/library.omen");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
 const Function = @import("function.omen").Function;

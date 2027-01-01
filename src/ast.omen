@@ -1,7 +1,7 @@
 // The syntax tree. Its nodes stay in memory until the compiler ends. Types are
 // expressions, so there is no tree of their own for them.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const Tag = @import("tokenizer.omen").Tag;
 
 // Positions in the source, counted in bytes.

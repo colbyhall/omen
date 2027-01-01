@@ -7,7 +7,7 @@
 // Memory starts with the stack, so using too much of it runs into address 0 and stops. After
 // it are the constants and globals, and then whatever the program allocates.
 
-const std = @import("std");
+const std = @import("old/library.omen");
 const code_ = @import("wasm/code.omen");
 const Files = @import("files.omen").Files;
 const ir = @import("ir.omen");

@@ -15,23 +15,25 @@ const comes_first = fn(a: Count, b: Count) bool {
     return std.algo.is_less(a.word, b.word);
 };
 
-const main = fn() void {
+const main = fn() std.mem.Result(void) {
     const gpa = std.heap.default;
     var times: std.HashMap([]const u8, u32) = .empty;
     defer times.deinit(gpa);
 
     var words = std.string.words(text);
     while const .some(word) = words.next() {
-        times.get_or_put(gpa, word, 0).* += 1;
+        const count = try(.ok) times.get_or_put(gpa, word, 0);
+        count.* += 1;
     }
 
     var counts: std.ArrayList(Count) = .empty;
     defer counts.deinit(gpa);
     var entries = times.iterator();
     while const .some(entry) = entries.next() {
-        counts.append(gpa, .{ .word = entry.key, .times = entry.value.* });
+        try(.ok) counts.append(gpa, .{ .word = entry.key, .times = entry.value.* });
     }
     std.algo.sort_by(counts.items, comes_first);
 
     for one in counts.items { print("{d}  {s}\n", .{ one.times, one.word }); }
+    return .ok;
 };
