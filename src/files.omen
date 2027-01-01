@@ -111,7 +111,10 @@ pub const Files = struct {
     pub const Example = struct { path: []const u8, start: usize };
 
     // None if there is no room for more positions.
-    pub const add = fn(self: *Files, path: []const u8, source: []const u8) ?*const File {
+    pub const add = fn(self: *Files, path: []const u8, contents: []const u8) ?*const File {
+        // Some editors on Windows put this in front, to say that the file is in UTF-8.
+        const marker = "\xef\xbb\xbf";
+        const source = if string.starts_with(contents, marker) { contents[marker.len..] } else { contents };
         var base: usize = 0;
         if self.list.items.len > 0 {
             const last = self.list.items[self.list.items.len - 1];

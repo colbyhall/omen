@@ -1,0 +1,67 @@
+name: Downloads
+
+# Makes what people can download: one file with the compiler, LLVM and its linker. It only
+# runs when asked to, and only keeps the files with the run. It doesn't publish anything.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  omen:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Older versions of Ubuntu, since a program needs at least the glibc it was made with.
+        include:
+          - { runner: macos-15, system: aarch64-macos }
+          - { runner: macos-15-intel, system: x86_64-macos }
+          - { runner: ubuntu-22.04-arm, system: aarch64-linux }
+          - { runner: ubuntu-22.04, system: x86_64-linux }
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # LLVM takes most of the time, and is only built again if its version changes.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: lld
+        with:
+          path: |
+            omen-out/lld/libomen_lld.a
+            omen-out/lld/given.txt
+            omen-out/lld/LICENSE-LLVM.txt
+          key: lld-${{ matrix.system }}-${{ hashFiles('src/llvm/lld/*') }}
+      - if: steps.lld.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - if: steps.lld.outputs.cache-hit != 'true' && runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - if: steps.lld.outputs.cache-hit != 'true'
+        run: ./src/llvm/lld/build.sh
+      # Right away, so that it isn't lost if something after this fails.
+      - if: steps.lld.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            omen-out/lld/libomen_lld.a
+            omen-out/lld/given.txt
+            omen-out/lld/LICENSE-LLVM.txt
+          key: ${{ steps.lld.outputs.cache-primary-key }}
+      - run: ./bootstrap.sh
+      - run: ./omen-out/omen build src/with_lld.omen $(cat omen-out/lld/given.txt)
+      # From here on, this is the compiler that people get.
+      - run: |
+          strip omen-out/with_lld
+          mv omen-out/with_lld omen-out/omen
+          ls -l omen-out/omen
+      - run: ./omen-out/omen run tests/all.omen -- --inside "omen run" "omen test" "omen build"
+      - run: ./omen-out/omen run tests/all.omen -- --inside --release "omen run" "omen test"
+      - run: tar -cJf omen-${{ matrix.system }}.tar.xz LICENSE -C omen-out omen -C lld LICENSE-LLVM.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: omen-${{ matrix.system }}
+          path: omen-${{ matrix.system }}.tar.xz
+          archive: false

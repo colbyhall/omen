@@ -15,6 +15,8 @@ const Type = typed.Type;
 const Value = typed.Value;
 const int_of = typed.int_of;
 
+pub const is_shift = fn(op: Tag) bool { return op == .less_less || op == .greater_greater; };
+
 pub const arithmetic = fn(self: *Checker, span: Span, op: Tag, left_: *Node, right_: *Node) Checked(*Node) {
     var left = left_;
     var right = right_;
@@ -25,16 +27,12 @@ pub const arithmetic = fn(self: *Checker, span: Span, op: Tag, left_: *Node, rig
             return .err(self.fail(side.span, "expected a number, found {s}", .{self.text_of(side.type)}));
         }
     }
-    const is_shift = op == .less_less || op == .greater_greater;
     var t = left.type;
-    if is_shift {
+    if is_shift(op) {
         // The amount doesn't have to be the same type as the number.
         if right.type == .comptime_int { right = try(.ok) self.coerce(right, Type.u64_); }
         if right.type != .int && right.type != .noreturn {
             return .err(self.fail(right.span, "expected a whole number of bits, found {s}", .{self.text_of(right.type)}));
-        }
-        if t == .comptime_int && right.constant() == .none && !self.context.in_comptime {
-            return .err(self.fail(left.span, "this number needs a type, as in '@cast(u32, 1)'", .{}));
         }
     } else {
         t = try(.ok) self.common_type(span, left, right);
@@ -51,15 +49,18 @@ pub const arithmetic = fn(self: *Checker, span: Span, op: Tag, left_: *Node, rig
             const is_zero = switch b { .int(value) => value.size == 0, .float(float) => t == .comptime_float && float.value == 0, _ => false };
             if is_zero { return .err(self.fail(right.span, "division by zero", .{})); }
         }
-        if is_shift { try(.ok) check_shift(self, right.span, t, int_of(b)); }
+        if is_shift(op) { try(.ok) check_shift(self, right.span, t, int_of(b)); }
         if const .some(a) = left.constant() {
             if const .float(x) = a { return .ok(self.constant(span, t, try(.ok) fold_float(self, span, op, t, x, float_of(b)))); }
             return .ok(self.constant(span, t, try(.ok) self.fold_int(span, op, t, int_of(a), int_of(b))));
         }
     }
     if t == .noreturn { return .ok(self.sequence(span, left, right)); }
-    try(.ok) self.needs_runtime_type(left);
-    try(.ok) self.needs_runtime_type(right);
+    // A whole number can still get its type from what is around it.
+    if t != .comptime_int {
+        try(.ok) self.needs_runtime_type(left);
+        try(.ok) self.needs_runtime_type(right);
+    }
     return .ok(self.node(span, t, .arithmetic(.{ .op = op, .left = left, .right = right })));
 };
 
@@ -137,25 +138,36 @@ pub const check_unary = fn(self: *Checker, span: Span, op: Tag, source: *const a
         return .ok(self.node(span, .bool, .not(operand)));
     }
     const operand = try(.ok) self.check_expr(source, expected);
+    if operand.type == .noreturn { return .ok(operand); }
+    return if op == .minus { negate(self, span, operand) } else { bit_not(self, span, operand) };
+};
+
+pub const negate = fn(self: *Checker, span: Span, operand: *Node) Checked(*Node) {
     const t = operand.type;
-    if t == .noreturn { return .ok(operand); }
-    if op == .minus {
-        if !t.is_number() { return .err(self.fail(operand.span, "'-' needs a number, found {s}", .{self.text_of(t)})); }
-        if const .int(int) = t {
-            if !int.is_signed { return .err(self.fail(span, "{s} can't be negative; use a signed type", .{self.text_of(t)})); }
-        }
-        if const .some(known) = operand.constant() {
-            if const .float(float) = known { return .ok(self.constant(span, t, .float(float.negate()))); }
-            return self.int_constant(span, t, int_of(known).negate());
-        }
-        try(.ok) self.needs_runtime_type(operand);
-        return .ok(self.node(span, t, .negate(operand)));
+    if !t.is_number() { return .err(self.fail(operand.span, "'-' needs a number, found {s}", .{self.text_of(t)})); }
+    if const .int(int) = t {
+        if !int.is_signed { return .err(self.fail(span, "{s} can't be negative; use a signed type", .{self.text_of(t)})); }
     }
-    const .int(int) = t else {
-        return .err(self.fail(operand.span, "'~' needs an integer with a type, found {s}", .{self.text_of(t)}));
-    };
+    if const .some(known) = operand.constant() {
+        if const .float(float) = known { return .ok(self.constant(span, t, .float(float.negate()))); }
+        return self.int_constant(span, t, int_of(known).negate());
+    }
+    if t != .comptime_int { try(.ok) self.needs_runtime_type(operand); }
+    return .ok(self.node(span, t, .negate(operand)));
+};
+
+pub const bit_not = fn(self: *Checker, span: Span, operand: *Node) Checked(*Node) {
+    const t = operand.type;
+    // It gets its type from what is around it.
+    if t == .comptime_int { return .ok(self.node(span, t, .bit_not(operand))); }
+    const .int(int) = t else { return .err(needs_int(self, operand)); };
     if const .some(known) = operand.constant() { return .ok(self.constant(span, t, .int(int.wrap(~int_of(known).to_bits())))); }
     return .ok(self.node(span, t, .bit_not(operand)));
+};
+
+// For the operand of a `~`, whose result depends on how many bits there are.
+pub const needs_int = fn(self: *Checker, operand: *const Node) checker.Failed {
+    return self.fail(operand.span, "'~' needs an integer with a type, found {s}", .{self.text_of(operand.type)});
 };
 
 // ---- Known values ----

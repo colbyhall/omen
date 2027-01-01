@@ -59,7 +59,8 @@ pub const Kind = union(enum) {
     inside: struct { base: Ref, offset: Ref },
 };
 
-pub const Linkage = enum(u32) { external = 0, internal = 3, private = 9 };
+// A weak one gives way to another with the same name.
+pub const Linkage = enum(u32) { external = 0, internal = 3, private = 9, weak = 16 };
 
 pub const Global = struct {
     name: []const u8,
@@ -125,6 +126,8 @@ pub const Module = struct {
     // How types are stored, which has to be what LLVM thinks of for this system.
     layout: []const u8,
     source: []const u8 = "",
+    // Instructions for the processor itself, as text, outside of every function.
+    assembly: []const u8 = "",
     types: ArrayList(Shape) = .empty,
     type_indexes: HashMap(Shape, Type) = .empty,
     constants: ArrayList(Constant) = .empty,
@@ -325,7 +328,7 @@ pub const Module = struct {
     pub const write = fn(self: *Module) []const u8 { return Writer.write(self); };
 };
 
-const keep = fn(gpa: Allocator, items: anytype) @TypeOf(items) {
+const keep = fn(gpa: Allocator, items: any) @TypeOf(items) {
     const .slice(info) = @typeInfo(@TypeOf(items)) else { @compileError("'keep' takes a slice"); };
     const copy = gpa.alloc(info.child, items.len);
     std.mem.copy(info.child, copy, items);

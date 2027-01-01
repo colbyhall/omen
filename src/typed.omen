@@ -23,7 +23,7 @@ pub const Type = union(enum) {
     type,
     // A value together with its type.
     any,
-    // A function with `comptime` or `anytype` parameters.
+    // A function with `comptime` or `any` parameters.
     generic_function,
 
     // `fn(A, B) C`. Stored as a pointer to the code.
@@ -137,7 +137,7 @@ pub const Type = union(enum) {
             .comptime_int => "a whole number",
             .comptime_float => "a decimal number",
             .type => "a type",
-            .any => "anytype",
+            .any => "any",
             .generic_function => "a generic function",
             .function(signature) => {
                 var params: std.ArrayList([]const u8) = .empty;
@@ -220,7 +220,7 @@ pub const Value = union(enum) {
     // The address of a `var` outside any function. What it holds isn't known.
     global: *Global,
     slice: Slice,
-    // In an `anytype`.
+    // In an `any`.
     any: *const Constant,
     // Something that got no value yet. Arrays and structs are never this themselves, only
     // what is in them.
@@ -526,7 +526,7 @@ pub const Node = struct {
         logical: Binary,
         // `++`. Only exists while compiling.
         concat: struct { left: *Node, right: *Node },
-        // As an `anytype`. Only exists while compiling, like `make_type`.
+        // As an `any`. Only exists while compiling, like `make_type`.
         box: *Node,
         // `@Struct` and the like, from a list of fields. No kind means `@Tuple`, which takes a
         // list of types.

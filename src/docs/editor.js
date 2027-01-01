@@ -5,7 +5,7 @@
 const escape = text => text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 // A comment, a text, something with an '@', a number and a word.
 const parts = /(\/\/[^\n]*)|("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)|(@"[^"\n]*"|@\w+)|\b(\d\w*(?:\.\d\w*)?)|\b([A-Za-z_]\w*)/g;
-const is_type = word => /^([A-Z]\w*|[iuf]\d+|bool|void|usize|isize|type|anytype|noreturn)$/.test(word);
+const is_type = word => /^([A-Z]\w*|[iuf]\d+|bool|void|usize|isize|type|any|noreturn)$/.test(word);
 export const color = code => {
   let html = '', at = 0;
   for (const found of code.matchAll(parts)) {

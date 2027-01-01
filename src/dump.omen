@@ -24,7 +24,7 @@ const Dumper = struct {
 
     pub const add = fn(self: *Dumper, bytes: []const u8) void { self.text.append_slice(self.gpa, bytes); };
 
-    const print = fn(self: *Dumper, comptime format: []const u8, args: anytype) void {
+    const print = fn(self: *Dumper, comptime format: []const u8, args: any) void {
         std.fmt.write(self, format, args);
     };
 
@@ -97,7 +97,7 @@ const Dumper = struct {
 
     const block = fn(self: *Dumper, b: *const ast.Block) void {
         self.add("(block");
-        if const .some(label) = b.label { self.print(" :{s}", .{label}); }
+        if const .some(label) = b.label { self.print(" :{s}", .{label.name}); }
         self.depth += 1;
         defer self.depth -= 1;
         for s in b.statements {
@@ -373,8 +373,8 @@ const Dumper = struct {
         self.add(")");
     };
 
-    const start_labeled = fn(self: *Dumper, keyword: []const u8, label: ?[]const u8) void {
+    const start_labeled = fn(self: *Dumper, keyword: []const u8, source: ?ast.Label) void {
         self.print("({s} ", .{keyword});
-        if const .some(text) = label { self.print(":{s} ", .{text}); }
+        if const .some(label) = source { self.print(":{s} ", .{label.name}); }
     };
 };

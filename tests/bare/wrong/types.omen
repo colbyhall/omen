@@ -75,7 +75,7 @@ const mixed_kinds = fn(x: i32, y: bool) void { _ = x == y; };
 const unsigned = fn(x: u32) u32 { return -x; };
 const shifts = fn(x: u32, y: f32) u32 { return x << y; };
 const shifts_far = fn(x: u32) u32 { return x << 32; };
-const shifts_literal = fn(x: u32) u32 { return 1 << x; };
+const shifts_literal = fn(x: u32) void { const y = 1 << x; };
 const divides = fn(x: u32) u32 { return x / 0; };
 const divides_float = fn(x: f32) f32 { return x / 0; };
 const needs_type = fn(x: bool) void { const y = if x { 1 } else { 2 }; };

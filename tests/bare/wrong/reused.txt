@@ -59,7 +59,7 @@ tests/bare/wrong/reused.omen:4:1: note: declared here
     const quit: u8 = 113;
     ^^^^^^^^^^^^^^^^^^^^^
 tests/bare/wrong/reused.omen:16:30: error: there is already something named 'quit'
-    const in_known = fn(comptime quit: i32, in_block: anytype) void { };
+    const in_known = fn(comptime quit: i32, in_block: any) void { };
                                  ^^^^
 tests/bare/wrong/reused.omen:4:1: note: declared here
     const quit: u8 = 113;
@@ -97,3 +97,27 @@ tests/bare/wrong/reused.omen:34:5: note: declared here
 tests/bare/wrong/reused.omen:32:1: note: declared here
     const reset = fn() void { };
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/reused.omen:50:55: error: there is already something around this labeled 'outer'
+    const label_in_loop = fn() void { outer: while true { outer: while true { break :outer; } } };
+                                                          ^^^^^
+tests/bare/wrong/reused.omen:50:35: note: declared here
+    const label_in_loop = fn() void { outer: while true { outer: while true { break :outer; } } };
+                                      ^^^^^
+tests/bare/wrong/reused.omen:51:51: error: there is already something around this labeled 'there'
+    const label_in_block = fn() i32 { return there: { there: { break :there; } break :there 1; }; };
+                                                      ^^^^^
+tests/bare/wrong/reused.omen:51:42: note: declared here
+    const label_in_block = fn() i32 { return there: { there: { break :there; } break :there 1; }; };
+                                             ^^^^^
+tests/bare/wrong/reused.omen:52:76: error: there is already something around this labeled 'outer'
+    const label_in_for = fn(n: i32) void { outer: for _ in 0..2 { if n > 1 { { outer: switch n { 1 => { }, _ => break :outer } } } } };
+                                                                               ^^^^^
+tests/bare/wrong/reused.omen:52:40: note: declared here
+    const label_in_for = fn(n: i32) void { outer: for _ in 0..2 { if n > 1 { { outer: switch n { 1 => { }, _ => break :outer } } } } };
+                                           ^^^^^
+tests/bare/wrong/reused.omen:53:54: error: there is already something around this labeled 'outer'
+    const label_in_known = fn() void { outer: { comptime outer: for _ in 0..2 { break :outer; } } };
+                                                         ^^^^^
+tests/bare/wrong/reused.omen:53:36: note: declared here
+    const label_in_known = fn() void { outer: { comptime outer: for _ in 0..2 { break :outer; } } };
+                                       ^^^^^

@@ -13,9 +13,9 @@ tests/bare/wrong/names.omen:8:1: note: declared here
 tests/bare/wrong/names.omen:10:1: error: 'i32' is the name of a built-in type
     const i32 = 5;
     ^^^^^^^^^^^^^^
-tests/bare/wrong/names.omen:11:1: error: 'anytype' is the name of a built-in type
-    const anytype = 5;
-    ^^^^^^^^^^^^^^^^^^
+tests/bare/wrong/names.omen:11:1: error: 'any' is the name of a built-in type
+    const any = 5;
+    ^^^^^^^^^^^^^^
 tests/bare/wrong/names.omen:12:1: error: '_' can't be used as a name
     const _ = 5;
     ^^^^^^^^^^^^

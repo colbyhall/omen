@@ -43,7 +43,7 @@ const Matrix = fn(comptime rows: usize, comptime columns: usize) type {
     };
 };
 
-const max = fn(a: anytype, b: @TypeOf(a)) @TypeOf(a) {
+const max = fn(a: any, b: @TypeOf(a)) @TypeOf(a) {
     comptime require_ordered(@TypeOf(a));
     return if a > b { a } else { b };
 };
@@ -61,7 +61,7 @@ const swap = fn(comptime T: type, a: *T, b: *T) void {
     b.* = old;
 };
 
-const sort = fn(comptime T: type, items: []T, less: anytype) void {
+const sort = fn(comptime T: type, items: []T, less: any) void {
     for i in 1..items.len {
         var j = i;
         while j > 0 && less(items[j], items[j - 1]) {
@@ -95,11 +95,11 @@ const Point = struct {
     big: bool = true,
     name: []const u8 = "p",
 
-    const scaled = fn(self: Point, by: anytype) i32 { return self.x * by; };
+    const scaled = fn(self: Point, by: any) i32 { return self.x * by; };
 };
 
 // Works for any struct.
-const dump = fn(value: anytype) void {
+const dump = fn(value: any) void {
     const T = @TypeOf(value);
     if const .@"struct"(info) = @typeInfo(T) {
         comptime for field, i in info.fields, 0.. {

@@ -6,6 +6,8 @@
 //                                                   since from then on that is right
 //   ./omen-out/omen run tests/all.omen -- --llvm    make the programs with LLVM instead of C
 //   ./omen-out/omen run tests/all.omen -- --release the same, but optimised
+//   ./omen-out/omen run tests/all.omen -- --inside  LLVM is inside omen-out/omen, so it should
+//                                                   be the default. Works with `--release`
 //
 // It tests the compiler in omen-out/omen. The programs run a second time as WebAssembly
 // if there is a `node`. What a program should do is in its comments:
@@ -62,6 +64,9 @@ const add_all = fn(self: *Tests) void {
     // The files in the folder, instead of the ones in the compiler.
     self.add(.{ .arguments = &.{ "test", "std/fs.omen" }, .stdout = .contains(&.{" passed\n"}) });
 
+    // Whether the reference on the website has everything.
+    self.add(.{ .arguments = &.{ "test", "site/guide.omen" }, .stdout = .contains(&.{" passed\n"}) });
+
     // Whole programs.
     for path in self.files("tests/run") { self.add(.{ .arguments = self.list(&.{ "run", path }), .stdout = self.comments(path) }); }
     for path in self.files("tests/panic") {
@@ -81,11 +86,44 @@ const add_all = fn(self: *Tests) void {
     // With code in C.
     self.add(.{ .arguments = &.{ "run", "tests/c/main.omen", "tests/c/helper.c" }, .stdout = self.comments("tests/c/main.omen") });
     self.add(.{ .arguments = &.{ "run", "tests/c/structs.omen", "tests/c/structs.c" }, .stdout = self.comments("tests/c/structs.omen") });
+    // These two are in the reference.
+    self.add(.{ .arguments = &.{ "run", "tests/c/library.omen" }, .stdout = .exactly(".{ 10, 20, 30 } 4\n") });
+    self.add(.{
+        .arguments = &.{ "run", "tests/c/nest.omen", "tests/c/nest.c" },
+        .stdout = .exactly("egg number 1\negg number 2\n.{ .x = 1.5, .y = 2 }\n"),
+    });
     self.add(.{
         .arguments = &.{ "run", "tests/c/wrong_enum.omen", "tests/c/wrong_enum.c" },
         .exit_code = 1,
         .stderr = .contains(&.{"tests/c/wrong_enum.omen:4:49: panic: no variant of Color has this number"}),
     });
+    // The programs in the guide.
+    self.add(.{
+        .arguments = &.{ "run", "tests/guide/birds/watch.omen" },
+        .stdout = .exactly(".{ .bird = \"owl\", .count = 1 }\n.some(.{ .bird = \"crow\", .count = 12 })\n.none\n"),
+    });
+    self.add(.{
+        .arguments = &.{ "run", "tests/guide/birds/total.omen", "--", "tests/guide/birds/march.txt" },
+        .stdout = .exactly("49 birds\n"),
+        .stderr = .exactly("skipped: it rained\n"),
+    });
+    self.add(.{ .arguments = &.{ "run", "tests/guide/birds/notes.omen" }, .stdout = .exactly("24 bytes\n") });
+    self.add(.{
+        .arguments = &.{ "test", "tests/guide/price.omen" },
+        .exit_code = 1,
+        .stdout = .exactly(string.replace(gpa, self.read("tests/guide/price.txt"), "    price.omen", "    tests/guide/price.omen")),
+    });
+    self.add(.{ .arguments = &.{ "test", "tests/guide/price_fixed.omen" }, .stdout = .exactly("2 passed\n") });
+    self.add(.{ .arguments = &.{ "test", "tests/guide/average.omen" }, .stdout = .exactly("1 passed\n") });
+    self.add(.{ .arguments = &.{ "run", "tests/guide/c/greeting.omen" }, .stdout = .exactly("Hello, whoever you are!\n") });
+    self.add(.{ .arguments = &.{ "run", "tests/guide/c/price.omen", "tests/guide/c/price.c" }, .stdout = .exactly("bread: 3.50\n") });
+    // Only macOS always has this library.
+    if builtin.os == .macos {
+        self.add(.{
+            .arguments = &.{ "run", "tests/guide/c/birds.omen", "-lsqlite3" },
+            .stdout = .exactly("0\n0\n19\nerror: no such table: sen\n"),
+        });
+    }
     // It needs a library, so it is only compiled.
     self.add(.{ .arguments = &.{ "c", "examples/breakout/main.omen" }, .prints_c = true });
     self.add(.{
@@ -165,6 +203,9 @@ const add_all = fn(self: *Tests) void {
             });
         }
         self.add(.{ .arguments = &.{"tests/wasm/calls.omen"}, .is_web = true, .stdout = self.comments("tests/wasm/calls.omen") });
+    // These two are in the guide.
+    self.add(.{ .arguments = &.{"tests/guide/web/ball.omen"}, .is_web = true, .stdout = .exactly("the ball is ready\n") });
+    self.add(.{ .arguments = &.{"tests/guide/web/words.omen"}, .is_web = true });
         self.add(.{ .arguments = &.{ "std", "--tests" }, .is_web = true, .stdout = .contains(&.{" passed\n"}) });
         // The compiler itself, as the pages use it. This also makes the whole website.
         self.add(.{
@@ -190,27 +231,57 @@ const add_all = fn(self: *Tests) void {
         std.io.print("there is no LLVM 21, so nothing reads the bitcode\n", .{});
     }
 
+    // Without LLVM inside, C is the default.
+    if !self.is_inside {
+        self.add(.{
+            .arguments = &.{ "build", "examples/fib.omen", "--release" },
+            .exit_code = 2,
+            .stderr = .contains(&.{"'--release' only works with '--llvm'"}),
+        });
+        self.add(.{
+            .arguments = &.{ "build", "tests/link/missing.omen" },
+            .exit_code = 1,
+            .stderr = .contains(&.{"can't build this with C; check the names of every 'extern fn'"}),
+        });
+    }
+    // Only a C compiler takes '-O0' without any code in C.
+    self.add(.{ .arguments = &.{ "run", "tests/link/with_c.omen", "--c", "-O0" }, .stdout = self.comments("tests/link/with_c.omen") });
     self.add(.{
-        .arguments = &.{ "build", "examples/fib.omen", "--release" },
+        .arguments = &.{ "build", "examples/fib.omen", "--llvm", "--c" },
+        .exit_code = 2,
+        .stderr = .exactly("'--llvm' and '--c' don't work together\n"),
+    });
+    self.add(.{
+        .arguments = &.{ "build", "examples/fib.omen", "--c", "--release" },
         .exit_code = 2,
         .stderr = .contains(&.{"'--release' only works with '--llvm'"}),
     });
-    if has_linker() {
+    self.add(.{
+        .arguments = &.{ "build", "examples/fib.omen", "--target", "wasm32-web", "--release" },
+        .exit_code = 2,
+        .stderr = .exactly("'--llvm', '--c' and '--release' aren't for the web\n"),
+    });
+    if self.uses_llvm || self.is_inside || has_linker() {
+        // What comes with the library from `pkg-config` changes nothing.
+        self.add(.{
+            .arguments = self.with_llvm(&.{ "run", "tests/link/zlib.omen", "-I/nowhere", "-DZLIB", "-pthread", "-lz" }),
+            .stdout = self.comments("tests/link/zlib.omen"),
+        });
         const path = "tests/link/libraries.omen";
-        self.add(.{ .arguments = &.{ "run", path, "--llvm", "-lsqlite3", "-lz", "-framework", "Cocoa" }, .stdout = self.comments(path) });
+        if builtin.os == .macos { self.add(.{ .arguments = self.with_llvm(&.{ "run", path, "-lsqlite3", "-lz", "-framework", "Cocoa" }), .stdout = self.comments(path) }); }
         self.add(.{
-            .arguments = &.{ "run", "tests/link/missing.omen", "--llvm" },
+            .arguments = self.with_llvm(&.{ "run", "tests/link/missing.omen" }),
             .exit_code = 1,
-            .stderr = .contains(&.{ "undefined symbol: _strlenn", "check the names of every 'extern fn'" }),
+            .stderr = .contains(&.{ "undefined symbol: ", "strlenn\n", "check the names of every 'extern fn'" }),
         });
         self.add(.{
-            .arguments = &.{ "build", "tests/link/missing.omen", "--llvm", "-g" },
+            .arguments = self.with_llvm(&.{ "build", "tests/link/missing.omen", "-g" }),
             .exit_code = 2,
-            .stderr = .exactly("'-g' is for code in C, and there is none\n"),
+            .stderr = .exactly("'-g' is for code in C, and there is none; with '--c', all of the program is\n"),
         });
-        self.add(.{ .arguments = &.{ "test", "std/process.omen", "--llvm", "--release" }, .stdout = .contains(&.{" passed\n"}) });
+        self.add(.{ .arguments = self.with_llvm(&.{ "test", "std/process.omen", "--release" }), .stdout = .contains(&.{" passed\n"}) });
     } else {
-        std.io.print("there is no linker from LLVM 21 for macOS, so nothing is linked with it\n", .{});
+        std.io.print("there is no linker from LLVM, so nothing is linked with it\n", .{});
     }
 
     // What an editor hears while someone types.
@@ -265,8 +336,8 @@ const example_names: [_][]const u8 = .{ "fib", "hello", "words", "collatz" };
 // Those that use files, other programs or functions from C.
 const needs_system = fn(path: []const u8) bool {
     const names: [_][]const u8 = .{
-        "tests/lsp/", "tests/panic/enum_from_c.omen", "tests/panic/fs_", "tests/process/", "tests/run/builtin.omen", "tests/run/call.omen",
-        "tests/run/noreturn.omen", "tests/run/output.omen", "tests/run/std.omen",
+        "tests/c/", "tests/guide/birds/notes.omen", "tests/guide/c/", "tests/lsp/", "tests/panic/enum_from_c.omen", "tests/panic/fs_",
+        "tests/process/", "tests/run/builtin.omen", "tests/run/call.omen", "tests/run/noreturn.omen", "tests/run/output.omen", "tests/run/std.omen",
     };
     for name in names { if string.starts_with(path, name) { return true; } }
     return false;
@@ -277,10 +348,14 @@ const has_node = fn(gpa: Allocator) bool {
     return output.ended == .exited;
 };
 
-// Whether there is LLVM's linker, which makes programs on macOS without a C compiler.
+// Whether LLVM's linker is installed, which makes programs without a C compiler.
 const has_linker = fn() bool {
-    if builtin.os != .macos { return false; }
-    for folder in &.{ "/opt/homebrew/opt/lld@21/bin", "/usr/local/opt/lld@21/bin" } { if const .ok(_) = std.fs.info(folder) { return true; } }
+    const linkers = switch builtin.os {
+        .macos => "/opt/homebrew/opt/lld@21/bin/ld64.lld /usr/local/opt/lld@21/bin/ld64.lld",
+        _ => "/usr/bin/ld.lld /usr/lib/llvm-21/bin/ld.lld",
+    };
+    var each = string.split(linkers, " ");
+    while const .some(path) = each.next() { if const .ok(_) = std.fs.info(path) { return true; } }
     return false;
 };
 
@@ -312,8 +387,9 @@ const main = fn() void {
         } else if mem.eql(u8, argument, "--llvm") {
             self.uses_llvm = true;
         } else if mem.eql(u8, argument, "--release") {
-            self.uses_llvm = true;
             self.is_release = true;
+        } else if mem.eql(u8, argument, "--inside") {
+            self.is_inside = true;
         } else if string.starts_with(argument, "-") {
             fail("'{s}' isn't an option; see the top of tests/all.omen\n", .{argument});
         } else {
@@ -321,6 +397,7 @@ const main = fn() void {
         }
     }
     if const .err(problem) = std.fs.info(compiler) { fail("can't find {s}: {any}; run ./bootstrap.sh first\n", .{ compiler, problem }); }
+    if self.is_release && !self.is_inside { self.uses_llvm = true; }
     add_all(&self);
     self.choose();
 
@@ -346,7 +423,7 @@ const main = fn() void {
     std.io.print("{d} passed\n", .{count});
 };
 
-const fail = fn(comptime format: []const u8, args: anytype) noreturn {
+const fail = fn(comptime format: []const u8, args: any) noreturn {
     std.io.write(.stderr, format, args);
     process.exit(2);
 };
@@ -358,6 +435,8 @@ const Tests = struct {
     saves: bool = false,
     uses_llvm: bool = false,
     is_release: bool = false,
+    // Whether LLVM is inside the compiler. Then nothing asks for it.
+    is_inside: bool = false,
     list_: ArrayList(Test) = .empty,
     // What the programs are called, which run at the same time in the same folder.
     programs: ArrayList([]const u8) = .empty,
@@ -393,6 +472,14 @@ const Tests = struct {
         const copy = self.gpa.alloc([]const u8, items.len);
         mem.copy([]const u8, copy, items);
         return copy;
+    };
+
+    // Asks for LLVM, if that isn't the default.
+    const with_llvm = fn(self: *Tests, arguments: []const []const u8) []const []const u8 {
+        var all: ArrayList([]const u8) = .empty;
+        all.append_slice(self.gpa, arguments);
+        if !self.is_inside { all.append(self.gpa, "--llvm"); }
+        return all.items;
     };
 
     // Every program in a folder, but not in the folders in it.
@@ -434,10 +521,12 @@ const Tests = struct {
         var arguments: ArrayList([]const u8) = .empty;
         if one.is_web { arguments.append_slice(self.gpa, &.{ "node", one.web_script }); } else { arguments.append(self.gpa, compiler); }
         const command = one.arguments[0];
-        if self.uses_llvm && !one.is_web && (mem.eql(u8, command, "run") || mem.eql(u8, command, "test")) {
-            // Before a '--', what follows is for the program.
+        var takes_options = !one.is_web && (mem.eql(u8, command, "run") || mem.eql(u8, command, "test"));
+        for argument in one.arguments { if mem.eql(u8, argument, "--c") { takes_options = false; } }
+        if takes_options {
+            // After a '--', everything is for the program.
             arguments.append_slice(self.gpa, one.arguments[0..2]);
-            arguments.append(self.gpa, "--llvm");
+            if self.uses_llvm { arguments.append(self.gpa, "--llvm"); }
             if self.is_release { arguments.append(self.gpa, "--release"); }
             arguments.append_slice(self.gpa, one.arguments[2..]);
         } else {
@@ -478,7 +567,7 @@ const Tests = struct {
     };
 
     // The name of the test comes before the first thing that is wrong with it.
-    const report = fn(self: *Tests, one: Test, comptime format: []const u8, args: anytype) void {
+    const report = fn(self: *Tests, one: Test, comptime format: []const u8, args: any) void {
         if !self.has_failed { std.io.print("failed: {s}\n", .{name_of(self.gpa, one)}); }
         self.has_failed = true;
         std.io.print("    " ++ format ++ "\n", args);

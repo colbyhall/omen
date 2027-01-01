@@ -1,0 +1,2 @@
+﻿const a: u8 = 300; // There is an invisible marker in front of this.
+const b: u8 = 301;

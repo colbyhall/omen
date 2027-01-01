@@ -17,7 +17,7 @@ const b1 = fn() void { print("{d}", 5); };
 const b2 = fn() void { print("{d}", .{ .x = 5 }); };
 
 // Both the line with the mistake and the one it comes from.
-const log = fn(comptime format: []const u8, args: anytype) void { print(format, args); };
+const log = fn(comptime format: []const u8, args: any) void { print(format, args); };
 const b3 = fn() void { log("{w}", .{1}); };
 
 // What needs the program to run.

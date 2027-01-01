@@ -59,13 +59,13 @@ const d5 = fn(text: []const u8) void { std.io.print(text, .{}); };
 const d6 = fn(list: std.ArrayList(i32)) void { list.append(std.heap.default, 5); };
 const d7 = fn(map: std.HashMap(i32, u8)) ?u8 { return map.get("text"); };
 const d8 = fn(list: []i32) void { std.algo.sort_by_field(list, "x"); };
-const d9 = fn(value: anytype) void { std.io.print("{d}", .{value.missing}); };
+const d9 = fn(value: any) void { std.io.print("{d}", .{value.missing}); };
 const d10 = fn() void { d9(5); };
 const d11 = fn() void { std.nothing(); };
 const d12 = fn(list: std.ArrayList(i32)) void { std.array_list.grow(5); };
-const e1 = fn(value: anytype) i32 { const .int(info) = @typeInfo(@TypeOf(value)) else { return "text"; }; return info.bits; };
+const e1 = fn(value: any) i32 { const .int(info) = @typeInfo(@TypeOf(value)) else { return "text"; }; return info.bits; };
 const e2 = fn() i32 { return e1(1.5) + e1(@cast(u8, 1)); };
-const any = @typeInfo(struct { x: i32 = 5 }).@"struct".fields[0].default;
+const default_ = @typeInfo(struct { x: i32 = 5 }).@"struct".fields[0].default;
 const e3 = fn(x: i32) i32 {
     const .@"struct"(info) = @typeInfo(struct { a: i32 = 5, b: u8 = 1 }) else { return 0; };
     var sum = x;

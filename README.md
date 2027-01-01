@@ -29,7 +29,7 @@ const parse_port = fn(text: []const u8) std.Result(u16, PortError) {
 };
 
 // Works for any struct. The loop is unrolled by the compiler.
-const print_fields = fn(value: anytype) void {
+const print_fields = fn(value: any) void {
     const .@"struct"(info) = @typeInfo(@TypeOf(value)) else { @compileError("expected a struct"); };
     comptime for field in info.fields {
         print("{s} = {any}\n", .{ field.name, @field(value, field.name) });
@@ -68,14 +68,15 @@ test "ports" {
 ## Status
 
 Omen is young, and anything can change. The compiler is written in Omen and compiles
-itself. It generates C, or WebAssembly for web pages.
+itself. It generates C, bitcode for LLVM, or WebAssembly for web pages.
 
 Omen is developed on macOS. Every change is also tested on Linux, on x86-64 and ARM.
 
 ## Getting started
 
-You only need a C compiler that runs as `cc`. Build the Omen compiler, which ends up
-in `omen-out/`:
+You only need a C compiler that runs as `cc`. macOS has one after `xcode-select --install`,
+and Ubuntu after `sudo apt install gcc`. Build the Omen compiler, which ends up in
+`omen-out/`:
 
 ```sh
 ./bootstrap.sh
@@ -97,13 +98,37 @@ Then use it:
 | `omen docs file.omen` | writes web pages about what is `pub` in the file to `omen-out/` |
 | `omen c file.omen` | prints the generated C |
 | `omen ir file.omen` | prints the small steps that the program is turned into |
-| `omen llvm file.omen` | prints what LLVM gets, if LLVM 21 is installed |
+| `omen llvm file.omen` | prints what LLVM gets, as text |
 | `omen lsp` | tells an editor about mistakes while you type |
 
-With `--llvm` at the end, `run`, `test` and `build` use LLVM instead of generating C, which
-takes much less time. Add `--release` for a program that is faster itself. On macOS this
-needs LLVM's linker, `brew install lld@21`, but no C compiler. On Linux it still needs
-`clang`.
+`run`, `test` and `build` can make a program in two ways:
+
+- **With a C compiler.** This is the default for an `omen` from `bootstrap.sh`, and `--c`
+  always does it.
+- **With LLVM**, after `--llvm`. This takes much less time, but the program is slower. With
+  `--release` it takes longer and the program is fast. It needs LLVM's linker, but no C
+  compiler. On Linux it only works with glibc for now.
+
+LLVM and its linker can also be inside `omen`. Then nothing has to be installed, and LLVM is
+the default. The first command downloads LLVM's source and builds it, which takes a while:
+
+```sh
+./src/llvm/lld/build.sh
+./omen-out/omen build src/with_lld.omen $(cat omen-out/lld/given.txt)
+```
+
+### What else you may need
+
+None of this is needed to build the compiler or to use it with a C compiler.
+
+| For | You need | macOS, with Homebrew | Ubuntu |
+|---|---|---|---|
+| `--llvm` | LLVM's linker, `lld` | `brew install lld@21` | `sudo apt install lld` |
+| `omen llvm` | `llvm-dis` from LLVM 21 | `brew install llvm@21` | the package `llvm-21`, or LLVM's own if there is none |
+| LLVM inside `omen` | CMake 3.20, Ninja, Python 3, a C++ compiler, and about 2 GB of disk space | `brew install cmake ninja python` | `sudo apt install cmake ninja-build python3 g++ curl xz-utils` |
+| running the tests as WebAssembly too | Node | `brew install node` | `sudo apt install nodejs` |
+
+### More about the commands
 
 `omen test std` and `omen docs std` are about the standard library in the compiler. Use a
 path, like `omen test std/std.omen`, for the files on disk.
@@ -118,8 +143,8 @@ The examples in the pages can run too, with the compiler as WebAssembly:
 Browsers only run them from a web server, such as `python3 -m http.server` in
 `omen-out/std-docs`.
 
-The website is a guide to the language, the documentation of std, and a sandbox where you
-can write programs and run them. This makes all of it in `omen-out/site`:
+The website is a guide to the language, a reference, the documentation of std, and a sandbox
+where you can write programs and run them. This makes all of it in `omen-out/site`:
 
 ```sh
 ./omen-out/omen run site/build.omen
@@ -156,7 +181,7 @@ web, start `omen lsp --target wasm32-web`.
 | `examples/` | programs to read and run |
 | `src/` | the compiler |
 | `std/` | the standard library |
-| `site/` | the website, with the guide and the sandbox |
+| `site/` | the website, with the guide, the reference and the sandbox |
 | `bootstrap/` | the compiler as C, which `bootstrap.sh` starts from |
 | `editors/vscode/` | the extension for VS Code |
 | `tests/` | programs that should work, fail or stop, with what they should print |
@@ -183,8 +208,9 @@ The compiler and the standard library can only use what the compiler in `bootstr
 understands. To use something newer in them, add it to the compiler first and run
 `./bootstrap.sh save`.
 
-The chapters of the guide are in `site/guide/`, and `site/guide.omen` says how to write
-one. This puts what their examples print into them:
+The chapters of the guide are in `site/guide/`, the topics of the reference are in
+`site/reference/`, and `site/guide.omen` says how to write one. This puts what their
+examples print into them:
 
 ```sh
 node tests/wasm/examples.mjs --save site

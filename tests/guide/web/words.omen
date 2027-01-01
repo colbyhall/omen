@@ -1,0 +1,14 @@
+const std = @import("std");
+const gpa = std.heap.default;
+
+const alloc = export fn(size: usize) [*]u8 { return gpa.alloc(u8, size).ptr; };
+const free = export fn(start: [*]u8, size: usize) void { gpa.free(start[0..size]); };
+
+const count_words = export fn(start: [*]const u8, size: usize) usize {
+    var words = std.string.words(start[0..size]);
+    var count: usize = 0;
+    while words.next() != .none { count += 1; }
+    return count;
+};
+
+const main = fn() void { };

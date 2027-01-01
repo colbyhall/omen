@@ -19,15 +19,15 @@ const c8 = struct { const main = fn() void { const x: i32 = b: { break :b 1; 2 }
 const c9 = struct { const A = struct { a: ?*A, b: []B }; const B = struct { a: A }; };
 const c10 = struct { const f = fn(b: bool, n: u8) i32 { switch b { true => return 1, false => switch n { 0..=99 => return 2, 100..=255 => return 3 } } }; };
 const c11 = struct { const f = fn(n: u32) u32 { if n == 0 { return 0; } return 1 + f(n - 1); }; const x = f(900); };
-const c12 = struct { const f = fn(x: anytype) void { x.missing(); }; };
+const c12 = struct { const f = fn(x: any) void { x.missing(); }; };
 const c13 = struct { const main = fn() void { defer { while true { break; } const f = fn() i32 { return 1; }; _ = f(); } }; };
 const c14 = struct { const f = fn() ?i32 { return .some(1); }; const g = fn() ?bool { return .some(try(.some) f() == 1); }; };
 const c15 = struct { const U = union(enum) { n: i32, b: bool, none }; const One = union(enum) { a: i32 }; const f = fn(u: U, one: One) i32 { var .n(x) = u else .none | .b(_) { return 0; }; x += 1; return x; }; };
-const c16 = struct { const f = fn(x: anytype) i32 { if @TypeOf(x) == bool { return 0; } return x.y; }; const a = f(true); };
+const c16 = struct { const f = fn(x: any) i32 { if @TypeOf(x) == bool { return 0; } return x.y; }; const a = f(true); };
 const c17 = struct { const f = fn(comptime T: type) usize { const .@"struct"(s) = @typeInfo(T) else { return 0; }; return s.fields.len; }; const a = f(i32); };
 const c18 = struct { const U = union(enum) { a: void, b }; const f = fn() U { return .a; }; };
 const c19 = struct { const a = @import("../wrong/import/dir/a.omen"); const x: i32 = a.one + a.b.two; const same = a.b.a == a; comptime { if !same { @compileError("no"); } } };
-const c20 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn() noreturn { while true { } }; const T = fn(x: i32) noreturn; const abort = extern fn() noreturn; };
+const c20 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn() noreturn { while true { } }; const T = fn(x: i32) noreturn; const abort = extern fn() noreturn; };
 const c21 = struct { const f = extern("stat$INODE64") fn() void; };
 const c22 = struct {
     const S = struct {

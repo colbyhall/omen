@@ -36,7 +36,7 @@ const Piece = union(enum) {
 ///   {d}    a number
 ///   {e}    a decimal number with an exponent, such as `1.5e3`
 ///   {x}    a whole number in base 16
-///   {c}    one character, from a whole number that fits in a u8
+///   {c}    one character, from its number in Unicode, or one byte if it is a u8
 ///   {any}  anything, looking like the code that would make it
 ///
 /// After a `:` comes how much room it gets and how it is rounded:
@@ -52,14 +52,14 @@ const Piece = union(enum) {
 /// A struct, an enum or a union can say how `{}` writes it, also when it is part of
 /// something else:
 ///
-///   pub const format = fn(self: Celsius, writer: anytype) void {
+///   pub const format = fn(self: Celsius, writer: any) void {
 ///       std.fmt.write(writer, "{d:.1} °C", .{self.degrees});
 ///   };
 ///
 /// The text goes to `writer` in pieces. That is a pointer to any type with
 ///
 ///   pub const add = fn(self: *T, bytes: []const u8) void
-pub const write = fn(writer: anytype, comptime format: []const u8, args: anytype) void {
+pub const write = fn(writer: any, comptime format: []const u8, args: any) void {
     const .pointer(_) = @typeInfo(@TypeOf(writer)) else {
         @compileError("the writer has to be a pointer, not " ++ @typeName(@TypeOf(writer)));
     };
@@ -78,14 +78,14 @@ pub const write = fn(writer: anytype, comptime format: []const u8, args: anytype
 /// Writes to the start of `buffer` and returns that part. None if it doesn't fit.
 ///
 /// For C, the format can end with a zero: `"{d}\0"`.
-pub const into = fn(buffer: []u8, comptime format: []const u8, args: anytype) ?[]u8 {
+pub const into = fn(buffer: []u8, comptime format: []const u8, args: any) ?[]u8 {
     var writer = Fixed.{ .buffer = buffer };
     write(&writer, format, args);
     return if writer.is_full { .none } else { .some(buffer[0..writer.used]) };
 };
 
 /// Writes to new memory, which has exactly the right size. `gpa.free` frees it.
-pub const alloc = fn(gpa: mem.Allocator, comptime format: []const u8, args: anytype) []u8 {
+pub const alloc = fn(gpa: mem.Allocator, comptime format: []const u8, args: any) []u8 {
     var length = Length.{};
     write(&length, format, args);
     var writer = Fixed.{ .buffer = gpa.alloc(u8, length.used) };
@@ -211,7 +211,7 @@ const parse_kind = fn(name: []const u8, source: []const u8) Kind {
     @compileError("unknown format '{" ++ source ++ "}'");
 };
 
-const write_value = fn(writer: anytype, comptime style: Style, value: anytype) void {
+const write_value = fn(writer: any, comptime style: Style, value: any) void {
     if style.width == 0 { write_plain(writer, style, value); return; }
 
     var size: Size = .{};
@@ -255,7 +255,7 @@ const WithoutMinus = fn(comptime Writer: type) type {
     };
 };
 
-const write_plain = fn(writer: anytype, comptime style: Style, value: anytype) void {
+const write_plain = fn(writer: any, comptime style: Style, value: any) void {
     const T = @TypeOf(value);
     const info = @typeInfo(T);
     if const .some(decimals) = style.decimals {
@@ -282,8 +282,12 @@ const write_plain = fn(writer: anytype, comptime style: Style, value: anytype) v
             _ => mismatch("e", T),
         },
         .character => switch info {
-            // `'a'` alone is an i64, so take every size.
-            .int(_) => writer.add(&.{@cast(u8, value)}),
+            .int(info_) => {
+                // A byte can be a part of a longer character, so it stays as it is.
+                if T == u8 { writer.add(&.{value}); return; }
+                if info_.signed { if value < 0 { @panic("no character has a number below 0"); } }
+                write_character(writer, @cast(u128, value));
+            },
             _ => mismatch("c", T),
         },
         .hex => switch info {
@@ -297,7 +301,25 @@ const mismatch = fn(comptime kind: []const u8, comptime T: type) void {
     @compileError("'{" ++ kind ++ "}' can't write " ++ @typeName(T));
 };
 
-const write_int = fn(writer: anytype, value: anytype, comptime base: u64) void {
+// In UTF-8, where the first byte says how many follow.
+const write_character = fn(writer: any, value: u128) void {
+    if value > 0x10ffff || value >> 11 == 0x1b { @panic("no character has this number"); }
+    const n = @cast(u32, value);
+    const last = @cast(u8, n & 0x3f | 0x80);
+    const third = @cast(u8, n >> 6 & 0x3f | 0x80);
+    const second = @cast(u8, n >> 12 & 0x3f | 0x80);
+    if n < 0x80 {
+        writer.add(&.{@cast(u8, n)});
+    } else if n < 0x800 {
+        writer.add(&.{ @cast(u8, n >> 6 | 0xc0), last });
+    } else if n < 0x10000 {
+        writer.add(&.{ @cast(u8, n >> 12 | 0xe0), third, last });
+    } else {
+        writer.add(&.{ @cast(u8, n >> 18 | 0xf0), second, third, last });
+    }
+};
+
+const write_int = fn(writer: any, value: any, comptime base: u64) void {
     const .int(info) = @typeInfo(@TypeOf(value)) else { @compileError("expected a whole number"); };
     const U = Unsigned(info.bits);
     if info.signed {
@@ -314,23 +336,23 @@ const write_int = fn(writer: anytype, value: anytype, comptime base: u64) void {
 // Most numbers fit in 64 bits, which is a lot faster to divide.
 const Unsigned = fn(comptime bits: u16) type { return if bits > 64 { u128 } else { u64 }; };
 
-const write_digits = fn(writer: anytype, value: anytype, comptime base: u64) void {
+const write_digits = fn(writer: any, value: any, comptime base: u64) void {
     if value >= base { write_digits(writer, value / base, base); }
     writer.add(&.{"0123456789abcdef"[@cast(usize, value % base)]});
 };
 
-const write_float = fn(writer: anytype, value: anytype, has_exponent: bool) void {
+const write_float = fn(writer: any, value: any, has_exponent: bool) void {
     var buffer: [32]u8 = @splat(0);
     writer.add(float.write(&buffer, value, has_exponent));
 };
 
 // Unless `uses_format`, this shows what is in a type, even if that has its own `format`.
-const write_any = fn(writer: anytype, value: anytype, comptime uses_format: bool) void {
+const write_any = fn(writer: any, value: any, comptime uses_format: bool) void {
     const T = @TypeOf(value);
     if uses_format && @hasDecl(T, "format") {
         if @typeInfo(@TypeOf(T.format)) != .generic_function {
             const name = @typeName(T);
-            @compileError("'{}' needs " ++ name ++ ".format to be a 'fn(self: " ++ name ++ ", writer: anytype) void'; '{any}' doesn't use it");
+            @compileError("'{}' needs " ++ name ++ ".format to be a 'fn(self: " ++ name ++ ", writer: any) void'; '{any}' doesn't use it");
         }
         value.format(writer);
         return;
@@ -386,7 +408,7 @@ const write_any = fn(writer: anytype, value: anytype, comptime uses_format: bool
     }
 };
 
-const write_items = fn(writer: anytype, items: anytype, comptime uses_format: bool) void {
+const write_items = fn(writer: any, items: any, comptime uses_format: bool) void {
     writer.add(".{");
     for item, i in items, 0.. {
         writer.add(if i > 0 { ", " } else { " " });
@@ -395,7 +417,7 @@ const write_items = fn(writer: anytype, items: anytype, comptime uses_format: bo
     writer.add(if items.len > 0 { " }" } else { "}" });
 };
 
-const write_quoted = fn(writer: anytype, text: []const u8) void {
+const write_quoted = fn(writer: any, text: []const u8) void {
     writer.add("\"");
     for c in text {
         switch c {
@@ -508,7 +530,7 @@ const Color = enum { red, green };
 const Point = struct { x: i32, y: f32 = 0.5 };
 const Shape = union(enum) { circle: f64, dot: Point, nothing };
 
-const expect_text = fn(comptime format: []const u8, args: anytype, wanted: []const u8) void {
+const expect_text = fn(comptime format: []const u8, args: any, wanted: []const u8) void {
     const text = alloc(testing.gpa, format, args);
     defer testing.gpa.free(text);
     @expectEqual(text, wanted);
@@ -530,6 +552,13 @@ test "numbers" {
     expect_text("{x}", .{@cast(u128, 1) << 100}, "10000000000000000000000000");
     expect_text("{x} {x} {x}", .{ 255, 0, @cast(i8, -128) }, "ff 0 -80");
     expect_text("{c}{c}", .{ 'o', @cast(u8, 'k') }, "ok");
+    // The first and the last character of each length.
+    expect_text("{c}{c}{c}{c}", .{ 0, 0x7f, 0x80, 0x7ff }, "\0\x7f\xc2\x80\xdf\xbf");
+    expect_text("{c}{c}{c}{c}", .{ 0x800, 0xffff, 0x10000, 0x10ffff }, "\xe0\xa0\x80\xef\xbf\xbf\xf0\x90\x80\x80\xf4\x8f\xbf\xbf");
+    expect_text("{c}{c}{c}{c}", .{ 'é', '€', '🐦', @cast(u16, 'é') }, "é€🐦é");
+    // The bytes of a text.
+    expect_text("{c}{c}", .{ "é"[0], "é"[1] }, "é");
+    expect_text("[{c:3}] [{c:<3}]", .{ 'é', '🐦' }, "[  é] [🐦  ]");
 }
 
 test "the usual way" {
@@ -586,19 +615,19 @@ test "any" {
 const Celsius = struct {
     degrees: f64,
 
-    pub const format = fn(self: Celsius, writer: anytype) void { write(writer, "{d:.1} °C", .{self.degrees}); };
+    pub const format = fn(self: Celsius, writer: any) void { write(writer, "{d:.1} °C", .{self.degrees}); };
 };
 const Suit = enum {
     hearts,
     spades,
 
-    pub const format = fn(self: *const Suit, writer: anytype) void { writer.add(if self.* == .hearts { "♥" } else { "♠" }); };
+    pub const format = fn(self: *const Suit, writer: any) void { writer.add(if self.* == .hearts { "♥" } else { "♠" }); };
 };
 const Path = union(enum) {
     root,
     inside: struct { folder: *const Path, name: []const u8 },
 
-    pub const format = fn(self: Path, writer: anytype) void {
+    pub const format = fn(self: Path, writer: any) void {
         const .inside(inside) = self else { return; };
         write(writer, "{}/{s}", .{ inside.folder.*, inside.name });
     };

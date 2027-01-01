@@ -1,0 +1,104 @@
+// How to link a program for Linux, with the C library that the system has.
+//
+// That is glibc, as on Debian, Ubuntu, Fedora and Arch. A program only runs on systems with
+// the same version of it or a later one.
+
+const std = @import("std");
+const build = @import("../build.omen");
+const files = @import("../files.omen");
+const link = @import("../link.omen");
+const string = std.string;
+const Allocator = std.mem.Allocator;
+const Arch = @import("../target.omen").Arch;
+const ArrayList = std.ArrayList;
+const Library = link.Library;
+const Linking = link.Linking;
+const exists = link.exists;
+const stop = build.stop;
+
+pub const System = struct {
+    arch: Arch,
+    // Where everything of the system is.
+    root: []const u8 = "",
+};
+
+// The linker, and everything it should get.
+pub const arguments = fn(linking: *const Linking, system: System) []const []const u8 {
+    const gpa = linking.gpa;
+    const input = linking.input;
+    const all_folders = folders(gpa, system);
+    const .some(c_library) = find(gpa, all_folders, "libc.so.6") else {
+        stop(1, "can't find 'libc.so.6', the C library of the system. LLVM only works with glibc for now; '--c' uses a C compiler instead\n", .{});
+    };
+    const loader = if system.arch == .aarch64 { "/lib/ld-linux-aarch64.so.1" } else { "/lib64/ld-linux-x86-64.so.2" };
+    var all: ArrayList([]const u8) = .empty;
+    // The generator adds `_start`, which calls `main`. LLVM can't see that by itself.
+    all.append_slice(gpa, &.{ link.linker(gpa, "ld.lld"), "-pie", "-dynamic-linker", loader, "-e", "_start", "-u", "main", "--eh-frame-hdr" });
+    // Libraries know themselves what else they need.
+    all.append(gpa, "--allow-shlib-undefined");
+    linking.add_level(&all);
+    all.append_slice(gpa, &.{ "-o", input.program_path, input.code_path });
+    linking.compile_c(&all, &.{"-fPIE"});
+    for argument in linking.arguments.items {
+        switch argument {
+            .library(library) => all.append(gpa, library_argument(gpa, linking, all_folders, library)),
+            .other(text) => all.append(gpa, text),
+        }
+    }
+    // The ones on the command line come first.
+    for folder in all_folders { all.append(gpa, std.fmt.alloc(gpa, "-L{s}", .{folder})); }
+    // A few functions are always copied into the program. It is only there with the files
+    // for compiling C.
+    if const .some(copied) = find(gpa, all_folders, "libc_nonshared.a") { all.append(gpa, copied); }
+    all.append(gpa, c_library);
+    // `%` for floats, dividing numbers with 128 bits, and what code in C looks at to see
+    // whether the stack is still right. Only if the program uses them.
+    all.append(gpa, "--as-needed");
+    const loader_name = files.base_name(loader);
+    for name in &.{ "libm.so.6", "libgcc_s.so.1", loader_name } { if const .some(path) = find(gpa, all_folders, name) { all.append(gpa, path); } }
+    return all.items;
+};
+
+// Where systems have their libraries. Debian has a folder for each processor.
+const folders = fn(gpa: Allocator, system: System) []const []const u8 {
+    const triple = if system.arch == .aarch64 { "aarch64-linux-gnu" } else { "x86_64-linux-gnu" };
+    var found: ArrayList([]const u8) = .empty;
+    for start in &.{ "/usr/local/lib", "/lib", "/usr/lib" } {
+        const path = std.fmt.alloc(gpa, "{s}{s}/{s}", .{ system.root, start, triple });
+        if exists(path) { found.append(gpa, path); }
+    }
+    // A system can have libraries for 32 bits too, and those are in the ones without 64.
+    for path in &.{ "/lib64", "/usr/lib64", "/usr/local/lib", "/lib", "/usr/lib" } {
+        const whole = std.fmt.alloc(gpa, "{s}{s}", .{ system.root, path });
+        if exists(whole) { found.append(gpa, whole); }
+    }
+    return found.items;
+};
+
+const find = fn(gpa: Allocator, from: []const []const u8, name: []const u8) ?[]const u8 {
+    for folder in from {
+        const path = std.fmt.alloc(gpa, "{s}/{s}", .{ folder, name });
+        if exists(path) { return .some(path); }
+    }
+    return .none;
+};
+
+// `libSDL3.so` only comes with the files for compiling C. Without those there is still
+// `libSDL3.so.0`, which is the library itself.
+const library_argument = fn(gpa: Allocator, linking: *const Linking, system_folders: []const []const u8, library: Library) []const u8 {
+    if library.is_framework { stop(2, "only macOS has frameworks, like '{s}'\n", .{library.name}); }
+    const plain = std.fmt.alloc(gpa, "-l{s}", .{library.name});
+    var all: ArrayList([]const u8) = .empty;
+    all.append_slice(gpa, linking.library_folders.items);
+    all.append_slice(gpa, system_folders);
+    for ending in &.{ "so", "a" } {
+        if const .some(_) = find(gpa, all.items, std.fmt.alloc(gpa, "lib{s}.{s}", .{ library.name, ending })) { return plain; }
+    }
+    const start = std.fmt.alloc(gpa, "lib{s}.so.", .{library.name});
+    for folder in all.items {
+        const .ok(entries) = std.fs.list(gpa, folder) else { continue; };
+        for entry in entries { if string.starts_with(entry.name, start) { return std.fmt.alloc(gpa, "{s}/{s}", .{ folder, entry.name }); } }
+    }
+    // Then the linker says that there is none.
+    return plain;
+};

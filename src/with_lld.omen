@@ -1,0 +1,13 @@
+// The compiler with LLVM's linker inside, which is what people download. LLVM is the
+// default here, since nothing else has to be installed for it. src/llvm/lld/build.sh makes
+// the library that this needs.
+
+const main_ = @import("main.omen");
+const link = @import("link.omen");
+
+const lld = extern("omen_lld") fn(arguments: [*]const [*]const u8, count: usize) i32;
+
+const main = fn() void {
+    link.inside = .some(lld);
+    main_.main();
+};

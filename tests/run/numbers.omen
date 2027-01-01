@@ -25,7 +25,7 @@ const values = fn(comptime T: type) [24]T {
 const Sum = struct {
     total: u64 = 0,
 
-    const add = fn(self: *Sum, value: anytype) void { self.total = std.hash.mix(self.total, std.hash.of(value)); };
+    const add = fn(self: *Sum, value: any) void { self.total = std.hash.mix(self.total, std.hash.of(value)); };
 };
 
 const calculate = fn(comptime T: type) u64 {
@@ -56,6 +56,12 @@ const convert = fn(comptime T: type, comptime To: type) u64 {
     return sum.total;
 };
 
+// Processors write a result that isn't a number with different bits.
+const bits_of = fn(value: any) u64 {
+    if value != value { return 1; }
+    return if @TypeOf(value) == f32 { @bitCast(u32, value) } else { @bitCast(u64, value) };
+};
+
 const floats = fn(comptime T: type) u64 {
     var sum: Sum = .{};
     for a in values(T) {
@@ -70,11 +76,11 @@ const floats = fn(comptime T: type) u64 {
             const other = @cast(f64, b);
             const small = @cast(f32, b);
             sum.add(.{ long < other, long <= other, long > other, long >= other, long == other, long != other });
-            sum.add(.{ @bitCast(u64, long + other), @bitCast(u64, long - other), @bitCast(u64, long * other) });
-            sum.add(.{ @bitCast(u32, short + small), @bitCast(u32, short - small), @bitCast(u32, short * small) });
+            sum.add(.{ bits_of(long + other), bits_of(long - other), bits_of(long * other) });
+            sum.add(.{ bits_of(short + small), bits_of(short - small), bits_of(short * small) });
             if b == 0 { continue; }
-            sum.add(.{ @bitCast(u64, long / other), @bitCast(u64, long % other) });
-            sum.add(.{ @bitCast(u32, short / small), @bitCast(u32, short % small) });
+            sum.add(.{ bits_of(long / other), bits_of(long % other) });
+            sum.add(.{ bits_of(short / small), bits_of(short % small) });
         }
     }
     return sum.total;
@@ -101,6 +107,6 @@ const main = fn() void {
     //== i32 11334882574055072125 18198256333613753376 9563338906478545372
     //== u64 1237760936499879214 3405239618570964705 15468255102519872163
     //== i64 6636296515418584023 6548551699686473049 2103583200495768475
-    //== u128 6857044023471288804 14865059578050243386 0
+    //== u128 6857044023471288804 7416874426871170487 0
     //== i128 3264795833128301343 5885603350318762220 9374569331086555355
 };

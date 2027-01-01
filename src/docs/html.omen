@@ -51,11 +51,11 @@ pub const Html = struct {
     // ---- Markdown ----
 
     // `names.look_up(name)` returns the address of a name in the text, if it has one.
-    pub const blocks = fn(self: *Html, names: anytype, list: []const markdown.Block) void {
+    pub const blocks = fn(self: *Html, names: any, list: []const markdown.Block) void {
         for block in list { self.block_of(names, block); }
     };
 
-    pub const block_of = fn(self: *Html, names: anytype, block: markdown.Block) void {
+    pub const block_of = fn(self: *Html, names: any, block: markdown.Block) void {
         switch block {
             .heading(h) => {
                 self.raw("<p><b>");
@@ -98,7 +98,7 @@ pub const Html = struct {
         }
     };
 
-    pub const pieces = fn(self: *Html, names: anytype, plain: []const u8) void {
+    pub const pieces = fn(self: *Html, names: any, plain: []const u8) void {
         for piece in markdown.pieces(self.gpa, plain) {
             switch piece {
                 .text(part) => self.text(part),
@@ -203,7 +203,7 @@ const is_type_name = fn(name: []const u8) bool {
     return true;
 };
 
-const type_names: [_][]const u8 = .{ "bool", "void", "usize", "isize", "type", "anytype", "noreturn" };
+const type_names: [_][]const u8 = .{ "bool", "void", "usize", "isize", "type", "any", "noreturn" };
 
 // Something can also be indented because it is a table.
 const is_omen = fn(language: []const u8, code: []const u8) bool {

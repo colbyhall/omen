@@ -261,7 +261,7 @@ const Parser = struct {
 /// infinite or not a number, since JSON has none of those.
 ///
 /// See `std.fmt.write` for what `writer` can be.
-pub const write = fn(writer: anytype, value: anytype) void {
+pub const write = fn(writer: any, value: any) void {
     const T = @TypeOf(value);
     if T == Value { write_json(writer, value); return; }
     if T == []const u8 || T == []u8 { write_string(writer, value); return; }
@@ -290,7 +290,7 @@ pub const write = fn(writer: anytype, value: anytype) void {
 };
 
 /// Writes to new memory, which has exactly the right size. `gpa.free` frees it.
-pub const alloc = fn(gpa: Allocator, value: anytype) []u8 {
+pub const alloc = fn(gpa: Allocator, value: any) []u8 {
     var list: List = .{ .gpa = gpa };
     write(&list, value);
     return list.bytes.to_slice(gpa);
@@ -303,7 +303,7 @@ const List = struct {
     pub const add = fn(self: *List, bytes: []const u8) void { self.bytes.append_slice(self.gpa, bytes); };
 };
 
-const write_json = fn(writer: anytype, value: Value) void {
+const write_json = fn(writer: any, value: Value) void {
     switch value {
         .null => writer.add("null"),
         .bool(b) => writer.add(if b { "true" } else { "false" }),
@@ -323,7 +323,7 @@ const write_json = fn(writer: anytype, value: Value) void {
     }
 };
 
-const write_items = fn(writer: anytype, items: anytype) void {
+const write_items = fn(writer: any, items: any) void {
     writer.add("[");
     for item, i in items, 0.. {
         if i > 0 { writer.add(","); }
@@ -332,13 +332,13 @@ const write_items = fn(writer: anytype, items: anytype) void {
     writer.add("]");
 };
 
-const write_number = fn(writer: anytype, number: anytype) void {
+const write_number = fn(writer: any, number: any) void {
     // This is 0 for every other number.
     if number - number != 0 { writer.add("null"); return; }
     fmt.write(writer, "{d}", .{number});
 };
 
-const write_string = fn(writer: anytype, text: []const u8) void {
+const write_string = fn(writer: any, text: []const u8) void {
     writer.add("\"");
     // What doesn't need an escape is written in one go.
     var start: usize = 0;

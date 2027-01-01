@@ -1,0 +1,15 @@
+//! Reads lists of birds, with lines like "crow 12".
+
+const std = @import("std");
+
+pub const Sighting = struct { bird: []const u8, count: u32 };
+
+/// `.none` if the line doesn't look like one.
+pub const parse = fn(line: []const u8) ?Sighting {
+    const parts = try(.some) std.string.cut(line, " ");
+    return .some(.{ .bird = parts.before, .count = try(.some) number(parts.after) });
+};
+
+const number = fn(text: []const u8) ?u32 {
+    return std.fmt.parse_int(u32, std.string.trim(text));
+};

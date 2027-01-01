@@ -22,7 +22,7 @@ open file:///zoo/main.omen
         2:35-2:46 my birds has nothing named 'wings'
 change file:///zoo/my%20birds.omen
     file:///zoo/main.omen
-        1:41-1:42 expected a number, found []const u8
+        1:37-1:38 expected a number, found []const u8
             needed here: file:///zoo/main.omen 2:29-2:47
 change file:///zoo/my%20birds.omen
     file:///zoo/main.omen

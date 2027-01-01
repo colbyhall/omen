@@ -9,12 +9,12 @@ const os = if builtin.os == .web { @import("web.omen") } else { @import("os.omen
 pub const Stream = enum { stdout, stderr };
 
 /// Writes to stdout. See `fmt.write` for the format.
-pub const print = fn(comptime format: []const u8, args: anytype) void {
+pub const print = fn(comptime format: []const u8, args: any) void {
     write(.stdout, format, args);
 };
 
 /// Writes to stdout or stderr. See `fmt.write` for the format.
-pub const write = fn(stream: Stream, comptime format: []const u8, args: anytype) void {
+pub const write = fn(stream: Stream, comptime format: []const u8, args: any) void {
     switch stream {
         .stdout => {
             fmt.write(&output, format, args);

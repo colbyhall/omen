@@ -1,0 +1,21 @@
+tests/wrong/ranges.omen:6:33: error: this range ends before it starts
+    const f1 = fn() void { for i in 5..2 { } };
+                                    ^
+tests/wrong/ranges.omen:7:33: error: this range ends before it starts
+    const f2 = fn() void { for i in 5..=3 { } };
+                                    ^
+tests/wrong/ranges.omen:8:43: error: the inputs of this loop have different lengths
+    const f3 = fn() void { for a, b in "abc", "ab" { } };
+                                              ^^^^
+tests/wrong/ranges.omen:9:54: error: the inputs of this loop have different lengths
+    const f4 = fn(list: *[2]u8) void { for a, b in list, 0..3 { } };
+                                                         ^
+tests/wrong/ranges.omen:10:59: error: the inputs of this loop have different lengths
+    const f5 = fn(n: usize) void { for a, b, c in "ab", 0..n, 1..=3 { } };
+                                                              ^
+tests/wrong/ranges.omen:11:43: error: 256 doesn't fit in u8
+    const f6 = fn() void { for a, i in "abc", first.. { } };
+                                              ^^^^^
+tests/wrong/ranges.omen:12:33: error: this range is too long
+    const f7 = fn() void { for i in 0..=18_446_744_073_709_551_615 { } };
+                                    ^

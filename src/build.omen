@@ -13,7 +13,7 @@ const Allocator = mem.Allocator;
 pub const folder = "omen-out";
 
 // Prints a message and ends the program with this exit code.
-pub const stop = fn(code: u8, comptime format: []const u8, args: anytype) noreturn {
+pub const stop = fn(code: u8, comptime format: []const u8, args: any) noreturn {
     std.io.write(.stderr, format, args);
     process.exit(code);
 };
@@ -45,37 +45,38 @@ pub const program = fn(gpa: Allocator, program_path: []const u8, code: Code, giv
     switch code {
         .c(text) => {
             const code_path = save(gpa, program_path, ".c", text);
-            if run_cc(gpa, "cc", "-O1", program_path, code_path, given) { return; }
+            if run_cc(gpa, program_path, code_path, given) { return; }
             // Only the linker knows whether a C function exists.
             if given.len > 0 || string.contains(text, "\nextern ") { stop(1, "can't build this with C; {s}\n", .{names_text}); }
             stop(1, "the C compiler rejected {s}; this is a bug in omen\n", .{code_path});
         },
         .bitcode(b) => {
             const code_path = save(gpa, program_path, ".bc", b.bytes);
-            const worked = if builtin.os == .macos {
-                link.program(gpa, .{ .program_path = program_path, .code_path = code_path, .externs = b.externs, .is_release = b.is_release, .given = given })
-            } else {
-                // `cc` is often GCC, which doesn't know LLVM's bitcode.
-                run_cc(gpa, "clang", if b.is_release { "-O2" } else { "-O0" }, program_path, code_path, given)
+            const input: link.Input = .{
+                .program_path = program_path,
+                .code_path = code_path,
+                .externs = b.externs,
+                .is_release = b.is_release,
+                .given = given,
             };
-            if !worked { stop(1, "can't build this; {s}\n", .{names_text}); }
+            if !link.program(gpa, input) { stop(1, "can't build this; {s}\n", .{names_text}); }
         },
     }
 };
 
-const run_cc = fn(gpa: Allocator, compiler: []const u8, level: []const u8, program_path: []const u8, code_path: []const u8, given: []const []const u8) bool {
+const run_cc = fn(gpa: Allocator, program_path: []const u8, code_path: []const u8, given: []const []const u8) bool {
 
     // `-ffp-contract=off` stops C from changing how decimals are rounded, and
     // `-fno-strict-aliasing` lets memory be used as another type.
     const arguments: [_][]const u8 = .{
-        compiler, "-std=c11", level, "-w", "-ffp-contract=off", "-fno-strict-aliasing", "-o", program_path, code_path,
+        "cc", "-std=c11", "-O1", "-w", "-ffp-contract=off", "-fno-strict-aliasing", "-o", program_path, code_path,
     };
     var all: std.ArrayList([]const u8) = .empty;
     all.append_slice(gpa, &arguments);
     all.append_slice(gpa, given);
     all.append(gpa, "-lm");
     const .ok(ended) = process.run(all.items, .{}) else .err(problem) {
-        stop(1, "can't run the C compiler '{s}': {any}\n", .{ compiler, problem });
+        stop(1, "can't run the C compiler 'cc': {any}\n", .{problem});
     };
     return if const .exited(0) = ended { true } else { false };
 };

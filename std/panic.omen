@@ -24,7 +24,7 @@ pub const part = fn(start: usize, end: usize, len: usize, file: [*]const u8, lin
 
 var is_stopping = false;
 
-const stop = fn(comptime format: []const u8, args: anytype, file: [*]const u8, line: u32, column: u32) noreturn {
+const stop = fn(comptime format: []const u8, args: any, file: [*]const u8, line: u32, column: u32) noreturn {
     // If this itself goes wrong, don't start over.
     if !is_stopping {
         is_stopping = true;

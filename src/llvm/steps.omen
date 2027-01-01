@@ -4,6 +4,7 @@
 // variable makes a copy, which LLVM leaves out if it can.
 
 const std = @import("std");
+const checked = @import("checked.omen");
 const function = @import("function.omen");
 const ir = @import("../ir.omen");
 const llvm = @import("../llvm.omen");
@@ -702,6 +703,9 @@ pub const Writer = struct {
                 _ => @panic("floats don't have this"),
             }, left, right);
         }
+        if op == .mul || op == .mul_wrap || op == .mul_saturate {
+            if const .int(whole) = stored(step.type) { if whole.bits == 128 { self.g.multiplies_wide = true; } }
+        }
         const always: ?function.Binary = switch op {
             .both => .some(.both),
             .either => .some(.either),
@@ -715,9 +719,9 @@ pub const Writer = struct {
         const .int(int) = stored(step.type) else { @panic("expected a whole number"); };
         switch op {
             .add | .sub | .mul => {
-                const result = self.with_overflow(op, int, left, right);
-                self.check_text(self.is_not(f.part(result, 1)), "integer overflow", step.span);
-                return f.part(result, 0);
+                const result = checked.math(self.g, f, op, int, left, right);
+                self.check_text(self.is_not(result.is_wrong), "integer overflow", step.span);
+                return result.value;
             },
             .div | .rem => return self.divide(step, op, int, left, right),
             .shift_left | .shift_right => return self.shift(step, op, int, left, right, self.type_of(right_ref)),
@@ -729,14 +733,14 @@ pub const Writer = struct {
                 return f.call(known.type, known.ref, &.{ left, right }, .none);
             },
             .mul_saturate => {
-                const result = self.with_overflow(.mul, int, left, right);
+                const result = checked.math(self.g, f, .mul, int, left, right);
                 const zero = self.number(int, .zero);
                 var limit = self.number(int, int.max());
                 if int.is_signed {
                     const is_negative = f.binary(.one, f.compare(.less_signed, left, zero), f.compare(.less_signed, right, zero));
                     limit = f.select(is_negative, self.number(int, int.min()), limit);
                 }
-                return f.select(f.part(result, 1), limit, f.part(result, 0));
+                return f.select(result.is_wrong, limit, result.value);
             },
             _ => @panic("this was handled above"),
         }
@@ -745,16 +749,6 @@ pub const Writer = struct {
     const number = fn(self: *Writer, int: Int, known: Number) Ref { return self.g.module.int(self.g.int_type(int), known.to_bits()); };
 
     const is_not = fn(self: *Writer, known: Ref) Ref { return self.f.binary(.one, known, self.g.module.int(self.g.bit, 1)); };
-
-    // The result, and whether it is wrong because it doesn't fit.
-    const with_overflow = fn(self: *Writer, op: Step.Math, int: Int, left: Ref, right: Ref) Ref {
-        const what = switch op { .add => "add", .sub => "sub", _ => "mul" };
-        const name = std.fmt.alloc(self.g.gpa, "llvm.{s}{s}.with.overflow.i{d}", .{ sign_letter(int), what, int.bits });
-        const t = self.g.int_type(int);
-        const both = self.g.module.type_of(.fields(.{ .types = &.{ t, self.g.bit } }));
-        const known = self.g.intrinsic(name, both, &.{ t, t });
-        return self.f.call(known.type, known.ref, &.{ left, right }, .none);
-    };
 
     const divide = fn(self: *Writer, step: Step, op: Step.Math, int: Int, left: Ref, right: Ref) Ref {
         const f = self.f;

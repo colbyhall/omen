@@ -49,7 +49,7 @@ const main = fn() void {
 3. wren: 7
 ```
 
-All of them have to be the same length. If they aren't, the program stops before the first round, instead of leaving something out.
+All of them have to be the same length. If they aren't, the program stops before the first round, instead of leaving something out. If the compiler can tell, it doesn't even start.
 
 ## Change the items
 

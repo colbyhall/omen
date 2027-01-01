@@ -1,30 +1,30 @@
-tests/wrong/functions.omen:5:120: error: expected fn(i32) void, found a generic function; wrap it in one that isn't
-    const c1 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const h: fn(i32) void = g; };
-                                                                                                                           ^
-tests/wrong/functions.omen:6:119: error: expected fn(u32) i32, found fn(i32) i32
-    const c2 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const h: fn(u32) i32 = f; };
-                                                                                                                          ^
-tests/wrong/functions.omen:7:153: error: 'stop' can reach its end, but it is 'noreturn'
-    const c3 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn(b: bool) noreturn { if b { @panic(""); } }; };
-                                                                                                                                                            ^
-tests/wrong/functions.omen:8:125: error: 'stop' is 'noreturn', so it can't return
-    const c4 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn() noreturn { return; }; };
-                                                                                                                                ^^^^^^^
-tests/wrong/functions.omen:9:115: error: 'noreturn' only works as what a function returns
-    const c5 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn(x: noreturn) void { }; };
-                                                                                                                      ^^^^^^^^
-tests/wrong/functions.omen:10:107: error: 'noreturn' only works as what a function returns
-    const c6 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const T = ?noreturn; };
-                                                                                                              ^^^^^^^^
-tests/wrong/functions.omen:11:121: error: a function that takes this is generic, so it has no type of its own
-    const c7 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const T = fn(comptime T: type) void; };
-                                                                                                                            ^^^^
-tests/wrong/functions.omen:12:133: error: this function takes 1 argument(s), found 2
-    const c8 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const h = fn() void { var v = f; _ = v(1, 2); }; };
-                                                                                                                                        ^^^^^^^
-tests/wrong/functions.omen:13:126: error: a variable can't hold a generic function, which only exists while compiling
-    const c9 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const h = fn() void { var v = g; }; };
-                                                                                                                                 ^
-tests/wrong/functions.omen:14:164: error: a variable can't hold fn() type, which only exists while compiling
-    const c10 = struct { const g = fn(x: anytype) void { }; const f = fn(x: i32) i32 { return x; }; const t = fn() type { return i32; }; const h = fn() void { var v = t; }; };
-                                                                                                                                                                       ^
+tests/wrong/functions.omen:5:116: error: expected fn(i32) void, found a generic function; wrap it in one that isn't
+    const c1 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const h: fn(i32) void = g; };
+                                                                                                                       ^
+tests/wrong/functions.omen:6:115: error: expected fn(u32) i32, found fn(i32) i32
+    const c2 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const h: fn(u32) i32 = f; };
+                                                                                                                      ^
+tests/wrong/functions.omen:7:149: error: 'stop' can reach its end, but it is 'noreturn'
+    const c3 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn(b: bool) noreturn { if b { @panic(""); } }; };
+                                                                                                                                                        ^
+tests/wrong/functions.omen:8:121: error: 'stop' is 'noreturn', so it can't return
+    const c4 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn() noreturn { return; }; };
+                                                                                                                            ^^^^^^^
+tests/wrong/functions.omen:9:111: error: 'noreturn' only works as what a function returns
+    const c5 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const stop = fn(x: noreturn) void { }; };
+                                                                                                                  ^^^^^^^^
+tests/wrong/functions.omen:10:103: error: 'noreturn' only works as what a function returns
+    const c6 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const T = ?noreturn; };
+                                                                                                          ^^^^^^^^
+tests/wrong/functions.omen:11:117: error: a function that takes this is generic, so it has no type of its own
+    const c7 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const T = fn(comptime T: type) void; };
+                                                                                                                        ^^^^
+tests/wrong/functions.omen:12:129: error: this function takes 1 argument(s), found 2
+    const c8 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const h = fn() void { var v = f; _ = v(1, 2); }; };
+                                                                                                                                    ^^^^^^^
+tests/wrong/functions.omen:13:122: error: a variable can't hold a generic function, which only exists while compiling
+    const c9 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const h = fn() void { var v = g; }; };
+                                                                                                                             ^
+tests/wrong/functions.omen:14:160: error: a variable can't hold fn() type, which only exists while compiling
+    const c10 = struct { const g = fn(x: any) void { }; const f = fn(x: i32) i32 { return x; }; const t = fn() type { return i32; }; const h = fn() void { var v = t; }; };
+                                                                                                                                                                   ^

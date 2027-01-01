@@ -20,7 +20,7 @@ pub const check_function = fn(self: *Checker, expr: *const ast.Expr, name: []con
     const .some(body) = source.body else { return check_function_type(self, expr.span, source.params, source.return_type); };
     const function = self.create(typed.Function.{ .id = self.new_id(), .name = name });
     for param in source.params {
-        if !param.is_comptime && !is_anytype(param.type) { continue; }
+        if !param.is_comptime && !is_any(param.type) { continue; }
         self.generics.put(self.gpa, function, self.create(Generic.{
             .name = name,
             .params = source.params,
@@ -48,8 +48,8 @@ pub const check_function = fn(self: *Checker, expr: *const ast.Expr, name: []con
     return .ok(self.constant(expr.span, self.function_type(types, function.return_type), .function(function)));
 };
 
-const is_anytype = fn(source: *const ast.Expr) bool {
-    return if const .identifier(name) = source.kind { std.mem.eql(u8, name, "anytype") } else { false };
+const is_any = fn(source: *const ast.Expr) bool {
+    return if const .identifier(name) = source.kind { std.mem.eql(u8, name, "any") } else { false };
 };
 
 // `extern fn(A, B) C`. `name` is what it is assigned to.
@@ -92,7 +92,7 @@ pub const check_export = fn(self: *Checker, expr: *const ast.Expr, name: ?[]cons
 
     const .function(parts) = source.function.kind else { @panic("'export' is only for functions"); };
     for param in parts.params {
-        if !param.is_comptime && !is_anytype(param.type) { continue; }
+        if !param.is_comptime && !is_any(param.type) { continue; }
         return .err(self.fail(param.type.span, "C can't call a function that is made while compiling, so this has to be one type", .{}));
     }
     const node = try(.ok) check_function(self, source.function, if const .some(given) = name { given } else { symbol });
@@ -162,7 +162,7 @@ const check_function_type = fn(self: *Checker, span: Span, params: []const ast.P
 const signature_of = fn(self: *Checker, params: []const ast.Param, result: *const ast.Expr) Checked(*const Type.Signature) {
     const types = self.gpa.alloc(Type, params.len);
     for param, *t in params, types {
-        const is_generic = param.is_comptime || is_anytype(param.type);
+        const is_generic = param.is_comptime || is_any(param.type);
         if !is_generic { t.* = try(.ok) self.type_value(param.type); }
         if is_generic || t.* == .type {
             return .err(self.fail(param.type.span, "a function that takes this is generic, so it has no type of its own", .{}));
@@ -366,7 +366,7 @@ const call_generic = fn(self: *Checker, span: Span, generic: *Generic, receiver:
     var known_args: ArrayList([]const u8) = .empty;
     for param, i in generic.params, 0.. {
         const given: ?*Node = if i < implied { receiver } else { .none };
-        const value = if is_anytype(param.type) {
+        const value = if is_any(param.type) {
             if const .some(first) = given { first } else { try(.ok) self.check_expr(args[i - implied], .none) }
         } else {
             const t = try(.ok) type_inside(self, scope, trace, function, param);
@@ -381,7 +381,7 @@ const call_generic = fn(self: *Checker, span: Span, generic: *Generic, receiver:
 
         key.append(self.gpa, .type(value.type));
         // Knowing which function it is saves looking it up at every call.
-        const is_known_function = is_anytype(param.type) && value.type == .function && value.constant() != .none;
+        const is_known_function = is_any(param.type) && value.type == .function && value.constant() != .none;
         if param.is_comptime || is_known_function || try(.ok) is_comptime_inside(self, scope, trace, value.type) {
             const result = try(.ok) self.value_of(value);
             key.append(self.gpa, result);
@@ -500,7 +500,7 @@ pub const check_method = fn(self: *Checker, span: Span, base: *Node, name: []con
             return .err(self.fail(name_span, "'{s}' is {s}, not a function", .{ name, self.text_of(callee.type) }));
         };
         const generic = generic_of(self, function);
-        if is_anytype(generic.params[0].type) { return self.call_function(span, callee, .some(base), args); }
+        if is_any(generic.params[0].type) { return self.call_function(span, callee, .some(base), args); }
         const trace = try(.ok) self.push_trace(span);
         const saved = self.enter(generic.scope, .some(trace));
         defer self.context = saved;

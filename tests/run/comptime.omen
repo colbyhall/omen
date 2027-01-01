@@ -102,6 +102,12 @@ comptime {
 
 pub const main = fn() void {
     show(fib_20); //= 6765
+    // A value in a pattern is worked out early too.
+    show(switch changed - 1 { fast(5) => "early", _ => "late" }); //= early
+    // These can depend on what is only known now.
+    const two = @cast(usize, changed - 24);
+    comptime for n in 0..5 { if n == two { break; } show(n); } //= 0 1
+    comptime for n in 0..4 { if n == two { continue; } show(n); } //= 0 1 3
     show(fib(10)); //= 55
     show(Point.{ .x = 1 }.y); //= 9
     show(squares[7] + squares[2]); //= 53

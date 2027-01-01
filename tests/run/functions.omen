@@ -94,7 +94,7 @@ const map = fn(comptime T: type, items: []T, f: fn(T) T) void {
     for *item in items { item.* = f(item.*); }
 };
 
-const sort = fn(comptime T: type, items: []T, less: anytype) void {
+const sort = fn(comptime T: type, items: []T, less: any) void {
     for i in 1..items.len {
         var k = i;
         while k > 0 && less(items[k], items[k - 1]) {

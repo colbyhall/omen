@@ -115,9 +115,9 @@ tests/wrong/types.omen:59:48: error: 'append' changes this, so it has to be a 'v
 tests/wrong/types.omen:60:63: error: expected i32, found []const u8
     const d7 = fn(map: std.HashMap(i32, u8)) ?u8 { return map.get("text"); };
                                                                   ^^^^^^
-tests/wrong/types.omen:62:60: error: a whole number has no field 'missing'
-    const d9 = fn(value: anytype) void { std.io.print("{d}", .{value.missing}); };
-                                                               ^^^^^^^^^^^^^
+tests/wrong/types.omen:62:56: error: a whole number has no field 'missing'
+    const d9 = fn(value: any) void { std.io.print("{d}", .{value.missing}); };
+                                                           ^^^^^^^^^^^^^
 tests/wrong/types.omen:63:25: note: needed here
     const d10 = fn() void { d9(5); };
                             ^^^^^
@@ -127,15 +127,15 @@ tests/wrong/types.omen:64:25: error: std has nothing named 'nothing'
 tests/wrong/types.omen:65:49: error: std has nothing named 'array_list'
     const d12 = fn(list: std.ArrayList(i32)) void { std.array_list.grow(5); };
                                                     ^^^^^^^^^^^^^^
-tests/wrong/types.omen:66:96: error: expected i32, found []const u8
-    const e1 = fn(value: anytype) i32 { const .int(info) = @typeInfo(@TypeOf(value)) else { return "text"; }; return info.bits; };
-                                                                                                   ^^^^^^
+tests/wrong/types.omen:66:92: error: expected i32, found []const u8
+    const e1 = fn(value: any) i32 { const .int(info) = @typeInfo(@TypeOf(value)) else { return "text"; }; return info.bits; };
+                                                                                               ^^^^^^
 tests/wrong/types.omen:67:30: note: needed here
     const e2 = fn() i32 { return e1(1.5) + e1(@cast(u8, 1)); };
                                  ^^^^^^^
-tests/wrong/types.omen:68:13: error: use 'switch' or 'if const' to get at '.struct'
-    const any = @typeInfo(struct { x: i32 = 5 }).@"struct".fields[0].default;
-                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/types.omen:68:18: error: use 'switch' or 'if const' to get at '.struct'
+    const default_ = @typeInfo(struct { x: i32 = 5 }).@"struct".fields[0].default;
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/wrong/types.omen:78:90: error: expected a number, found []const u8
         comptime for field in info.fields { if const .some(default) = field.default { sum += default; } }
                                                                                              ^^^^^^^

@@ -1,0 +1,11 @@
+const std = @import("std");
+
+const getenv = extern fn(name: [*]const u8) ?[*]const u8;
+
+const main = fn() void {
+    if const .some(name) = getenv("OMEN_NAME\0".ptr) {
+        std.io.print("Hello, {s}!\n", .{std.c.text(name)});
+    } else {
+        std.io.print("Hello, whoever you are!\n", .{});
+    }
+};

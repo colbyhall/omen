@@ -14,7 +14,7 @@ const Editor = struct {
     child: process.Child,
     received: std.ArrayList(u8) = .empty,
 
-    const send = fn(self: *Editor, message: anytype) void { self.send_text(json.alloc(self.arena.allocator(), message)); };
+    const send = fn(self: *Editor, message: any) void { self.send_text(json.alloc(self.arena.allocator(), message)); };
 
     const send_text = fn(self: *Editor, text: []const u8) void {
         const .some(stdin) = self.child.stdin else { @panic("it is a pipe"); };
@@ -137,7 +137,7 @@ const main = fn() void {
     const zoo = "file:///zoo/main.omen";
     editor.open(zoo,
         "const birds = @import(\"my birds.omen\");\n"
-        "const twice = fn(x: anytype) u8 { return x + birds.legs; };\n"
+        "const twice = fn(x: any) u8 { return x + birds.legs; };\n"
         "const main = fn() void { _ = twice(birds.wings); };\n");
     editor.change(birds, "pub const legs: u8 = 2;\npub const wings = \"two\";\n");
     editor.change(birds, "pub const legs: u8 = 2;\npub const wings = 2;\n");

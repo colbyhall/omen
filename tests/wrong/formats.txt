@@ -31,9 +31,9 @@ tests/wrong/formats.omen:16:24: error: the values for a format go inside '.{ }',
 tests/wrong/formats.omen:17:24: error: the values for a format have no names, as in '.{x}'
     const b2 = fn() void { print("{d}", .{ .x = 5 }); };
                            ^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/formats.omen:20:67: error: unknown format '{w}'
-    const log = fn(comptime format: []const u8, args: anytype) void { print(format, args); };
-                                                                      ^^^^^^^^^^^^^^^^^^^
+tests/wrong/formats.omen:20:63: error: unknown format '{w}'
+    const log = fn(comptime format: []const u8, args: any) void { print(format, args); };
+                                                                  ^^^^^^^^^^^^^^^^^^^
 tests/wrong/formats.omen:21:24: note: needed here
     const b3 = fn() void { log("{w}", .{1}); };
                            ^^^^^^^^^^^^^^^^

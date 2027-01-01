@@ -3,6 +3,7 @@
 const std = @import("std");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
+const operators = @import("operators.omen");
 const typed = @import("../typed.omen");
 const Number = @import("../number.omen").Number;
 const Checked = checker.Checked;
@@ -140,8 +141,25 @@ const coerce_literal = fn(self: *Checker, value: *Node, to: Type, is_cast: bool)
                 value.type = to;
                 return .ok(value);
             },
+            .arithmetic(*math) => if to == .int && !self.context.in_comptime {
+                math.left = try(.ok) coerce_literal(self, math.left, to, is_cast);
+                // How far to shift has a type of its own.
+                if !operators.is_shift(math.op) { math.right = try(.ok) coerce_literal(self, math.right, to, is_cast); }
+                value.type = to;
+                return .ok(value);
+            },
+            .negate(operand) => if to == .int && !self.context.in_comptime {
+                return operators.negate(self, span, try(.ok) coerce_literal(self, operand, to, is_cast));
+            },
+            .bit_not(operand) => {
+                if to != .int { return .err(operators.needs_int(self, value)); }
+                return operators.bit_not(self, span, try(.ok) coerce_literal(self, operand, to, is_cast));
+            },
             _ => {},
         }
+        // It would have to be a decimal number, and `/` means something else for those.
+        const is_calculation = value.kind == .arithmetic || value.kind == .negate;
+        if is_calculation && (to == .float || to == .comptime_float) { try(.ok) self.needs_runtime_type(value); }
         // Only allowed in code that runs while compiling, which can check that the
         // number fits.
         if is_cast { return .ok(self.node(span, to, .cast(value))); }
@@ -194,11 +212,11 @@ pub const unknown_type = fn(self: *Checker, value: *const Node) checker.Failed {
     return self.fail(value.span, text, .{});
 };
 
-// Any value as an `anytype`.
+// Any value as an `any`.
 const box = fn(self: *Checker, value: *Node) *Node {
     const .some(known) = value.constant() else { return self.node(value.span, .any, .box(value)); };
-    const any: Value = .any(self.create(typed.Constant.{ .type = value.type, .value = known }));
-    return self.node(value.span, .any, .constant(any));
+    const boxed: Value = .any(self.create(typed.Constant.{ .type = value.type, .value = known }));
+    return self.node(value.span, .any, .constant(boxed));
 };
 
 const to_void = fn(self: *Checker, value: *Node, to: Type) *Node {
@@ -244,7 +262,8 @@ pub const int_value = fn(self: *Checker, span: Span, t: Type, value: Number) Che
 
 // ---- Builtins ----
 
-const Builtin = enum {
+pub const Builtin = enum {
+    This,
     import,
     cast,
     truncate,
@@ -282,17 +301,18 @@ const builtin_named = fn(name: []const u8) ?Builtin {
 };
 
 pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args: []const *ast.Expr, expected: ?Type) Checked(*Node) {
-    if std.mem.eql(u8, name, "This") { return check_this(self, span, args); }
     const .some(builtin) = builtin_named(name) else {
         return .err(self.fail(span, "'@{s}' is unknown or not supported by the compiler yet", .{name}));
     };
     const count: usize = switch builtin {
         .cast | .truncate | .bitCast | .ptrCast | .field | .variant | .Enum | .call | .hasDecl | .expectEqual => 2,
+        .This => 0,
         _ => 1,
     };
     if args.len != count { return .err(self.fail(span, "'@{s}' takes {d} argument(s), found {d}", .{ name, count, args.len })); }
 
     switch builtin {
+        .This => return check_this(self, span),
         .import => return .ok(self.constant(span, .type, .type(try(.ok) self.import(span, try(.ok) self.known_string(args[0]))))),
         .TypeOf => {
             const value = try(.ok) self.check_expr(args[0], .none);
@@ -383,8 +403,7 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
     }
 };
 
-const check_this = fn(self: *Checker, span: Span, args: []const *ast.Expr) Checked(*Node) {
-    if args.len != 0 { return .err(self.fail(span, "'@This' takes no arguments", .{})); }
+const check_this = fn(self: *Checker, span: Span) Checked(*Node) {
     var scope = self.context.scope;
     while true {
         if const .some(container) = scope.container { return .ok(self.constant(span, .type, .type(.container(container)))); }

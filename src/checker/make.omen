@@ -114,8 +114,8 @@ const fields_from = fn(self: *Checker, span: Span, kind: Container.Kind, tag: ?T
                 if field.type == .void { return .err(self.fail(span, "the field '{s}' can't be 'void'", .{name})); }
                 const .variant(default) = source.item(2) else { @panic("a default is optional"); };
                 if const .some(given) = default.payload {
-                    const .any(any) = given.* else { @panic("a default has any type"); };
-                    field.default = .some(try(.ok) default_value(self, span, field.*, any.*));
+                    const .any(boxed) = given.* else { @panic("a default has any type"); };
+                    field.default = .some(try(.ok) default_value(self, span, field.*, boxed.*));
                 }
             },
             .@"union" => field.type = typed.type_of(source.item(1)),
@@ -203,7 +203,7 @@ pub const type_info_of = fn(self: *Checker, span: Span, t: Type) Checked(Value) 
         .bool | .void | .noreturn | .type | .generic_function | .comptime_int | .comptime_float => {
             .ok(variant(self, info, @tagName(t), &.{}))
         },
-        .any => .ok(variant(self, info, "anytype", &.{})),
+        .any => .ok(variant(self, info, "any", &.{})),
         .function(signature) => {
             const params = self.gpa.alloc(Value, signature.params.len);
             for param, *value in signature.params, params { value.* = .type(param); }
@@ -244,11 +244,11 @@ const container_info = fn(self: *Checker, span: Span, info: *Container, containe
     return .ok(variant(self, info, kind, &.{ .bool(container.is_tuple), backing, fields }));
 };
 
-// A `?anytype`.
+// A `?any`.
 const default_info = fn(self: *Checker, field: Container.Field) Value {
     const .some(value) = field.default else { return .variant(.{ .index = 1, .payload = .none }); };
-    const any: Value = .any(self.create(typed.Constant.{ .type = field.type, .value = value }));
-    return .variant(.{ .index = 0, .payload = .some(self.create(any)) });
+    const boxed: Value = .any(self.create(typed.Constant.{ .type = field.type, .value = value }));
+    return .variant(.{ .index = 0, .payload = .some(self.create(boxed)) });
 };
 
 // A variant of `TypeInfo`, which has no value if there are no parts.

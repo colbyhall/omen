@@ -1,0 +1,7 @@
+﻿// Some editors on Windows put an invisible marker in front of a file, like of this one.
+
+const show = @import("../show.omen").show;
+
+pub const main = fn() void {
+    show(1); //= 1
+};

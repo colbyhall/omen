@@ -1,14 +1,13 @@
-// Makes a program for macOS from LLVM's bitcode, with LLVM's linker. It also turns the
-// bitcode into code for the processor.
-//
-// The linker has to know which library has each function. Apple's files with that come with
-// Xcode, so this asks the system instead, and writes files with only what the program uses.
-// With code in C there is a C compiler, and then Apple's files are there too.
+// Makes a program from LLVM's bitcode, with LLVM's linker. That also turns the bitcode into
+// code for the processor.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const build = @import("build.omen");
 const files = @import("files.omen");
+const linux = @import("link/linux.omen");
+const macos = @import("link/macos.omen");
+const Target = @import("target.omen").Target;
 const process = std.process;
 const string = std.string;
 const mem = std.mem;
@@ -26,48 +25,41 @@ pub const Input = struct {
     given: []const []const u8,
 };
 
-// What LLVM can use without being asked to. Not every system has all of them.
-const helpers =
-    "memcpy memmove memset bzero __bzero memcmp bcmp strlen memset_pattern4 memset_pattern8 memset_pattern16 "
-    "__udivti3 __umodti3 __divti3 __modti3 __muloti4 __multi3 __udivmodti4 __divmodti4 __ashlti3 __lshrti3 __ashrti3 "
-    "__fixunsdfti __fixdfti __fixunssfti __fixsfti __floatuntidf __floattidf __floatuntisf __floattisf "
-    "fmod fmodf trunc truncf __chkstk_darwin __stack_chk_fail __stack_chk_guard";
-
-const system = struct {
-    const dlopen = extern fn(path: [*]const u8, mode: i32) usize;
-    const dlsym = extern fn(library: usize, name: [*]const u8) usize;
-    // Everything that this program has.
-    const default: usize = 0 -% @cast(usize, 2);
-    // `dlsym` shouldn't look at what the library uses itself.
-    const only_this = 0x101;
-};
+// The linker, if this compiler has it inside. src/with_lld.omen sets this.
+pub var inside: ?fn(arguments: [*]const [*]const u8, count: usize) i32 = .none;
 
 // Returns whether it worked. If not, the linker has said why.
 pub const program = fn(gpa: Allocator, input: Input) bool {
-    var self: Linking = .{ .gpa = gpa, .input = input };
-    self.sort_given();
-    const arch = if builtin.arch == .aarch64 { "arm64" } else { "x86_64" };
-    const level = if input.is_release { "2" } else { "0" };
-    var all: ArrayList([]const u8) = .empty;
-    // The same version as in the bitcode. Libraries can be for a later one, which only
-    // means that the program needs that too, so there are no warnings about it.
-    all.append_slice(gpa, &.{ build.tool(gpa, "ld64.lld"), "-arch", arch, "-platform_version", "macos", "11.0", "11.0", "-fixup_chains", "-w" });
-    all.append_slice(gpa, &.{ std.fmt.alloc(gpa, "--lto-O{s}", .{level}), std.fmt.alloc(gpa, "--lto-CGO{s}", .{level}) });
-    all.append_slice(gpa, &.{ "-o", input.program_path, input.code_path });
-    if self.sources.items.len > 0 || self.has_objects { self.use_sdk(&all); } else { self.use_own_lists(&all); }
-    const .ok(ended) = process.run(all.items, .{}) else .err(problem) {
-        const text = "can't run '{s}': {any}\n'--llvm' needs LLVM's linker, version 21. With Homebrew: brew install lld@21\n";
-        stop(1, text, .{ all.items[0], problem });
+    var linking: Linking = .{ .gpa = gpa, .input = input };
+    linking.sort_given();
+    const arguments = switch builtin.os {
+        .macos => macos.arguments(&linking),
+        .linux => linux.arguments(&linking, .{ .arch = Target.host.arch }),
+        .web => @compileError("the web has no linker"),
+    };
+    if const .some(lld) = inside {
+        // C wants a zero after each.
+        const all = gpa.alloc([*]const u8, arguments.len);
+        for *to, argument in all, arguments { to.* = std.fmt.alloc(gpa, "{s}\0", .{argument}).ptr; }
+        std.io.flush();
+        return lld(all.ptr, all.len) == 0;
+    }
+    const .ok(ended) = process.run(arguments, .{}) else .err(problem) {
+        const how = if builtin.os == .macos { "With Homebrew: brew install lld@21" } else { "It is in the package 'lld'" };
+        stop(1, "can't run '{s}': {any}\n'--llvm' needs LLVM's linker, version 21. {s}\n", .{ arguments[0], problem, how });
     };
     return succeeded(ended);
 };
 
-// A library or framework on the command line.
-const Library = struct { name: []const u8, is_framework: bool };
+// The one inside only looks at the name, which says what system it is for.
+pub const linker = fn(gpa: Allocator, name: []const u8) []const u8 { return if inside == .none { build.tool(gpa, name) } else { name }; };
 
-const Argument = union(enum) { library: Library, other: []const u8 };
+// A library, or a framework of macOS, on the command line.
+pub const Library = struct { name: []const u8, is_framework: bool };
 
-const Linking = struct {
+pub const Argument = union(enum) { library: Library, other: []const u8 };
+
+pub const Linking = struct {
     gpa: Allocator,
     input: Input,
     // Files for the C compiler, and what else it gets.
@@ -81,7 +73,7 @@ const Linking = struct {
     has_objects: bool = false,
 
     // They are written as for a C compiler.
-    const sort_given = fn(self: *Linking) void {
+    pub const sort_given = fn(self: *Linking) void {
         const gpa = self.gpa;
         const given = self.input.given;
         var i: usize = 0;
@@ -115,6 +107,9 @@ const Linking = struct {
                 const folders = if one[1] == 'L' { &self.library_folders } else { &self.framework_folders };
                 folders.append(gpa, value);
                 self.arguments.append(gpa, .other(std.fmt.alloc(gpa, "{s}{s}", .{ one[0..2], value })));
+            } else if mem.eql(u8, one, "-pthread") {
+                self.for_c.append(gpa, one);
+                self.arguments.append(gpa, .library(.{ .name = "pthread", .is_framework = false }));
             } else if is_for_c(one) {
                 self.for_c.append(gpa, one);
                 if one.len == 2 && (one[1] == 'I' || one[1] == 'D' || one[1] == 'U') {
@@ -126,131 +121,54 @@ const Linking = struct {
                 self.arguments.append(gpa, .other(one));
             }
         }
-        if self.for_c.items.len > 0 && self.sources.items.len == 0 {
-            stop(2, "'{s}' is for code in C, and there is none\n", .{self.for_c.items[0]});
+        if self.sources.items.len > 0 { return; }
+        for one in self.for_c.items {
+            if !string.starts_with(one, "-") || is_about_library(one) { continue; }
+            stop(2, "'{s}' is for code in C, and there is none; with '--c', all of the program is\n", .{one});
         }
     };
 
-    const use_sdk = fn(self: *Linking, to: *ArrayList([]const u8)) void {
+    // Whether some of it is from a C compiler.
+    pub const has_c = fn(self: *const Linking) bool { return self.sources.items.len > 0 || self.has_objects; };
+
+    // How much LLVM should optimise.
+    pub const add_level = fn(self: *const Linking, to: *ArrayList([]const u8)) void {
+        const level = if self.input.is_release { "2" } else { "0" };
+        to.append_slice(self.gpa, &.{ std.fmt.alloc(self.gpa, "--lto-O{s}", .{level}), std.fmt.alloc(self.gpa, "--lto-CGO{s}", .{level}) });
+    };
+
+    // Compiles the files in C. `options` are always the same for a system.
+    pub const compile_c = fn(self: *const Linking, to: *ArrayList([]const u8), options: []const []const u8) void {
         const gpa = self.gpa;
-        const needs = "code in C needs Apple's developer tools, which 'xcode-select --install' adds";
-        const .ok(output) = process.capture(gpa, &.{ "xcrun", "--show-sdk-path" }, .{}) else { stop(1, "{s}\n", .{needs}); };
-        if !succeeded(output.ended) { stop(1, "{s}\n", .{needs}); }
-        to.append_slice(gpa, &.{ "-syslibroot", string.trim(output.stdout) });
         for source in self.sources.items {
-            const name = files.base_name(source);
-            const object = std.fmt.alloc(gpa, "{s}-{s}.o", .{ self.input.program_path, name });
+            const object = std.fmt.alloc(gpa, "{s}-{s}.o", .{ self.input.program_path, files.base_name(source) });
             var all: ArrayList([]const u8) = .empty;
             // Warnings are about code that isn't from here, just as when all of it is C.
-            all.append_slice(gpa, &.{ "cc", "-w", if self.input.is_release { "-O2" } else { "-O0" }, "-mmacosx-version-min=11.0" });
+            all.append_slice(gpa, &.{ "cc", "-w", if self.input.is_release { "-O2" } else { "-O0" } });
+            all.append_slice(gpa, options);
             all.append_slice(gpa, self.for_c.items);
             all.append_slice(gpa, &.{ "-c", source, "-o", object });
             const .ok(ended) = process.run(all.items, .{}) else .err(problem) { stop(1, "can't run the C compiler 'cc': {any}\n", .{problem}); };
             if !succeeded(ended) { stop(1, "the C compiler rejected {s}\n", .{source}); }
             to.append(gpa, object);
         }
-        for argument in self.arguments.items {
-            switch argument {
-                .library(library) => add_plain(gpa, to, library),
-                .other(text) => to.append(gpa, text),
-            }
-        }
-        to.append(gpa, "-lSystem");
-    };
-
-    const use_own_lists = fn(self: *Linking, to: *ArrayList([]const u8)) void {
-        const gpa = self.gpa;
-        // This has to come before any other library is opened.
-        var known: ArrayList([]const u8) = .empty;
-        var others: ArrayList([]const u8) = .empty;
-        var names = string.split(helpers, " ");
-        while const .some(name) = names.next() { if self.has(system.default, name) { known.append(gpa, name); } }
-        for name in self.input.externs {
-            const list = if self.has(system.default, name) { &known } else { &others };
-            list.append(gpa, name);
-        }
-
-        for argument in self.arguments.items {
-            switch argument {
-                .other(text) => to.append(gpa, text),
-                .library(library) => {
-                    const own: ?[]const u8 = if self.is_in_folder(library) { .none } else { self.system_library(library, others.items) };
-                    // If nobody has it, the linker says so.
-                    if const .some(path) = own { to.append(gpa, path); } else { add_plain(gpa, to, library); }
-                },
-            }
-        }
-        to.append(gpa, self.write_list("System", "/usr/lib/libSystem.B.dylib", known.items));
-    };
-
-    // Whether it is in one of the folders on the command line.
-    const is_in_folder = fn(self: *Linking, library: Library) bool {
-        const gpa = self.gpa;
-        const folders = if library.is_framework { self.framework_folders.items } else { self.library_folders.items };
-        for folder in folders {
-            if library.is_framework {
-                if const .ok(_) = std.fs.info(std.fmt.alloc(gpa, "{s}/{s}.framework", .{ folder, library.name })) { return true; }
-                continue;
-            }
-            for ending in &.{ "dylib", "tbd", "a" } {
-                if const .ok(_) = std.fs.info(std.fmt.alloc(gpa, "{s}/lib{s}.{s}", .{ folder, library.name, ending })) { return true; }
-            }
-        }
-        return false;
-    };
-
-    // The path of a list with what the program uses from this, if it is part of the system.
-    const system_library = fn(self: *Linking, library: Library, externs: []const []const u8) ?[]const u8 {
-        const gpa = self.gpa;
-        const path = if library.is_framework {
-            std.fmt.alloc(gpa, "/System/Library/Frameworks/{s}.framework/{s}", .{ library.name, library.name })
-        } else {
-            std.fmt.alloc(gpa, "/usr/lib/lib{s}.dylib", .{library.name})
-        };
-        const opened = system.dlopen(std.fmt.alloc(gpa, "{s}\0", .{path}).ptr, system.only_this);
-        if opened == 0 { return .none; }
-        var known: ArrayList([]const u8) = .empty;
-        for name in externs { if self.has(opened, name) { known.append(gpa, name); } }
-        return .some(self.write_list(library.name, path, known.items));
-    };
-
-    // Returns the path of the file. `library` is where the system has it.
-    const write_list = fn(self: *Linking, name: []const u8, library: []const u8, functions: []const []const u8) []const u8 {
-        const gpa = self.gpa;
-        const target = if builtin.arch == .aarch64 { "arm64-macos" } else { "x86_64-macos" };
-        const names = gpa.alloc([]const u8, functions.len);
-        // In C, every name has a '_' in front there. Quoted, since some have a '$'.
-        for one, *quoted in functions, names { quoted.* = std.fmt.alloc(gpa, "'_{s}'", .{one}); }
-        const text = std.fmt.alloc(gpa,
-            "--- !tapi-tbd\n"
-            "tbd-version: 4\n"
-            "targets: [ {s} ]\n"
-            "install-name: '{s}'\n"
-            "exports:\n"
-            "  - targets: [ {s} ]\n"
-            "    symbols: [ {s} ]\n"
-            "...\n", .{ target, library, target, string.join(gpa, names, ", ") });
-        return build.save(gpa, self.input.program_path, std.fmt.alloc(gpa, "-{s}.tbd", .{name}), text);
-    };
-
-    const has = fn(self: *Linking, library: usize, name: []const u8) bool {
-        return system.dlsym(library, std.fmt.alloc(self.gpa, "{s}\0", .{name}).ptr) != 0;
     };
 };
 
-const succeeded = fn(ended: process.Ended) bool { return if const .exited(0) = ended { true } else { false }; };
+pub const succeeded = fn(ended: process.Ended) bool { return if const .exited(0) = ended { true } else { false }; };
 
-const add_plain = fn(gpa: Allocator, to: *ArrayList([]const u8), library: Library) void {
-    if library.is_framework {
-        to.append_slice(gpa, &.{ "-framework", library.name });
-    } else {
-        to.append(gpa, std.fmt.alloc(gpa, "-l{s}", .{library.name}));
-    }
-};
+pub const exists = fn(path: []const u8) bool { return if const .ok(_) = std.fs.info(path) { true } else { false }; };
 
 const ends_with_any = fn(text: []const u8, endings: []const u8) bool {
     var each = string.split(endings, " ");
     while const .some(ending) = each.next() { if string.ends_with(text, ending) { return true; } }
+    return false;
+};
+
+// Whether an option can come with those for linking a library, as from `pkg-config`. It
+// changes nothing if there is no code in C.
+const is_about_library = fn(option: []const u8) bool {
+    for start in &.{ "-I", "-D", "-U", "-pthread" } { if string.starts_with(option, start) { return true; } }
     return false;
 };
 

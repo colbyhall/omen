@@ -13,3 +13,12 @@ tests/wrong/patterns.omen:18:78: error: 'x' is E here, but i32 in the first part
 tests/wrong/patterns.omen:19:77: error: every part of 'a | b' needs the same name, but the first part doesn't have 'x'
     const f5 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch u { .n(3 | x) => {}, _ => {} } };
                                                                                 ^
+tests/wrong/patterns.omen:20:74: error: this can never match, since the part before it handles it
+    const f8 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch i { 1 | 1 => {}, _ => {} } };
+                                                                             ^
+tests/wrong/patterns.omen:21:92: error: this can never match, since the part before it handles it
+    const f9 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { switch o { .some(1..=4 | 5..=9 | 3..=7) => {}, _ => {} } };
+                                                                                               ^^^^^
+tests/wrong/patterns.omen:22:77: error: this can never match, since the part before it handles it
+    const f10 = fn(p: P, e: E, u: U, i: usize, o: ?i32) void { if const .n(x) | .n(x) = u { } };
+                                                                                ^^^^^

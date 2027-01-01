@@ -125,14 +125,16 @@ const machine = fn(start: Color) u32 {
     return result + steps;
 };
 
-const names = fn(a: Shape, b: Result) u32 {
+const Pair = union(enum) { first: ?u8, second: ?u8 };
+
+const names = fn(a: Pair, b: Result) u32 {
     const all = switch b {
         .ok(n) => n,
         .err(.red) => 1,
         .err(c) => @cast(u32, c),
     };
     const some: u8 = switch a {
-        .nested(.some(n)) | .nested(.some(n)) => n,
+        .first(.some(n)) | .second(.some(n)) => n,
         _ => 0,
     };
     return all + some;
@@ -163,7 +165,7 @@ pub const main = fn() void {
     _ = unwrap(8, 2);
     _ = conditions(&current, .some(&n), .some(4));
     _ = machine(.red);
-    _ = names(.nested(.some(3)), .ok(2));
+    _ = names(.second(.some(3)), .ok(2));
     _ = numbers(1, .low);
     _ = read(.empty, .green);
     switch @sizeOf(usize) { 8 => {}, _ => @compileError("only 64 bits") }

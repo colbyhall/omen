@@ -14,7 +14,7 @@ pub const Number = struct {
 
     pub const zero: Number = .{};
 
-    pub const of = fn(value: anytype) Number {
+    pub const of = fn(value: any) Number {
         const .int(info) = @typeInfo(@TypeOf(value)) else { return of(@cast(i128, value)); };
         if info.signed {
             // The smallest number has no positive counterpart, so add 1 later.

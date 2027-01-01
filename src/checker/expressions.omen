@@ -3,6 +3,7 @@
 const std = @import("std");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
+const operators = @import("operators.omen");
 const typed = @import("../typed.omen");
 const Number = @import("../number.omen").Number;
 const string = std.string;
@@ -45,7 +46,7 @@ pub const known_type = fn(self: *Checker, value: *Node) Checked(Type) {
 // `expected` is only a hint; the result can have another type.
 pub const check_expr = fn(self: *Checker, expr: *const ast.Expr, hint: ?Type) Checked(*Node) {
     const span = expr.span;
-    // `anytype` says nothing about what the value should be.
+    // `any` says nothing about what the value should be.
     const is_any = if const .some(t) = hint { t == .any } else { false };
     const expected: ?Type = if is_any { .none } else { hint };
     switch expr.kind {
@@ -210,8 +211,7 @@ const check_binary = fn(self: *Checker, expr: *const ast.Expr, expected: ?Type) 
             const number: ?Type = if is_number { expected } else { .none };
             const left = try(.ok) self.check_expr(binary.left, number);
             // How far to shift has nothing to do with the result.
-            const is_shift = op == .less_less || op == .greater_greater;
-            const right = try(.ok) self.check_expr(binary.right, if is_shift { .none } else { number });
+            const right = try(.ok) self.check_expr(binary.right, if operators.is_shift(op) { .none } else { number });
             return self.arithmetic(span, op, left, right);
         },
     }
@@ -342,7 +342,7 @@ const decode_string = fn(self: *Checker, text: []const u8, bytes: *ArrayList(u8)
 const Escape = struct { value: u8, len: usize };
 
 // Reads the escape at the start of `text`, which starts with a backslash.
-const decode_escape = fn(text: []const u8) ?Escape {
+pub const decode_escape = fn(text: []const u8) ?Escape {
     if text.len < 2 { return .none; }
     const value: u8 = switch text[1] {
         'n' => '\n',

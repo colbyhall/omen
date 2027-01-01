@@ -55,9 +55,9 @@ pub const Expr = struct {
 
         block: *Block,
         if_: struct { condition: Condition, then: *Block, else_: ?*Expr },
-        while_: struct { label: ?[]const u8, condition: Condition, body: *Block },
-        for_: struct { label: ?[]const u8, names: []const Name, inputs: []const Input, body: *Block },
-        switch_: struct { label: ?[]const u8, operand: *Expr, arms: []const Arm },
+        while_: struct { label: ?Label, condition: Condition, body: *Block },
+        for_: struct { label: ?Label, names: []const Name, inputs: []const Input, body: *Block },
+        switch_: struct { label: ?Label, operand: *Expr, arms: []const Arm },
     };
 };
 
@@ -70,6 +70,8 @@ pub const PointerType = struct { is_const: bool, child: *Expr };
 pub const Element = struct { name: ?[]const u8, value: *Expr };
 // `name_span` means nothing without a name.
 pub const Param = struct { is_comptime: bool, name: ?[]const u8, name_span: Span, type: *Expr };
+// In front of a block, a loop or a `switch`.
+pub const Label = struct { name: []const u8, span: Span };
 pub const Name = struct { name: []const u8, span: Span, by_pointer: bool };
 pub const Arm = struct { pattern: *Pattern, body: *Expr };
 
@@ -125,7 +127,7 @@ pub const Declaration = struct {
 
 pub const Block = struct {
     span: Span,
-    label: ?[]const u8,
+    label: ?Label,
     statements: []const Statement,
     // The last expression, when it has no semicolon.
     value: ?*Expr,

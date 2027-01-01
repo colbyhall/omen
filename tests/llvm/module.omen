@@ -44,7 +44,7 @@ const main = fn() void {
     }
 };
 
-const fail = fn(comptime format: []const u8, args: anytype) noreturn {
+const fail = fn(comptime format: []const u8, args: any) noreturn {
     std.debug.print(format, args);
     process.exit(1);
 };
@@ -123,6 +123,7 @@ const everything = fn(gpa: Allocator) []const u8 {
     _ = m.variable(.{ .name = "row", .type = pointer, .value = .some(m.inside(crow, 2)) });
     _ = m.variable(.{ .name = "elsewhere", .type = int, .value = .none, .linkage = .external });
     _ = m.variable(.{ .name = "shared", .type = int, .value = .some(m.int(int, 5)), .linkage = .external });
+    _ = m.variable(.{ .name = "replaceable", .type = int, .value = .some(m.int(int, 6)), .linkage = .weak });
     // Two that lead to each other.
     const left = m.variable(.{ .name = "left", .type = pointer, .value = .none });
     const right = m.variable(.{ .name = "right", .type = pointer, .value = .some(left) });

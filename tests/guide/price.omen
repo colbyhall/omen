@@ -1,0 +1,21 @@
+const std = @import("std");
+
+// Reads an amount like "3.50", and returns it in cents.
+const parse_price = fn(text: []const u8) ?u64 {
+    const parts = try(.some) std.string.cut(text, ".");
+    if parts.after.len != 2 { return .none; }
+    const whole: u64 = try(.some) std.fmt.parse_int(u32, parts.before);
+    const cents = try(.some) std.fmt.parse_int(u32, parts.after);
+    return .some(whole * 100 + cents);
+};
+
+test "prices" {
+    @expectEqual(parse_price("3.50"), .some(350));
+    @expectEqual(parse_price("0.05"), .some(5));
+    @expectEqual(parse_price("7"), .some(700));
+}
+
+test "not a price" {
+    @expect(parse_price("cheap") == .none);
+    @expect(parse_price("3.5") == .none);
+}

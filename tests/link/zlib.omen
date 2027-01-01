@@ -1,0 +1,10 @@
+// Uses a library that nearly every system has, also without the files for compiling C.
+const std = @import("std");
+
+const version = extern("zlibVersion") fn() [*]const u8;
+const checksum = extern("crc32") fn(start: u64, bytes: ?[*]const u8, count: u32) u64;
+
+const main = fn() void {
+    std.io.print("{c} {x}\n", .{ version()[0], checksum(0, .some("omen".ptr), 4) });
+    //== 1 b08eb387
+};

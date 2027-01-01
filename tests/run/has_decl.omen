@@ -16,7 +16,7 @@ const Plain = struct {
 const Color = enum { red, green, pub const default = Color.red; };
 const Shape = union(enum) { circle: Circle, none, pub const empty = Shape.none; };
 
-const draw = fn(shape: anytype) void {
+const draw = fn(shape: any) void {
     if @hasDecl(@TypeOf(shape), "draw") { shape.draw(); } else { print("something\n", .{}); }
 };
 
@@ -36,13 +36,13 @@ const List = fn(comptime T: type) type {
         item: T,
         pub const Item = T;
         // The item can have a `format` of its own too.
-        pub const format = fn(self: @This(), writer: anytype) void { std.fmt.write(writer, "<{}>", .{self.item}); };
+        pub const format = fn(self: @This(), writer: any) void { std.fmt.write(writer, "<{}>", .{self.item}); };
     };
 };
 
 const Celsius = struct {
     degrees: f64,
-    pub const format = fn(self: Celsius, writer: anytype) void { std.fmt.write(writer, "{d:.1} °C", .{self.degrees}); };
+    pub const format = fn(self: Celsius, writer: any) void { std.fmt.write(writer, "{d:.1} °C", .{self.degrees}); };
 };
 
 // Without `pub` it is for something else, so `{}` leaves it alone.

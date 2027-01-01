@@ -17,7 +17,8 @@ pub const Error = os.Error;
 pub const Kind = os.Kind;
 pub const Info = os.Info;
 
-const Result = fn(comptime T: type) type {
+/// What everything that can fail returns: `.ok` with its value, or `.err` with an `Error`.
+pub const Result = fn(comptime T: type) type {
     return std.Result(T, Error);
 };
 
@@ -216,7 +217,7 @@ pub const Writer = struct {
     buffer: [4096]u8 = @splat(0),
 
     /// Adds text with values in it. See `fmt.write` for the format.
-    pub const print = fn(self: *Writer, comptime format: []const u8, args: anytype) void {
+    pub const print = fn(self: *Writer, comptime format: []const u8, args: any) void {
         fmt.write(self, format, args);
     };
 

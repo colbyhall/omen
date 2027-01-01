@@ -74,4 +74,35 @@ pub const main = fn() void {
     show(mixed); //= 1
     const half: f64 = id(5);
     show(half / 2); //= 2.5
+
+    // Only the result gets the larger type.
+    const wrapped: u32 = byte(200) +% byte(200);
+    show(wrapped); //= 144
+    const limited: u32 = (byte(200) ^ 1) +| byte(200);
+    show(limited); //= 255
+    const dropped: u32 = byte(200) << 1;
+    show(dropped); //= 144
+    const flipped: u32 = ~(byte(200) ^ 1);
+    show(flipped); //= 54
+    const halves: f32 = byte(7) / 2;
+    show(halves); //= 3
+
+    // A number takes its type from what is around the operator.
+    const five = byte(5);
+    const bit: u32 = 1 << five;
+    show(bit); //= 32
+    show(byte(255) & ~(1 << five)); //= 223
+    show(byte(255) & (1 << five) - 1); //= 31
+    show(byte(255) & 1 << five != 0); //= true
+    const negative: i32 = -(1 << five);
+    show(negative); //= -32
+    show(@cast(u8, 1 << five)); //= 32
+    var flags: u8 = 0;
+    flags |= 1 << five;
+    flags |= 1 << 2;
+    flags &= ~(1 << five);
+    flags ^= ~4;
+    show(flags); //= 255
+    const chosen: u8 = 100 + if five > 3 { 4 } else { 5 } * 2;
+    show(chosen); //= 108
 };

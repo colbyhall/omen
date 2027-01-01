@@ -1,0 +1,7 @@
+const show = @import("../show.omen").show;
+
+const f = fn(a: u8) void { for _, x in "abc", a.. { show(x); } };
+pub const main = fn() void {
+    f(254);
+};
+//# the numbers of this range get too large for their type

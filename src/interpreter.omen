@@ -30,7 +30,7 @@ const int_of = typed.int_of;
 const slice_of = typed.slice_of;
 
 // Stops code that would never end.
-const max_rounds = 2000000;
+pub const max_rounds = 2000000;
 
 // The value of an expression. It is a mistake if that depends on something that is
 // only known once the program runs.
@@ -104,8 +104,8 @@ const check_result = fn(checker: *Checker, span: Span, t: Type, value: Value, de
             }
         },
         .any => {
-            const .any(any) = value else { @panic("expected any value"); };
-            return check_result(checker, span, any.type, any.value, depth + 1);
+            const .any(boxed) = value else { @panic("expected any value"); };
+            return check_result(checker, span, boxed.type, boxed.value, depth + 1);
         },
         .array(array) => switch value {
             .aggregate(items) => for item in items { try(.ok) check_result(checker, span, array.child, item, depth + 1); },
@@ -163,7 +163,7 @@ const Interpreter = struct {
     frame: Frame,
     current: u32 = 0,
 
-    const fail = fn(self: *Interpreter, span: Span, comptime format: []const u8, args: anytype) Failed {
+    const fail = fn(self: *Interpreter, span: Span, comptime format: []const u8, args: any) Failed {
         return self.checker.fail(span, format, args);
     };
 
@@ -523,7 +523,9 @@ const Interpreter = struct {
             },
             .not(operand) => self.set(.bool(!try(.ok) self.is_true(operand))),
             .bit_not(operand) => {
-                const .int(int) = t else { @panic("only whole numbers have bits"); };
+                const .int(int) = t else {
+                    return .err(self.fail(self.span_of(operand), "'~' needs an integer with a type, found {s}", .{checker.text_of(t)}));
+                };
                 self.set(.int(int.wrap(~(try(.ok) self.number(operand)).to_bits())));
             },
             .negate(operand) => {
@@ -688,7 +690,7 @@ const has_undefined = fn(value: Value) bool {
             for i in 0..slice.len { if has_undefined(slice.item(i)) { return true; } }
             return false;
         },
-        // The defaults of fields are in an `anytype`, and may have none.
+        // The defaults of fields are in an `any`, and may have none.
         _ => return false,
     }
 };

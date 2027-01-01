@@ -132,6 +132,9 @@ if const .code(c) = key { }      // c is new
 if const .code(113) = key { }    // compares
 ```
 
+Labels can't hide each other either: a loop or block can't have the label of one around
+it. A label and a value can have the same name.
+
 A type can have functions with the same name as something outside it, such as `File.read`
 in a file that has a `read` of its own. Where both can be seen, `read` alone is an error.
 
@@ -293,6 +296,9 @@ As in Zig. `+` traps on overflow in safe builds, `+%` wraps, and `+|` stops at t
 largest value. The same goes for `-` and `*`. `std.math.add(a, b)`, `sub` and `mul`
 are a `?T` that is `.none` if the result doesn't fit.
 
+The types of the two sides decide, and not where the result goes: with two `u8`,
+`const sum: u32 = a + b;` traps if the sum doesn't fit in a `u8`.
+
 Integers have 8, 16, 32, 64 or 128 bits, or the size of a pointer (`usize` and
 `isize`), which is 64 bits, or 32 for the web. A number that is only known while compiling can be as large as the
 largest `u128`, in either direction.
@@ -301,6 +307,9 @@ A literal takes the type of what is around it, if it fits. For an `f32` or `f64`
 whole number has to be exact: `const x: f32 = 16777217;` is an error, since the
 closest `f32` is 16777216. A decimal number such as `0.1` is rounded to the closest
 one, and is only an error if it's too large.
+
+It also gets one through operators: in `flags & ~(1 << n)`, the `1` has the type of
+`flags`.
 
 ### Casting
 
@@ -360,6 +369,10 @@ A block that always leaves, through `return`, `break`, `continue` or
 
 ### Semicolons after blocks
 
+An operator can come right after the `}` of a block that has a value, as in
+`if big { 10 } else { 1 } * count`. After one without a value, a `-`, `&` or `*` starts the
+next statement.
+
 `if`, `while`, `for`, `switch` and blocks need no semicolon when they stand alone
 as statements. As part of a larger statement, that statement still needs one.
 
@@ -371,7 +384,7 @@ const x = if ready { 1 } else { 2 };
 ### Generics
 
 Generics work as in Zig: `comptime T: type` for types passed explicitly and
-`anytype` for types taken from the argument. There is no constraint syntax.
+`any` for types taken from the argument. There is no constraint syntax.
 Functions that need to restrict a type check it at the top of the body and call
 `@compileError`.
 
@@ -383,7 +396,7 @@ const require_ordered = fn(comptime T: type) void {
     }
 };
 
-const max = fn(a: anytype, b: @TypeOf(a)) @TypeOf(a) {
+const max = fn(a: any, b: @TypeOf(a)) @TypeOf(a) {
     comptime require_ordered(@TypeOf(a));
     return if a > b { a } else { b };
 };
@@ -394,7 +407,7 @@ and variants don't count, and neither does something private to another file. It
 any type, and is `false` for those that can't have any.
 
 ```zig
-const render = fn(shape: anytype) void {
+const render = fn(shape: any) void {
     const T = @TypeOf(shape);
     if !@hasDecl(T, "draw") { @compileError(@typeName(T) ++ " needs a 'draw' function"); }
     shape.draw();
@@ -444,7 +457,7 @@ names that holds those, such as `.{ 1, true }`.
 is the same as `add(1, 2)`. This makes it possible to wrap any function:
 
 ```zig
-const timed = fn(comptime f: anytype, args: std.Args(f)) std.Return(f) {
+const timed = fn(comptime f: any, args: std.Args(f)) std.Return(f) {
     const start = now();
     defer report(start);
     return @call(f, args);
@@ -456,15 +469,15 @@ const sum = timed(add, .{ 1, 2 });
 - `std.Args(f)` is a tuple type with the parameters of `f`, and `std.Return(f)` is what it
   returns. Both also take the type of a function, but not a generic function, since that
   has different types for each call. With `args: std.Args(f)` the `1` above is an `i32`,
-  where with `args: anytype` it would be an `i64`.
+  where with `args: any` it would be an `i64`.
 - `@call` itself also takes generic functions. In a literal, each argument gets its type
   from the parameter, as in any call.
 - A function that returns nothing can `return` a call to another one that returns nothing,
   so wrappers like this work for those too.
 
-### `anytype` values
+### `any` values
 
-A field, constant or item can have the type `anytype`, which holds any value
+A field, constant or item can have the type `any`, which holds any value
 together with its type. It only exists while compiling. Once the value is known,
 using it gives the value itself, with its own type:
 
@@ -575,7 +588,7 @@ const Text = struct { bytes: [64]u8 = undefined, len: usize = 0 };
 This is how code that works with any struct can make one, field by field:
 
 ```zig
-const convert = fn(comptime T: type, from: anytype) T {
+const convert = fn(comptime T: type, from: any) T {
     var out: T = undefined;
     const .@"struct"(info) = @typeInfo(T) else { @compileError("needs a struct"); };
     comptime for field in info.fields { @field(out, field.name) = @field(from, field.name); }
@@ -790,6 +803,8 @@ Chosen while writing the type checker, not yet confirmed.
   length, so it needs another input next to it. `a..b` traps if `b` is below `a`.
 - `a..=b` goes up to and including `b`, like in a pattern. `1..=0` has nothing in it, so
   `1..=count` works when the count is 0, and anything lower than that traps.
+- The numbers of `first..` have to fit in its type for as long as the loop goes on. That is
+  checked when the loop starts too. Whatever is already known while compiling is an error.
 - `for x in &.{ 3, 5, 7 }` goes over a list that is written right there. The items have
   one type together, which is `i64` for plain numbers and `f64` for those with a fraction.
   For another type, declare the list first, as in `const list: [_]u8 = .{ 3, 5, 7 };`.
@@ -831,7 +846,7 @@ Running code while compiling:
   used with. The functions inside a generic type are only checked when used.
 - Using the same arguments again gives the same type: `List(u8)` is always one
   type.
-- An `anytype` argument that is a type, a function or a number literal is known
+- An `any` argument that is a type, a function or a number literal is known
   inside the function, so `max(2, 3)` is worked out while compiling.
 - A parameter that takes a type has to be marked `comptime`.
 - `comptime for` makes each item a constant, so the items can be types or have
@@ -841,7 +856,7 @@ Running code while compiling:
   that only runs while compiling, it has to be reached.
 - `@typeInfo(T)` returns the union in `src/builtin.omen`. Fields are in
   `.@"struct"(info)` as `info.fields`, each with a `name`, a `type` and a
-  `default`, which is an `?anytype`. `info.backing` is the `u32` of a
+  `default`, which is an `?any`. `info.backing` is the `u32` of a
   `packed struct(u32)`. `std.TypeInfo` is the type of that union.
 
 Cleanup and unwrapping:
@@ -868,8 +883,8 @@ Functions as values:
 - `fn(i32) bool` is an ordinary type. A variable, a field, an array or a `?T` can
   hold a function, with no `*const` in front as in Zig. Only the exact same
   type fits, and `==` tells whether two are the same function.
-- A function with `comptime` or `anytype` parameters is generic. It has no type
-  of its own, so it can be called or passed as `comptime` or `anytype`, but not
+- A function with `comptime` or `any` parameters is generic. It has no type
+  of its own, so it can be called or passed as `comptime` or `any`, but not
   stored.
 - `x.f(1)` calls a function in the field `f` with only `1`. A function declared
   in the type of `x` also gets `x`.
@@ -877,7 +892,7 @@ Functions as values:
 - After `if`, `while`, `for`, `switch` and a return type, `fn() void` is a type,
   and the `{` after it belongs to what is around it. Parentheses make it a
   function with a body.
-- A known function passed as `anytype` stays known, so calls to it are direct.
+- A known function passed as `any` stays known, so calls to it are direct.
 
 Calling C:
 
@@ -981,7 +996,8 @@ The standard library so far:
   checked while compiling: `{}` is anything, `{s}` text, `{d}` numbers, `{e}` decimal
   numbers that always have an exponent, `{x}` base 16, `{c}` a character, and `{any}`
   anything, looking like the code that would make it. `{}` is the same, except that
-  text is written as it is.
+  text is written as it is. `{c}` writes the character in UTF-8, or a single byte if
+  the value is a `u8`.
 - After a `:` a format can say how much room a value gets and how it is rounded:
 
   ```zig
@@ -1000,7 +1016,7 @@ The standard library so far:
   const Celsius = struct {
       degrees: f64,
 
-      pub const format = fn(self: Celsius, writer: anytype) void {
+      pub const format = fn(self: Celsius, writer: any) void {
           std.fmt.write(writer, "{d:.1} °C", .{self.degrees});
       };
   };
@@ -1151,7 +1167,7 @@ The standard library so far:
     text)` and `to_lower` make a new string, which you free. Only the letters from a
     to z have an upper and a lower case.
 - `std.fs` has files and folders. Everything that can fail returns a
-  `Result(T, fs.Error)`. Paths are relative to where the program was started.
+  `fs.Result(T)`. Paths are relative to where the program was started.
 
   ```zig
   const text = try(.ok) fs.read(gpa, "notes.txt");
@@ -1205,6 +1221,7 @@ The standard library so far:
   `defer`. What was printed is still written.
 - `std.process.run(arguments, options)` runs another program and waits for it. It
   uses the same terminal. `capture(gpa, …)` returns what the program printed instead.
+  Everything that can fail returns a `process.Result(T)`.
 
   ```zig
   const ended = try(.ok) std.process.run(&.{ "cc", "-o", "tool", "tool.c" }, .{});

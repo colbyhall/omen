@@ -60,4 +60,4 @@ cd omen
 ./omen-out/omen run examples/hello.omen
 ```
 
-Omen is young, and anything can still change. The compiler is written in Omen, compiles itself, and makes C or WebAssembly.
+Omen is young, and anything can still change. The compiler is written in Omen, compiles itself, and makes C, bitcode for LLVM, or WebAssembly.

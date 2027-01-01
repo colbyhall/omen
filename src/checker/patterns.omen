@@ -137,12 +137,18 @@ pub const check_pattern = fn(self: *Checker, source: *const ast.Pattern, t: Type
         .any_of(sources) => {
             const patterns = self.gpa.alloc(Pattern, sources.len);
             patterns[0] = try(.ok) self.check_pattern(sources[0], t, context);
+            var earlier: ArrayList(Pattern) = .empty;
+            coverage.flatten(self.gpa, &earlier, patterns[0]);
             for one, *pattern in sources[1..], patterns[1..] {
                 self.push_scope();
                 self.context.scope.is_alternative = true;
                 const checked = self.check_pattern(one, t, context);
                 self.pop_scope();
                 pattern.* = try(.ok) same_name(self, one.span, patterns[0].name(), try(.ok) checked);
+                if coverage.covered(self.gpa, t, earlier.items, pattern.*) {
+                    return .err(self.fail(one.span, "this can never match, since the part before it handles it", .{}));
+                }
+                coverage.flatten(self.gpa, &earlier, pattern.*);
             }
             return .ok(.any_of(patterns));
         },
@@ -209,11 +215,12 @@ const pointer_hint = fn(t: Type) []const u8 {
 pub const check_switch = fn(
     self: *Checker,
     span: Span,
-    label: ?[]const u8,
+    label: ?ast.Label,
     operand_source: *const ast.Expr,
     sources: []const ast.Arm,
     expected: ?Type,
 ) Checked(*Node) {
+    try(.ok) self.check_label(label);
     const .ok(found) = self.check_expr(operand_source, .none) else { return .err(self.may_lose_track()); };
     var operand = try(.ok) self.with_default_type(found);
     const t = operand.type;

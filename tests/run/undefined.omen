@@ -27,7 +27,7 @@ var global_text: Text = .{};
 var global_number: i32 = undefined;
 
 // A struct from one of another type with the same fields.
-const convert = fn(comptime T: type, from: anytype) T {
+const convert = fn(comptime T: type, from: any) T {
     var out: T = undefined;
     const .@"struct"(info) = @typeInfo(T) else { @compileError("needs a struct"); };
     comptime for field in info.fields { @field(out, field.name) = @field(from, field.name); }

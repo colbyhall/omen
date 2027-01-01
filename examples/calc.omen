@@ -205,7 +205,7 @@ const report = fn(e: CalcError) void {
 };
 
 // Prints the fields of any struct. The loop is unrolled at compile time.
-const dump = fn(value: anytype) void {
+const dump = fn(value: any) void {
     const T = @TypeOf(value);
     const .@"struct"(info) = @typeInfo(T) else {
         @compileError("dump needs a struct, got " ++ @typeName(T));

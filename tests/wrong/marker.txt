@@ -1,0 +1,6 @@
+tests/wrong/marker.omen:1:15: error: 300 doesn't fit in u8
+    const a: u8 = 300; // There is an invisible marker in front of this.
+                  ^^^
+tests/wrong/marker.omen:2:15: error: 301 doesn't fit in u8
+    const b: u8 = 301;
+                  ^^^

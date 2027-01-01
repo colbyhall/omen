@@ -3,6 +3,6 @@
 const io = @import("io.omen");
 
 /// Writes to stderr right away. See `fmt.write` for the format.
-pub const print = fn(comptime format: []const u8, args: anytype) void {
+pub const print = fn(comptime format: []const u8, args: any) void {
     io.write(.stderr, format, args);
 };

@@ -1,5 +1,5 @@
-// The compiler, written in its own language. It turns a program into C, and hands that
-// to a C compiler. For the web it writes WebAssembly by itself.
+// The compiler, written in its own language. It turns a program into C for a C compiler,
+// or into bitcode for LLVM. For the web it writes WebAssembly by itself.
 
 const std = @import("std");
 const build = @import("build.omen");
@@ -11,6 +11,7 @@ const dump = @import("dump.omen");
 const files_ = @import("files.omen");
 const ir_check = @import("ir/check.omen");
 const ir_text = @import("ir/text.omen");
+const link = @import("link.omen");
 const live_ = @import("docs/live.omen");
 const Live = live_.Live;
 const llvm = @import("llvm.omen");
@@ -28,7 +29,7 @@ const Files = files_.Files;
 const stop = build.stop;
 
 const usage =
-    "usage: omen <command> <file> [options] [for the C compiler...] [-- arguments...]\n"
+    "usage: omen <command> <file> [options] [for the C compiler or linker...] [-- arguments...]\n"
     "       omen lsp [options]\n"
     "\n"
     "  run     compile the file and run it\n"
@@ -51,15 +52,17 @@ const usage =
     "                     for the web, from\n"
     "                     'omen build src/web.omen --target wasm32-web -o compiler.wasm'\n"
     "  --tests            for 'build' and 'c': make the program that 'omen test' runs\n"
-    "  --llvm             for 'run', 'test' and 'build': make the program with LLVM instead\n"
-    "                     of C, which is new\n"
-    "  --release          with '--llvm': make a faster program, which takes longer\n"
+    "  --llvm             for 'run', 'test' and 'build': make the program with LLVM. This is\n"
+    "                     the default if LLVM is inside this compiler, as in the downloads\n"
+    "  --c                for the same: make it with a C compiler, which is the default if\n"
+    "                     LLVM isn't inside\n"
+    "  --release          with LLVM: make a faster program, which takes longer\n"
     "  --bare             for 'c': leave out what the standard library adds to every program,\n"
     "                     such as the messages when a check fails\n"
     "\n"
-    "'run', 'test' and 'build' pass whatever else follows the file to the C compiler, like\n"
-    "'-lsqlite3' for a library or 'helper.c' for more code. With 'run', what follows\n"
-    "'--' goes to the program.\n";
+    "'run', 'test' and 'build' pass whatever else follows the file to the C compiler or the\n"
+    "linker, like '-lsqlite3' for a library or 'helper.c' for more code. With 'run', what\n"
+    "follows '--' goes to the program.\n";
 
 const Command = enum {
     run,
@@ -93,6 +96,7 @@ const Option = enum {
     tests,
     bare,
     llvm,
+    c,
     release,
 
     const parse = fn(text: []const u8) ?Option {
@@ -105,17 +109,17 @@ const Option = enum {
             .live => command == .docs,
             .tests => command.only_prints() || command == .build,
             .bare => command.only_prints(),
-            .llvm | .release => command.needs_host(),
+            .llvm | .c | .release => command.needs_host(),
         };
     };
 
     // What it needs after it.
     const wants = fn(self: Option) ?[]const u8 {
-        return switch self { .std => .some("folder"), .target => .some("system"), .live => .some("file"), .tests | .bare | .llvm | .release => .none };
+        return switch self { .std => .some("folder"), .target => .some("system"), .live => .some("file"), .tests | .bare | .llvm | .c | .release => .none };
     };
 };
 
-const main = fn() void {
+pub const main = fn() void {
     var arena: std.heap.Arena = .init(std.heap.default);
     const gpa = arena.allocator();
     const args = std.process.args(gpa);
@@ -131,7 +135,8 @@ const main = fn() void {
     var for_program: []const []const u8 = &.{};
     var web_compiler: ?[]const u8 = .none;
     var is_release = false;
-    var output: Output = switch command { .ir => .ir, .llvm => .llvm, _ => .c };
+    // What `--llvm` or `--c` asks for.
+    var wanted: ?Output = .none;
     var i: usize = if takes_file { 3 } else { 2 };
     while i < args.len {
         const arg = args[i];
@@ -167,10 +172,22 @@ const main = fn() void {
             },
             .tests => files.for_tests = true,
             .bare => files.is_bare = true,
-            .llvm => output = .llvm,
+            .llvm | .c => {
+                const this: Output = if option == .llvm { .llvm } else { .c };
+                if const .some(other) = wanted { if other != this { stop(2, "'--llvm' and '--c' don't work together\n", .{}); } }
+                wanted = .some(this);
+            },
             .release => is_release = true,
         }
     }
+    const output: Output = switch command {
+        .ir => .ir,
+        .llvm => .llvm,
+        // With LLVM inside, nothing else has to be installed.
+        .run | .@"test" | .build => if const .some(this) = wanted { this } else if link.inside != .none { .llvm } else { .c },
+        .docs | .c | .parse | .tokens | .lsp => .c,
+    };
+    if files.target.is_web() && (wanted != .none || is_release) { stop(2, "'--llvm', '--c' and '--release' aren't for the web\n", .{}); }
     if is_release && output != .llvm { stop(2, "'--release' only works with '--llvm' for now\n", .{}); }
     const for_cc = others.items;
     // Without a C compiler, there is only a place for the file to give.
@@ -189,11 +206,11 @@ const main = fn() void {
     const .ok(source) = files.read_file(path) else .err(problem) {
         stop(1, "can't read {s}: {any}\n", .{ typed_path, problem });
     };
+    const .some(file) = files.add(path, source) else { stop(1, "{s} is too big\n", .{path}); };
     if command == .tokens {
-        print_tokens(source);
+        print_tokens(file.source);
         return;
     }
-    const .some(file) = files.add(path, source) else { stop(1, "{s} is too big\n", .{path}); };
     if command == .parse {
         const tree = parser.parse(gpa, file.source, file.base);
         for mistake in tree.mistakes { print_diagnostic(gpa, &files, mistake); }

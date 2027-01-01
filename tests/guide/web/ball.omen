@@ -1,0 +1,32 @@
+const std = @import("std");
+
+// What the page can do for the program.
+const clear = extern fn() void;
+const draw_circle = extern fn(x: f32, y: f32, radius: f32) void;
+
+const width = 300;
+const height = 150;
+const radius = 12;
+
+const Ball = struct { x: f32, y: f32, dx: f32, dy: f32 };
+var ball: Ball = .{ .x = 40, .y = 40, .dx = 90, .dy = 70 };
+
+// The page calls this for every picture, with the seconds since the last one.
+const on_frame = export fn(seconds: f32) void {
+    ball.x += ball.dx * seconds;
+    ball.y += ball.dy * seconds;
+    if ball.x < radius || ball.x > width - radius { ball.dx = -ball.dx; }
+    if ball.y < radius || ball.y > height - radius { ball.dy = -ball.dy; }
+    ball.x = std.algo.clamp(ball.x, radius, width - radius);
+    ball.y = std.algo.clamp(ball.y, radius, height - radius);
+
+    clear();
+    draw_circle(ball.x, ball.y, radius);
+};
+
+const on_click = export fn(x: f32, y: f32) void {
+    ball.x = x;
+    ball.y = y;
+};
+
+const main = fn() void { std.io.print("the ball is ready\n", .{}); };

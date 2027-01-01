@@ -1,0 +1,19 @@
+const std = @import("std");
+
+const strlen = extern fn(text: [*]const u8) usize;
+const sort = extern("qsort") fn(
+    items: *void,
+    count: usize,
+    size: usize,
+    compare: fn(*const void, *const void) i32,
+) void;
+
+const by_size = fn(a: *const void, b: *const void) i32 {
+    return @ptrCast(*const i32, a).* - @ptrCast(*const i32, b).*;
+};
+
+const main = fn() void {
+    var sizes: [_]i32 = .{ 30, 10, 20 };
+    sort(&sizes, sizes.len, @sizeOf(i32), by_size);
+    std.io.print("{any} {d}\n", .{ sizes, strlen("crow\0".ptr) });
+};

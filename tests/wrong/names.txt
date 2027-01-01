@@ -31,3 +31,6 @@ tests/wrong/names.omen:10:76: error: unknown name 'y'
 tests/wrong/names.omen:10:99: error: unknown name 'z'
     const c6 = struct { const main = fn() void { x(); }; const f = fn() void { y(); }; const g = fn() z { }; };
                                                                                                       ^
+tests/wrong/names.omen:13:28: error: 'anytype' is called 'any' in Omen
+    const from_zig = fn(value: anytype) void {};
+                               ^^^^^^^
