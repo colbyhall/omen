@@ -36,7 +36,7 @@ const Piece = union(enum) {
 ///   {d}    a number
 ///   {e}    a decimal number with an exponent, such as `1.5e3`
 ///   {x}    a whole number in base 16
-///   {c}    one character, from a whole number that fits in a u8
+///   {c}    one character, from its number in Unicode, or one byte if it is a u8
 ///   {any}  anything, looking like the code that would make it
 ///
 /// After a `:` comes how much room it gets and how it is rounded:
@@ -282,8 +282,12 @@ const write_plain = fn(writer: any, comptime style: Style, value: any) void {
             _ => mismatch("e", T),
         },
         .character => switch info {
-            // `'a'` alone is an i64, so take every size.
-            .int(_) => writer.add(&.{@cast(u8, value)}),
+            .int(info_) => {
+                // A byte can be a part of a longer character, so it stays as it is.
+                if T == u8 { writer.add(&.{value}); return; }
+                if info_.signed { if value < 0 { @panic("no character has a number below 0"); } }
+                write_character(writer, @cast(u128, value));
+            },
             _ => mismatch("c", T),
         },
         .hex => switch info {
@@ -295,6 +299,24 @@ const write_plain = fn(writer: any, comptime style: Style, value: any) void {
 
 const mismatch = fn(comptime kind: []const u8, comptime T: type) void {
     @compileError("'{" ++ kind ++ "}' can't write " ++ @typeName(T));
+};
+
+// In UTF-8, where the first byte says how many follow.
+const write_character = fn(writer: any, value: u128) void {
+    if value > 0x10ffff || value >> 11 == 0x1b { @panic("no character has this number"); }
+    const n = @cast(u32, value);
+    const last = @cast(u8, n & 0x3f | 0x80);
+    const third = @cast(u8, n >> 6 & 0x3f | 0x80);
+    const second = @cast(u8, n >> 12 & 0x3f | 0x80);
+    if n < 0x80 {
+        writer.add(&.{@cast(u8, n)});
+    } else if n < 0x800 {
+        writer.add(&.{ @cast(u8, n >> 6 | 0xc0), last });
+    } else if n < 0x10000 {
+        writer.add(&.{ @cast(u8, n >> 12 | 0xe0), third, last });
+    } else {
+        writer.add(&.{ @cast(u8, n >> 18 | 0xf0), second, third, last });
+    }
 };
 
 const write_int = fn(writer: any, value: any, comptime base: u64) void {
@@ -530,6 +552,13 @@ test "numbers" {
     expect_text("{x}", .{@cast(u128, 1) << 100}, "10000000000000000000000000");
     expect_text("{x} {x} {x}", .{ 255, 0, @cast(i8, -128) }, "ff 0 -80");
     expect_text("{c}{c}", .{ 'o', @cast(u8, 'k') }, "ok");
+    // The first and the last character of each length.
+    expect_text("{c}{c}{c}{c}", .{ 0, 0x7f, 0x80, 0x7ff }, "\0\x7f\xc2\x80\xdf\xbf");
+    expect_text("{c}{c}{c}{c}", .{ 0x800, 0xffff, 0x10000, 0x10ffff }, "\xe0\xa0\x80\xef\xbf\xbf\xf0\x90\x80\x80\xf4\x8f\xbf\xbf");
+    expect_text("{c}{c}{c}{c}", .{ 'é', '€', '🐦', @cast(u16, 'é') }, "é€🐦é");
+    // The bytes of a text.
+    expect_text("{c}{c}", .{ "é"[0], "é"[1] }, "é");
+    expect_text("[{c:3}] [{c:<3}]", .{ 'é', '🐦' }, "[  é] [🐦  ]");
 }
 
 test "the usual way" {

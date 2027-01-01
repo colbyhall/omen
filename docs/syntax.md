@@ -996,7 +996,8 @@ The standard library so far:
   checked while compiling: `{}` is anything, `{s}` text, `{d}` numbers, `{e}` decimal
   numbers that always have an exponent, `{x}` base 16, `{c}` a character, and `{any}`
   anything, looking like the code that would make it. `{}` is the same, except that
-  text is written as it is.
+  text is written as it is. `{c}` writes the character in UTF-8, or a single byte if
+  the value is a `u8`.
 - After a `:` a format can say how much room a value gets and how it is rounded:
 
   ```zig
