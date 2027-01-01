@@ -228,7 +228,7 @@ pub const Writer = struct {
         return .ok(switch kind {
             .param(_) | .var_(_) | .undefined_ | .block(_) | .loop(_) | .leave(_) | .repeat(_) | .unreachable | .unexpected => &.{},
             .load(one) | .undefine(one) | .len_at(one) | .tag(one) | .load_tag(one) | .len(one) | .ptr(one) | .splat(one)
-                | .not(one) | .bit_not(one) | .negate(one) | .widen(one) | .cast(one) | .truncate(one) | .bit_cast(one)
+                | .not(one) | .bit_not(one) | .negate(one) | .sqrt(one) | .widen(one) | .cast(one) | .truncate(one) | .bit_cast(one)
                 | .ptr_cast(one) | .check_enum(one) | .panic(one) | .return_(one) => try(.ok) some(gpa, &.{one}),
             .store(s) => try(.ok) some(gpa, &.{ s.to, s.value }),
             .field_at(m) | .payload_at(m) | .field(m) | .payload(m) => try(.ok) some(gpa, &.{m.base}),
@@ -829,6 +829,11 @@ pub const Writer = struct {
             .negate(operand) => {
                 try(.ok) self.push(operand);
                 self.op(if t.eql(.float(32)) { .f32_neg } else { .f64_neg });
+                try(.ok) self.set_value(n);
+            },
+            .sqrt(operand) => {
+                try(.ok) self.push(operand);
+                self.op(if t.eql(.float(32)) { .f32_sqrt } else { .f64_sqrt });
                 try(.ok) self.set_value(n);
             },
 

@@ -1,5 +1,6 @@
 //! Arithmetic on whole numbers that says when a result doesn't fit, instead of
-//! stopping the program. Also what vectors need besides operators, and matrices.
+//! stopping the program. Also roots and angles, what vectors need besides operators, and
+//! matrices.
 
 /// `a + b`, or none if it doesn't fit. `+%` and `+|` always give a result.
 pub const add = fn(a: any, b: @TypeOf(a)) ?@TypeOf(a) {
@@ -50,6 +51,147 @@ const int_info = fn(comptime T: type) @TypeOf(@typeInfo(T)).Int {
     return info;
 };
 
+// ---- Roots and angles ----
+
+/// Half of a full turn, as an angle.
+pub const pi = 3.14159265358979323846;
+
+/// The square root, of a number or of each item of a vector. It is `nan` for a negative number.
+pub const sqrt = fn(x: any) @TypeOf(x) { return @sqrt(x); };
+
+/// The sine of an angle, or of each item of a vector. A full turn is `2 * pi`.
+pub const sin = fn(x: any) @TypeOf(x) { return wave(x, 0); };
+
+/// The cosine of an angle, or of each item of a vector. A full turn is `2 * pi`.
+pub const cos = fn(x: any) @TypeOf(x) { return wave(x, 1); };
+
+// These only use operators, and not what the system has. So a program gets the same
+// result everywhere, also while compiling.
+const wave = fn(x: any, comptime quarters: u64) @TypeOf(x) {
+    switch @typeInfo(@TypeOf(x)) {
+        .float(_) | .comptime_float => { return wave_of(@TypeOf(x), x, quarters); },
+        .vector(info) => {
+            if @typeInfo(info.child) != .float { @compileError("this needs decimal numbers, not " ++ @typeName(info.child)); }
+            var result = x;
+            for i in 0..info.len { result[i] = wave_of(info.child, x[i], quarters); }
+            return result;
+        },
+        _ => @compileError("this needs a decimal number, not " ++ @typeName(@TypeOf(x))),
+    }
+};
+
+// The sine of `x` and some quarters of a turn.
+const wave_of = fn(comptime T: type, x: T, comptime quarters: u64) T {
+    const angle = turned(T, x);
+    const quarter = angle.quarter +% quarters;
+    const result = if quarter & 1 == 0 { sine(T, angle.rest, angle.tail) } else { cosine(T, angle.rest, angle.tail) };
+    return @cast(T, if quarter & 2 == 0 { result } else { -result });
+};
+
+// An angle as quarters of a turn, of which only the last two bits count, and a rest of at
+// most an eighth. `tail` is what doesn't fit in `rest`.
+const Turned = struct { quarter: u64, rest: f64, tail: f64 };
+
+const turned = fn(comptime T: type, angle: T) Turned {
+    const x: f64 = angle;
+    const size = if x < 0 { -x } else { x };
+    if size <= 0.7853981633974483 { return .{ .quarter = 0, .rest = x, .tail = 0 }; }
+    // This is false for `nan` as well.
+    if !(size < 1000000) { return turned_far(x); }
+
+    // With a number this large, what comes after the point has no space and is rounded off.
+    const round = 6755399441055744.0;
+    const rounded = x * 0.6366197723675814 + round;
+    const quarter = @bitCast(u64, rounded);
+    const count = rounded - round;
+    // A quarter of a turn is the sum of these. The first ones have so few bits that
+    // multiplying them is exact.
+    const first = x - count * 1.5707963267341256;
+    if T == f32 { return .{ .quarter = quarter, .rest = first - count * 6.077100506506192e-11, .tail = 0 }; }
+    const second = count * 6.077100506303966e-11;
+    const third = count * 2.0222662487959506e-21;
+    const middle = first - second;
+    const rest = middle - third;
+    // So little is left that the numbers above don't have enough bits for it.
+    if rest < 0.000001 && rest > -0.000001 { return turned_far(x); }
+    return .{ .quarter = quarter, .rest = rest, .tail = ((first - middle) - second) + ((middle - rest) - third) };
+};
+
+// The same for any number, by multiplying with the bits of `2 / pi` that matter for it.
+const turned_far = fn(x: f64) Turned {
+    const bits = @bitCast(u64, x);
+    const exponent = bits >> 52 & 0x7ff;
+    // `inf` and `nan`
+    if exponent == 0x7ff { return .{ .quarter = 0, .rest = x - x, .tail = 0 }; }
+    const digits: u128 = bits & 0xfffffffffffff | 1 << 52;
+
+    // Everything before these bits only adds whole turns. There are 64 zeros at the start,
+    // and no number below 0.5 gets here.
+    const at = @cast(usize, exponent - 1013);
+    var parts: [3]u64 = undefined;
+    for *slot, i in parts, 0.. {
+        const both = @cast(u128, two_over_pi[at / 64 + i]) << 64 | two_over_pi[at / 64 + i + 1];
+        slot.* = @truncate(u64, both >> (64 - at % 64));
+    }
+    const low = digits * parts[2];
+    const middle = digits * parts[1] + (low >> 64);
+    const high = digits * parts[0] + (middle >> 64);
+
+    // The first two bits are the quarter. What follows is a part of one, and if it is
+    // more than half, this is less than the next quarter.
+    const whole = high << 64 | @truncate(u64, middle);
+    const part = whole << 2 | @truncate(u64, low) >> 62;
+    const is_less = part >> 127 == 1;
+    const quarter = @truncate(u64, whole >> 126) +% if is_less { 1 } else { 0 };
+    var left = if is_less { 0 -% part } else { part };
+    var shift: u64 = 0;
+    while left >> 127 == 0 { left <<= 1; shift += 1; }
+
+    // Times a quarter of a turn, as an integer and then as two numbers.
+    const product = (left >> 64) * 0xc90fdaa22168c234;
+    const rest = @cast(f64, product);
+    const tail = @cast(f64, @bitCast(i128, product -% @cast(u128, rest)));
+    const is_negative = is_less != (x < 0);
+    const scale = @bitCast(f64, (1023 - 127 - shift) << 52) * if is_negative { -1.0 } else { 1.0 };
+    return .{ .quarter = if x < 0 { 0 -% quarter } else { quarter }, .rest = rest * scale, .tail = tail * scale };
+};
+
+// The bits of `2 / pi` after the point, with 64 zeros in front.
+const two_over_pi: [21]u64 = .{
+    0x0000000000000000, 0xa2f9836e4e441529, 0xfc2757d1f534ddc0, 0xdb6295993c439041,
+    0xfe5163abdebbc561, 0xb7246e3a424dd2e0, 0x06492eea09d1921c, 0xfe1deb1cb129a73e,
+    0xe88235f52ebb4484, 0xe99c7026b45f7e41, 0x3991d639835339f4, 0x9c845f8bbdf9283b,
+    0x1ff897ffde05980f, 0xef2f118b5a0a6d1f, 0x6d367ecf27cb09b7, 0x4f463f669e5fea2d,
+    0x7527bac7ebe5f17b, 0x3d0739f78a5292ea, 0x6bfb5fb11f8d5d08, 0x56033046fc7b6bab,
+    0xf0cfbc209af4361d,
+};
+
+// The sine of `x + tail`, which is at most an eighth of a turn. This adds up
+// `x - x^3 / 3! + x^5 / 5! - ...` until the rest is too small to matter.
+const sine = fn(comptime T: type, x: f64, tail: f64) f64 {
+    const z = x * x;
+    // This also keeps the sign of -0.
+    if z < 1e-17 { return x; }
+    if T == f32 {
+        return x + x * z * (-0.16666666666666666 + z * (0.008333333333333333 + z * (-0.0001984126984126984 + z * (2.7557319223985893e-06 + z * (-2.505210838544172e-08)))));
+    }
+    const more = 0.008333333333333333 + z * (-0.0001984126984126984 + z * (2.7557319223985893e-06 + z * (-2.505210838544172e-08 + z * (1.6059043836821613e-10 + z * (-7.647163731819816e-13 + z * (2.8114572543455206e-15))))));
+    const cube = z * x;
+    return x - ((z * (0.5 * tail - cube * more) - tail) + cube * 0.16666666666666666);
+};
+
+// The cosine: `1 - x^2 / 2! + x^4 / 4! - ...`
+const cosine = fn(comptime T: type, x: f64, tail: f64) f64 {
+    const z = x * x;
+    if T == f32 {
+        return 1 - 0.5 * z + z * z * (0.041666666666666664 + z * (-0.001388888888888889 + z * (2.48015873015873e-05 + z * (-2.755731922398589e-07 + z * (2.08767569878681e-09)))));
+    }
+    const more = z * z * (0.041666666666666664 + z * (-0.001388888888888889 + z * (2.48015873015873e-05 + z * (-2.755731922398589e-07 + z * (2.08767569878681e-09 + z * (-1.1470745597729725e-11 + z * (4.779477332387385e-14)))))));
+    const half = 0.5 * z;
+    const most = 1 - half;
+    return most + (((1 - most) - half) + (more - x * tail));
+};
+
 // ---- Vectors ----
 
 pub const Vec2 = @Vector(2, f32);
@@ -66,6 +208,20 @@ pub const sum = fn(v: any) Item(@TypeOf(v)) {
 /// The sum of `a * b`. For two directions of length 1, it is 1 if they are the same, 0 if
 /// they are at a right angle and -1 if they are opposite.
 pub const dot = fn(a: any, b: @TypeOf(a)) Item(@TypeOf(a)) { return sum(a * b); };
+
+/// How long a vector is. `v.len` is something else: how many items it has.
+pub const length = fn(v: any) Item(@TypeOf(v)) { return @sqrt(length_sq(v)); };
+
+/// The length times itself. This is faster than `length`, and enough to find out which of
+/// two vectors is longer.
+pub const length_sq = fn(v: any) Item(@TypeOf(v)) { return dot(v, v); };
+
+/// How far two points are from each other.
+pub const distance = fn(a: any, b: @TypeOf(a)) Item(@TypeOf(a)) { return length(a - b); };
+
+/// A vector with the same direction and a length of 1. If all items are 0 there is no
+/// direction, and each item of the result is `nan`.
+pub const normalize = fn(v: any) @TypeOf(v) { return v / length(v); };
 
 /// A vector at a right angle to both, which have 3 items.
 pub const cross = fn(a: any, b: @TypeOf(a)) @TypeOf(a) {
@@ -187,6 +343,40 @@ test add {
     @expectEqual(add(almost, 6), .none);
 }
 
+test sqrt {
+    @expectEqual(sqrt(2.25), 1.5);
+    @expectEqual(sqrt(Vec2.{ 9, 16 }), .{ 3, 4 });
+}
+
+test sin {
+    // A point that goes around in a circle, after a quarter of a turn.
+    const angle: f32 = pi / 2;
+    const point: Vec2 = .{ cos(angle), sin(angle) };
+    @expect(distance(point, .{ 0, 1 }) < 0.00001);
+}
+
+test length {
+    const way: Vec3 = .{ 2, 3, 6 };
+    @expectEqual(length(way), 7);
+    @expectEqual(way.len, 3);
+}
+
+test length_sq {
+    const way: Vec2 = .{ 3, 4 };
+    // Whether it is shorter than 10.
+    @expect(length_sq(way) < 10.0 * 10.0);
+}
+
+test distance {
+    const from: Vec2 = .{ 1, 1 };
+    @expectEqual(distance(from, .{ 4, 5 }), 5);
+}
+
+test normalize {
+    const way: Vec2 = .{ 0, 5 };
+    @expectEqual(normalize(way), .{ 0, 1 });
+}
+
 test dot {
     const right: Vec3 = .{ 1, 0, 0 };
     const up: Vec3 = .{ 0, 1, 0 };
@@ -296,6 +486,37 @@ test "vectors" {
     const d: Vec3 = .{ -2, 0.5, 4 };
     const e = cross(c, d);
     @expect(dot(e, c) == 0 && dot(e, d) == 0 && all(e == -cross(d, c)));
+}
+
+// Checked with exact arithmetic. These are the closest numbers that there are.
+test "sin and cos" {
+    const angles: [_]f64 = .{ 0.5, 1, -3, 100, 1e6, 1e22, -1e300 };
+    const sines: [_]f64 = .{ 0.479425538604203, 0.8414709848078965, -0.1411200080598672, -0.5063656411097588, -0.34999350217129294, -0.8522008497671888, 0.8178819121159085 };
+    const cosines: [_]f64 = .{ 0.8775825618903728, 0.5403023058681398, -0.9899924966004454, 0.8623188722876839, 0.9367521275331447, 0.523214785395139, -0.5753861119575491 };
+    for x, a, b in angles, sines, cosines {
+        @expect(sin(x) == a && cos(x) == b);
+        @expect(sin(-x) == -a && cos(-x) == b);
+        const narrow = @cast(f32, x);
+        if @cast(f64, narrow) == x { @expect(sin(narrow) == @cast(f32, a) && cos(narrow) == @cast(f32, b)); }
+    }
+    // Of all `f64`, this is the closest one to a multiple of a quarter of a turn.
+    @expectEqual(cos(5.319372648326541e+255), -4.687165924254628e-19);
+    const zero: f64 = 0;
+    @expectEqual(@bitCast(u64, sin(-zero)), 1 << 63);
+    const none = sin(1 / zero);
+    @expect(none != none);
+    @expectEqual(comptime sin(@cast(f64, 1e22)), sin(@cast(f64, 1e22)));
+}
+
+test "lengths" {
+    const nothing = normalize(Vec2.{ 0, 0 });
+    @expect(nothing.x != nothing.x);
+    const way: @Vector(3, f64) = .{ 1, 2, 2 };
+    @expectEqual(length(way), 3);
+    @expectEqual(length_sq(@Vector(2, i32).{ 3, 4 }), 25);
+    @expectEqual(comptime distance(Vec2.{ 0, 0 }, .{ 3, 4 }), 5);
+    const none = sqrt(-way.x);
+    @expect(none != none);
 }
 
 test "matrices" {

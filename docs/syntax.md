@@ -599,6 +599,14 @@ if math.all(place == goal) { … }
   through a pointer or in a struct.
 - There are no loops over a vector, and no slices of one.
 
+`math.length(v)` is how long a vector is, since `v.len` is how many items it has. There are
+also `length_sq`, `distance` and `normalize`, which gives `nan` if all items are 0. They are
+functions and not methods, like everything else for vectors.
+
+`@sqrt` is part of the compiler, because processors have an instruction for it. `math.sin`
+and `math.cos` are written in Omen, so they give the same result on every system and while
+compiling.
+
 A matrix is a struct in `std.math`, made of columns. `m.apply(v)` is the matrix times a
 vector on its right, and `a.mul(b)` does `b` first. There is no `*` for it.
 

@@ -857,6 +857,7 @@ const Writer = struct {
             .not(operand) => return self.format("!{s}", .{try(.ok) self.value(operand)}),
             .bit_not(operand) => return self.format("({s})~{s}", .{ try(.ok) self.g.c_type(t), try(.ok) self.value(operand) }),
             .negate(operand) => return self.format("-{s}", .{try(.ok) self.value(operand)}),
+            .sqrt(operand) => return self.format("__builtin_sqrt{s}({s})", .{ if t.eql(.float(32)) { "f" } else { "" }, try(.ok) self.value(operand) }),
             .widen(operand) | .truncate(operand) | .ptr_cast(operand) => {
                 return self.format("({s}){s}", .{ try(.ok) self.g.c_type(t), try(.ok) self.value(operand) });
             },

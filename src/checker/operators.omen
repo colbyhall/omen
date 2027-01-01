@@ -277,6 +277,26 @@ const negative = fn(self: *Checker, span: Span, t: Type, value: Value) Checked(V
     return self.int_value(span, t, int_of(value).negate());
 };
 
+// `@sqrt(value)`
+pub const sqrt = fn(self: *Checker, span: Span, operand: *Node) Checked(*Node) {
+    const t = operand.type;
+    if t == .noreturn { return .ok(operand); }
+    const one = t.one();
+    if one != .float && one != .comptime_float {
+        const hint = if one.is_number() { "; convert it with '@cast' first" } else { "" };
+        return .err(self.fail(operand.span, "'@sqrt' needs a decimal number, found {s}{s}", .{ try(.ok) self.text_of(t), hint }));
+    }
+    const .some(known) = operand.constant() else { return self.node(span, t, .sqrt(operand)); };
+    if t == .vector { return each_item(self, span, t, known, root); }
+    return self.constant(span, t, try(.ok) root(self, span, t, known));
+};
+
+const root = fn(self: *Checker, span: Span, t: Type, value: Value) Checked(Value) {
+    const float = float_of(value);
+    if t == .comptime_float && float.value < 0 { return .err(self.fail(span, "a negative number has no square root", .{})); }
+    return .ok(.float(float.sqrt().round(t)));
+};
+
 // For `~`, and for `!` on a `bool`.
 const opposite = fn(self: *Checker, span: Span, t: Type, value: Value) Checked(Value) {
     if const .bool(b) = value { return .ok(.bool(!b)); }

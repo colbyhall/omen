@@ -124,6 +124,7 @@ pub const Step = struct {
         compare: struct { op: Compare, left: Ref, right: Ref },
         not: Ref,
         bit_not: Ref,
+        sqrt: Ref,
         // Only of floats.
         negate: Ref,
 

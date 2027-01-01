@@ -159,7 +159,7 @@ const main = fn() void {
 none is that small
 ```
 
-`std.math` also has `cross`, `sum`, `min`, `max` and `join`, and [matrices](../std/std.math.Matrix/) to turn and move vectors.
+`std.math` also has `length`, `distance`, `normalize`, `cross`, `sum`, `min`, `max` and `join`, and [matrices](../std/std.math.Matrix/) to turn and move vectors.
 
 Programs made with LLVM use the instructions of the processor for several numbers at once. Those exist for 2, 4, 8 or 16 items, so these lengths are the fastest.
 

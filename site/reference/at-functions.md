@@ -16,6 +16,7 @@ They work everywhere, without an `@import` for them. Your own names can't start 
 | `@tagName` | the name of a variant, as text |
 | `@variant` | what a variant holds, by its name |
 | `@splat` | fills an array or a vector with one value |
+| `@sqrt` | the square root |
 | `@field` | gets a field or a declaration by its name |
 | `@call` | calls a function with a tuple of arguments |
 | `@TypeOf` | the type of a value |
@@ -306,6 +307,29 @@ const main = fn() void {
 ```
 
 `value` is only worked out once. With `@splat(next())`, every place has the same number.
+
+### `@sqrt`
+
+```omen part
+@sqrt(value: any) @TypeOf(value)
+```
+
+The square root of a decimal number, or of each item of a [vector](#vectors).
+
+```omen
+const std = @import("std");
+
+const main = fn() void {
+    const sides: @Vector(2, f32) = .{ 2, 9 };
+    std.io.print("{d} {any}\n", .{ @sqrt(6.25), @sqrt(sides) });
+};
+```
+
+```output
+2.5 .{ 1.4142135, 3 }
+```
+
+A negative number gives `nan`. `std.math.sqrt` does the same. Next to it are `sin` and `cos`, which need nothing from the compiler.
 
 ### `@field`
 

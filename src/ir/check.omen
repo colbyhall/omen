@@ -168,7 +168,7 @@ const Checker = struct {
             },
             .not(operand) => self.expect(t.one() == .bool && self.type_of(operand).eql(t), "this only works on a 'bool'"),
             .bit_not(operand) => self.expect(t.one() == .int && self.type_of(operand).eql(t), "this only works on whole numbers"),
-            .negate(operand) => self.expect(t.one() == .float && self.type_of(operand).eql(t), "this only works on floats"),
+            .negate(operand) | .sqrt(operand) => self.expect(t.one() == .float && self.type_of(operand).eql(t), "this only works on floats"),
             .widen(operand) => {
                 const from = self.type_of(operand);
                 const is_right = if const .int(to) = t {

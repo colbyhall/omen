@@ -17,7 +17,7 @@ pub const Checked = struct { value: Ref, is_wrong: Ref };
 pub const math = fn(g: *Generator, f: *Function, op: Step.Math, int: Int, len: ?u64, left: Ref, right: Ref) Result(Checked) {
     if op == .mul && int.is_signed && int.bits == 128 { return multiply_wide(g, f, int, left, right); }
     const what = switch op { .add => "add", .sub => "sub", _ => "mul" };
-    const name = try(.ok) std.fmt.alloc(g.gpa, "llvm.{s}{s}.with.overflow.{s}", .{ if int.is_signed { "s" } else { "u" }, what, try(.ok) suffix(g, int.bits, len) });
+    const name = try(.ok) std.fmt.alloc(g.gpa, "llvm.{s}{s}.with.overflow.{s}", .{ if int.is_signed { "s" } else { "u" }, what, try(.ok) suffix(g, "i", int.bits, len) });
     var t = try(.ok) g.int_type(int);
     var bit = g.bit;
     if const .some(count) = len {
@@ -29,17 +29,17 @@ pub const math = fn(g: *Generator, f: *Function, op: Step.Math, int: Int, len: ?
     const result = try(.ok) f.call(known.type, known.ref, &.{ left, right }, .none);
     var is_wrong = f.part(result, 1);
     if len != .none {
-        const any_name = try(.ok) std.fmt.alloc(g.gpa, "llvm.vector.reduce.or.{s}", .{try(.ok) suffix(g, 1, len)});
+        const any_name = try(.ok) std.fmt.alloc(g.gpa, "llvm.vector.reduce.or.{s}", .{try(.ok) suffix(g, "i", 1, len)});
         const any_of = try(.ok) g.intrinsic(any_name, g.bit, &.{bit});
         is_wrong = try(.ok) f.call(any_of.type, any_of.ref, &.{is_wrong}, .none);
     }
     return .ok(.{ .value = f.part(result, 0), .is_wrong = is_wrong });
 };
 
-// What the name of one of LLVM's functions ends with: `i32`, or `v4i32` for a vector.
-pub const suffix = fn(g: *Generator, bits: u16, len: ?u64) Result([]const u8) {
-    const .some(count) = len else { return .ok(try(.ok) std.fmt.alloc(g.gpa, "i{d}", .{bits})); };
-    return .ok(try(.ok) std.fmt.alloc(g.gpa, "v{d}i{d}", .{ count, bits }));
+// What the name of one of LLVM's functions ends with: `i32`, `f32`, or `v4i32` for a vector.
+pub const suffix = fn(g: *Generator, kind: []const u8, bits: u16, len: ?u64) Result([]const u8) {
+    const .some(count) = len else { return .ok(try(.ok) std.fmt.alloc(g.gpa, "{s}{d}", .{ kind, bits })); };
+    return .ok(try(.ok) std.fmt.alloc(g.gpa, "v{d}{s}{d}", .{ count, kind, bits }));
 };
 
 // LLVM can call `__muloti4` for this, so it multiplies without the signs.

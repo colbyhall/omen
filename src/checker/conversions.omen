@@ -285,6 +285,7 @@ pub const Builtin = enum {
     embedFile,
     ptrCast,
     splat,
+    sqrt,
     panic,
     typeName,
     field,
@@ -376,6 +377,7 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
             return self.node(span, .noreturn, .panic(message));
         },
         .splat => return check_splat(self, span, args[0], expected),
+        .sqrt => return operators.sqrt(self, span, try(.ok) self.check_expr(args[0], .none)),
         .Struct => return self.check_make_type(span, .@"struct", .none, args[0]),
         .Union => return self.check_make_type(span, .@"union", .none, args[0]),
         .Enum => {
@@ -519,7 +521,7 @@ pub const cast_value = fn(self: *Checker, span: Span, from: Type, to: Type, valu
             return .ok(.float(to_float(to, int)));
         },
         .float(float) => {
-            if to == .float { return .ok(.float(float.round(to))); }
+            if to == .float || to == .comptime_float && float.is_finite() { return .ok(.float(float.round(to))); }
             const .some(whole) = Number.from_float(float.value) else {
                 return .err(self.fail(span, "this doesn't fit in {s}", .{try(.ok) self.text_of(to)}));
             };

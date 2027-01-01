@@ -250,6 +250,8 @@ pub const Value = union(enum) {
 
         pub const negate = fn(self: Float) Float { return .{ .value = -self.value, .narrow = -self.narrow }; };
 
+        pub const sqrt = fn(self: Float) Float { return .of(@sqrt(self.value)); };
+
         // As a value of type `t`.
         pub const round = fn(self: Float, t: Type) Float {
             const .float(bits) = t else { return self; };
@@ -534,6 +536,7 @@ pub const Node = struct {
         negate: *Node,
         not: *Node,
         bit_not: *Node,
+        sqrt: *Node,
         arithmetic: Binary,
         // `@tag`: which variant a union has.
         tag: *Node,

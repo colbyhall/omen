@@ -1,0 +1,25 @@
+// `@sqrt`, and numbers without a type from functions in `std.math`.
+const std = @import("std");
+const math = std.math;
+const show = @import("../show.omen").show;
+
+const root = fn(x: any) @TypeOf(x) { return @sqrt(x); };
+const id = fn(x: any) @TypeOf(x) { var copy = x; return copy; };
+
+const main = fn() void {
+    show(root(id(@cast(f32, 2)))); //= 1.4142135
+    show(root(id(@cast(f64, 2)))); //= 1.4142135623730951
+    show(root(id(@cast(f64, -0.0)))); //= -0
+    show(root(id(@cast(f64, -2)))); //= nan
+    show(root(id(math.Vec4.{ 1, 2, 3, 4 }))); //== .{ 1, 1.4142135, 1.7320508, 2 }
+    show(root(id(@Vector(3, f64).{ 1, 2, 3 }))); //== .{ 1, 1.4142135623730951, 1.7320508075688772 }
+    show(comptime root(math.Vec4.{ 1, 2, 3, 4 })); //== .{ 1, 1.4142135, 1.7320508, 2 }
+    show(comptime root(@cast(f32, 2))); //= 1.4142135
+
+    // These have no type either, so they fit both.
+    const narrow: f32 = math.sin(math.pi / 6) + math.sqrt(2.25);
+    const wide: f64 = @sqrt(2.0);
+    show(narrow); //= 2
+    show(wide); //= 1.4142135623730951
+    show(comptime @cast(@TypeOf(0.5), @cast(f64, 2.75))); //= 2.75
+};

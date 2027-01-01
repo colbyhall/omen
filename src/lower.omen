@@ -199,7 +199,7 @@ const Lowering = struct {
                 const is_hard = switch m.op { .div => vector.child == .int, .rem | .shift_left | .shift_right | .mul_saturate => true, _ => false };
                 is_hard || !has_step
             },
-            .compare(_) | .not(_) | .bit_not(_) | .negate(_) => !has_step,
+            .compare(_) | .not(_) | .bit_not(_) | .negate(_) | .sqrt(_) => !has_step,
             .cast(_) => true,
             _ => false,
         };
@@ -220,6 +220,7 @@ const Lowering = struct {
                 .not(operand) => .not(try(.ok) self.item_of(operand, i, span)),
                 .bit_not(operand) => .bit_not(try(.ok) self.item_of(operand, i, span)),
                 .negate(operand) => .negate(try(.ok) self.item_of(operand, i, span)),
+                .sqrt(operand) => .sqrt(try(.ok) self.item_of(operand, i, span)),
                 .cast(operand) => .cast(try(.ok) self.item_of(operand, i, span)),
                 _ => @panic("this isn't done item by item"),
             };
@@ -773,6 +774,7 @@ const Lowering = struct {
             },
             .not(operand) => return self.emit(.not(try(.ok) self.eval(operand)), t, span),
             .bit_not(operand) => return self.emit(.bit_not(try(.ok) self.eval(operand)), t, span),
+            .sqrt(operand) => return self.emit(.sqrt(try(.ok) self.eval(operand)), t, span),
             .arithmetic(binary) => {
                 const left = try(.ok) self.eval(binary.left);
                 return self.math(math_of(binary.op), left, try(.ok) self.eval(binary.right), t, span);

@@ -147,6 +147,7 @@ const Writer = struct {
             .not(operand) => try(.ok) self.with("not", &.{operand}),
             .bit_not(operand) => try(.ok) self.with("bit_not", &.{operand}),
             .negate(operand) => try(.ok) self.with("negate", &.{operand}),
+            .sqrt(operand) => try(.ok) self.with("sqrt", &.{operand}),
             .widen(operand) | .cast(operand) | .truncate(operand) | .bit_cast(operand) | .ptr_cast(operand) => {
                 try(.ok) self.with(@tagName(step.kind), &.{operand});
                 self.print(" to {s}", .{t});

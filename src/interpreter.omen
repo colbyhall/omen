@@ -538,6 +538,10 @@ const Interpreter = struct {
                 const .float(float) = try(.ok) self.value(operand) else { @panic("whole numbers are subtracted from 0"); };
                 self.set(.float(float.negate()));
             },
+            .sqrt(operand) => {
+                const .float(float) = try(.ok) self.value(operand) else { @panic("only decimal numbers have this"); };
+                self.set(.float(float.sqrt().round(t)));
+            },
 
             .widen(operand) | .cast(operand) => {
                 const from = self.type_of(operand);

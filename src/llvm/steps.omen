@@ -623,6 +623,14 @@ pub const Writer = struct {
                 return .ok(.one(f.binary(.one, try(.ok) self.one(operand), try(.ok) g.everywhere(t, all))));
             },
             .negate(operand) => return .ok(.one(f.negate(try(.ok) self.one(operand)))),
+            .sqrt(operand) => {
+                const .float(bits) = t.one() else { @panic("only decimal numbers have this"); };
+                const count: ?u64 = if const .vector(vector) = t { .some(vector.len) } else { .none };
+                const name = try(.ok) std.fmt.alloc(g.gpa, "llvm.sqrt.{s}", .{try(.ok) checked.suffix(g, "f", bits, count)});
+                const value_type = try(.ok) g.value_type(t);
+                const known = try(.ok) g.intrinsic(name, value_type, &.{value_type});
+                return .ok(.one(try(.ok) f.call(known.type, known.ref, &.{try(.ok) self.one(operand)}, .none)));
+            },
             .widen(operand) | .truncate(operand) | .ptr_cast(operand) => {
                 return .ok(.one(try(.ok) self.convert(try(.ok) self.one(operand), self.type_of(operand), t)));
             },
@@ -784,7 +792,7 @@ pub const Writer = struct {
             .add_saturate | .sub_saturate => {
                 const known_type = try(.ok) self.g.value_type(step.type);
                 const what = if op == .add_saturate { "add" } else { "sub" };
-                const name = try(.ok) std.fmt.alloc(self.g.gpa, "llvm.{s}{s}.sat.{s}", .{ sign_letter(int), what, try(.ok) checked.suffix(self.g, int.bits, len) });
+                const name = try(.ok) std.fmt.alloc(self.g.gpa, "llvm.{s}{s}.sat.{s}", .{ sign_letter(int), what, try(.ok) checked.suffix(self.g, "i", int.bits, len) });
                 const known = try(.ok) self.g.intrinsic(name, known_type, &.{ known_type, known_type });
                 return f.call(known.type, known.ref, &.{ left, right }, .none);
             },

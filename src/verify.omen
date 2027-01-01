@@ -66,7 +66,7 @@ const check = fn(checker: *Checker, node: *const Node, used: *Functions) Checked
         },
         .len(operand) | .ptr(operand) | .deref(operand) | .address(operand) | .array_to_slice(operand) |
         .to_const(operand) | .splat(operand) | .panic(operand) | .widen(operand) | .cast(operand) | .truncate(operand) | .bit_cast(operand) |
-        .negate(operand) | .not(operand) | .bit_not(operand) | .tag(operand) |
+        .negate(operand) | .not(operand) | .bit_not(operand) | .sqrt(operand) | .tag(operand) |
         .unexpected(operand) => return check(checker, operand, used),
         .arithmetic(binary) | .compare(binary) | .logical(binary) => {
             try(.ok) check(checker, binary.left, used);
