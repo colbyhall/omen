@@ -30,7 +30,7 @@ const int_of = typed.int_of;
 const slice_of = typed.slice_of;
 
 // Stops code that would never end.
-const max_rounds = 2000000;
+pub const max_rounds = 2000000;
 
 // The value of an expression. It is a mistake if that depends on something that is
 // only known once the program runs.

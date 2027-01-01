@@ -434,7 +434,7 @@ const check_body = fn(self: *Checker, label: ?[]const u8, loop: *typed.Loop, sou
 };
 
 // How often `comptime for` can repeat its body.
-const max_unrolled = 10000;
+pub const max_unrolled = 10000;
 
 // An input of a `comptime for`: items, or numbers from `first` on.
 const KnownInput = struct { type: Type, first: Number = .zero, items: ?typed.Value = .none, len: ?u128 };

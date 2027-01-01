@@ -155,7 +155,7 @@ pub const Entry = union(enum) {
 pub const Trace = struct { parent: ?*const Trace, span: Span, depth: u32 };
 
 // Deep enough for real programs, but stops ones that never end.
-const max_depth = 1000;
+pub const max_depth = 1000;
 
 const State = enum { waiting, working, done, failed };
 

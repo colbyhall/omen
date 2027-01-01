@@ -19,7 +19,9 @@ const std = @import("std");
 const Builtin = @import("../src/checker/conversions.omen").Builtin;
 const ast = @import("../src/ast.omen");
 const checker = @import("../src/checker.omen");
+const statements_ = @import("../src/checker/statements.omen");
 const html_ = @import("../src/docs/html.omen");
+const interpreter = @import("../src/interpreter.omen");
 const markdown = @import("../src/docs/markdown.omen");
 const parser = @import("../src/parser.omen");
 const tokenizer = @import("../src/tokenizer.omen");
@@ -40,7 +42,7 @@ pub const parts: [_]Part = .{
 pub const Part = struct { name: []const u8, chapters: []const []const u8 };
 
 // What the reference is about, in the order of the page. The others are still to come.
-pub const topics: [_][]const u8 = .{ "types", "operators", "statements", "functions", "at-functions" };
+pub const topics: [_][]const u8 = .{ "types", "operators", "statements", "functions", "comptime", "at-functions" };
 
 pub const Chapter = struct {
     // The name of its file, without `.md`.
@@ -499,6 +501,27 @@ test "the reference has every way to write a function" {
     }
     for name in &.{ "body", "type", "comptime", "any", "extern_", "export_" } { check_found(found.items, name); }
 }
+
+test "the reference has the limits of the compiler" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const page = @embedFile("reference/comptime.md");
+    for limit in &.{ @cast(u64, interpreter.max_rounds), checker.max_depth, statements_.max_unrolled } {
+        check_has(page, std.fmt.alloc(gpa, " | {s} |\n", .{with_commas(gpa, limit)}));
+    }
+}
+
+// 1000 is "1,000".
+const with_commas = fn(gpa: Allocator, number: u64) []const u8 {
+    const digits = std.fmt.alloc(gpa, "{d}", .{number});
+    var text: ArrayList(u8) = .empty;
+    for c, i in digits, 0.. {
+        if i > 0 && (digits.len - i) % 3 == 0 { text.append(gpa, ','); }
+        text.append(gpa, c);
+    }
+    return text.items;
+};
 
 test "the reference has every type with a name" {
     var arena: std.heap.Arena = .init(std.testing.gpa);
