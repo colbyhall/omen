@@ -1,6 +1,6 @@
 // Types: creating them, their fields, and how they are stored. See checker.omen.
 
-const std = @import("../old/library.omen");
+const std = @import("std");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
 const typed = @import("../typed.omen");
@@ -12,6 +12,7 @@ const Checker = checker.Checker;
 const Container = typed.Container;
 const ContainerSource = checker.ContainerSource;
 const HashMap = std.HashMap;
+const Result = std.mem.Result;
 const Scope = checker.Scope;
 const Span = ast.Span;
 const Type = typed.Type;
@@ -28,18 +29,18 @@ pub const Derived = union(enum) {
 };
 
 // Creates each pointer, slice, array and optional type only once.
-pub const derive = fn(self: *Checker, key: Derived) Type {
-    if const .some(known) = self.derived.get(key) { return known; }
+pub const derive = fn(self: *Checker, key: Derived) Checked(Type) {
+    if const .some(known) = self.derived.get(key) { return .ok(known); }
     const made: Type = switch key {
-        .pointer(p) => .pointer(self.create(p)),
-        .slice(p) => .slice(self.create(p)),
-        .many_pointer(p) => .many_pointer(self.create(p)),
-        .array(array) => .array(self.create(array)),
+        .pointer(p) => .pointer(try(.ok) self.create(p)),
+        .slice(p) => .slice(try(.ok) self.create(p)),
+        .many_pointer(p) => .many_pointer(try(.ok) self.create(p)),
+        .array(array) => .array(try(.ok) self.create(array)),
         .optional(child) => {
-            const fields = self.gpa.alloc(Container.Field, 2);
+            const fields = try(.ok) self.gpa.alloc(Container.Field, 2);
             fields[0] = .{ .name = "some", .type = child };
             fields[1] = .{ .name = "none", .type = .void, .tag_value = .of(1) };
-            .container(self.create(Container.{
+            .container(try(.ok) self.create(Container.{
                 .id = self.new_id(),
                 .name = "Option",
                 .kind = .@"union",
@@ -48,24 +49,24 @@ pub const derive = fn(self: *Checker, key: Derived) Type {
             }))
         },
     };
-    self.derived.put(self.gpa, key, made);
-    return made;
+    try(.ok) self.derived.put(self.gpa, key, made);
+    return .ok(made);
 };
 
 // The type of a function, also created only once.
-pub const function_type = fn(self: *Checker, params: []const Type, result: Type) Type {
+pub const function_type = fn(self: *Checker, params: []const Type, result: Type) Checked(Type) {
     next: for known in self.signatures.items {
         if known.params.len != params.len || !known.return_type.eql(result) { continue; }
         for a, b in known.params, params { if !a.eql(b) { continue :next; } }
-        return .function(known);
+        return .ok(.function(known));
     }
-    const signature = self.create(Type.Signature.{ .params = params, .return_type = result });
-    self.signatures.append(self.gpa, signature);
-    return .function(signature);
+    const signature = try(.ok) self.create(Type.Signature.{ .params = params, .return_type = result });
+    try(.ok) self.signatures.append(self.gpa, signature);
+    return .ok(.function(signature));
 };
 
 // Of what a string is.
-pub const string_type = fn(self: *Checker) Type { return self.derive(.slice(.{ .is_const = true, .child = Type.byte })); };
+pub const string_type = fn(self: *Checker) Checked(Type) { return self.derive(.slice(.{ .is_const = true, .child = Type.byte })); };
 
 // Whether values of this type only exist while compiling.
 pub const is_comptime_only = fn(self: *Checker, t: Type) Checked(bool) {
@@ -73,7 +74,7 @@ pub const is_comptime_only = fn(self: *Checker, t: Type) Checked(bool) {
     const result = try(.ok) find_comptime_only(self, &search, t);
     // This is asked for every expression, so remember it.
     if const .container(container) = t {
-        if result || search.is_certain { self.comptime_only.put(self.gpa, container, result); }
+        if result || search.is_certain { try(.ok) self.comptime_only.put(self.gpa, container, result); }
     }
     return .ok(result);
 };
@@ -96,7 +97,7 @@ const find_comptime_only = fn(self: *Checker, search: *Search, t: Type) Checked(
         .container(container) => {
             if const .some(known) = self.comptime_only.get(container) { return .ok(known); }
             if search.seen.contains(container) { return .ok(false); }
-            search.seen.put(self.gpa, container, true);
+            try(.ok) search.seen.put(self.gpa, container, true);
             if const .some(source) = self.sources.get(container) {
                 // While its own fields are being worked out, assume not. `verify` looks
                 // at everything again later.
@@ -130,8 +131,8 @@ pub const new_container = fn(self: *Checker, source: ast.Container, name: []cons
         .tagged_union => .@"union",
         .@"union" => return .err(self.unsupported(span, "unions without '(enum)' are")),
     };
-    const container = self.create(Container.{ .id = self.new_id(), .name = name, .kind = kind });
-    const scope = self.create(Scope.{
+    const container = try(.ok) self.create(Container.{ .id = self.new_id(), .name = name, .kind = kind });
+    const scope = try(.ok) self.create(Scope.{
         .parent = .some(self.context.scope),
         .container = .some(container),
         .is_broken = source.is_broken,
@@ -152,15 +153,15 @@ pub const new_container = fn(self: *Checker, source: ast.Container, name: []cons
         switch member {
             .declaration(d) => {
                 const .name(declared) = d.declaration.target else { @panic("only names are declared outside functions"); };
-                const declaration = self.create(checker.Declaration.{
+                const declaration = try(.ok) self.create(checker.Declaration.{
                     .source = d.declaration,
                     .is_pub = d.is_pub,
                     .name = declared,
                     .scope = scope,
                     .trace = trace,
                 });
-                const .ok = self.declare(d.declaration.span, declared, .global(declaration)) else { continue; };
-                if !is_lazy { self.declarations.append(self.gpa, declaration); }
+                if !try(.ok) checker.worked(self.declare(d.declaration.span, declared, .global(declaration))) { continue; }
+                if !is_lazy { try(.ok) self.declarations.append(self.gpa, declaration); }
             },
             .field(_) => {},
             .test_(t) => {
@@ -172,13 +173,13 @@ pub const new_container = fn(self: *Checker, source: ast.Container, name: []cons
                 };
                 if is_wanted { try(.ok) add_test(self, t.name, t.body, source, scope); }
             },
-            .broken(broken) => _ = self.declare(broken.span, broken.name, .broken),
-            .comptime_(block) => self.comptime_blocks.append(self.gpa, .{ .source = block, .scope = scope, .trace = trace }),
+            .broken(broken) => _ = try(.ok) checker.worked(self.declare(broken.span, broken.name, .broken)),
+            .comptime_(block) => try(.ok) self.comptime_blocks.append(self.gpa, .{ .source = block, .scope = scope, .trace = trace }),
         }
     }
-    const info = self.create(ContainerSource.{ .container = container, .source = source, .span = span, .scope = scope, .trace = trace });
-    self.containers.append(self.gpa, info);
-    self.sources.put(self.gpa, container, info);
+    const info = try(.ok) self.create(ContainerSource.{ .container = container, .source = source, .span = span, .scope = scope, .trace = trace });
+    try(.ok) self.containers.append(self.gpa, info);
+    try(.ok) self.sources.put(self.gpa, container, info);
     return .ok(.container(container));
 };
 
@@ -198,10 +199,10 @@ const add_test = fn(self: *Checker, name: *const ast.Expr, body: *ast.Block, aro
             _ = self.fail(name.span, "this file already has a test with this name", .{});
         }
     }
-    const function = self.create(typed.Function.{ .id = self.new_id(), .name = "test", .is_test = true });
-    self.add_body(function, body, scope);
-    self.tests.append(self.gpa, .{ .name = text, .function = function });
-    self.test_files.append(self.gpa, file);
+    const function = try(.ok) self.create(typed.Function.{ .id = self.new_id(), .name = "test", .is_test = true });
+    try(.ok) self.add_body(function, body, scope);
+    try(.ok) self.tests.append(self.gpa, .{ .name = text, .function = function });
+    try(.ok) self.test_files.append(self.gpa, file);
     return .ok;
 };
 
@@ -249,7 +250,7 @@ pub const resolve_fields = fn(self: *Checker, container: *Container, used_at: Sp
             const is_unsigned = if const .int(int) = t { !int.is_signed } else { false };
             if !is_unsigned {
                 const text = "a packed struct is stored as an unsigned integer, not as {s}";
-                return .err(self.fail(source.span, text, .{self.text_of(t)}));
+                return .err(self.fail(source.span, text, .{try(.ok) self.text_of(t)}));
             }
             if const .int(int) = t { container.backing = .some(int); }
         }
@@ -278,7 +279,7 @@ pub const resolve_fields = fn(self: *Checker, container: *Container, used_at: Sp
                 next_bit += try(.ok) packed_size(self, t.span, field.type);
                 if next_bit > backing.bits {
                     const text = "'{s}' doesn't fit: this needs {d} bits, but {s} has {d}";
-                    return .err(self.fail(source.span, text, .{ source.name, next_bit, self.text_of(.int(backing)), backing.bits }));
+                    return .err(self.fail(source.span, text, .{ source.name, next_bit, try(.ok) self.text_of(.int(backing)), backing.bits }));
                 }
             }
         }
@@ -289,7 +290,7 @@ pub const resolve_fields = fn(self: *Checker, container: *Container, used_at: Sp
                 .@"enum" => {
                     const value = try(.ok) self.check_expr(default, .none);
                     if value.type != .int && value.type != .comptime_int {
-                        return .err(self.fail(value.span, "expected a whole number, found {s}", .{self.text_of(value.type)}));
+                        return .err(self.fail(value.span, "expected a whole number, found {s}", .{try(.ok) self.text_of(value.type)}));
                     }
                     const .int(number) = try(.ok) self.value_of(value) else { @panic("expected a whole number"); };
                     next_value = .some(number);
@@ -301,20 +302,20 @@ pub const resolve_fields = fn(self: *Checker, container: *Container, used_at: Sp
             field.tag_value = number;
             for other in fields.items {
                 if other.tag_value.eql(number) {
-                    const names = .{ other.name, field.name, number.to_text(self.gpa) };
+                    const names = .{ other.name, field.name, try(.ok) number.to_text(self.gpa) };
                     return .err(self.fail(source.span, "'{s}' and '{s}' are both {s}", names));
                 }
             }
             next_value = number.add(.of(1));
         }
-        fields.append(self.gpa, field);
+        try(.ok) fields.append(self.gpa, field);
     }
 
     if container.kind != .@"struct" {
         container.tag = if const .some(tag) = info.source.tag_type {
             const t = try(.ok) self.type_value(tag);
             const .int(int) = t else {
-                return .err(self.fail(tag.span, "an enum is stored as an integer, not as {s}", .{self.text_of(t)}));
+                return .err(self.fail(tag.span, "an enum is stored as an integer, not as {s}", .{try(.ok) self.text_of(t)}));
             };
             int
         } else {
@@ -322,7 +323,7 @@ pub const resolve_fields = fn(self: *Checker, container: *Container, used_at: Sp
         };
         for field in fields.items {
             if !container.tag.fits(field.tag_value) {
-                const names = .{ field.tag_value.to_text(self.gpa), self.text_of(.int(container.tag)) };
+                const names = .{ try(.ok) field.tag_value.to_text(self.gpa), try(.ok) self.text_of(.int(container.tag)) };
                 return .err(self.fail(info.span, "{s} doesn't fit in {s}", names));
             }
         }
@@ -337,7 +338,7 @@ const packed_size = fn(self: *Checker, span: Span, t: Type) Checked(u16) {
     if const .container(container) = t { try(.ok) self.resolve_fields(container, span); }
     if const .some(count) = t.bit_count() { return .ok(count); }
     const text = "a packed struct can't hold {s}, only 'bool', integers, enums and packed structs";
-    return .err(self.fail(span, text, .{self.text_of(t)}));
+    return .err(self.fail(span, text, .{try(.ok) self.text_of(t)}));
 };
 
 // The smallest type that has room for the number of every variant.
@@ -370,10 +371,10 @@ pub const check_finite = fn(self: *Checker, seen: *HashMap(*const Container, boo
                 if is_fine { return .ok; }
                 return .err(self.fail(from.span, "'{s}' contains itself; use a pointer", .{from.container.name}));
             }
-            seen.put(self.gpa, container, false);
+            try(.ok) seen.put(self.gpa, container, false);
             const source = if const .some(source) = self.sources.get(container) { source } else { from };
             for field in container.fields { try(.ok) check_finite(self, seen, source, field.type); }
-            seen.put(self.gpa, container, true);
+            try(.ok) seen.put(self.gpa, container, true);
             return .ok;
         },
         _ => return .ok,
@@ -404,12 +405,12 @@ const layout_of = fn(self: *Checker, span: Span, t: Type) Checked(Size) {
             // C has no arrays of length 0.
             const count = if array.len == 0 { 1 } else { array.len };
             const size = if const .some(size) = std.math.mul(child.size, count) { size } else { too_big(self) };
-            if size >= too_big(self) { return .err(self.fail(span, "{s} is too big", .{self.text_of(t)})); }
+            if size >= too_big(self) { return .err(self.fail(span, "{s} is too big", .{try(.ok) self.text_of(t)})); }
             return .ok(.{ .size = size, .alignment = child.alignment });
         },
         .container(container) => return container_layout(self, span, t, container),
         .void | .noreturn | .type | .any | .generic_function | .comptime_int | .comptime_float => {
-            return .err(self.fail(span, "{s} isn't stored anywhere, so it has no size", .{self.text_of(t)}));
+            return .err(self.fail(span, "{s} isn't stored anywhere, so it has no size", .{try(.ok) self.text_of(t)}));
         },
     }
 };
@@ -426,7 +427,7 @@ const container_layout = fn(self: *Checker, span: Span, t: Type, container: *Con
         const .some(size) = known else { return .err(self.fail(span, "'{s}' contains itself; use a pointer", .{container.name})); };
         return .ok(size);
     }
-    self.sizes.put(self.gpa, container, .none);
+    try(.ok) self.sizes.put(self.gpa, container, .none);
     defer(.err(_)) _ = self.sizes.remove(container);
 
     const is_union = container.kind == .@"union";
@@ -437,7 +438,7 @@ const container_layout = fn(self: *Checker, span: Span, t: Type, container: *Con
         const one = try(.ok) layout_of(self, span, field.type);
         alignment = std.algo.max(alignment, one.alignment);
         size = if is_union { std.algo.max(size, one.size) } else { align(size, one.alignment) + one.size };
-        if size >= too_big(self) { return .err(self.fail(span, "{s} is too big", .{self.text_of(t)})); }
+        if size >= too_big(self) { return .err(self.fail(span, "{s} is too big", .{try(.ok) self.text_of(t)})); }
     }
     size = align(std.algo.max(size, 1), alignment);
     if is_union {
@@ -447,7 +448,7 @@ const container_layout = fn(self: *Checker, span: Span, t: Type, container: *Con
         size = align(size, alignment);
     }
     const result: Size = .{ .size = size, .alignment = alignment };
-    self.sizes.put(self.gpa, container, .some(result));
+    try(.ok) self.sizes.put(self.gpa, container, .some(result));
     return .ok(result);
 };
 
@@ -457,9 +458,9 @@ const align = fn(size: u64, alignment: u64) u64 { return (size + (alignment - 1)
 // How C stores a type that the program looks at. C has to confirm it.
 pub const used_layout = fn(self: *Checker, span: Span, t: Type) Checked(Size) {
     if try(.ok) self.is_comptime_only(t) {
-        return .err(self.fail(span, "{s} only exists while compiling, so it has no size", .{self.text_of(t)}));
+        return .err(self.fail(span, "{s} only exists while compiling, so it has no size", .{try(.ok) self.text_of(t)}));
     }
     const layout = try(.ok) layout_of(self, span, t);
-    self.layouts.append(self.gpa, .{ .type = t, .size = layout.size, .alignment = layout.alignment });
+    try(.ok) self.layouts.append(self.gpa, .{ .type = t, .size = layout.size, .alignment = layout.alignment });
     return .ok(layout);
 };

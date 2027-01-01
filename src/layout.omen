@@ -1,12 +1,13 @@
 // How types are stored: the size of each, and where the fields are. It is the same as in
 // C.
 
-const std = @import("old/library.omen");
+const std = @import("std");
 const Number = @import("number.omen").Number;
 const typed = @import("typed.omen");
 const Allocator = std.mem.Allocator;
 const Container = typed.Container;
 const HashMap = std.HashMap;
+const Result = std.mem.Result;
 const Type = typed.Type;
 const Value = typed.Value;
 
@@ -21,54 +22,55 @@ pub const Layouts = struct {
     pointer_size: u64,
     shapes: HashMap(*const Container, Shape) = .empty,
 
-    pub const of = fn(self: *Layouts, t: Type) Layout {
+    pub const of = fn(self: *Layouts, t: Type) Result(Layout) {
         const same = fn(size: u64) Layout { return .{ .size = size, .alignment = size }; };
         switch t {
-            .void | .noreturn => return .{ .size = 0, .alignment = 1 },
-            .int(int) => return same(int.bits / 8),
-            .float(bits) => return same(bits / 8),
-            .bool => return same(1),
-            .pointer(_) | .many_pointer(_) | .function(_) => return same(self.pointer_size),
-            .slice(_) => return .{ .size = self.pointer_size * 2, .alignment = self.pointer_size },
+            .void | .noreturn => return .ok(.{ .size = 0, .alignment = 1 }),
+            .int(int) => return .ok(same(int.bits / 8)),
+            .float(bits) => return .ok(same(bits / 8)),
+            .bool => return .ok(same(1)),
+            .pointer(_) | .many_pointer(_) | .function(_) => return .ok(same(self.pointer_size)),
+            .slice(_) => return .ok(.{ .size = self.pointer_size * 2, .alignment = self.pointer_size }),
             .array(array) => {
-                const child = self.of(array.child);
+                const child = try(.ok) self.of(array.child);
                 // C has no arrays of length 0.
-                return .{ .size = child.size * if array.len == 0 { 1 } else { array.len }, .alignment = child.alignment };
+                return .ok(.{ .size = child.size * if array.len == 0 { 1 } else { array.len }, .alignment = child.alignment });
             },
             .container(container) => {
-                if t.is_nullable() { return same(self.pointer_size); }
+                if t.is_nullable() { return .ok(same(self.pointer_size)); }
                 if container.kind == .@"enum" { return self.of(.int(container.tag)); }
                 if const .some(int) = container.backing { return self.of(.int(int)); }
-                return self.shape_of(container).layout;
+                return .ok((try(.ok) self.shape_of(container)).layout);
             },
             .comptime_int | .comptime_float | .type | .any | .generic_function => @panic("this type only exists while compiling"),
         }
     };
 
     // Of a field in a struct, or the value of a union.
-    pub const offset_of = fn(self: *Layouts, t: Type, index: u32) u64 {
+    pub const offset_of = fn(self: *Layouts, t: Type, index: u32) Result(u64) {
         const .container(container) = t else { @panic("only structs and unions have fields"); };
-        return self.shape_of(container).offsets[index];
+        return .ok((try(.ok) self.shape_of(container)).offsets[index]);
     };
 
     // Stops if the checker thinks that a type is stored in another way.
-    pub const confirm = fn(self: *Layouts, layouts: []const typed.Layout) void {
+    pub const confirm = fn(self: *Layouts, layouts: []const typed.Layout) Result(void) {
         for layout in layouts {
-            const known = self.of(layout.type);
+            const known = try(.ok) self.of(layout.type);
             if known.size != layout.size || known.alignment != layout.alignment { @panic("the checker has another layout"); }
         }
+        return .ok;
     };
 
-    const shape_of = fn(self: *Layouts, container: *const Container) Shape {
-        if const .some(known) = self.shapes.get(container) { return known; }
-        const offsets = self.gpa.alloc(u64, container.fields.len);
+    const shape_of = fn(self: *Layouts, container: *const Container) Result(Shape) {
+        if const .some(known) = self.shapes.get(container) { return .ok(known); }
+        const offsets = try(.ok) self.gpa.alloc(u64, container.fields.len);
         var size: u64 = 0;
         var alignment: u64 = 1;
         const is_union = container.kind == .@"union";
         for field, *offset in container.fields, offsets {
             offset.* = 0;
             if field.type == .void { continue; }
-            const one = self.of(field.type);
+            const one = try(.ok) self.of(field.type);
             alignment = std.algo.max(alignment, one.alignment);
             if is_union {
                 size = std.algo.max(size, one.size);
@@ -86,8 +88,8 @@ pub const Layouts = struct {
             size = align(start + size, alignment);
         }
         const shape: Shape = .{ .layout = .{ .size = size, .alignment = alignment }, .offsets = offsets };
-        self.shapes.put(self.gpa, container, shape);
-        return shape;
+        try(.ok) self.shapes.put(self.gpa, container, shape);
+        return .ok(shape);
     };
 };
 

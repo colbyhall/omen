@@ -1,28 +1,30 @@
 // Prints the syntax tree as nested lists, for debugging and tests. Anything with a
 // body goes over several lines; everything else stays on one.
 
-const std = @import("old/library.omen");
+const std = @import("std");
 const ast = @import("ast.omen");
+const Output = @import("output.omen").Output;
 const text_of = @import("tokenizer.omen").text_of;
 const Allocator = std.mem.Allocator;
+const Result = std.mem.Result;
 
-// One line or more for each member. `doc` is about the whole file. Free it with `gpa`.
-pub const file = fn(gpa: Allocator, container: ast.Container, doc: []const u8) []const u8 {
-    var dumper: Dumper = .{ .gpa = gpa };
+// One line or more for each member. `doc` is about the whole file. Nothing is freed, so
+// `gpa` should be an arena.
+pub const file = fn(gpa: Allocator, container: ast.Container, doc: []const u8) Result([]const u8) {
+    var dumper: Dumper = .{ .out = .{ .gpa = gpa } };
     dumper.doc(doc);
     for member in container.members {
         dumper.member(member);
         dumper.add("\n");
     }
-    return dumper.text.to_slice(gpa);
+    return dumper.out.bytes();
 };
 
 const Dumper = struct {
-    gpa: Allocator,
-    text: std.ArrayList(u8) = .empty,
+    out: Output,
     depth: usize = 0,
 
-    pub const add = fn(self: *Dumper, bytes: []const u8) void { self.text.append_slice(self.gpa, bytes); };
+    pub const add = fn(self: *Dumper, bytes: []const u8) void { self.out.add(bytes); };
 
     const print = fn(self: *Dumper, comptime format: []const u8, args: any) void {
         std.fmt.write(self, format, args);

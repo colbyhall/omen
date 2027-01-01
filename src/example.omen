@@ -1,7 +1,7 @@
 // Compiles one example from the docs. It is the test that it came from, in the file that
 // it is in, so it can use every name there. Only its body may be another one.
 
-const std = @import("old/library.omen");
+const std = @import("std");
 const checker = @import("checker.omen");
 const files_ = @import("files.omen");
 const parser = @import("parser.omen");
@@ -20,24 +20,22 @@ pub const Error = union(enum) {
     // There is no test here, so whoever asked has another version of the file.
     not_there,
     mistakes: []const parser.Diagnostic,
+    out_of_memory,
 };
 
 // The first line of `body` is the one after the `{`. Nothing may be in `files` yet, but
 // `contents` can have what isn't on the disk.
 pub const check = fn(gpa: Allocator, files: *Files, place: Place, body: []const u8) std.Result(typed.Program, Error) {
-    const .some(source) = files.read(place.path) else { return .err(.not_there); };
+    const .some(source) = try(.ok) files.read(place.path) else { return .err(.not_there); };
     if place.end > source.len || place.end < 2 || place.start > place.end - 2 { return .err(.not_there); }
     if source[place.start] != '{' || source[place.end - 1] != '}' { return .err(.not_there); }
 
-    const changed = std.fmt.alloc(gpa, "{s}\n{s}\n{s}", .{ source[0..place.start + 1], body, source[place.end - 1..] });
-    files.contents.put(files.gpa, place.path, .some(changed));
+    const changed = try(.ok) std.fmt.alloc(gpa, "{s}\n{s}\n{s}", .{ source[0..place.start + 1], body, source[place.end - 1..] });
+    try(.ok) files.contents.put(files.gpa, place.path, .some(changed));
     files.for_tests = true;
     files.example = .some(.{ .path = place.path, .start = place.start });
-    if files.add(place.path, changed) == .none { return .err(.not_there); }
-    return switch checker.check(gpa, files) {
-        .ok(program) => .ok(program),
-        .err(mistakes) => .err(.mistakes(mistakes)),
-    };
+    if try(.ok) files.add(place.path, changed) == .none { return .err(.not_there); }
+    return .ok(try(.ok) checker.check(gpa, files));
 };
 
 // ---- Tests ----
@@ -58,7 +56,7 @@ const place_in = fn(source: []const u8) Place {
 
 const check_zoo = fn(gpa: Allocator, place: Place, body: []const u8) std.Result(typed.Program, Error) {
     var files: Files = .{ .gpa = gpa };
-    files.contents.put(gpa, "zoo.omen", .some(zoo));
+    try(.ok) files.contents.put(gpa, "zoo.omen", .some(zoo));
     return check(gpa, &files, place, body);
 };
 

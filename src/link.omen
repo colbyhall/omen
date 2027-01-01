@@ -1,7 +1,7 @@
 // Makes a program from LLVM's bitcode, with LLVM's linker. That also turns the bitcode into
 // code for the processor.
 
-const std = @import("old/library.omen");
+const std = @import("std");
 const builtin = @import("builtin");
 const build = @import("build.omen");
 const files = @import("files.omen");
@@ -14,6 +14,7 @@ const mem = std.mem;
 const Allocator = mem.Allocator;
 const ArrayList = std.ArrayList;
 const stop = build.stop;
+const Result = std.mem.Result;
 
 pub const Input = struct {
     program_path: []const u8,
@@ -29,30 +30,32 @@ pub const Input = struct {
 pub var inside: ?fn(arguments: [*]const [*]const u8, count: usize) i32 = .none;
 
 // Returns whether it worked. If not, the linker has said why.
-pub const program = fn(gpa: Allocator, input: Input) bool {
+pub const program = fn(gpa: Allocator, input: Input) Result(bool) {
     var linking: Linking = .{ .gpa = gpa, .input = input };
-    linking.sort_given();
+    try(.ok) linking.sort_given();
     const arguments = switch builtin.os {
-        .macos => macos.arguments(&linking),
-        .linux => linux.arguments(&linking, .{ .arch = Target.host.arch }),
+        .macos => try(.ok) macos.arguments(&linking),
+        .linux => try(.ok) linux.arguments(&linking, .{ .arch = Target.host.arch }),
         .web => @compileError("the web has no linker"),
     };
     if const .some(lld) = inside {
         // C wants a zero after each.
-        const all = gpa.alloc([*]const u8, arguments.len);
-        for *to, argument in all, arguments { to.* = std.fmt.alloc(gpa, "{s}\0", .{argument}).ptr; }
+        const all = try(.ok) gpa.alloc([*]const u8, arguments.len);
+        for *to, argument in all, arguments { to.* = (try(.ok) std.fmt.alloc(gpa, "{s}\0", .{argument})).ptr; }
         std.io.flush();
-        return lld(all.ptr, all.len) == 0;
+        return .ok(lld(all.ptr, all.len) == 0);
     }
     const .ok(ended) = process.run(arguments, .{}) else .err(problem) {
         const how = if builtin.os == .macos { "With Homebrew: brew install lld@21" } else { "It is in the package 'lld'" };
         stop(1, "can't run '{s}': {any}\n'--llvm' needs LLVM's linker, version 21. {s}\n", .{ arguments[0], problem, how });
     };
-    return succeeded(ended);
+    return .ok(succeeded(ended));
 };
 
 // The one inside only looks at the name, which says what system it is for.
-pub const linker = fn(gpa: Allocator, name: []const u8) []const u8 { return if inside == .none { build.tool(gpa, name) } else { name }; };
+pub const linker = fn(gpa: Allocator, name: []const u8) Result([]const u8) {
+    return if inside == .none { build.tool(gpa, name) } else { .ok(name) };
+};
 
 // A library, or a framework of macOS, on the command line.
 pub const Library = struct { name: []const u8, is_framework: bool };
@@ -73,7 +76,7 @@ pub const Linking = struct {
     has_objects: bool = false,
 
     // They are written as for a C compiler.
-    pub const sort_given = fn(self: *Linking) void {
+    pub const sort_given = fn(self: *Linking) Result(void) {
         const gpa = self.gpa;
         const given = self.input.given;
         var i: usize = 0;
@@ -83,16 +86,16 @@ pub const Linking = struct {
             // Most can have a space before their value or not.
             const next: ?[]const u8 = if i < given.len { .some(given[i]) } else { .none };
             if !string.starts_with(one, "-") {
-                if ends_with_any(one, ".c .m .cc .cpp .cxx .mm .s .S") { self.sources.append(gpa, one); continue; }
+                if ends_with_any(one, ".c .m .cc .cpp .cxx .mm .s .S") { try(.ok) self.sources.append(gpa, one); continue; }
                 if ends_with_any(one, ".o .a") { self.has_objects = true; }
-                self.arguments.append(gpa, .other(one));
+                try(.ok) self.arguments.append(gpa, .other(one));
             } else if mem.eql(u8, one, "-framework") {
                 const .some(name) = next else { stop(2, "there has to be a name after '-framework'\n", .{}); };
                 i += 1;
-                self.arguments.append(gpa, .library(.{ .name = name, .is_framework = true }));
+                try(.ok) self.arguments.append(gpa, .library(.{ .name = name, .is_framework = true }));
             } else if string.starts_with(one, "-Wl,") {
                 var parts = string.split(one["-Wl,".len..], ",");
-                while const .some(part) = parts.next() { self.arguments.append(gpa, .other(part)); }
+                while const .some(part) = parts.next() { try(.ok) self.arguments.append(gpa, .other(part)); }
             } else if string.starts_with(one, "-l") || string.starts_with(one, "-L") || string.starts_with(one, "-F") {
                 var value = one[2..];
                 if value.len == 0 {
@@ -101,57 +104,60 @@ pub const Linking = struct {
                     i += 1;
                 }
                 if one[1] == 'l' {
-                    self.arguments.append(gpa, .library(.{ .name = value, .is_framework = false }));
+                    try(.ok) self.arguments.append(gpa, .library(.{ .name = value, .is_framework = false }));
                     continue;
                 }
                 const folders = if one[1] == 'L' { &self.library_folders } else { &self.framework_folders };
-                folders.append(gpa, value);
-                self.arguments.append(gpa, .other(std.fmt.alloc(gpa, "{s}{s}", .{ one[0..2], value })));
+                try(.ok) folders.append(gpa, value);
+                try(.ok) self.arguments.append(gpa, .other(try(.ok) std.fmt.alloc(gpa, "{s}{s}", .{ one[0..2], value })));
             } else if mem.eql(u8, one, "-pthread") {
-                self.for_c.append(gpa, one);
-                self.arguments.append(gpa, .library(.{ .name = "pthread", .is_framework = false }));
+                try(.ok) self.for_c.append(gpa, one);
+                try(.ok) self.arguments.append(gpa, .library(.{ .name = "pthread", .is_framework = false }));
             } else if is_for_c(one) {
-                self.for_c.append(gpa, one);
+                try(.ok) self.for_c.append(gpa, one);
                 if one.len == 2 && (one[1] == 'I' || one[1] == 'D' || one[1] == 'U') {
                     const .some(value) = next else { stop(2, "there has to be a value after '{s}'\n", .{one}); };
-                    self.for_c.append(gpa, value);
+                    try(.ok) self.for_c.append(gpa, value);
                     i += 1;
                 }
             } else {
-                self.arguments.append(gpa, .other(one));
+                try(.ok) self.arguments.append(gpa, .other(one));
             }
         }
-        if self.sources.items.len > 0 { return; }
+        if self.sources.items.len > 0 { return .ok; }
         for one in self.for_c.items {
             if !string.starts_with(one, "-") || is_about_library(one) { continue; }
             stop(2, "'{s}' is for code in C, and there is none; with '--c', all of the program is\n", .{one});
         }
+        return .ok;
     };
 
     // Whether some of it is from a C compiler.
     pub const has_c = fn(self: *const Linking) bool { return self.sources.items.len > 0 || self.has_objects; };
 
     // How much LLVM should optimise.
-    pub const add_level = fn(self: *const Linking, to: *ArrayList([]const u8)) void {
+    pub const add_level = fn(self: *const Linking, to: *ArrayList([]const u8)) Result(void) {
         const level = if self.input.is_release { "2" } else { "0" };
-        to.append_slice(self.gpa, &.{ std.fmt.alloc(self.gpa, "--lto-O{s}", .{level}), std.fmt.alloc(self.gpa, "--lto-CGO{s}", .{level}) });
+        try(.ok) to.append(self.gpa, try(.ok) std.fmt.alloc(self.gpa, "--lto-O{s}", .{level}));
+        return to.append(self.gpa, try(.ok) std.fmt.alloc(self.gpa, "--lto-CGO{s}", .{level}));
     };
 
     // Compiles the files in C. `options` are always the same for a system.
-    pub const compile_c = fn(self: *const Linking, to: *ArrayList([]const u8), options: []const []const u8) void {
+    pub const compile_c = fn(self: *const Linking, to: *ArrayList([]const u8), options: []const []const u8) Result(void) {
         const gpa = self.gpa;
         for source in self.sources.items {
-            const object = std.fmt.alloc(gpa, "{s}-{s}.o", .{ self.input.program_path, files.base_name(source) });
+            const object = try(.ok) std.fmt.alloc(gpa, "{s}-{s}.o", .{ self.input.program_path, files.base_name(source) });
             var all: ArrayList([]const u8) = .empty;
             // Warnings are about code that isn't from here, just as when all of it is C.
-            all.append_slice(gpa, &.{ "cc", "-w", if self.input.is_release { "-O2" } else { "-O0" } });
-            all.append_slice(gpa, options);
-            all.append_slice(gpa, self.for_c.items);
-            all.append_slice(gpa, &.{ "-c", source, "-o", object });
+            try(.ok) all.append_slice(gpa, &.{ "cc", "-w", if self.input.is_release { "-O2" } else { "-O0" } });
+            try(.ok) all.append_slice(gpa, options);
+            try(.ok) all.append_slice(gpa, self.for_c.items);
+            try(.ok) all.append_slice(gpa, &.{ "-c", source, "-o", object });
             const .ok(ended) = process.run(all.items, .{}) else .err(problem) { stop(1, "can't run the C compiler 'cc': {any}\n", .{problem}); };
             if !succeeded(ended) { stop(1, "the C compiler rejected {s}\n", .{source}); }
-            to.append(gpa, object);
+            try(.ok) to.append(gpa, object);
         }
+        return .ok;
     };
 };
 

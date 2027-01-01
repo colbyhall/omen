@@ -1,7 +1,7 @@
 // Runs something with a lot of stack, since nested code can go deeper than the normal
 // stack has room for.
 
-const std = @import("old/library.omen");
+const std = @import("std");
 
 const Run = fn(data: ?*void) ?*void;
 

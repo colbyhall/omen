@@ -9,7 +9,7 @@
 // The parts that check something are in the folder checker/, by topic. They are
 // functions of `Checker` like the ones here.
 
-const std = @import("old/library.omen");
+const std = @import("std");
 const ast = @import("ast.omen");
 const files_ = @import("files.omen");
 const parser = @import("parser.omen");
@@ -31,6 +31,7 @@ const mem = std.mem;
 const Allocator = mem.Allocator;
 const ArrayList = std.ArrayList;
 const HashMap = std.HashMap;
+const Result = mem.Result;
 const Diagnostic = parser.Diagnostic;
 const File = files_.File;
 const Files = files_.Files;
@@ -39,38 +40,51 @@ const Span = ast.Span;
 const Type = typed.Type;
 const Value = typed.Value;
 
-// What is wrong is already in the list of messages.
-pub const Failed = enum { failed };
+// Why checking can't go on. For `failed`, what is wrong is already in the list of messages.
+pub const Failed = union(enum) { failed, out_of_memory };
 
 // For what the compiler looks up by itself.
 const nowhere: Span = .{ .start = 0, .end = 0 };
 
 pub const Checked = fn(comptime T: type) type { return std.Result(T, Failed); };
 
+// For where checking goes on after a mistake. Says whether there was none.
+pub const worked = fn(result: Checked(void)) Result(bool) {
+    return switch result {
+        .ok => .ok(true),
+        .err(.failed) => .ok(false),
+        .err(.out_of_memory) => .err(.out_of_memory),
+    };
+};
+
+pub const Problem = union(enum) { mistakes: []const Diagnostic, out_of_memory };
+
 // Checks the first file and whatever it imports. If there are mistakes, this returns
 // all of them.
-pub const check = fn(gpa: Allocator, files: *Files) std.Result(typed.Program, []const Diagnostic) {
-    const root = gpa.create(Scope);
+pub const check = fn(gpa: Allocator, files: *Files) std.Result(typed.Program, Problem) {
+    const root = try(.ok) gpa.create(Scope);
     root.* = .{ .parent = .none };
     const usize_type = Type.usize_of(files.target.pointer_size() * 8);
     var checker: Checker = .{
         .gpa = gpa,
         .files = files,
-        .built_in = built_in_types(gpa, usize_type),
+        .built_in = try(.ok) built_in_types(gpa, usize_type),
         .usize_type = usize_type,
         .root = root,
         .context = .{ .scope = root },
     };
-    const .ok(program) = checker.program() else .err(_) {
-        // Things are checked as they are needed, but mistakes read best in order.
-        const comes_first = fn(a: Diagnostic, b: Diagnostic) bool { return a.span.start < b.span.start; };
-        std.algo.sort_stable_by(gpa, checker.diagnostics.items, comes_first);
-        return .err(checker.diagnostics.items);
-    };
-    return .ok(program);
+    switch checker.program() {
+        .ok(program) => return .ok(program),
+        .err(.out_of_memory) => return .err(.out_of_memory),
+        .err(.failed) => {},
+    }
+    // Things are checked as they are needed, but mistakes read best in order.
+    const comes_first = fn(a: Diagnostic, b: Diagnostic) bool { return a.span.start < b.span.start; };
+    try(.ok) std.algo.sort_stable_by(gpa, checker.diagnostics.items, comes_first);
+    return .err(.mistakes(checker.diagnostics.items));
 };
 
-pub const built_in_types = fn(gpa: Allocator, usize_type: Type) HashMap([]const u8, Type) {
+pub const built_in_types = fn(gpa: Allocator, usize_type: Type) Result(HashMap([]const u8, Type)) {
     const .int(size) = usize_type else { @panic("a size is a whole number"); };
     const Named = struct { name: []const u8, type: Type };
     const all: [_]Named = .{
@@ -95,8 +109,8 @@ pub const built_in_types = fn(gpa: Allocator, usize_type: Type) HashMap([]const 
         .{ .name = "any", .type = .any },
     };
     var map: HashMap([]const u8, Type) = .empty;
-    for one in all { map.put(gpa, one.name, one.type); }
-    return map;
+    for one in all { try(.ok) map.put(gpa, one.name, one.type); }
+    return .ok(map);
 };
 
 pub const Scope = struct {
@@ -378,9 +392,13 @@ pub const Checker = struct {
     // ---- Helpers ----
 
     pub const fail = fn(self: *Checker, span: Span, comptime format: []const u8, args: any) Failed {
-        const message = std.fmt.alloc(self.gpa, format, args);
+        return if self.report(span, format, args) == .ok { .failed } else { .out_of_memory };
+    };
+
+    const report = fn(self: *Checker, span: Span, comptime format: []const u8, args: any) Result(void) {
+        const message = try(.ok) std.fmt.alloc(self.gpa, format, args);
         for other in self.diagnostics.items {
-            if other.span.start == span.start && other.span.end == span.end && mem.eql(u8, other.message, message) { return .failed; }
+            if other.span.start == span.start && other.span.end == span.end && mem.eql(u8, other.message, message) { return .ok; }
         }
         var trace: ArrayList(Span) = .empty;
         var next = self.context.trace;
@@ -395,10 +413,10 @@ pub const Checker = struct {
             if count >= 5 && in_std { continue; }
             // Recursion would only repeat the same place.
             if count > 0 && std.hash.eql(Span, trace.items[count - 1], one.span) { continue; }
-            trace.append(self.gpa, one.span);
+            try(.ok) trace.append(self.gpa, one.span);
         }
-        self.diagnostics.append(self.gpa, .{ .span = span, .message = message, .trace = trace.items });
-        return .failed;
+        try(.ok) self.diagnostics.append(self.gpa, .{ .span = span, .message = message, .trace = trace.items });
+        return .ok;
     };
 
     // For what only the code that uses the standard library can fix. It is shown there,
@@ -432,7 +450,7 @@ pub const Checker = struct {
     pub const push_trace = fn(self: *Checker, span: Span) Checked(*const Trace) {
         const depth = if const .some(trace) = self.context.trace { trace.depth + 1 } else { 1 };
         if depth > max_depth { return .err(self.fail(span, "this keeps calling itself while compiling", .{})); }
-        return .ok(self.create(Trace.{ .parent = self.context.trace, .span = span, .depth = depth }));
+        return .ok(try(.ok) self.create(Trace.{ .parent = self.context.trace, .span = span, .depth = depth }));
     };
 
     pub const unsupported = fn(self: *Checker, span: Span, comptime what: []const u8) Failed {
@@ -440,7 +458,7 @@ pub const Checker = struct {
     };
 
     // What a type is called in messages.
-    pub const text_of = fn(self: *Checker, t: Type) []const u8 { return t.to_text(self.gpa); };
+    pub const text_of = fn(self: *Checker, t: Type) Checked([]const u8) { return .ok(try(.ok) t.to_text(self.gpa)); };
 
     pub const new_id = fn(self: *Checker) u32 {
         const id = self.next_id;
@@ -448,25 +466,25 @@ pub const Checker = struct {
         return id;
     };
 
-    pub const create = fn(self: *Checker, value: any) *@TypeOf(value) {
-        const pointer = self.gpa.create(@TypeOf(value));
+    pub const create = fn(self: *Checker, value: any) Checked(*@TypeOf(value)) {
+        const pointer = try(.ok) self.gpa.create(@TypeOf(value));
         pointer.* = value;
-        return pointer;
+        return .ok(pointer);
     };
 
-    pub const node = fn(self: *Checker, span: Span, t: Type, kind: Node.Kind) *Node {
+    pub const node = fn(self: *Checker, span: Span, t: Type, kind: Node.Kind) Checked(*Node) {
         return self.create(Node.{ .span = span, .type = t, .kind = kind });
     };
 
-    pub const constant = fn(self: *Checker, span: Span, t: Type, value: Value) *Node {
+    pub const constant = fn(self: *Checker, span: Span, t: Type, value: Value) Checked(*Node) {
         // What is in an `any` is known here, so use that. `box` keeps it.
         if const .any(boxed) = value { return self.constant(span, boxed.type, boxed.value); }
         return self.node(span, t, .constant(value));
     };
 
     // An expression that does nothing and has no value.
-    pub const nothing = fn(self: *Checker, span: Span) *Node {
-        return self.node(span, .void, .block(self.create(typed.Block.{ .id = self.new_id() })));
+    pub const nothing = fn(self: *Checker, span: Span) Checked(*Node) {
+        return self.node(span, .void, .block(try(.ok) self.create(typed.Block.{ .id = self.new_id() })));
     };
 
     // Switches to checking something outside any function. Afterwards `context` has
@@ -495,36 +513,37 @@ pub const Checker = struct {
     pub const evaluate = fn(self: *Checker, value: *Node) Checked(*Node) {
         if value.constant() != .none { return .ok(value); }
         const result = try(.ok) self.value_of(value);
-        return .ok(if value.type == .void { self.nothing(value.span) } else { self.constant(value.span, value.type, result) });
+        return .ok(if value.type == .void { try(.ok) self.nothing(value.span) } else { try(.ok) self.constant(value.span, value.type, result) });
     };
 
-    pub const string = fn(self: *Checker, bytes: []const u8) Value {
-        const array = self.derive(.array(.{ .len = bytes.len, .child = Type.byte }));
-        const contents = self.create(typed.Constant.{ .type = array, .value = .bytes(bytes) });
-        return .slice(.{ .array = contents, .start = 0, .len = bytes.len });
+    pub const string = fn(self: *Checker, bytes: []const u8) Checked(Value) {
+        const array = try(.ok) self.derive(.array(.{ .len = bytes.len, .child = Type.byte }));
+        const contents = try(.ok) self.create(typed.Constant.{ .type = array, .value = .bytes(bytes) });
+        return .ok(.slice(.{ .array = contents, .start = 0, .len = bytes.len }));
     };
 
     // The bytes of a string, once its value is known.
-    pub const string_bytes = fn(self: *Checker, value: Value) []const u8 {
+    pub const string_bytes = fn(self: *Checker, value: Value) Checked([]const u8) {
         const .slice(slice) = value else { @panic("expected a string"); };
-        if const .bytes(bytes) = slice.array.value { return bytes[@cast(usize, slice.start)..@cast(usize, slice.start + slice.len)]; }
-        const bytes = self.gpa.alloc(u8, @cast(usize, slice.len));
+        if const .bytes(bytes) = slice.array.value { return .ok(bytes[@cast(usize, slice.start)..@cast(usize, slice.start + slice.len)]); }
+        const bytes = try(.ok) self.gpa.alloc(u8, @cast(usize, slice.len));
         for *byte, i in bytes, 0.. {
             byte.* = if const .int(number) = slice.item(i) { @cast(u8, number.size) } else { 0xaa };
         }
-        return bytes;
+        return .ok(bytes);
     };
 
     // What a string means that has to be known here.
     pub const known_string = fn(self: *Checker, source: *const ast.Expr) Checked([]const u8) {
-        const value = try(.ok) self.value_of(try(.ok) self.check_as(source, self.string_type()));
-        return .ok(self.string_bytes(value));
+        const value = try(.ok) self.value_of(try(.ok) self.check_as(source, try(.ok) self.string_type()));
+        return self.string_bytes(value);
     };
 
     // ---- Names ----
 
-    pub const push_scope = fn(self: *Checker) void {
-        self.context.scope = self.create(Scope.{ .parent = .some(self.context.scope) });
+    pub const push_scope = fn(self: *Checker) Checked(void) {
+        self.context.scope = try(.ok) self.create(Scope.{ .parent = .some(self.context.scope) });
+        return .ok;
     };
 
     pub const pop_scope = fn(self: *Checker) void {
@@ -555,7 +574,7 @@ pub const Checker = struct {
             }
             return .err(self.fail_name(span, "there is already something named '{s}'", name, places));
         }
-        scope.names.put(self.gpa, name, .{ .entry = entry, .span = span });
+        try(.ok) scope.names.put(self.gpa, name, .{ .entry = entry, .span = span });
         return .ok;
     };
 
@@ -567,7 +586,7 @@ pub const Checker = struct {
         const count = self.diagnostics.items.len;
         const failed = self.fail(span, format, .{name});
         if self.diagnostics.items.len > count {
-            const places = self.gpa.alloc(Span, declared.len);
+            const .ok(places) = self.gpa.alloc(Span, declared.len) else { return .out_of_memory; };
             mem.copy(Span, places, declared);
             self.diagnostics.items[count].declared = places;
         }
@@ -575,7 +594,7 @@ pub const Checker = struct {
     };
 
     pub const check_name = fn(self: *Checker, span: Span, name: []const u8) Checked(*Node) {
-        if const .some(t) = self.built_in.get(name) { return .ok(self.constant(span, .type, .type(t))); }
+        if const .some(t) = self.built_in.get(name) { return self.constant(span, .type, .type(t)); }
         var next: ?*Scope = .some(self.context.scope);
         var is_broken = false;
         while const .some(scope) = next {
@@ -600,17 +619,17 @@ pub const Checker = struct {
 
     const use_entry = fn(self: *Checker, span: Span, name: []const u8, entry: Entry) Checked(*Node) {
         switch entry {
-            .constant(known) => return .ok(self.constant(span, known.type, known.value)),
+            .constant(known) => return self.constant(span, known.type, known.value),
             .local(local) => {
                 if !std.hash.eql(?*typed.Function, local.function, self.context.function) {
                     return .err(self.fail(span, "'{s}' belongs to the function around this one; functions don't capture", .{name}));
                 }
-                return .ok(self.node(span, local.type, .local(local)));
+                return self.node(span, local.type, .local(local));
             },
             .global(declaration) => {
                 if declaration.state != .working || declaration.global == .none { try(.ok) self.resolve(declaration, span); }
-                if const .some(global) = declaration.global { return .ok(self.node(span, global.type, .global(global))); }
-                return .ok(self.constant(span, declaration.type, declaration.value));
+                if const .some(global) = declaration.global { return self.node(span, global.type, .global(global)); }
+                return self.constant(span, declaration.type, declaration.value);
             },
             .broken => return .err(.failed),
         }
@@ -642,7 +661,7 @@ pub const Checker = struct {
                 if source.scope.is_broken { return .err(.failed); }
             }
         }
-        return .err(self.fail(span, "{s} has nothing named '{s}'", .{ self.text_of(t), name }));
+        return .err(self.fail(span, "{s} has nothing named '{s}'", .{ try(.ok) self.text_of(t), name }));
     };
 
     // ---- Outside functions ----
@@ -688,8 +707,11 @@ pub const Checker = struct {
         };
         const file_type = try(.ok) self.new_file(file);
         const wrapped: ?*typed.Function = if runner == .none && !self.files.is_bare {
-            // A mistake in it is already in the list.
-            if const .ok(function) = self.wrap_main(file_type) { function } else { .none }
+            switch self.wrap_main(file_type) {
+                .ok(function) => function,
+                .err(.failed) => .none,
+                .err(.out_of_memory) => return .err(.out_of_memory),
+            }
         } else {
             .none
         };
@@ -708,18 +730,18 @@ pub const Checker = struct {
             if declarations < self.declarations.items.len {
                 const declaration = self.declarations.items[declarations];
                 declarations += 1;
-                _ = self.resolve(declaration, declaration.source.span);
+                _ = try(.ok) worked(self.resolve(declaration, declaration.source.span));
             } else if containers < self.containers.items.len {
                 const source = self.containers.items[containers];
                 containers += 1;
-                _ = self.resolve_fields(source.container, source.span);
+                _ = try(.ok) worked(self.resolve_fields(source.container, source.span));
             } else if blocks < self.comptime_blocks.items.len {
                 blocks += 1;
-                _ = self.run_comptime_block(self.comptime_blocks.items[blocks - 1]);
+                _ = try(.ok) worked(self.run_comptime_block(self.comptime_blocks.items[blocks - 1]));
             } else if bodies < self.pending.items.len {
                 const pending = self.pending.items[bodies];
                 bodies += 1;
-                _ = self.need_body(pending.function, pending.body.span);
+                _ = try(.ok) worked(self.need_body(pending.function, pending.body.span));
             } else {
                 break;
             }
@@ -735,25 +757,25 @@ pub const Checker = struct {
         // Only what `main` ends up using is part of the program. The rest may be for
         // use while compiling.
         var used: verify.Functions = .{ .gpa = self.gpa };
-        if const .some(function) = main { used.add(function); }
-        if const .some(function) = start { used.add(function); }
-        if const .some(function) = finish { used.add(function); }
+        if const .some(function) = main { try(.ok) used.add(function); }
+        if const .some(function) = start { try(.ok) used.add(function); }
+        if const .some(function) = finish { try(.ok) used.add(function); }
         if const .some(t) = runner {
-            used.add(t.chosen);
-            used.add(t.finish);
-            for one in self.tests.items { used.add(one.function); }
+            try(.ok) used.add(t.chosen);
+            try(.ok) used.add(t.finish);
+            for one in self.tests.items { try(.ok) used.add(one.function); }
         }
         if const .some(wide_ones) = wide {
             const .@"struct"(helpers) = @typeInfo(typed.Wide) else { @panic("it is a struct"); };
-            comptime for field in helpers.fields { used.add(@field(wide_ones, field.name)); }
+            comptime for field in helpers.fields { try(.ok) used.add(@field(wide_ones, field.name)); }
         }
         if const .some(p) = panics {
-            used.add(p.message);
-            used.add(p.index);
-            used.add(p.part);
+            try(.ok) used.add(p.message);
+            try(.ok) used.add(p.index);
+            try(.ok) used.add(p.part);
         }
-        for function in self.exports.items { used.add(function); }
-        for global in self.globals.items { used.add_value(global.value); }
+        for function in self.exports.items { try(.ok) used.add(function); }
+        for global in self.globals.items { try(.ok) used.add_value(global.value); }
         var next: usize = 0;
         while next < used.list.items.len {
             const function = used.list.items[next];
@@ -761,7 +783,7 @@ pub const Checker = struct {
             if function.extern_name != .none { continue; }
             const .some(pending) = self.bodies.get(function) else { @panic("this function has no body"); };
             self.context.trace = pending.trace;
-            _ = verify.function(self, function, &used);
+            _ = try(.ok) worked(verify.function(self, function, &used));
         }
         if self.diagnostics.items.len > 0 { return .err(.failed); }
         return .ok(.{
@@ -798,7 +820,7 @@ pub const Checker = struct {
         if result.find("err") == .none || result.fields.len != 2 || result.fields[ok].type != .void { return .ok(.none); }
 
         const runs = try(.ok) self.std_member("start.omen", "run");
-        const call = try(.ok) self.call_function(span, runs, .some(self.constant(span, declaration.type, .function(function))), &.{});
+        const call = try(.ok) self.call_function(span, runs, .some(try(.ok) self.constant(span, declaration.type, .function(function))), &.{});
         const .call(made) = call.kind else { @panic("this is a call"); };
         return .ok(.some(made.function));
     };
@@ -811,7 +833,7 @@ pub const Checker = struct {
         const .global(declaration) = found.entry else { return .err(self.fail(.{ .start = 0, .end = 0 }, missing, .{})); };
         const span = declaration.source.span;
         const .function(function) = declaration.value else { return .err(self.fail(span, "'main' must be a function", .{})); };
-        if !is_wrapped && !declaration.type.eql(self.function_type(&.{}, .void)) {
+        if !is_wrapped && !declaration.type.eql(try(.ok) self.function_type(&.{}, .void)) {
             const or_result = if self.files.is_bare { "" } else { ", or return a 'std.Result(void, E)'" };
             return .err(self.fail(span, "'main' must be 'fn() void'{s}", .{or_result}));
         }
@@ -828,24 +850,24 @@ pub const Checker = struct {
 
     // Makes the struct that a file is.
     const new_file = fn(self: *Checker, file: *const File) Checked(Type) {
-        const path = self.files.resolve(file, files_.base_name(file.path));
-        self.imported.put(self.gpa, path, .none);
-        const tree = parser.parse(self.gpa, file.source, file.base);
-        self.diagnostics.append_slice(self.gpa, tree.mistakes);
-        const scope = self.create(Scope.{ .parent = .some(self.root), .file = .some(file), .is_lazy = file.is_std() || self.files.example == .some });
+        const path = try(.ok) self.files.resolve(file, files_.base_name(file.path));
+        try(.ok) self.imported.put(self.gpa, path, .none);
+        const tree = try(.ok) parser.parse(self.gpa, file.source, file.base);
+        try(.ok) self.diagnostics.append_slice(self.gpa, tree.mistakes);
+        const scope = try(.ok) self.create(Scope.{ .parent = .some(self.root), .file = .some(file), .is_lazy = file.is_std() || self.files.example == .some });
         const saved = self.enter(scope, .none);
         defer self.context = saved;
         const t = try(.ok) self.new_container(tree.file, file.name(), .{ .start = file.base, .end = file.base });
-        self.imported.put(self.gpa, path, .some(t));
+        try(.ok) self.imported.put(self.gpa, path, .some(t));
         return .ok(t);
     };
 
     pub const import = fn(self: *Checker, span: Span, name: []const u8) Checked(Type) {
-        const path = self.files.resolve(self.context.scope.find_file(), name);
+        const path = try(.ok) self.files.resolve(self.context.scope.find_file(), name);
         if const .some(known) = self.imported.get(path) {
             return if const .some(t) = known { .ok(t) } else { .err(.failed) };
         }
-        const .some(file) = self.files.load(path) else { return .err(self.fail(span, "can't read '{s}'", .{self.files.shown(path)})); };
+        const .some(file) = try(.ok) self.files.load(path) else { return .err(self.fail(span, "can't read '{s}'", .{try(.ok) self.files.shown(path)})); };
         return self.new_file(file);
     };
 
@@ -853,7 +875,7 @@ pub const Checker = struct {
     pub const std_member = fn(self: *Checker, file_name: []const u8, name: []const u8) Checked(*Node) {
         const saved = self.enter(self.root, .none);
         defer self.context = saved;
-        const file = try(.ok) self.std_file(std.fmt.alloc(self.gpa, "<std>/{s}", .{file_name}));
+        const file = try(.ok) self.std_file(try(.ok) std.fmt.alloc(self.gpa, "<std>/{s}", .{file_name}));
         return self.namespace_member(nowhere, file, name);
     };
 
@@ -868,7 +890,7 @@ pub const Checker = struct {
             return if const .some(t) = known { .ok(t) } else { .err(.failed) };
         }
         // Only possible with `--std`.
-        const .some(file) = self.files.load(path) else { return .err(self.fail(nowhere, "can't read '{s}'", .{self.files.shown(path)})); };
+        const .some(file) = try(.ok) self.files.load(path) else { return .err(self.fail(nowhere, "can't read '{s}'", .{try(.ok) self.files.shown(path)})); };
         return self.new_file(file);
     };
 
@@ -895,7 +917,7 @@ pub const Checker = struct {
         if const .some(known) = t {
             // Its address is known before its value is.
             if source.is_var {
-                declaration.global = .some(self.create(typed.Global.{ .id = self.new_id(), .name = name, .type = known, .value = .void }));
+                declaration.global = .some(try(.ok) self.create(typed.Global.{ .id = self.new_id(), .name = name, .type = known, .value = .void }));
             }
         }
         const value = try(.ok) self.declared_value(source, t, name, false);
@@ -904,10 +926,10 @@ pub const Checker = struct {
         declaration.value = result;
         if source.is_var {
             const global = if const .some(global) = declaration.global { global } else {
-                self.create(typed.Global.{ .id = self.new_id(), .name = name, .type = value.type, .value = .void })
+                try(.ok) self.create(typed.Global.{ .id = self.new_id(), .name = name, .type = value.type, .value = .void })
             };
             global.value = result;
-            self.globals.append(self.gpa, global);
+            try(.ok) self.globals.append(self.gpa, global);
             declaration.global = .some(global);
         }
         declaration.state = .done;
@@ -922,7 +944,7 @@ pub const Checker = struct {
                 if const .literal(literal) = source.value.kind {
                     if literal.type == .none {
                         const child = try(.ok) self.item_type(array.child);
-                        return .ok(.some(self.derive(.array(.{ .len = literal.elements.len, .child = child }))));
+                        return .ok(.some(try(.ok) self.derive(.array(.{ .len = literal.elements.len, .child = child }))));
                     }
                 }
                 return .err(self.fail(t.span, "'[_]' needs a literal to count, as in '.{{ 1, 2 }}'", .{}));
@@ -947,7 +969,7 @@ pub const Checker = struct {
                 .function(_) => try(.ok) self.check_function(source.value, name),
                 .extern_(_) => try(.ok) self.check_extern(source.value, .some(name)),
                 .export_(_) => try(.ok) self.check_export(source.value, .some(name)),
-                .container(c) => self.constant(span, .type, .type(try(.ok) self.new_container(c, name, span))),
+                .container(c) => try(.ok) self.constant(span, .type, .type(try(.ok) self.new_container(c, name, span))),
                 _ => try(.ok) self.check_expr(source.value, .none),
             }
         };
@@ -965,7 +987,7 @@ pub const Checker = struct {
                 return .err(self.fail(span, "'{s}' needs a type, as in '{s} {s}: i32 = ...'", .{ name, keyword, name }));
             }
             if !in_function || !self.context.in_comptime {
-                return .err(self.fail(span, "a variable can't hold {s}, which only exists while compiling", .{self.text_of(value.type)}));
+                return .err(self.fail(span, "a variable can't hold {s}, which only exists while compiling", .{try(.ok) self.text_of(value.type)}));
             }
         }
         if value.type == .void { return .err(self.fail(span, "this has no value to give '{s}'", .{name})); }

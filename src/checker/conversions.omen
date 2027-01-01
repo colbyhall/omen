@@ -1,6 +1,6 @@
 // Turning one type into another, by itself or with a builtin. See checker.omen.
 
-const std = @import("../old/library.omen");
+const std = @import("std");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
 const operators = @import("operators.omen");
@@ -81,7 +81,7 @@ pub const common_type = fn(self: *Checker, span: Span, left: *const Node, right:
     if conversion(a, b) != .none { return .ok(b); }
     if conversion(b, a) != .none { return .ok(a); }
     const hint = if a.is_number() && b.is_number() { "; convert one with '@cast'" } else { "" };
-    return .err(self.fail(span, "{s} and {s} don't mix{s}", .{ self.text_of(a), self.text_of(b), hint }));
+    return .err(self.fail(span, "{s} and {s} don't mix{s}", .{ try(.ok) self.text_of(a), try(.ok) self.text_of(b), hint }));
 };
 
 pub const coerce = fn(self: *Checker, value: *Node, to: Type) Checked(*Node) {
@@ -94,25 +94,25 @@ const coerce_literal = fn(self: *Checker, value: *Node, to: Type, is_cast: bool)
     const span = value.span;
     if from.eql(to) || from == .noreturn { return .ok(value); }
     if to == .void { return .err(self.fail(span, "this value isn't used; assign it to '_' to ignore it", .{})); }
-    if to == .any && from != .void { return .ok(box(self, value)); }
+    if to == .any && from != .void { return box(self, value); }
 
     if const .some(known) = value.constant() {
         if is_cast || widens(from, to) {
-            return .ok(self.constant(span, to, try(.ok) self.cast_value(span, from, to, known)));
+            return self.constant(span, to, try(.ok) self.cast_value(span, from, to, known));
         }
         if from.is_literal() && becomes(from, to) {
-            return .ok(self.constant(span, to, try(.ok) self.literal_value(span, to, known)));
+            return self.constant(span, to, try(.ok) self.literal_value(span, to, known));
         }
         if const .some(kind) = conversion(from, to) {
             switch kind {
                 .widen => {},
-                .to_void => return .ok(if known == .global { self.constant(span, to, known) } else { to_void(self, value, to) }),
-                .to_const => return .ok(self.constant(span, to, known)),
+                .to_void => return .ok(if known == .global { try(.ok) self.constant(span, to, known) } else { try(.ok) to_void(self, value, to) }),
+                .to_const => return self.constant(span, to, known),
                 .array_to_slice => {
                     const .pointer(pointer) = from else { @panic("only a pointer to an array becomes a slice"); };
-                    const .pointer(contents) = known else { return .ok(self.node(span, to, .array_to_slice(value))); };
-                    const array = self.create(typed.Constant.{ .type = pointer.child, .value = contents.* });
-                    return .ok(self.constant(span, to, .slice(.{ .array = array, .start = 0, .len = contents.len() })));
+                    const .pointer(contents) = known else { return self.node(span, to, .array_to_slice(value)); };
+                    const array = try(.ok) self.create(typed.Constant.{ .type = pointer.child, .value = contents.* });
+                    return self.constant(span, to, .slice(.{ .array = array, .start = 0, .len = contents.len() }));
                 },
             }
         }
@@ -133,7 +133,7 @@ const coerce_literal = fn(self: *Checker, value: *Node, to: Type, is_cast: bool)
                 return .ok(value);
             },
             .switch_(switch_) => {
-                const arms = self.gpa.alloc(typed.Switch.Arm, switch_.arms.len);
+                const arms = try(.ok) self.gpa.alloc(typed.Switch.Arm, switch_.arms.len);
                 for arm, *changed in switch_.arms, arms {
                     changed.* = .{ .pattern = arm.pattern, .body = try(.ok) coerce_literal(self, arm.body, to, is_cast) };
                 }
@@ -162,27 +162,27 @@ const coerce_literal = fn(self: *Checker, value: *Node, to: Type, is_cast: bool)
         if is_calculation && (to == .float || to == .comptime_float) { try(.ok) self.needs_runtime_type(value); }
         // Only allowed in code that runs while compiling, which can check that the
         // number fits.
-        if is_cast { return .ok(self.node(span, to, .cast(value))); }
-        if becomes(from, to) { return .ok(self.node(span, to, .widen(value))); }
+        if is_cast { return self.node(span, to, .cast(value)); }
+        if becomes(from, to) { return self.node(span, to, .widen(value)); }
     } else if const .some(kind) = conversion(from, to) {
         return .ok(switch kind {
-            .widen => self.node(span, to, .widen(value)),
-            .to_void => to_void(self, value, to),
-            .to_const => self.node(span, to, .to_const(value)),
-            .array_to_slice => self.node(span, to, .array_to_slice(value)),
+            .widen => try(.ok) self.node(span, to, .widen(value)),
+            .to_void => try(.ok) to_void(self, value, to),
+            .to_const => try(.ok) self.node(span, to, .to_const(value)),
+            .array_to_slice => try(.ok) self.node(span, to, .array_to_slice(value)),
         });
     }
-    if from == .void { return .err(self.fail(span, "expected {s}, but this has no value", .{self.text_of(to)})); }
+    if from == .void { return .err(self.fail(span, "expected {s}, but this has no value", .{try(.ok) self.text_of(to)})); }
     if from == .any { return .err(self.unknown_type(value)); }
     if from == .generic_function && to == .function {
         const text = "expected {s}, found a generic function; wrap it in one that isn't";
-        return .err(self.fail(span, text, .{self.text_of(to)}));
+        return .err(self.fail(span, text, .{try(.ok) self.text_of(to)}));
     }
     if from.is_number() && (to == .int || to == .float) {
-        const wanted = self.text_of(to);
-        return .err(self.fail(span, "expected {s}, found {s}; use '@cast({s}, ...)' to convert it", .{ wanted, self.text_of(from), wanted }));
+        const wanted = try(.ok) self.text_of(to);
+        return .err(self.fail(span, "expected {s}, found {s}; use '@cast({s}, ...)' to convert it", .{ wanted, try(.ok) self.text_of(from), wanted }));
     }
-    return .err(self.fail(span, "expected {s}, found {s}", .{ self.text_of(to), self.text_of(from) }));
+    return .err(self.fail(span, "expected {s}, found {s}", .{ try(.ok) self.text_of(to), try(.ok) self.text_of(from) }));
 };
 
 // Whether a number without a type can get this one.
@@ -196,15 +196,15 @@ pub const literal_value = fn(self: *Checker, span: Span, to: Type, value: Value)
     if const .float(float) = value {
         const rounded = float.round(to);
         return if rounded.is_finite() { .ok(.float(rounded)) } else {
-            .err(self.fail(span, "this doesn't fit in {s}", .{self.text_of(to)}))
+            .err(self.fail(span, "this doesn't fit in {s}", .{try(.ok) self.text_of(to)}))
         };
     }
     const int = typed.int_of(value);
     if to == .int { return self.int_value(span, to, int); }
     const float = to_float(to, int);
     if const .some(same) = Number.from_float(float.value) { if same.eql(int) { return .ok(.float(float)); } }
-    const hint = if to == .float { std.fmt.alloc(self.gpa, "; use '@cast({s}, ...)' to round it", .{self.text_of(to)}) } else { "" };
-    return .err(self.fail(span, "{s} can't hold {s} exactly{s}", .{ self.text_of(to), int.to_text(self.gpa), hint }));
+    const hint = if to == .float { try(.ok) std.fmt.alloc(self.gpa, "; use '@cast({s}, ...)' to round it", .{try(.ok) self.text_of(to)}) } else { "" };
+    return .err(self.fail(span, "{s} can't hold {s} exactly{s}", .{ try(.ok) self.text_of(to), try(.ok) int.to_text(self.gpa), hint }));
 };
 
 pub const unknown_type = fn(self: *Checker, value: *const Node) checker.Failed {
@@ -213,13 +213,13 @@ pub const unknown_type = fn(self: *Checker, value: *const Node) checker.Failed {
 };
 
 // Any value as an `any`.
-const box = fn(self: *Checker, value: *Node) *Node {
+const box = fn(self: *Checker, value: *Node) Checked(*Node) {
     const .some(known) = value.constant() else { return self.node(value.span, .any, .box(value)); };
-    const boxed: Value = .any(self.create(typed.Constant.{ .type = value.type, .value = known }));
+    const boxed: Value = .any(try(.ok) self.create(typed.Constant.{ .type = value.type, .value = known }));
     return self.node(value.span, .any, .constant(boxed));
 };
 
-const to_void = fn(self: *Checker, value: *Node, to: Type) *Node {
+const to_void = fn(self: *Checker, value: *Node, to: Type) Checked(*Node) {
     return self.node(value.span, to, .ptr_cast(.{ .operand = value, .alignment = 1 }));
 };
 
@@ -250,12 +250,12 @@ pub const with_default_type = fn(self: *Checker, value: *Node) Checked(*Node) {
 };
 
 pub const int_constant = fn(self: *Checker, span: Span, t: Type, value: Number) Checked(*Node) {
-    return .ok(self.constant(span, t, try(.ok) self.int_value(span, t, value)));
+    return self.constant(span, t, try(.ok) self.int_value(span, t, value));
 };
 
 pub const int_value = fn(self: *Checker, span: Span, t: Type, value: Number) Checked(Value) {
     if const .int(int) = t {
-        if !int.fits(value) { return .err(self.fail(span, "{s} doesn't fit in {s}", .{ value.to_text(self.gpa), self.text_of(t) })); }
+        if !int.fits(value) { return .err(self.fail(span, "{s} doesn't fit in {s}", .{ try(.ok) value.to_text(self.gpa), try(.ok) self.text_of(t) })); }
     }
     return .ok(.int(value));
 };
@@ -313,30 +313,30 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
 
     switch builtin {
         .This => return check_this(self, span),
-        .import => return .ok(self.constant(span, .type, .type(try(.ok) self.import(span, try(.ok) self.known_string(args[0]))))),
+        .import => return self.constant(span, .type, .type(try(.ok) self.import(span, try(.ok) self.known_string(args[0])))),
         .TypeOf => {
             const value = try(.ok) self.check_expr(args[0], .none);
             if value.type == .noreturn { return .err(self.fail(value.span, "this never finishes, so it has no type", .{})); }
-            return .ok(self.constant(span, .type, .type(value.type)));
+            return self.constant(span, .type, .type(value.type));
         },
         .sizeOf | .alignOf => {
             const layout = try(.ok) self.used_layout(span, try(.ok) self.type_value(args[0]));
             return self.int_constant(span, self.usize_type, .of(if builtin == .sizeOf { layout.size } else { layout.alignment }));
         },
         .embedFile => {
-            const path = self.files.resolve_path(self.context.scope.find_file(), try(.ok) self.known_string(args[0]));
-            const .some(text) = self.files.read(path) else { return .err(self.fail(span, "can't read '{s}'", .{self.files.shown(path)})); };
-            return .ok(self.constant(span, self.string_type(), self.string(text)));
+            const path = try(.ok) self.files.resolve_path(self.context.scope.find_file(), try(.ok) self.known_string(args[0]));
+            const .some(text) = try(.ok) self.files.read(path) else { return .err(self.fail(span, "can't read '{s}'", .{try(.ok) self.files.shown(path)})); };
+            return self.constant(span, try(.ok) self.string_type(), try(.ok) self.string(text));
         },
         .typeName => {
-            const name_of = self.text_of(try(.ok) self.return_type(args[0]));
-            return .ok(self.constant(span, self.string_type(), self.string(name_of)));
+            const name_of = try(.ok) self.text_of(try(.ok) self.return_type(args[0]));
+            return self.constant(span, try(.ok) self.string_type(), try(.ok) self.string(name_of));
         },
         .typeInfo => {
             const t = try(.ok) self.return_type(args[0]);
             const info = try(.ok) self.type_info_of(span, t);
             const .some(container) = self.type_info else { @panic("this fails without the type"); };
-            return .ok(self.constant(span, .container(container), info));
+            return self.constant(span, .container(container), info);
         },
         .field => {
             const base = try(.ok) self.check_expr(args[0], .none);
@@ -345,21 +345,21 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
         .hasDecl => {
             const t = try(.ok) self.type_value(args[0]);
             const has = try(.ok) self.has_declaration(t, try(.ok) self.known_string(args[1]));
-            return .ok(self.constant(span, .bool, .bool(has)));
+            return self.constant(span, .bool, .bool(has));
         },
         .compileError => {
-            const message = try(.ok) self.check_as(args[0], self.string_type());
+            const message = try(.ok) self.check_as(args[0], try(.ok) self.string_type());
             if message.type == .noreturn { return .ok(message); }
             if !self.context.in_comptime {
-                if const .some(known) = message.constant() { return .err(self.fail_outside_std(span, "{s}", .{self.string_bytes(known)})); }
+                if const .some(known) = message.constant() { return .err(self.fail_outside_std(span, "{s}", .{try(.ok) self.string_bytes(known)})); }
             }
             // Whether it is reached turns out when this runs.
-            return .ok(self.node(span, .noreturn, .compile_error(message)));
+            return self.node(span, .noreturn, .compile_error(message));
         },
         .panic => {
-            const message = try(.ok) self.check_as(args[0], self.string_type());
+            const message = try(.ok) self.check_as(args[0], try(.ok) self.string_type());
             if message.type == .noreturn { return .ok(message); }
-            return .ok(self.node(span, .noreturn, .panic(message)));
+            return self.node(span, .noreturn, .panic(message));
         },
         .splat => return check_splat(self, span, args[0], expected),
         .Struct => return self.check_make_type(span, .@"struct", .none, args[0]),
@@ -367,7 +367,7 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
         .Enum => {
             const tag = try(.ok) self.type_value(args[0]);
             const .int(int) = tag else {
-                return .err(self.fail(args[0].span, "an enum is stored as an integer, not as {s}", .{self.text_of(tag)}));
+                return .err(self.fail(args[0].span, "an enum is stored as an integer, not as {s}", .{try(.ok) self.text_of(tag)}));
             };
             return self.check_make_type(span, .@"enum", .some(int), args[1]);
         },
@@ -378,7 +378,7 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
             if value.type == .noreturn { return .ok(value); }
             const operand = if value.type == .pointer { try(.ok) self.deref(value.span, value) } else { value };
             if operand.type.is_union() { return self.tag_of(operand); }
-            return .err(self.fail(value.span, "'@tag' needs a union, found {s}", .{self.text_of(value.type)}));
+            return .err(self.fail(value.span, "'@tag' needs a union, found {s}", .{try(.ok) self.text_of(value.type)}));
         },
         .tagName => return check_tag_name(self, span, try(.ok) self.check_expr(args[0], .none)),
         .variant => {
@@ -403,7 +403,7 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
 const check_this = fn(self: *Checker, span: Span) Checked(*Node) {
     var scope = self.context.scope;
     while true {
-        if const .some(container) = scope.container { return .ok(self.constant(span, .type, .type(.container(container)))); }
+        if const .some(container) = scope.container { return self.constant(span, .type, .type(.container(container))); }
         const .some(parent) = scope.parent else { @panic("a file is a struct too"); };
         scope = parent;
     }
@@ -416,12 +416,12 @@ const check_truncate = fn(self: *Checker, span: Span, to: Type, value: *Node) Ch
     if const .some(wanted) = target {
         if const .some(found) = from {
             if wanted.bits <= found.bits {
-                if const .constant(.int(known)) = value.kind { return .ok(self.constant(span, to, .int(wanted.wrap(known.to_bits())))); }
-                return .ok(self.node(span, to, .truncate(value)));
+                if const .constant(.int(known)) = value.kind { return self.constant(span, to, .int(wanted.wrap(known.to_bits()))); }
+                return self.node(span, to, .truncate(value));
             }
         }
     }
-    const names = .{ self.text_of(value.type), self.text_of(to) };
+    const names = .{ try(.ok) self.text_of(value.type), try(.ok) self.text_of(to) };
     return .err(self.fail(span, "'@truncate' goes from an integer to a smaller one, not from {s} to {s}", names));
 };
 
@@ -432,23 +432,23 @@ const check_cast = fn(self: *Checker, span: Span, to: Type, value: *Node) Checke
         if value.type.eql(to) { return .ok(value); }
         const is_whole = if to.enum_container() == .none { to == .int } else { value.type == .int || value.type == .comptime_int };
         if !is_whole {
-            const names = .{ self.text_of(value.type), self.text_of(to) };
+            const names = .{ try(.ok) self.text_of(value.type), try(.ok) self.text_of(to) };
             return .err(self.fail(span, "an enum converts to and from whole numbers, not from {s} to {s}", names));
         }
         try(.ok) self.resolve_fields(container, span);
-        const .some(known) = value.constant() else { return .ok(self.node(span, to, .cast(value))); };
-        return .ok(self.constant(span, to, try(.ok) self.cast_value(span, value.type, to, known)));
+        const .some(known) = value.constant() else { return self.node(span, to, .cast(value)); };
+        return self.constant(span, to, try(.ok) self.cast_value(span, value.type, to, known));
     }
     if !to.is_number() || !value.type.is_number() {
-        const names = .{ self.text_of(value.type), self.text_of(to) };
+        const names = .{ try(.ok) self.text_of(value.type), try(.ok) self.text_of(to) };
         return .err(self.fail(span, "'@cast' converts between numbers, not from {s} to {s}", names));
     }
     if const .some(known) = value.constant() {
-        return .ok(self.constant(span, to, try(.ok) self.cast_value(span, value.type, to, known)));
+        return self.constant(span, to, try(.ok) self.cast_value(span, value.type, to, known));
     }
     if value.type.is_literal() { return coerce_literal(self, value, to, true); }
     if value.type.eql(to) { return .ok(value); }
-    return .ok(self.node(span, to, .cast(value)));
+    return self.node(span, to, .cast(value));
 };
 
 pub const cast_value = fn(self: *Checker, span: Span, from: Type, to: Type, value: Value) Checked(Value) {
@@ -462,7 +462,7 @@ pub const cast_value = fn(self: *Checker, span: Span, from: Type, to: Type, valu
                 for field, i in container.fields, 0.. {
                     if field.tag_value.eql(int) { return .ok(.variant(.{ .index = @cast(u32, i), .payload = .none })); }
                 }
-                return .err(self.fail(span, "no variant of {s} has the number {s}", .{ self.text_of(to), int.to_text(self.gpa) }));
+                return .err(self.fail(span, "no variant of {s} has the number {s}", .{ try(.ok) self.text_of(to), try(.ok) int.to_text(self.gpa) }));
             }
             if to == .int { return self.int_value(span, to, int); }
             return .ok(.float(to_float(to, int)));
@@ -470,7 +470,7 @@ pub const cast_value = fn(self: *Checker, span: Span, from: Type, to: Type, valu
         .float(float) => {
             if to == .float { return .ok(.float(float.round(to))); }
             const .some(whole) = Number.from_float(float.value) else {
-                return .err(self.fail(span, "this doesn't fit in {s}", .{self.text_of(to)}));
+                return .err(self.fail(span, "this doesn't fit in {s}", .{try(.ok) self.text_of(to)}));
             };
             return self.int_value(span, to, whole);
         },
@@ -493,7 +493,7 @@ const check_bit_cast = fn(self: *Checker, span: Span, to: Type, value_: *Node) C
     if value.type == .noreturn { return .ok(value); }
     if const .container(container) = to { try(.ok) self.resolve_fields(container, span); }
     const .some(size) = bit_cast_size(to) else {
-        return .err(self.fail(span, "'@bitCast' makes numbers and packed structs, not {s}", .{self.text_of(to)}));
+        return .err(self.fail(span, "'@bitCast' makes numbers and packed structs, not {s}", .{try(.ok) self.text_of(to)}));
     };
     // A literal gets the size that is needed.
     if value.type == .comptime_int {
@@ -503,18 +503,18 @@ const check_bit_cast = fn(self: *Checker, span: Span, to: Type, value_: *Node) C
         value = try(.ok) self.coerce(value, .int(.{ .is_signed = known.is_negative, .bits = size }));
     } else if value.type == .comptime_float {
         if size != 32 && size != 64 {
-            return .err(self.fail(value.span, "a decimal number has 32 or 64 bits, but {s} has {d}", .{ self.text_of(to), size }));
+            return .err(self.fail(value.span, "a decimal number has 32 or 64 bits, but {s} has {d}", .{ try(.ok) self.text_of(to), size }));
         }
         value = try(.ok) self.coerce(value, .float(size));
     }
     const .some(from) = bit_cast_size(value.type) else {
-        return .err(self.fail(value.span, "'@bitCast' takes numbers and packed structs, not {s}", .{self.text_of(value.type)}));
+        return .err(self.fail(value.span, "'@bitCast' takes numbers and packed structs, not {s}", .{try(.ok) self.text_of(value.type)}));
     };
     if from != size {
-        return .err(self.fail(span, "{s} has {d} bits, but {s} has {d}", .{ self.text_of(value.type), from, self.text_of(to), size }));
+        return .err(self.fail(span, "{s} has {d} bits, but {s} has {d}", .{ try(.ok) self.text_of(value.type), from, try(.ok) self.text_of(to), size }));
     }
-    const .some(known) = value.constant() else { return .ok(self.node(span, to, .bit_cast(value))); };
-    return .ok(self.constant(span, to, try(.ok) self.from_bits(span, to, to_bits(value.type, known))));
+    const .some(known) = value.constant() else { return self.node(span, to, .bit_cast(value)); };
+    return self.constant(span, to, try(.ok) self.from_bits(span, to, to_bits(value.type, known)));
 };
 
 // ---- Bits ----
@@ -572,14 +572,14 @@ const check_ptr_cast = fn(self: *Checker, span: Span, to: Type, value: *Node) Ch
     if value.type == .noreturn { return .ok(value); }
     const from = switch value.type {
         .pointer(p) | .many_pointer(p) => p,
-        _ => return .err(self.fail(value.span, "expected a pointer, found {s}", .{self.text_of(value.type)})),
+        _ => return .err(self.fail(value.span, "expected a pointer, found {s}", .{try(.ok) self.text_of(value.type)})),
     };
     const target = switch to {
         .pointer(p) | .many_pointer(p) => p,
-        _ => return .err(self.fail(span, "'@ptrCast' makes a pointer, not {s}", .{self.text_of(to)})),
+        _ => return .err(self.fail(span, "'@ptrCast' makes a pointer, not {s}", .{try(.ok) self.text_of(to)})),
     };
     if from.is_const && !target.is_const {
-        const names = .{ self.text_of(value.type), self.text_of(to) };
+        const names = .{ try(.ok) self.text_of(value.type), try(.ok) self.text_of(to) };
         return .err(self.fail(span, "{s} can't change what it points to, but {s} could", names));
     }
     // Nothing is known about a `*void`.
@@ -587,7 +587,7 @@ const check_ptr_cast = fn(self: *Checker, span: Span, to: Type, value: *Node) Ch
     const after: u64 = if target.child == .void { 1 } else { (try(.ok) self.used_layout(span, target.child)).alignment };
     // Only has to be checked if it isn't certain.
     const alignment: u64 = if after > before { after } else { 1 };
-    return .ok(self.node(span, to, .ptr_cast(.{ .operand = value, .alignment = alignment })));
+    return self.node(span, to, .ptr_cast(.{ .operand = value, .alignment = alignment }));
 };
 
 const check_splat = fn(self: *Checker, span: Span, source: *const ast.Expr, expected: ?Type) Checked(*Node) {
@@ -595,19 +595,19 @@ const check_splat = fn(self: *Checker, span: Span, source: *const ast.Expr, expe
         return .err(self.fail(span, "'@splat' needs to know what it fills, as in 'const a: [4]u8 = @splat(0)'", .{}));
     };
     const .array(array) = t else {
-        return .err(self.fail(span, "'@splat' fills an array, but this should be {s}", .{self.text_of(t)}));
+        return .err(self.fail(span, "'@splat' fills an array, but this should be {s}", .{try(.ok) self.text_of(t)}));
     };
     const value = try(.ok) self.check_as(source, array.child);
     if value.type == .noreturn { return .ok(value); }
-    const .some(known) = value.constant() else { return .ok(self.node(span, t, .splat(value))); };
-    return .ok(self.constant(span, t, .repeat(.{ .item = self.create(known), .count = array.len })));
+    const .some(known) = value.constant() else { return self.node(span, t, .splat(value)); };
+    return self.constant(span, t, .repeat(.{ .item = try(.ok) self.create(known), .count = array.len }));
 };
 
 // The enum or union that a value is or points to.
 const variants_of = fn(self: *Checker, what: []const u8, value: *Node) Checked(*Node) {
     const operand = if value.type == .pointer { try(.ok) self.deref(value.span, value) } else { value };
     const .some(container) = operand.type.variants() else {
-        return .err(self.fail(value.span, "'@{s}' needs an enum or a union, found {s}", .{ what, self.text_of(value.type) }));
+        return .err(self.fail(value.span, "'@{s}' needs an enum or a union, found {s}", .{ what, try(.ok) self.text_of(value.type) }));
     };
     try(.ok) self.resolve_fields(container, value.span);
     return .ok(operand);
@@ -618,18 +618,18 @@ const check_tag_name = fn(self: *Checker, span: Span, value: *Node) Checked(*Nod
     if value.type == .noreturn { return .ok(value); }
     const operand = try(.ok) variants_of(self, "tagName", value);
     const .container(container) = operand.type else { @panic("only these have variants"); };
-    const t = self.string_type();
+    const t = try(.ok) self.string_type();
     if const .constant(.variant(known)) = operand.kind {
-        return .ok(self.constant(span, t, self.string(container.fields[known.index].name)));
+        return self.constant(span, t, try(.ok) self.string(container.fields[known.index].name));
     }
-    const arms = self.gpa.alloc(typed.Switch.Arm, container.fields.len);
+    const arms = try(.ok) self.gpa.alloc(typed.Switch.Arm, container.fields.len);
     for field, *arm, i in container.fields, arms, 0.. {
         arm.* = .{
             .pattern = .variant(.{ .index = @cast(u32, i), .payload = .none }),
-            .body = self.constant(span, t, self.string(field.name)),
+            .body = try(.ok) self.constant(span, t, try(.ok) self.string(field.name)),
         };
     }
-    return .ok(self.switch_on(span, t, operand, arms));
+    return self.switch_on(span, t, operand, arms);
 };
 
 // `@variant(value, "name")`: the payload if that is the variant it has.
@@ -638,23 +638,23 @@ const check_variant_of = fn(self: *Checker, span: Span, value: *Node, name: []co
     const operand = try(.ok) variants_of(self, "variant", value);
     const .container(container) = operand.type else { @panic("only these have variants"); };
     const .some(index) = container.find(name) else {
-        return .err(self.fail(span, "{s} has no variant '.{s}'", .{ self.text_of(operand.type), name }));
+        return .err(self.fail(span, "{s} has no variant '.{s}'", .{ try(.ok) self.text_of(operand.type), name }));
     };
     const payload = container.fields[index].type;
     if payload == .void { return .err(self.fail(span, "'.{s}' has no value", .{name})); }
-    const t = self.derive(.optional(payload));
-    const none = self.constant(span, t, .variant(.{ .index = 1, .payload = .none }));
+    const t = try(.ok) self.derive(.optional(payload));
+    const none = try(.ok) self.constant(span, t, .variant(.{ .index = 1, .payload = .none }));
     if const .constant(.variant(known)) = operand.kind {
         if known.index != index { return .ok(none); }
-        return .ok(self.constant(span, t, .variant(.{ .index = 0, .payload = known.payload })));
+        return self.constant(span, t, .variant(.{ .index = 0, .payload = known.payload }));
     }
-    const local = self.new_local(name, payload, false);
-    const bind = self.create(typed.Pattern.bind(.{ .local = local, .by_pointer = false }));
-    const arms = self.gpa.alloc(typed.Switch.Arm, if container.fields.len == 1 { 1 } else { 2 });
+    const local = try(.ok) self.new_local(name, payload, false);
+    const bind = try(.ok) self.create(typed.Pattern.bind(.{ .local = local, .by_pointer = false }));
+    const arms = try(.ok) self.gpa.alloc(typed.Switch.Arm, if container.fields.len == 1 { 1 } else { 2 });
     arms[0] = .{
         .pattern = .variant(.{ .index = index, .payload = .some(bind) }),
-        .body = self.node(span, t, .variant(.{ .index = 0, .payload = self.node(span, payload, .local(local)) })),
+        .body = try(.ok) self.node(span, t, .variant(.{ .index = 0, .payload = try(.ok) self.node(span, payload, .local(local)) })),
     };
     if arms.len == 2 { arms[1] = .{ .pattern = .any, .body = none }; }
-    return .ok(self.switch_on(span, t, operand, arms));
+    return self.switch_on(span, t, operand, arms);
 };

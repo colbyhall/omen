@@ -1,9 +1,10 @@
 // The whole numbers that the compiler calculates with. One can be as large as the
 // largest `u128` in either direction, so every type of the language fits.
 
-const std = @import("old/library.omen");
+const std = @import("std");
 const math = std.math;
 const Allocator = std.mem.Allocator;
+const Result = std.mem.Result;
 
 pub const Order = enum { less, equal, greater };
 
@@ -47,8 +48,8 @@ pub const Number = struct {
         return .some(@truncate(T, self.to_bits()));
     };
 
-    pub const to_text = fn(self: Number, gpa: Allocator) []const u8 {
-        return std.fmt.alloc(gpa, "{s}{d}", .{ if self.is_negative { "-" } else { "" }, self.size });
+    pub const to_text = fn(self: Number, gpa: Allocator) Result([]const u8) {
+        return .ok(try(.ok) std.fmt.alloc(gpa, "{s}{d}", .{ if self.is_negative { "-" } else { "" }, self.size }));
     };
 
     // The closest one, with 32 or 64 bits.

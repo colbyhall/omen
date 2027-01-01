@@ -1,7 +1,7 @@
 // Finds mistakes in steps, which would be mistakes in the compiler. Every kind of output
 // can count on what this looks at.
 
-const std = @import("../old/library.omen");
+const std = @import("std");
 const coverage = @import("../coverage.omen");
 const ir = @import("../ir.omen");
 const lower = @import("../lower.omen");
@@ -9,20 +9,21 @@ const typed = @import("../typed.omen");
 const Allocator = std.mem.Allocator;
 const Part = ir.Part;
 const Ref = ir.Ref;
+const Result = std.mem.Result;
 const Type = typed.Type;
 
 // What is wrong with a step. `position` is where the code for it is.
 pub const Mistake = struct { function: *const typed.Function, step: u32, position: u32, text: []const u8 };
 
 // The first mistake in each function.
-pub const program = fn(gpa: Allocator, source: ir.Program) []const Mistake {
+pub const program = fn(gpa: Allocator, source: ir.Program) Result([]const Mistake) {
     var mistakes: std.ArrayList(Mistake) = .empty;
     for *function in source.functions {
         var checker: Checker = .{ .gpa = gpa, .usize_type = source.source.usize_type, .function = function };
-        checker.run();
-        if const .some(mistake) = checker.mistake { mistakes.append(gpa, mistake); }
+        try(.ok) checker.run();
+        if const .some(mistake) = checker.mistake { try(.ok) mistakes.append(gpa, mistake); }
     }
-    return mistakes.items;
+    return .ok(mistakes.items);
 };
 
 const Checker = struct {
@@ -39,17 +40,18 @@ const Checker = struct {
     left: std.HashMap(u32, bool) = .empty,
     mistake: ?Mistake = .none,
 
-    const run = fn(self: *Checker) void {
+    const run = fn(self: *Checker) Result(void) {
         const function = self.function;
-        self.visible = self.gpa.alloc(bool, function.steps.len);
+        self.visible = try(.ok) self.gpa.alloc(bool, function.steps.len);
         for *one in self.visible { one.* = false; }
         for param, i in function.source.params, 0.. {
-            if i >= function.steps.len { return self.fail("a parameter is missing"); }
+            if i >= function.steps.len { self.fail("a parameter is missing"); return .ok; }
             const is_right = if const .param(index) = function.steps[i].kind { index == i } else { false };
-            if !is_right || !function.steps[i].type.eql(param.type) { return self.fail("a parameter is missing"); }
+            if !is_right || !function.steps[i].type.eql(param.type) { self.fail("a parameter is missing"); return .ok; }
         }
-        const goes_on = self.body(.{ .start = 0, .end = @cast(u32, function.steps.len) });
+        const goes_on = try(.ok) self.body(.{ .start = 0, .end = @cast(u32, function.steps.len) });
         if goes_on { self.fail("the function goes on after its last step"); }
+        return .ok;
     };
 
     const fail = fn(self: *Checker, text: []const u8) void {
@@ -62,7 +64,7 @@ const Checker = struct {
     const expect = fn(self: *Checker, is_right: bool, text: []const u8) void { if !is_right { self.fail(text); } };
 
     // Returns whether its end is reached.
-    const body = fn(self: *Checker, part: Part) bool {
+    const body = fn(self: *Checker, part: Part) Result(bool) {
         var i = part.start;
         var goes_on = true;
         while i < part.end && self.mistake == .none {
@@ -72,7 +74,7 @@ const Checker = struct {
                 break;
             }
             const step = &self.function.steps[i];
-            const after = self.check_step(i, step, &goes_on);
+            const after = try(.ok) self.check_step(i, step, &goes_on);
             if self.mistake != .none { break; }
             self.current = i;
             self.expect(goes_on == (step.type != .noreturn), "its type doesn't say whether the next step runs");
@@ -81,11 +83,11 @@ const Checker = struct {
         }
         if self.mistake == .none && i != part.end { self.fail("a body ends inside a step"); }
         for *one in self.visible[part.start..part.end] { one.* = false; }
-        return goes_on;
+        return .ok(goes_on);
     };
 
     // Returns the step after this one and everything inside it.
-    const check_step = fn(self: *Checker, index: u32, step: *const ir.Step, goes_on: *bool) u32 {
+    const check_step = fn(self: *Checker, index: u32, step: *const ir.Step, goes_on: *bool) Result(u32) {
         const t = step.type;
         switch step.kind {
             .param(i) => self.expect(i == index && i < self.function.source.params.len, "a parameter after the start"),
@@ -125,7 +127,7 @@ const Checker = struct {
             .ptr(whole) => {
                 const .slice(p) = self.type_of(whole) else {
                     self.fail("only slices have a pointer");
-                    return index + 1;
+                    return .ok(index + 1);
                 };
                 self.expect(t == .many_pointer && fits(p.child, child_or_void(t)), "this points to something else");
             },
@@ -136,7 +138,7 @@ const Checker = struct {
             .splat(one) => {
                 const .array(array) = t else {
                     self.fail("only arrays are filled");
-                    return index + 1;
+                    return .ok(index + 1);
                 };
                 self.expect(fits(self.type_of(one), array.child), "the item has another type");
             },
@@ -212,39 +214,39 @@ const Checker = struct {
             .panic(message) => {
                 const .slice(p) = self.type_of(message) else {
                     self.fail("the message is a string");
-                    return index + 1;
+                    return .ok(index + 1);
                 };
                 self.expect(p.child.eql(Type.byte), "the message is a string");
                 goes_on.* = false;
             },
             .block(inside) => {
                 self.expect(inside.start == index + 1, "a body comes right after its step");
-                self.around.append(self.gpa, index);
-                const reaches_end = self.body(inside);
+                try(.ok) self.around.append(self.gpa, index);
+                const reaches_end = try(.ok) self.body(inside);
                 _ = self.around.pop();
                 goes_on.* = reaches_end || self.left.contains(index);
-                return inside.end;
+                return .ok(inside.end);
             },
             .loop(inside) => {
                 self.expect(inside.start == index + 1, "a body comes right after its step");
-                self.around.append(self.gpa, index);
-                const reaches_end = self.body(inside);
+                try(.ok) self.around.append(self.gpa, index);
+                const reaches_end = try(.ok) self.body(inside);
                 _ = self.around.pop();
                 goes_on.* = reaches_end || self.left.contains(index);
-                return inside.end;
+                return .ok(inside.end);
             },
             .if_(i) => {
                 self.expect(self.type_of(i.condition) == .bool, "a condition is a 'bool'");
                 self.expect(i.then.start == index + 1 && i.else_.start == i.then.end, "a body comes right after its step");
-                const then = self.body(i.then);
-                const otherwise = self.body(i.else_);
+                const then = try(.ok) self.body(i.then);
+                const otherwise = try(.ok) self.body(i.else_);
                 goes_on.* = then || otherwise;
-                return i.else_.end;
+                return .ok(i.else_.end);
             },
             .switch_(s) => return self.check_switch(index, self.type_of(s.value), s.arms, goes_on),
             .leave(target) => {
                 self.expect(self.is_around(target), "this isn't inside of what it leaves");
-                self.left.put(self.gpa, target, true);
+                try(.ok) self.left.put(self.gpa, target, true);
                 goes_on.* = false;
             },
             .repeat(target) => {
@@ -267,7 +269,7 @@ const Checker = struct {
                 const callee = call.function;
                 const args = self.function.list(call.args);
                 self.expect(args.len == callee.params.len, "this function has another number of parameters");
-                if self.mistake != .none { return index + 1; }
+                if self.mistake != .none { return .ok(index + 1); }
                 for arg, param in args, callee.params { self.expect(fits(self.type_of(arg), param.type), "a value has another type than its parameter"); }
                 self.expect(callee.return_type.eql(t), "the function returns another type");
                 goes_on.* = t != .noreturn;
@@ -275,17 +277,17 @@ const Checker = struct {
             .call_value(call) => {
                 const .function(signature) = self.type_of(call.callee) else {
                     self.fail("only functions can be called");
-                    return index + 1;
+                    return .ok(index + 1);
                 };
                 const args = self.function.list(call.args);
                 self.expect(args.len == signature.params.len, "this function has another number of parameters");
-                if self.mistake != .none { return index + 1; }
+                if self.mistake != .none { return .ok(index + 1); }
                 for arg, param in args, signature.params { self.expect(fits(self.type_of(arg), param), "a value has another type than its parameter"); }
                 self.expect(signature.return_type.eql(t), "the function returns another type");
                 goes_on.* = t != .noreturn;
             },
         }
-        return index + 1;
+        return .ok(index + 1);
     };
 
     const check_make = fn(self: *Checker, parts: []const Ref, t: Type) void {
@@ -304,7 +306,7 @@ const Checker = struct {
         }
     };
 
-    const check_switch = fn(self: *Checker, index: u32, t: Type, arms: Part, goes_on: *bool) u32 {
+    const check_switch = fn(self: *Checker, index: u32, t: Type, arms: Part, goes_on: *bool) Result(u32) {
         var patterns: std.ArrayList(typed.Pattern) = .empty;
         var next = index + 1;
         var any_goes_on = false;
@@ -315,25 +317,25 @@ const Checker = struct {
             has_default = arm.cases.start == arm.cases.end;
             for case in self.function.cases[arm.cases.start..arm.cases.end] {
                 self.expect(self.type_of(case.first).eql(t) && self.type_of(case.last).eql(t), "a case has another type");
-                const .some(i) = case.first.constant_index() else { return self.stop(next, "a case is a constant"); };
-                const .some(j) = case.last.constant_index() else { return self.stop(next, "a case is a constant"); };
+                const .some(i) = case.first.constant_index() else { return .ok(self.stop(next, "a case is a constant")); };
+                const .some(j) = case.last.constant_index() else { return .ok(self.stop(next, "a case is a constant")); };
                 const pattern: typed.Pattern = switch self.function.constants[i].value {
                     .variant(v) => .variant(.{ .index = v.index, .payload = .none }),
                     .bool(b) => .bool(b),
                     .int(first) => .range(.{ .first = first, .last = typed.int_of(self.function.constants[j].value) }),
-                    _ => return self.stop(next, "a case can't be this"),
+                    _ => return .ok(self.stop(next, "a case can't be this")),
                 };
-                self.expect(!coverage.covered(self.gpa, t, patterns.items, pattern), "two arms are for the same value");
-                patterns.append(self.gpa, pattern);
+                self.expect(!try(.ok) coverage.covered(self.gpa, t, patterns.items, pattern), "two arms are for the same value");
+                try(.ok) patterns.append(self.gpa, pattern);
             }
             self.expect(arm.body.start == next, "a body comes right after the one before");
-            if self.body(arm.body) { any_goes_on = true; }
+            if try(.ok) self.body(arm.body) { any_goes_on = true; }
             next = arm.body.end;
-            if self.mistake != .none { return next; }
+            if self.mistake != .none { return .ok(next); }
         }
-        self.expect(has_default || coverage.missing(self.gpa, t, patterns.items) == .none, "a value has no arm");
+        self.expect(has_default || try(.ok) coverage.missing(self.gpa, t, patterns.items) == .none, "a value has no arm");
         goes_on.* = any_goes_on;
-        return next;
+        return .ok(next);
     };
 
     const stop = fn(self: *Checker, next: u32, text: []const u8) u32 {
@@ -428,7 +430,7 @@ const bits_of = fn(t: Type) u16 {
 // ---- Tests ----
 
 // What is wrong with these steps in a function that returns a `u32`, or "".
-const mistake_in = fn(steps: []const ir.Step, constants: []const typed.Constant) []const u8 {
+const mistake_in = fn(steps: []const ir.Step, constants: []const typed.Constant) Result([]const u8) {
     var arena: std.heap.Arena = .init(std.heap.default);
     defer arena.deinit();
     const source: typed.Function = .{ .id = 0, .name = "f", .return_type = Type.u32_ };
@@ -442,8 +444,8 @@ const mistake_in = fn(steps: []const ir.Step, constants: []const typed.Constant)
     };
     const function: ir.Function = .{ .source = &source, .steps = steps, .constants = constants, .constant_spans = &.{}, .refs = &.{}, .arms = arms, .cases = cases };
     const functions: [_]ir.Function = .{function};
-    const mistakes = program(arena.allocator(), .{ .source = undefined, .functions = functions[0..1] });
-    return if mistakes.len == 0 { "" } else { mistakes[0].text };
+    const mistakes = try(.ok) program(arena.allocator(), .{ .source = undefined, .functions = functions[0..1] });
+    return .ok(if mistakes.len == 0 { "" } else { mistakes[0].text });
 };
 
 const step_of = fn(kind: ir.Step.Kind, t: Type) ir.Step { return .{ .kind = kind, .type = t, .span = .{ .start = 0, .end = 0 } }; };
@@ -456,45 +458,45 @@ const return_seven = step_of(.return_(.of_constant(0)), .noreturn);
 
 test "steps without mistakes" {
     const sum = step_of(.math(.{ .op = .add, .left = .of_constant(0), .right = .of_constant(0) }), Type.u32_);
-    @expectEqual(mistake_in(&.{ sum, step_of(.return_(.of_step(0)), .noreturn) }, &.{seven}), "");
+    @expectEqual(try(.ok) mistake_in(&.{ sum, step_of(.return_(.of_step(0)), .noreturn) }, &.{seven}), "");
 }
 
 test "the end of a function" {
-    @expectEqual(mistake_in(&.{}, &.{}), "the function goes on after its last step");
-    @expectEqual(mistake_in(&.{ return_seven, return_seven }, &.{seven}), "nothing leads to this step");
-    @expectEqual(mistake_in(&.{step_of(.return_(.none), .noreturn)}, &.{}), "the function returns a value");
-    @expectEqual(mistake_in(&.{step_of(.return_(.of_constant(0)), .void)}, &.{seven}), "its type doesn't say whether the next step runs");
+    @expectEqual(try(.ok) mistake_in(&.{}, &.{}), "the function goes on after its last step");
+    @expectEqual(try(.ok) mistake_in(&.{ return_seven, return_seven }, &.{seven}), "nothing leads to this step");
+    @expectEqual(try(.ok) mistake_in(&.{step_of(.return_(.none), .noreturn)}, &.{}), "the function returns a value");
+    @expectEqual(try(.ok) mistake_in(&.{step_of(.return_(.of_constant(0)), .void)}, &.{seven}), "its type doesn't say whether the next step runs");
 }
 
 test "values that don't exist" {
     const later = step_of(.return_(.of_step(1)), .noreturn);
-    @expectEqual(mistake_in(&.{later}, &.{}), "this uses a value that doesn't exist here");
+    @expectEqual(try(.ok) mistake_in(&.{later}, &.{}), "this uses a value that doesn't exist here");
     // A value is only for the rest of its own body.
     const block = step_of(.block(.{ .start = 1, .end = 2 }), .void);
     const inside = step_of(.widen(.of_constant(1)), Type.u32_);
-    @expectEqual(mistake_in(&.{ block, inside, later }, &.{ seven, yes }), "this uses a value that doesn't exist here");
+    @expectEqual(try(.ok) mistake_in(&.{ block, inside, later }, &.{ seven, yes }), "this uses a value that doesn't exist here");
 }
 
 test "types that don't fit" {
     const mixed = step_of(.math(.{ .op = .add, .left = .of_constant(0), .right = .of_constant(1) }), Type.u32_);
-    @expectEqual(mistake_in(&.{ mixed, return_seven }, &.{ seven, yes }), "the right side has the wrong type");
-    @expectEqual(mistake_in(&.{step_of(.return_(.of_constant(1)), .noreturn)}, &.{ seven, yes }), "the function returns another type");
+    @expectEqual(try(.ok) mistake_in(&.{ mixed, return_seven }, &.{ seven, yes }), "the right side has the wrong type");
+    @expectEqual(try(.ok) mistake_in(&.{step_of(.return_(.of_constant(1)), .noreturn)}, &.{ seven, yes }), "the function returns another type");
 }
 
 test "jumps" {
     const loop = step_of(.loop(.{ .start = 1, .end = 2 }), .void);
-    @expectEqual(mistake_in(&.{ loop, step_of(.leave(0), .noreturn), return_seven }, &.{seven}), "");
-    @expectEqual(mistake_in(&.{step_of(.leave(0), .noreturn)}, &.{seven}), "this isn't inside of what it leaves");
+    @expectEqual(try(.ok) mistake_in(&.{ loop, step_of(.leave(0), .noreturn), return_seven }, &.{seven}), "");
+    @expectEqual(try(.ok) mistake_in(&.{step_of(.leave(0), .noreturn)}, &.{seven}), "this isn't inside of what it leaves");
     // A loop that nothing leaves never ends.
     const again = step_of(.repeat(0), .noreturn);
-    @expectEqual(mistake_in(&.{ loop, again, return_seven }, &.{seven}), "its type doesn't say whether the next step runs");
-    @expectEqual(mistake_in(&.{ step_of(.loop(.{ .start = 1, .end = 2 }), .noreturn), again }, &.{seven}), "");
+    @expectEqual(try(.ok) mistake_in(&.{ loop, again, return_seven }, &.{seven}), "its type doesn't say whether the next step runs");
+    @expectEqual(try(.ok) mistake_in(&.{ step_of(.loop(.{ .start = 1, .end = 2 }), .noreturn), again }, &.{seven}), "");
 }
 
 test "the arms of a switch" {
     const both = step_of(.switch_(.{ .value = .of_constant(1), .arms = .{ .start = 0, .end = 2 } }), .noreturn);
-    @expectEqual(mistake_in(&.{ both, return_seven, return_seven }, &.{ seven, yes, no }), "");
-    @expectEqual(mistake_in(&.{ both, return_seven, return_seven }, &.{ seven, yes, yes }), "two arms are for the same value");
+    @expectEqual(try(.ok) mistake_in(&.{ both, return_seven, return_seven }, &.{ seven, yes, no }), "");
+    @expectEqual(try(.ok) mistake_in(&.{ both, return_seven, return_seven }, &.{ seven, yes, yes }), "two arms are for the same value");
     const half = step_of(.switch_(.{ .value = .of_constant(1), .arms = .{ .start = 0, .end = 1 } }), .noreturn);
-    @expectEqual(mistake_in(&.{ half, return_seven }, &.{ seven, yes, no }), "a value has no arm");
+    @expectEqual(try(.ok) mistake_in(&.{ half, return_seven }, &.{ seven, yes, no }), "a value has no arm");
 }

@@ -7,7 +7,7 @@
 //
 // Calls don't use the stack of the compiler, since each has a `Frame` of its own.
 
-const std = @import("old/library.omen");
+const std = @import("std");
 const ast = @import("ast.omen");
 const checker_ = @import("checker.omen");
 const conversions = @import("checker/conversions.omen");
@@ -35,11 +35,11 @@ pub const max_rounds = 2000000;
 // The value of an expression. It is a mistake if that depends on something that is
 // only known once the program runs.
 pub const run = fn(checker: *Checker, node: *typed.Node) Checked(Value) {
-    const steps = checker.create(lower.expression(checker.gpa, node, checker.usize_type, &checker.next_id));
+    const steps = try(.ok) checker.create(try(.ok) lower.expression(checker.gpa, node, checker.usize_type, &checker.next_id));
     const trace = checker.context.trace;
     defer checker.context.trace = trace;
     var interpreter: Interpreter = .{ .checker = checker, .frame = undefined };
-    interpreter.enter(steps);
+    try(.ok) interpreter.enter(steps);
     const value = try(.ok) interpreter.run_all();
     if value == .undefined_ { return .err(checker.fail(node.span, "this is used before it has a value", .{})); }
     try(.ok) check_result(checker, node.span, node.type, value, 0);
@@ -51,7 +51,7 @@ pub const undefined_of = fn(checker: *Checker, span: Span, t: Type) Checked(Valu
     switch t {
         .void => return .ok(.void),
         .array(array) => {
-            const item = checker.create(try(.ok) undefined_of(checker, span, array.child));
+            const item = try(.ok) checker.create(try(.ok) undefined_of(checker, span, array.child));
             return .ok(.repeat(.{ .item = item, .count = array.len }));
         },
         .container(container) => {
@@ -59,7 +59,7 @@ pub const undefined_of = fn(checker: *Checker, span: Span, t: Type) Checked(Valu
             // Its fields share one number.
             if container.backing != .none { return .ok(.int(.zero)); }
             try(.ok) checker.resolve_fields(container, span);
-            const items = checker.gpa.alloc(Value, container.fields.len);
+            const items = try(.ok) checker.gpa.alloc(Value, container.fields.len);
             for field, *item in container.fields, items { item.* = try(.ok) undefined_of(checker, span, field.type); }
             return .ok(.aggregate(items));
         },
@@ -78,7 +78,7 @@ const check_result = fn(checker: *Checker, span: Span, t: Type, value: Value, de
         .pointer(p) => {
             const .pointer(target) = value else { return .ok; };
             if target.* == .undefined_ { return .err(checker.fail(span, missing, .{})); }
-            if !p.is_const { return .err(checker.fail(span, fixed, .{ "*const", checker.text_of(t) })); }
+            if !p.is_const { return .err(checker.fail(span, fixed, .{ "*const", try(.ok) checker.text_of(t) })); }
             return check_result(checker, span, p.child, target.*, depth + 1);
         },
         .slice(p) | .many_pointer(p) => {
@@ -88,7 +88,7 @@ const check_result = fn(checker: *Checker, span: Span, t: Type, value: Value, de
             if slice.len == 0 { return .ok; }
             if !p.is_const {
                 const wanted = if t == .slice { "[]const" } else { "[*]const" };
-                return .err(checker.fail(span, fixed, .{ wanted, checker.text_of(t) }));
+                return .err(checker.fail(span, fixed, .{ wanted, try(.ok) checker.text_of(t) }));
             }
             switch slice.array.value {
                 .bytes(_) => {},
@@ -176,10 +176,11 @@ const Interpreter = struct {
     // ---- Calls ----
 
     // Starts `function`, which has no values yet.
-    const enter = fn(self: *Interpreter, function: *const ir.Function) void {
+    const enter = fn(self: *Interpreter, function: *const ir.Function) Checked(void) {
         const first = self.values.items.len;
-        for _ in function.steps { self.values.append(self.checker.gpa, .undefined_); }
+        for _ in function.steps { try(.ok) self.values.append(self.checker.gpa, .undefined_); }
         self.frame = .{ .function = function, .first_value = first, .first_body = self.bodies.items.len };
+        return .ok;
     };
 
     const call = fn(self: *Interpreter, span: Span, function: *typed.Function, args: Part) Checked(void) {
@@ -190,9 +191,9 @@ const Interpreter = struct {
         try(.ok) checker.need_body(function, span);
 
         const caller = self.frame;
-        self.frames.append(checker.gpa, caller);
+        try(.ok) self.frames.append(checker.gpa, caller);
         const from = self.current;
-        self.enter(self.steps_of(function));
+        try(.ok) self.enter(try(.ok) self.steps_of(function));
         self.frame.caller = from;
         self.frame.trace = trace;
         // The first steps are the parameters.
@@ -203,12 +204,12 @@ const Interpreter = struct {
         return .ok;
     };
 
-    const steps_of = fn(self: *Interpreter, function: *typed.Function) *const ir.Function {
+    const steps_of = fn(self: *Interpreter, function: *typed.Function) Checked(*const ir.Function) {
         const checker = self.checker;
-        if const .some(found) = checker.steps.get(function) { return found; }
-        const made = checker.create(lower.known_function(checker.gpa, function, checker.usize_type, &checker.next_id));
-        checker.steps.put(checker.gpa, function, made);
-        return made;
+        if const .some(found) = checker.steps.get(function) { return .ok(found); }
+        const made = try(.ok) checker.create(try(.ok) lower.known_function(checker.gpa, function, checker.usize_type, &checker.next_id));
+        try(.ok) checker.steps.put(checker.gpa, function, made);
+        return .ok(made);
     };
 
     // Goes back to the caller. Returns the result if there is none.
@@ -283,20 +284,20 @@ const Interpreter = struct {
         const gpa = self.checker.gpa;
         switch from {
             .aggregate(items) => {
-                const copies = gpa.alloc(Value, items.len);
+                const copies = try(.ok) gpa.alloc(Value, items.len);
                 for one, *slot in items, copies { slot.* = try(.ok) self.copy(span, one); }
                 return .ok(.aggregate(copies));
             },
             .repeat(repeat) => {
                 self.rounds +|= repeat.count;
                 if self.rounds > max_rounds { return .err(self.fail(span, "this array is too large to change while compiling", .{})); }
-                const copies = gpa.alloc(Value, @cast(usize, repeat.count));
+                const copies = try(.ok) gpa.alloc(Value, @cast(usize, repeat.count));
                 for *slot in copies { slot.* = try(.ok) self.copy(span, repeat.item.*); }
                 return .ok(.aggregate(copies));
             },
             .variant(v) => {
                 const .some(payload) = v.payload else { return .ok(from); };
-                const copied = self.checker.create(try(.ok) self.copy(span, payload.*));
+                const copied = try(.ok) self.checker.create(try(.ok) self.copy(span, payload.*));
                 return .ok(.variant(.{ .index = v.index, .payload = .some(copied) }));
             },
             _ => return .ok(from),
@@ -335,7 +336,7 @@ const Interpreter = struct {
         if const .bytes(bytes) = array.* {
             // Its items need places of their own if they can change.
             if !p.is_const {
-                const items = self.checker.gpa.alloc(Value, bytes.len);
+                const items = try(.ok) self.checker.gpa.alloc(Value, bytes.len);
                 for *slot, byte in items, bytes { slot.* = .int(.of(byte)); }
                 array.* = .aggregate(items);
             }
@@ -351,13 +352,13 @@ const Interpreter = struct {
 
     const check_index = fn(self: *Interpreter, index: Number, len: u64, span: Span) Checked(void) {
         if index.compare(.of(len)) == .less { return .ok; }
-        return .err(self.fail(span, "there is no item {s}, since the length is {d}", .{ index.to_text(self.checker.gpa), len }));
+        return .err(self.fail(span, "there is no item {s}, since the length is {d}", .{ try(.ok) index.to_text(self.checker.gpa), len }));
     };
 
     const check_part = fn(self: *Interpreter, start: Number, end: Number, len: Number, span: Span) Checked(void) {
         if start.compare(end) != .greater && end.compare(len) != .greater { return .ok; }
         const gpa = self.checker.gpa;
-        const numbers = .{ start.to_text(gpa), end.to_text(gpa), len.to_text(gpa) };
+        const numbers = .{ try(.ok) start.to_text(gpa), try(.ok) end.to_text(gpa), try(.ok) len.to_text(gpa) };
         return .err(self.fail(span, "{s}..{s} is outside a length of {s}", numbers));
     };
 
@@ -367,7 +368,7 @@ const Interpreter = struct {
         const .slice(*slice) = stored.* else { @panic("expected a slice"); };
         const room = slice.array.value.len() - slice.start;
         if len.compare(.of(room)) == .greater {
-            return .err(self.fail(span, "this slice has no room for {s} item(s)", .{len.to_text(self.checker.gpa)}));
+            return .err(self.fail(span, "this slice has no room for {s} item(s)", .{try(.ok) len.to_text(self.checker.gpa)}));
         }
         slice.len = @cast(u64, len.size);
         return .ok;
@@ -395,9 +396,10 @@ const Interpreter = struct {
         }
     };
 
-    const start_body = fn(self: *Interpreter, part: Part, after: u32) void {
-        self.bodies.append(self.checker.gpa, .{ .step = self.current, .end = part.end, .after = after });
+    const start_body = fn(self: *Interpreter, part: Part, after: u32) Checked(void) {
+        try(.ok) self.bodies.append(self.checker.gpa, .{ .step = self.current, .end = part.end, .after = after });
         self.frame.next = part.start;
+        return .ok;
     };
 
     // Goes back to the body of the step `target`.
@@ -420,7 +422,7 @@ const Interpreter = struct {
             .param(_) | .return_(_) => @panic("these are handled before"),
 
             // Each time gets a new place, so a pointer to an earlier one stays good.
-            .var_(_) => self.set(.pointer(checker.create(Value.undefined_))),
+            .var_(_) => self.set(.pointer(try(.ok) checker.create(Value.undefined_))),
             .load(at) => {
                 const target = try(.ok) self.at_address(span, at);
                 self.set(try(.ok) self.copy(span, target.*));
@@ -455,11 +457,11 @@ const Interpreter = struct {
                 self.set(.pointer(switch items.array {
                     .aggregate(all) => &all[@cast(usize, index)],
                     // These never change, so a copy is as good as the original.
-                    _ => checker.create(try(.ok) self.copy(span, items.array.item(index))),
+                    _ => try(.ok) checker.create(try(.ok) self.copy(span, items.array.item(index))),
                 }));
             },
             // Changing it is part of `store`.
-            .len_at(at) => self.set(.pointer(checker.create(Value.int(.of(slice_of((try(.ok) self.known_at(span, at)).*).len))))),
+            .len_at(at) => self.set(.pointer(try(.ok) checker.create(Value.int(.of(slice_of((try(.ok) self.known_at(span, at)).*).len))))),
 
             .field(m) => self.set((try(.ok) self.value(m.base)).item(m.index)),
             .item(i) => {
@@ -479,14 +481,14 @@ const Interpreter = struct {
 
             .make(parts) => {
                 const refs = self.frame.function.list(parts);
-                const items = gpa.alloc(Value, refs.len);
+                const items = try(.ok) gpa.alloc(Value, refs.len);
                 for *slot, ref in items, refs { slot.* = self.any_value(ref); }
                 self.set(.aggregate(items));
             },
-            .variant(v) => self.set(.variant(.{ .index = v.index, .payload = .some(checker.create(self.any_value(v.payload))) })),
+            .variant(v) => self.set(.variant(.{ .index = v.index, .payload = .some(try(.ok) checker.create(self.any_value(v.payload))) })),
             .splat(one) => {
                 const .array(array) = t else { @panic("only arrays are filled"); };
-                self.set(.repeat(.{ .item = checker.create(self.any_value(one)), .count = array.len }));
+                self.set(.repeat(.{ .item = try(.ok) checker.create(self.any_value(one)), .count = array.len }));
             },
             .slice(s) => {
                 const start = try(.ok) self.number(s.start);
@@ -494,7 +496,7 @@ const Interpreter = struct {
                 const items = try(.ok) self.items_at(span, s.base);
                 try(.ok) self.check_part(start, end, .of(items.len), span);
                 const array = if const .pointer(p) = self.type_of(s.base) {
-                    checker.create(typed.Constant.{ .type = p.child, .value = items.array })
+                    try(.ok) checker.create(typed.Constant.{ .type = p.child, .value = items.array })
                 } else {
                     slice_of(try(.ok) self.value(s.base)).array
                 };
@@ -524,7 +526,7 @@ const Interpreter = struct {
             .not(operand) => self.set(.bool(!try(.ok) self.is_true(operand))),
             .bit_not(operand) => {
                 const .int(int) = t else {
-                    return .err(self.fail(self.span_of(operand), "'~' needs an integer with a type, found {s}", .{checker.text_of(t)}));
+                    return .err(self.fail(self.span_of(operand), "'~' needs an integer with a type, found {s}", .{try(.ok) checker.text_of(t)}));
                 };
                 self.set(.int(int.wrap(~(try(.ok) self.number(operand)).to_bits())));
             },
@@ -574,19 +576,19 @@ const Interpreter = struct {
             .panic(message) | .compile_error(message) => {
                 const text = try(.ok) self.value(message);
                 if has_undefined(text) { return .err(self.fail(self.span_of(message), "part of this has no value yet", .{})); }
-                return .err(checker.fail_outside_std(span, "{s}", .{checker.string_bytes(text)}));
+                return .err(checker.fail_outside_std(span, "{s}", .{try(.ok) checker.string_bytes(text)}));
             },
             .unreachable => @panic("a step that can't be reached"),
 
             .block(inside) | .loop(inside) => {
                 if step.kind == .loop { try(.ok) self.count_round(span); }
-                self.start_body(inside, inside.end);
+                try(.ok) self.start_body(inside, inside.end);
             },
-            .if_(i) => self.start_body(if try(.ok) self.is_true(i.condition) { i.then } else { i.else_ }, i.else_.end),
+            .if_(i) => try(.ok) self.start_body(if try(.ok) self.is_true(i.condition) { i.then } else { i.else_ }, i.else_.end),
             .switch_(s) => {
                 const arms = self.frame.function.arms[s.arms.start..s.arms.end];
                 const arm = try(.ok) self.choose(arms, try(.ok) self.value(s.value));
-                self.start_body(arm.body, arms[arms.len - 1].body.end);
+                try(.ok) self.start_body(arm.body, arms[arms.len - 1].body.end);
             },
             .leave(target) => {
                 const body = self.leave_to(target);
@@ -603,10 +605,10 @@ const Interpreter = struct {
             .call_value(c) => return self.call(span, typed.function_of(try(.ok) self.value(c.callee)), c.args),
             .unexpected => return .err(self.fail(span, "this isn't what was expected", .{})),
 
-            .concat(sides) => self.set(checker.concat_value(t, try(.ok) self.value(sides.left), try(.ok) self.value(sides.right))),
+            .concat(sides) => self.set(try(.ok) checker.concat_value(t, try(.ok) self.value(sides.left), try(.ok) self.value(sides.right))),
             .box(operand) => {
                 const given = try(.ok) self.copy(span, try(.ok) self.value(operand));
-                self.set(.any(checker.create(typed.Constant.{ .type = self.type_of(operand), .value = given })));
+                self.set(.any(try(.ok) checker.create(typed.Constant.{ .type = self.type_of(operand), .value = given })));
             },
             .make_type(source) => {
                 const fields = try(.ok) self.value(source.fields);

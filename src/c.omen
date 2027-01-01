@@ -4,8 +4,9 @@
 // closer to where they are used, but `cc -O1` keeps track of where each one ends, and that
 // gets in the way of joining code. Some programs were 20% slower.
 
-const std = @import("old/library.omen");
+const std = @import("std");
 const Files = @import("files.omen").Files;
+const Text = @import("output.omen").Output;
 const ir = @import("ir.omen");
 const has_enum = @import("lower.omen").has_enum;
 const Number = @import("number.omen").Number;
@@ -16,6 +17,7 @@ const ArrayList = std.ArrayList;
 const HashMap = std.HashMap;
 const Part = ir.Part;
 const Ref = ir.Ref;
+const Result = std.mem.Result;
 const Type = typed.Type;
 const Value = typed.Value;
 
@@ -27,7 +29,7 @@ const bare_panics =
     "static _Noreturn void rt_panic_part(uint64_t start, uint64_t end, uint64_t length, rt_at at) { __builtin_trap(); }\n";
 
 // Nothing is freed, so `gpa` should be an arena.
-pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files) []const u8 {
+pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files) Result([]const u8) {
     const program = source.source;
     const nothing: Text = .{ .gpa = gpa };
     var g: Generator = .{
@@ -45,13 +47,13 @@ pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files)
     // before them.
     for global in program.globals {
         g.out.print("static {s} {s} = {s};\n", .{
-            g.c_type(global.type), g.name(global.name, global.id), g.initializer(global.type, global.value),
+            try(.ok) g.c_type(global.type), try(.ok) g.name(global.name, global.id), try(.ok) g.initializer(global.type, global.value),
         });
     }
     // Constants can point to functions.
     var prototypes: Text = .{ .gpa = gpa };
     for function in program.functions {
-        prototypes.add(g.signature(function));
+        prototypes.add(try(.ok) g.signature(function));
         // Renaming it like this can't clash with what the C headers say.
         const known: ?[]const u8 = if function.extern_name == .some { function.extern_name } else { function.export_name };
         if const .some(symbol) = known { prototypes.print(" RT_SYMBOL(\"{s}\")", .{symbol}); }
@@ -59,66 +61,55 @@ pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files)
     }
     for *function in source.functions {
         var writer: Writer = .{ .g = &g, .function = function, .variables = nothing, .code = nothing };
-        writer.run();
-        g.out.print("\n{s} {{", .{g.signature(function.source)});
-        g.out.add(writer.variables.bytes());
-        g.out.add(writer.code.bytes());
+        try(.ok) writer.run();
+        g.out.print("\n{s} {{", .{try(.ok) g.signature(function.source)});
+        g.out.add(try(.ok) writer.variables.bytes());
+        g.out.add(try(.ok) writer.code.bytes());
         g.out.add("\n}\n");
     }
     if const .some(panics) = program.panics {
-        g.panic_helper("text", panics.message, "const uint8_t *text, uint64_t length", "text, length");
-        g.panic_helper("index", panics.index, "uint64_t index, uint64_t length", "index, length");
-        g.panic_helper("part", panics.part, "uint64_t start, uint64_t end, uint64_t length", "start, end, length");
+        try(.ok) g.panic_helper("text", panics.message, "const uint8_t *text, uint64_t length", "text, length");
+        try(.ok) g.panic_helper("index", panics.index, "uint64_t index, uint64_t length", "index, length");
+        try(.ok) g.panic_helper("part", panics.part, "uint64_t start, uint64_t end, uint64_t length", "start, end, length");
     } else {
         g.out.add(bare_panics);
     }
     g.out.add("\nint main(int count, char **arguments) {\n");
-    if const .some(start) = program.start { g.out.print("    {s}(count, (void *)arguments);\n", .{g.name(start.name, start.id)}); }
-    if const .some(main) = program.main { g.out.print("    {s}();\n", .{g.name(main.name, main.id)}); }
-    if const .some(testing) = program.testing { g.run_tests(testing, program.tests); }
+    if const .some(start) = program.start { g.out.print("    {s}(count, (void *)arguments);\n", .{try(.ok) g.name(start.name, start.id)}); }
+    if const .some(main) = program.main { g.out.print("    {s}();\n", .{try(.ok) g.name(main.name, main.id)}); }
+    if const .some(testing) = program.testing { try(.ok) g.run_tests(testing, program.tests); }
     g.out.add("    return 0;\n}\n");
 
     // A type may only be used for its size.
     var layouts: Text = .{ .gpa = gpa };
     for layout in program.layouts {
-        const t = g.c_type(layout.type);
+        const t = try(.ok) g.c_type(layout.type);
         layouts.print("_Static_assert(sizeof({s}) == {d} && _Alignof({s}) == {d}, \"layout\");\n", .{ t, layout.size, t, layout.alignment });
     }
 
     // Defining a type can bring in more types.
     var defined: usize = 0;
     while defined < g.types.items.len {
-        g.define(g.types.items[defined].type);
+        try(.ok) g.define(g.types.items[defined].type);
         defined += 1;
     }
 
     var file: Text = .{ .gpa = gpa };
     file.add("static const char *const rt_files[] = {\n");
-    for f in files.list.items { file.print("    {s},\n", .{quoted(gpa, f.shown)}); }
+    for f in files.list.items { file.print("    {s},\n", .{try(.ok) quoted(gpa, f.shown)}); }
     file.add("};\n");
-    file.add(files.target.guard(gpa));
+    file.add(try(.ok) files.target.guard(gpa));
     file.add(@embedFile("runtime.h"));
     file.add("\n");
     const parts: [_][]const u8 = .{
-        g.forward.bytes(), g.definitions.bytes(), layouts.bytes(), g.helpers.bytes(),
-        prototypes.bytes(), g.declarations.bytes(), g.statics.bytes(), g.out.bytes(),
+        try(.ok) g.forward.bytes(), try(.ok) g.definitions.bytes(), try(.ok) layouts.bytes(), try(.ok) g.helpers.bytes(),
+        try(.ok) prototypes.bytes(), try(.ok) g.declarations.bytes(), try(.ok) g.statics.bytes(), try(.ok) g.out.bytes(),
     };
     for part in parts {
         file.add(part);
         if part.len > 0 { file.add("\n"); }
     }
     return file.bytes();
-};
-
-const Text = struct {
-    gpa: Allocator,
-    list: ArrayList(u8) = .empty,
-
-    pub const add = fn(self: *Text, more: []const u8) void { self.list.append_slice(self.gpa, more); };
-
-    const print = fn(self: *Text, comptime format: []const u8, args: any) void { std.fmt.write(self, format, args); };
-
-    const bytes = fn(self: Text) []const u8 { return self.list.items; };
 };
 
 const Generator = struct {
@@ -149,26 +140,26 @@ const Generator = struct {
     signatures: HashMap(*const Type.Signature, []const u8) = .empty,
     signature_count: u32 = 0,
 
-    const format = fn(self: *Generator, comptime text: []const u8, args: any) []const u8 {
-        return std.fmt.alloc(self.gpa, text, args);
+    const format = fn(self: *Generator, comptime text: []const u8, args: any) Result([]const u8) {
+        return .ok(try(.ok) std.fmt.alloc(self.gpa, text, args));
     };
 
     // The id keeps names apart from each other and from C's own.
-    const name = fn(self: *Generator, text: []const u8, id: u32) []const u8 {
-        const clean = self.gpa.alloc(u8, if text.len > 40 { 40 } else { text.len });
+    const name = fn(self: *Generator, text: []const u8, id: u32) Result([]const u8) {
+        const clean = try(.ok) self.gpa.alloc(u8, if text.len > 40 { 40 } else { text.len });
         for *c, from in clean, text[0..clean.len] { c.* = if is_letter(from) || is_digit(from) { from } else { '_' }; }
         const prefix = if clean.len == 0 || is_digit(clean[0]) { "_" } else { "" };
         return self.format("{s}{s}_{d}", .{ prefix, clean, id });
     };
 
-    const signature = fn(self: *Generator, function: *const typed.Function) []const u8 {
+    const signature = fn(self: *Generator, function: *const typed.Function) Result([]const u8) {
         var text: Text = .{ .gpa = self.gpa };
         const is_private = function.extern_name == .none && function.export_name == .none;
         const linkage = if is_private { "static" } else { "extern" };
-        text.print("{s} {s} {s}(", .{ linkage, self.c_type(function.return_type), self.name(function.name, function.id) });
+        text.print("{s} {s} {s}(", .{ linkage, try(.ok) self.c_type(function.return_type), try(.ok) self.name(function.name, function.id) });
         for param, i in function.params, 0.. {
             if i > 0 { text.add(", "); }
-            text.print("{s} {s}", .{ self.c_type(param.type), self.name(param.name, param.id) });
+            text.print("{s} {s}", .{ try(.ok) self.c_type(param.type), try(.ok) self.name(param.name, param.id) });
         }
         if function.params.len == 0 { text.add("void"); }
         text.add(")");
@@ -176,7 +167,7 @@ const Generator = struct {
     };
 
     // What to report if the code there panics.
-    const place = fn(self: *Generator, position: u32) []const u8 {
+    const place = fn(self: *Generator, position: u32) Result([]const u8) {
         const at = self.files.locate(position);
         const column = if at.column > 0xfffff { 0xfffff } else { at.column };
         return self.format("RT_AT({d}, {d}, {d})", .{ at.index, at.line, column });
@@ -184,222 +175,225 @@ const Generator = struct {
 
     // ---- Types and constants ----
 
-    const c_type = fn(self: *Generator, t: Type) []const u8 {
+    const c_type = fn(self: *Generator, t: Type) Result([]const u8) {
         switch t {
-            .int(int) => return switch int.bits {
+            .int(int) => return .ok(switch int.bits {
                 8 => if int.is_signed { "int8_t" } else { "uint8_t" },
                 16 => if int.is_signed { "int16_t" } else { "uint16_t" },
                 32 => if int.is_signed { "int32_t" } else { "uint32_t" },
                 64 => if int.is_signed { "int64_t" } else { "uint64_t" },
                 _ => if int.is_signed { "rt_i128" } else { "rt_u128" },
-            },
-            .float(bits) => return if bits == 32 { "float" } else { "double" },
-            .bool => return "bool",
-            .void | .noreturn => return "void",
+            }),
+            .float(bits) => return .ok(if bits == 32 { "float" } else { "double" }),
+            .bool => return .ok("bool"),
+            .void | .noreturn => return .ok("void"),
             .function(f) => {
-                if const .some(known) = self.signatures.get(f) { return known; }
+                if const .some(known) = self.signatures.get(f) { return .ok(known); }
                 var params: Text = .{ .gpa = self.gpa };
                 for param, i in f.params, 0.. {
                     if i > 0 { params.add(", "); }
-                    params.add(self.c_type(param));
+                    params.add(try(.ok) self.c_type(param));
                 }
                 if f.params.len == 0 { params.add("void"); }
-                const result = self.c_type(f.return_type);
+                const result = try(.ok) self.c_type(f.return_type);
                 self.signature_count += 1;
-                const text = self.format("fn{d}", .{self.signature_count});
-                self.signatures.put(self.gpa, f, text);
-                self.forward.print("typedef {s} (*{s})({s});\n", .{ result, text, params.bytes() });
-                return text;
+                const text = try(.ok) self.format("fn{d}", .{self.signature_count});
+                try(.ok) self.signatures.put(self.gpa, f, text);
+                self.forward.print("typedef {s} (*{s})({s});\n", .{ result, text, try(.ok) params.bytes() });
+                return .ok(text);
             },
             .pointer(p) | .many_pointer(p) => {
-                const child = self.c_type(p.child);
+                const child = try(.ok) self.c_type(p.child);
                 return self.format("{s}{s}*", .{ child, if string.ends_with(child, "*") { "" } else { " " } });
             },
             .slice(p) => {
                 // `const` makes no difference here, so both kinds share a type.
-                const child = self.c_type(p.child);
-                if const .some(known) = self.slices.get(child) { return known; }
+                const child = try(.ok) self.c_type(p.child);
+                if const .some(known) = self.slices.get(child) { return .ok(known); }
                 // Names from the source end in `_<id>`, so this can't clash.
-                const text = self.format("slice{d}", .{self.slices.count + 1});
-                self.slices.put(self.gpa, child, text);
-                self.add_type(text, t);
-                return text;
+                const text = try(.ok) self.format("slice{d}", .{self.slices.count + 1});
+                try(.ok) self.slices.put(self.gpa, child, text);
+                try(.ok) self.add_type(text, t);
+                return .ok(text);
             },
             .array(array) => {
-                const text = self.format("array{d}_{s}", .{ array.len, self.identifier(self.c_type(array.child)) });
-                self.add_type(text, t);
-                return text;
+                const text = try(.ok) self.format("array{d}_{s}", .{ array.len, try(.ok) self.identifier(try(.ok) self.c_type(array.child)) });
+                try(.ok) self.add_type(text, t);
+                return .ok(text);
             },
             .container(container) => {
                 if container.kind == .@"enum" { return self.c_type(.int(container.tag)); }
                 if const .some(int) = container.backing { return self.c_type(.int(int)); }
                 if t.is_nullable() { return self.c_type(container.fields[0].type); }
-                const text = self.name(container.name, container.id);
-                self.add_type(text, t);
-                return text;
+                const text = try(.ok) self.name(container.name, container.id);
+                try(.ok) self.add_type(text, t);
+                return .ok(text);
             },
             .comptime_int | .comptime_float | .type | .any | .generic_function => @panic("this type only exists while compiling"),
         }
     };
 
     // A name for a C type that can be part of another name.
-    const identifier = fn(self: *Generator, text: []const u8) []const u8 {
-        const clean = self.gpa.alloc(u8, text.len);
+    const identifier = fn(self: *Generator, text: []const u8) Result([]const u8) {
+        const clean = try(.ok) self.gpa.alloc(u8, text.len);
         for *c, from in clean, text { c.* = switch from { '*' => 'p', ' ' => '_', _ => from }; }
-        return clean;
+        return .ok(clean);
     };
 
-    const add_type = fn(self: *Generator, text: []const u8, t: Type) void {
-        if self.type_indexes.contains(text) { return; }
-        self.type_indexes.put(self.gpa, text, self.types.items.len);
-        self.types.append(self.gpa, .{ .type = t });
+    const add_type = fn(self: *Generator, text: []const u8, t: Type) Result(void) {
+        if self.type_indexes.contains(text) { return .ok; }
+        try(.ok) self.type_indexes.put(self.gpa, text, self.types.items.len);
+        try(.ok) self.types.append(self.gpa, .{ .type = t });
         self.forward.print("typedef struct {s} {s};\n", .{ text, text });
+        return .ok;
     };
 
     // Writes the struct for a type, after the ones it contains.
-    const define = fn(self: *Generator, t: Type) void {
+    const define = fn(self: *Generator, t: Type) Result(void) {
         switch t {
             .slice(_) | .array(_) => {},
             .container(container) => {
-                if container.kind == .@"enum" || container.backing != .none || t.is_nullable() { return; }
+                if container.kind == .@"enum" || container.backing != .none || t.is_nullable() { return .ok; }
             },
-            _ => return,
+            _ => return .ok,
         }
-        const text = self.c_type(t);
+        const text = try(.ok) self.c_type(t);
         const .some(index) = self.type_indexes.get(text) else { @panic("naming a type adds it"); };
         const known = &self.types.items[index];
-        if known.is_defined { return; }
+        if known.is_defined { return .ok; }
         known.is_defined = true;
 
         var body: Text = .{ .gpa = self.gpa };
         switch t {
             .slice(p) => {
-                const child = self.c_type(p.child);
+                const child = try(.ok) self.c_type(p.child);
                 body.print("    {s} *ptr;\n    uint64_t len;\n", .{child});
             },
             .array(array) => {
-                self.define(array.child);
+                try(.ok) self.define(array.child);
                 // C has no arrays of length 0.
-                body.print("    {s} items[{d}];\n", .{ self.c_type(array.child), if array.len == 0 { 1 } else { array.len } });
+                body.print("    {s} items[{d}];\n", .{ try(.ok) self.c_type(array.child), if array.len == 0 { 1 } else { array.len } });
             },
-            .container(container) => self.define_fields(&body, container),
+            .container(container) => try(.ok) self.define_fields(&body, container),
             _ => {},
         }
-        self.definitions.print("struct {s} {{\n{s}}};\n", .{ text, body.bytes() });
+        self.definitions.print("struct {s} {{\n{s}}};\n", .{ text, try(.ok) body.bytes() });
+        return .ok;
     };
 
-    const define_fields = fn(self: *Generator, body: *Text, container: *const typed.Container) void {
+    const define_fields = fn(self: *Generator, body: *Text, container: *const typed.Container) Result(void) {
         const is_union = container.kind == .@"union";
-        if is_union { body.print("    {s} tag;\n    union {{\n", .{self.c_type(.int(container.tag))}); }
+        if is_union { body.print("    {s} tag;\n    union {{\n", .{try(.ok) self.c_type(.int(container.tag))}); }
         const indent = if is_union { "        " } else { "    " };
         var is_empty = true;
         for field, i in container.fields, 0.. {
             if field.type == .void { continue; }
-            self.define(field.type);
-            body.print("{s}{s} {s};\n", .{ indent, self.c_type(field.type), self.field_name(container, i) });
+            try(.ok) self.define(field.type);
+            body.print("{s}{s} {s};\n", .{ indent, try(.ok) self.c_type(field.type), try(.ok) self.field_name(container, i) });
             is_empty = false;
         }
         // C has no empty structs either.
         if is_empty { body.print("{s}char unused;\n", .{indent}); }
         if is_union { body.add("    } as;\n"); }
+        return .ok;
     };
 
-    const field_name = fn(self: *Generator, container: *const typed.Container, index: usize) []const u8 {
+    const field_name = fn(self: *Generator, container: *const typed.Container, index: usize) Result([]const u8) {
         return self.name(container.fields[index].name, @cast(u32, index));
     };
 
     // The name of a constant with this value.
-    const static = fn(self: *Generator, t: Type, value: Value) []const u8 {
-        const text = self.format("{s} = {s}", .{ self.c_type(t), self.initializer(t, value) });
-        if const .some(known) = self.constants.get(text) { return known; }
-        const constant_name = self.format("c{d}", .{self.constants.count + 1});
-        self.constants.put(self.gpa, text, constant_name);
-        self.statics.print("static const {s} {s} = {s};\n", .{ self.c_type(t), constant_name, self.initializer(t, value) });
-        return constant_name;
+    const static = fn(self: *Generator, t: Type, value: Value) Result([]const u8) {
+        const text = try(.ok) self.format("{s} = {s}", .{ try(.ok) self.c_type(t), try(.ok) self.initializer(t, value) });
+        if const .some(known) = self.constants.get(text) { return .ok(known); }
+        const constant_name = try(.ok) self.format("c{d}", .{self.constants.count + 1});
+        try(.ok) self.constants.put(self.gpa, text, constant_name);
+        self.statics.print("static const {s} {s} = {s};\n", .{ try(.ok) self.c_type(t), constant_name, try(.ok) self.initializer(t, value) });
+        return .ok(constant_name);
     };
 
     // The value as C wants it after `=`.
-    const initializer = fn(self: *Generator, t: Type, value: Value) []const u8 {
+    const initializer = fn(self: *Generator, t: Type, value: Value) Result([]const u8) {
         switch value {
             // Any value will do, and C needs no room in the program for zeros.
-            .undefined_ => return if self.is_scalar(t) { "0" } else { "{ 0 }" },
-            .bool(b) => return if b { "true" } else { "false" },
+            .undefined_ => return .ok(if self.is_scalar(t) { "0" } else { "{ 0 }" }),
+            .bool(b) => return .ok(if b { "true" } else { "false" }),
             .int(int) => return self.int_literal(t, int),
             .float(known) => {
                 const float = known.value;
                 const text = if float != float { "__builtin_nan(\"\")" } else if float - float != 0 {
                     if float > 0 { "__builtin_inf()" } else { "-__builtin_inf()" }
                 } else {
-                    self.format("{e}", .{float})
+                    try(.ok) self.format("{e}", .{float})
                 };
-                return self.format("(({s}){s})", .{ self.c_type(t), text });
+                return self.format("(({s}){s})", .{ try(.ok) self.c_type(t), text });
             },
             .function(function) => return self.name(function.name, function.id),
             .pointer(target) => {
                 const .pointer(p) = t else { @panic("expected a pointer type"); };
-                return self.format("({s})&{s}", .{ self.c_type(t), self.static(p.child, target.*) });
+                return self.format("({s})&{s}", .{ try(.ok) self.c_type(t), try(.ok) self.static(p.child, target.*) });
             },
             .global(global) => {
-                const target = self.name(global.name, global.id);
+                const target = try(.ok) self.name(global.name, global.id);
                 if !self.pointed.contains(global) {
-                    self.pointed.put(self.gpa, global, true);
-                    self.declarations.print("static {s} {s};\n", .{ self.c_type(global.type), target });
+                    try(.ok) self.pointed.put(self.gpa, global, true);
+                    self.declarations.print("static {s} {s};\n", .{ try(.ok) self.c_type(global.type), target });
                 }
-                return self.format("({s})&{s}", .{ self.c_type(t), target });
+                return self.format("({s})&{s}", .{ try(.ok) self.c_type(t), target });
             },
             .slice(slice) => return self.slice_initializer(t, slice),
-            .bytes(bytes) => return if bytes.len == 0 { "{ 0 }" } else { self.format("{{ {s} }}", .{quoted(self.gpa, bytes)}) },
+            .bytes(bytes) => return .ok(if bytes.len == 0 { "{ 0 }" } else { try(.ok) self.format("{{ {s} }}", .{try(.ok) quoted(self.gpa, bytes)}) }),
             .repeat(repeat) => {
                 const .array(array) = t else { @panic("expected an array type"); };
-                if array.len == 0 || is_zero(value) { return "{ 0 }"; }
-                return self.format("{{ {{ [0 ... {d}] = {s} }} }}", .{ array.len - 1, self.initializer(array.child, repeat.item.*) });
+                if array.len == 0 || is_zero(value) { return .ok("{ 0 }"); }
+                return self.format("{{ {{ [0 ... {d}] = {s} }} }}", .{ array.len - 1, try(.ok) self.initializer(array.child, repeat.item.*) });
             },
             .aggregate(items) => return self.aggregate_initializer(t, items),
             .variant(variant) => {
                 const .container(container) = t else { @panic("expected an enum or a union"); };
                 if container.kind == .@"enum" { return self.tag(container, variant.index); }
                 const .some(payload) = variant.payload else {
-                    return if t.is_nullable() { "0" } else { self.format("{{ .tag = {s} }}", .{self.tag(container, variant.index)}) };
+                    return .ok(if t.is_nullable() { "0" } else { try(.ok) self.format("{{ .tag = {s} }}", .{try(.ok) self.tag(container, variant.index)}) });
                 };
-                const inner = self.initializer(container.fields[variant.index].type, payload.*);
-                if t.is_nullable() { return inner; }
+                const inner = try(.ok) self.initializer(container.fields[variant.index].type, payload.*);
+                if t.is_nullable() { return .ok(inner); }
                 return self.format("{{ .tag = {s}, .as.{s} = {s} }}", .{
-                    self.tag(container, variant.index), self.field_name(container, variant.index), inner,
+                    try(.ok) self.tag(container, variant.index), try(.ok) self.field_name(container, variant.index), inner,
                 });
             },
             .void | .type(_) | .any(_) => @panic("this value only exists while compiling"),
         }
     };
 
-    const slice_initializer = fn(self: *Generator, t: Type, slice: Value.Slice) []const u8 {
+    const slice_initializer = fn(self: *Generator, t: Type, slice: Value.Slice) Result([]const u8) {
         if const .many_pointer(p) = t {
-            const array = self.static(slice.array.type, slice.array.value);
-            return self.format("({s} *){s}.items + {d}", .{ self.c_type(p.child), array, slice.start });
+            const array = try(.ok) self.static(slice.array.type, slice.array.value);
+            return self.format("({s} *){s}.items + {d}", .{ try(.ok) self.c_type(p.child), array, slice.start });
         }
         const .slice(p) = t else { @panic("expected a slice type"); };
-        if slice.len == 0 { return "{ 0, 0 }"; }
-        const child = self.c_type(p.child);
+        if slice.len == 0 { return .ok("{ 0, 0 }"); }
+        const child = try(.ok) self.c_type(p.child);
         if const .bytes(bytes) = slice.array.value {
-            const text = quoted(self.gpa, bytes[slice.start..slice.start + slice.len]);
+            const text = try(.ok) quoted(self.gpa, bytes[slice.start..slice.start + slice.len]);
             return self.format("{{ ({s} *){s}, {d} }}", .{ child, text, slice.len });
         }
-        const array = self.static(slice.array.type, slice.array.value);
+        const array = try(.ok) self.static(slice.array.type, slice.array.value);
         return self.format("{{ ({s} *){s}.items + {d}, {d} }}", .{ child, array, slice.start, slice.len });
     };
 
-    const aggregate_initializer = fn(self: *Generator, t: Type, items: []const Value) []const u8 {
-        if items.len == 0 { return "{ 0 }"; }
+    const aggregate_initializer = fn(self: *Generator, t: Type, items: []const Value) Result([]const u8) {
+        if items.len == 0 { return .ok("{ 0 }"); }
         var text: Text = .{ .gpa = self.gpa };
         switch t {
             .array(array) => {
                 text.add("{ { ");
-                for item in items { text.print("{s}, ", .{self.initializer(array.child, item)}); }
+                for item in items { text.print("{s}, ", .{try(.ok) self.initializer(array.child, item)}); }
                 text.add("} }");
             },
             .container(container) => {
                 text.add("{ ");
                 for field, item, i in container.fields, items, 0.. {
-                    text.print(".{s} = {s}, ", .{ self.field_name(container, i), self.initializer(field.type, item) });
+                    text.print(".{s} = {s}, ", .{ try(.ok) self.field_name(container, i), try(.ok) self.initializer(field.type, item) });
                 }
                 text.add("}");
             },
@@ -418,116 +412,119 @@ const Generator = struct {
     };
 
     // The value as an expression.
-    const literal = fn(self: *Generator, t: Type, value: Value) []const u8 {
+    const literal = fn(self: *Generator, t: Type, value: Value) Result([]const u8) {
         if t.backing() != .none { return self.initializer(t, value); }
         const text = switch t {
             .array(_) => return self.static(t, value),
             .container(container) => {
                 if container.kind == .@"enum" { return self.initializer(t, value); }
-                if t.is_nullable() { return self.format("(({s}){s})", .{ self.c_type(t), self.initializer(t, value) }); }
-                self.initializer(t, value)
+                if t.is_nullable() { return self.format("(({s}){s})", .{ try(.ok) self.c_type(t), try(.ok) self.initializer(t, value) }); }
+                try(.ok) self.initializer(t, value)
             },
-            .slice(_) => self.initializer(t, value),
-            .pointer(_) | .many_pointer(_) => return self.format("({s})", .{self.initializer(t, value)}),
+            .slice(_) => try(.ok) self.initializer(t, value),
+            .pointer(_) | .many_pointer(_) => return self.format("({s})", .{try(.ok) self.initializer(t, value)}),
             _ => return self.initializer(t, value),
         };
-        return self.format("(({s}){s})", .{ self.c_type(t), text });
+        return self.format("(({s}){s})", .{ try(.ok) self.c_type(t), text });
     };
 
     // The number that a variant is stored as.
-    const tag = fn(self: *Generator, container: *const typed.Container, index: u32) []const u8 {
+    const tag = fn(self: *Generator, container: *const typed.Container, index: u32) Result([]const u8) {
         return self.int_literal(.int(container.tag), container.fields[index].tag_value);
     };
 
-    const int_literal = fn(self: *Generator, t: Type, value: Number) []const u8 {
+    const int_literal = fn(self: *Generator, t: Type, value: Number) Result([]const u8) {
         const stored = if const .some(backing) = t.backing() { backing } else { t };
         const .int(int) = stored else { @panic("a whole number needs a type for it"); };
         if int.bits == 128 {
             // C has no way to write these down.
             const bits = value.to_bits();
-            return self.format("(({s})RT_U128({d}, {d}))", .{ self.c_type(t), bits >> 64, @truncate(u64, bits) });
+            return self.format("(({s})RT_U128({d}, {d}))", .{ try(.ok) self.c_type(t), bits >> 64, @truncate(u64, bits) });
         }
-        const text = value.to_text(self.gpa);
+        const text = try(.ok) value.to_text(self.gpa);
         if !int.is_signed {
             if int.bits == 64 { return self.format("UINT64_C({s})", .{text}); }
-            return self.format("(({s}){s}u)", .{ self.c_type(t), text });
+            return self.format("(({s}){s}u)", .{ try(.ok) self.c_type(t), text });
         }
         // `-9223372036854775808` is out of range in C before the minus.
         if value.eql(int.min()) { return self.format("INT{d}_MIN", .{int.bits}); }
-        if int.bits == 32 { return if value.is_negative { self.format("({s})", .{text}) } else { text }; }
-        return self.format("(({s}){s})", .{ self.c_type(t), text });
+        if int.bits == 32 { return .ok(if value.is_negative { try(.ok) self.format("({s})", .{text}) } else { text }); }
+        return self.format("(({s}){s})", .{ try(.ok) self.c_type(t), text });
     };
 
     // A function that a failed check calls, which goes on to one in std/panic.omen.
-    const panic_helper = fn(self: *Generator, kind: []const u8, function: *const typed.Function, params: []const u8, args: []const u8) void {
+    const panic_helper = fn(self: *Generator, kind: []const u8, function: *const typed.Function, params: []const u8, args: []const u8) Result(void) {
         self.out.print("\nstatic _Noreturn void rt_panic_{s}({s}, rt_at at) {{\n", .{ kind, params });
-        self.out.print("    {s}({s}, RT_PLACE(at));\n    __builtin_unreachable();\n}}\n", .{ self.name(function.name, function.id), args });
+        self.out.print("    {s}({s}, RT_PLACE(at));\n    __builtin_unreachable();\n}}\n", .{ try(.ok) self.name(function.name, function.id), args });
+        return .ok;
     };
 
     // `main`, when the program is its tests.
-    const run_tests = fn(self: *Generator, testing: typed.Testing, tests: []const typed.Test) void {
-        self.out.print("    switch ({s}()) {{\n", .{self.name(testing.chosen.name, testing.chosen.id)});
+    const run_tests = fn(self: *Generator, testing: typed.Testing, tests: []const typed.Test) Result(void) {
+        self.out.print("    switch ({s}()) {{\n", .{try(.ok) self.name(testing.chosen.name, testing.chosen.id)});
         for one, i in tests, 0.. {
-            self.out.print("    case {d}: {s}(); break;\n", .{ i, self.name(one.function.name, one.function.id) });
+            self.out.print("    case {d}: {s}(); break;\n", .{ i, try(.ok) self.name(one.function.name, one.function.id) });
         }
-        self.out.print("    }}\n    {s}();\n", .{self.name(testing.finish.name, testing.finish.id)});
+        self.out.print("    }}\n    {s}();\n", .{try(.ok) self.name(testing.finish.name, testing.finish.id)});
+        return .ok;
     };
 
     // ---- Enums from outside ----
 
     // The variant of an enum with the number `value`. Stops if there is none.
-    const enum_from = fn(self: *Generator, t: Type, stored: Type.Int, value: []const u8, at: []const u8) []const u8 {
+    const enum_from = fn(self: *Generator, t: Type, stored: Type.Int, value: []const u8, at: []const u8) Result([]const u8) {
         const .container(container) = t else { @panic("expected an enum"); };
         const wide: Type.Int = .{ .is_signed = stored.is_signed, .bits = if stored.bits > 64 { stored.bits } else { 64 } };
         const from: Type = .int(wide);
-        const text = self.format("{s}_from_{s}", .{ self.name(container.name, container.id), from.to_text(self.gpa) });
-        const call = self.format("{s}({s}, {s})", .{ text, value, at });
-        if self.enum_checks.contains(text) { return call; }
-        self.enum_checks.put(self.gpa, text, true);
-        const c_name = self.c_type(t);
-        self.helpers.print("static {s} {s}({s} value, rt_at at) {{\n    switch (value) {{\n", .{ c_name, text, self.c_type(from) });
+        const text = try(.ok) self.format("{s}_from_{s}", .{ try(.ok) self.name(container.name, container.id), try(.ok) from.to_text(self.gpa) });
+        const call = try(.ok) self.format("{s}({s}, {s})", .{ text, value, at });
+        if self.enum_checks.contains(text) { return .ok(call); }
+        try(.ok) self.enum_checks.put(self.gpa, text, true);
+        const c_name = try(.ok) self.c_type(t);
+        self.helpers.print("static {s} {s}({s} value, rt_at at) {{\n    switch (value) {{\n", .{ c_name, text, try(.ok) self.c_type(from) });
         for field in container.fields {
             if !wide.fits(field.tag_value) { continue; }
-            self.helpers.print("    case {s}: return ({s})value;\n", .{ self.int_literal(from, field.tag_value), c_name });
+            self.helpers.print("    case {s}: return ({s})value;\n", .{ try(.ok) self.int_literal(from, field.tag_value), c_name });
         }
-        const message = self.format("no variant of {s} has this number", .{t.to_text(self.gpa)});
-        self.helpers.print("    default: rt_panic({s}, at);\n    }}\n}}\n", .{quoted(self.gpa, message)});
-        return call;
+        const message = try(.ok) self.format("no variant of {s} has this number", .{try(.ok) t.to_text(self.gpa)});
+        self.helpers.print("    default: rt_panic({s}, at);\n    }}\n}}\n", .{try(.ok) quoted(self.gpa, message)});
+        return .ok(call);
     };
 
     // C code that stops if an enum inside of `value`, which is from C, has no such variant.
-    const check_enums = fn(self: *Generator, t: Type, value: []const u8, at: []const u8) []const u8 {
+    const check_enums = fn(self: *Generator, t: Type, value: []const u8, at: []const u8) Result([]const u8) {
         const .container(container) = t else { @panic("C can't return an array"); };
         if container.kind == .@"enum" { return self.enum_from(t, container.tag, value, at); }
-        const text = self.format("{s}_check", .{self.name(container.name, container.id)});
+        const text = try(.ok) self.format("{s}_check", .{try(.ok) self.name(container.name, container.id)});
         if !self.enum_checks.contains(text) {
-            self.enum_checks.put(self.gpa, text, true);
+            try(.ok) self.enum_checks.put(self.gpa, text, true);
             var body: Text = .{ .gpa = self.gpa };
-            self.check_fields(&body, t, "value", 0);
-            self.helpers.print("static void {s}({s} value, rt_at at) {{\n{s}}}\n", .{ text, self.c_type(t), body.bytes() });
+            try(.ok) self.check_fields(&body, t, "value", 0);
+            self.helpers.print("static void {s}({s} value, rt_at at) {{\n{s}}}\n", .{ text, try(.ok) self.c_type(t), try(.ok) body.bytes() });
         }
         return self.format("{s}({s}, {s})", .{ text, value, at });
     };
 
-    const check_fields = fn(self: *Generator, body: *Text, t: Type, path: []const u8, depth: usize) void {
-        if !has_enum(t) { return; }
+    const check_fields = fn(self: *Generator, body: *Text, t: Type, path: []const u8, depth: usize) Result(void) {
+        if !has_enum(t) { return .ok; }
         switch t {
             .array(array) => {
                 body.print("    for (uint64_t i{d} = 0; i{d} < {d}; i{d}++) {{\n", .{ depth, depth, array.len, depth });
-                self.check_fields(body, array.child, self.format("{s}.items[i{d}]", .{ path, depth }), depth + 1);
+                try(.ok) self.check_fields(body, array.child, try(.ok) self.format("{s}.items[i{d}]", .{ path, depth }), depth + 1);
                 body.add("    }\n");
             },
             .container(container) => {
                 if container.kind == .@"enum" {
-                    body.print("    {s};\n", .{self.enum_from(t, container.tag, path, "at")});
-                    return;
+                    body.print("    {s};\n", .{try(.ok) self.enum_from(t, container.tag, path, "at")});
+                    return .ok;
                 }
                 for field, i in container.fields, 0.. {
-                    self.check_fields(body, field.type, self.format("{s}.{s}", .{ path, self.field_name(container, i) }), depth);
+                    try(.ok) self.check_fields(body, field.type, try(.ok) self.format("{s}.{s}", .{ path, try(.ok) self.field_name(container, i) }), depth);
                 }
             },
             _ => {},
         }
+        return .ok;
     };
 };
 
@@ -542,10 +539,10 @@ const Writer = struct {
     is_left: []bool = &.{},
     is_repeated: []bool = &.{},
 
-    const run = fn(self: *Writer) void {
+    const run = fn(self: *Writer) Result(void) {
         const steps = self.function.steps;
-        self.is_left = self.g.gpa.alloc(bool, steps.len);
-        self.is_repeated = self.g.gpa.alloc(bool, steps.len);
+        self.is_left = try(.ok) self.g.gpa.alloc(bool, steps.len);
+        self.is_repeated = try(.ok) self.g.gpa.alloc(bool, steps.len);
         for *left, *repeated in self.is_left, self.is_repeated {
             left.* = false;
             repeated.* = false;
@@ -558,7 +555,7 @@ const Writer = struct {
             }
         }
         // The parameters are in the signature.
-        self.body(.{ .start = @cast(u32, self.function.source.params.len), .end = @cast(u32, steps.len) });
+        return self.body(.{ .start = @cast(u32, self.function.source.params.len), .end = @cast(u32, steps.len) });
     };
 
     const line = fn(self: *Writer, comptime text: []const u8, args: any) void {
@@ -567,7 +564,7 @@ const Writer = struct {
         self.code.print(text, args);
     };
 
-    const format = fn(self: *Writer, comptime text: []const u8, args: any) []const u8 { return self.g.format(text, args); };
+    const format = fn(self: *Writer, comptime text: []const u8, args: any) Result([]const u8) { return self.g.format(text, args); };
 
     const type_of = fn(self: *const Writer, ref: Ref) Type { return self.function.type_of(ref); };
 
@@ -576,7 +573,7 @@ const Writer = struct {
 
     // ---- Values ----
 
-    const value = fn(self: *Writer, ref: Ref) []const u8 {
+    const value = fn(self: *Writer, ref: Ref) Result([]const u8) {
         if const .some(i) = ref.constant_index() {
             const constant = self.function.constants[i];
             return self.g.literal(constant.type, constant.value);
@@ -586,139 +583,152 @@ const Writer = struct {
                 const local = self.function.source.params[i];
                 return self.g.name(local.name, local.id);
             },
-            .var_(name) => return self.format("(&{s})", .{self.variable(name, ref.number)}),
+            .var_(name) => return self.format("(&{s})", .{try(.ok) self.variable(name, ref.number)}),
             _ => return self.format("t{d}", .{ref.number}),
         }
     };
 
     // What a `var` is called. Its number is that of the step.
-    const variable = fn(self: *Writer, name: []const u8, step: u32) []const u8 {
+    const variable = fn(self: *Writer, name: []const u8, step: u32) Result([]const u8) {
         if name.len == 0 { return self.format("v{d}", .{step}); }
-        return self.format("{s}_v", .{self.g.name(name, step)});
+        return self.format("{s}_v", .{try(.ok) self.g.name(name, step)});
     };
 
     // The variable itself, if this is the address of one.
-    const named = fn(self: *Writer, ref: Ref) ?[]const u8 {
+    const named = fn(self: *Writer, ref: Ref) Result(?[]const u8) {
         if const .some(i) = ref.constant_index() {
-            return switch self.function.constants[i].value {
-                .global(global) => .some(self.g.name(global.name, global.id)),
+            return .ok(switch self.function.constants[i].value {
+                .global(global) => .some(try(.ok) self.g.name(global.name, global.id)),
                 _ => .none,
-            };
+            });
         }
-        return switch self.function.steps[ref.number].kind {
-            .var_(name) => .some(self.variable(name, ref.number)),
+        return .ok(switch self.function.steps[ref.number].kind {
+            .var_(name) => .some(try(.ok) self.variable(name, ref.number)),
             _ => .none,
-        };
+        });
     };
 
     // What is at an address.
-    const target = fn(self: *Writer, ref: Ref) []const u8 {
-        return if const .some(name) = self.named(ref) { name } else { self.format("*{s}", .{self.value(ref)}) };
+    const target = fn(self: *Writer, ref: Ref) Result([]const u8) {
+        return .ok(if const .some(name) = try(.ok) self.named(ref) { name } else { try(.ok) self.format("*{s}", .{try(.ok) self.value(ref)}) });
     };
 
     // A field of the C struct at an address.
-    const target_field = fn(self: *Writer, ref: Ref, field: []const u8) []const u8 {
-        if const .some(name) = self.named(ref) { return self.format("{s}.{s}", .{ name, field }); }
-        return self.format("{s}->{s}", .{ self.value(ref), field });
+    const target_field = fn(self: *Writer, ref: Ref, field: []const u8) Result([]const u8) {
+        if const .some(name) = try(.ok) self.named(ref) { return self.format("{s}.{s}", .{ name, field }); }
+        return self.format("{s}->{s}", .{ try(.ok) self.value(ref), field });
     };
 
     // What C calls a field of a struct, or the payload of a union.
-    const member = fn(self: *Writer, t: Type, index: u32) []const u8 {
+    const member = fn(self: *Writer, t: Type, index: u32) Result([]const u8) {
         const .container(container) = t else { @panic("only structs and unions have members"); };
-        const name = self.g.field_name(container, index);
-        return if container.kind == .@"union" { self.format("as.{s}", .{name}) } else { name };
+        const name = try(.ok) self.g.field_name(container, index);
+        return .ok(if container.kind == .@"union" { try(.ok) self.format("as.{s}", .{name}) } else { name });
     };
 
-    const item = fn(self: *Writer, i: ir.Step.Item) []const u8 {
-        const index = self.value(i.index);
-        return switch self.type_of(i.base) {
-            .slice(_) => self.format("{s}.ptr[{s}]", .{ self.value(i.base), index }),
-            .many_pointer(_) => self.format("{s}[{s}]", .{ self.value(i.base), index }),
-            _ => self.format("{s}[{s}]", .{ self.target_field(i.base, "items"), index }),
-        };
+    const item = fn(self: *Writer, i: ir.Step.Item) Result([]const u8) {
+        const index = try(.ok) self.value(i.index);
+        return .ok(switch self.type_of(i.base) {
+            .slice(_) => try(.ok) self.format("{s}.ptr[{s}]", .{ try(.ok) self.value(i.base), index }),
+            .many_pointer(_) => try(.ok) self.format("{s}[{s}]", .{ try(.ok) self.value(i.base), index }),
+            _ => try(.ok) self.format("{s}[{s}]", .{ try(.ok) self.target_field(i.base, "items"), index }),
+        });
     };
 
     // ---- Steps ----
 
-    const body = fn(self: *Writer, part: Part) void {
+    const body = fn(self: *Writer, part: Part) Result(void) {
         var i = part.start;
-        while i < part.end { i = self.write(i); }
+        while i < part.end { i = try(.ok) self.write(i); }
+        return .ok;
     };
 
-    const nested = fn(self: *Writer, part: Part) void {
+    const nested = fn(self: *Writer, part: Part) Result(void) {
         self.depth += 1;
-        self.body(part);
+        try(.ok) self.body(part);
         self.depth -= 1;
+        return .ok;
     };
 
-    const declare = fn(self: *Writer, t: Type, name: []const u8) void {
-        self.variables.print("\n    {s} {s};", .{ self.g.c_type(t), name });
+    const declare = fn(self: *Writer, t: Type, name: []const u8) Result(void) {
+        self.variables.print("\n    {s} {s};", .{ try(.ok) self.g.c_type(t), name });
+        return .ok;
     };
 
     // Writes a step and everything inside of it. Returns the number of the next one.
-    const write = fn(self: *Writer, n: u32) u32 {
+    const write = fn(self: *Writer, n: u32) Result(u32) {
         const step = self.function.steps[n];
         switch step.kind {
             .param(_) => @panic("these are only at the start"),
-            .var_(name) => self.declare(pointee(step.type), self.variable(name, n)),
-            .store(s) => self.line("{s} = {s};", .{ self.target(s.to), self.value(s.value) }),
-            .undefine(at) => self.undefine(self.child_of(at), self.target(at)),
+            .var_(name) => try(.ok) self.declare(pointee(step.type), try(.ok) self.variable(name, n)),
+            .store(s) => self.line("{s} = {s};", .{ try(.ok) self.target(s.to), try(.ok) self.value(s.value) }),
+            .undefine(at) => self.undefine(self.child_of(at), try(.ok) self.target(at)),
             .undefined_ => {
-                const name = self.format("t{d}", .{n});
-                self.declare(step.type, name);
+                const name = try(.ok) self.format("t{d}", .{n});
+                try(.ok) self.declare(step.type, name);
                 self.undefine(step.type, name);
             },
             .splat(one) => {
                 const .array(array) = step.type else { @panic("only arrays are filled"); };
-                self.declare(step.type, self.format("t{d}", .{n}));
-                self.line("for (uint64_t i = 0; i < {d}; i++) t{d}.items[i] = {s};", .{ array.len, n, self.value(one) });
+                try(.ok) self.declare(step.type, try(.ok) self.format("t{d}", .{n}));
+                self.line("for (uint64_t i = 0; i < {d}; i++) t{d}.items[i] = {s};", .{ array.len, n, try(.ok) self.value(one) });
             },
-            .check_index(c) => self.line("rt_index({s}, {s}, {s});", .{ self.value(c.index), self.value(c.len), self.g.place(step.span.start) }),
+            .check_index(c) => {
+                const place = try(.ok) self.g.place(step.span.start);
+                self.line("rt_index({s}, {s}, {s});", .{ try(.ok) self.value(c.index), try(.ok) self.value(c.len), place });
+            },
             .check_slice(c) => {
-                const place = self.g.place(step.span.start);
-                self.line("rt_check_part({s}, {s}, {s}, {s});", .{ self.value(c.start), self.value(c.end), self.value(c.len), place });
+                const place = try(.ok) self.g.place(step.span.start);
+                const len = try(.ok) self.value(c.len);
+                self.line("rt_check_part({s}, {s}, {s}, {s});", .{ try(.ok) self.value(c.start), try(.ok) self.value(c.end), len, place });
             },
-            .check_aligned(c) => self.line("rt_aligned({s}, {d}, {s});", .{ self.value(c.pointer), c.alignment, self.g.place(step.span.start) }),
-            .check_enum(one) => self.line("{s};", .{self.g.check_enums(self.type_of(one), self.value(one), self.g.place(step.span.start))}),
+            .check_aligned(c) => {
+                const place = try(.ok) self.g.place(step.span.start);
+                self.line("rt_aligned({s}, {d}, {s});", .{ try(.ok) self.value(c.pointer), c.alignment, place });
+            },
+            .check_enum(one) => {
+                const place = try(.ok) self.g.place(step.span.start);
+                self.line("{s};", .{try(.ok) self.g.check_enums(self.type_of(one), try(.ok) self.value(one), place)});
+            },
             .panic(message) => {
-                const text = self.value(message);
-                self.line("rt_panic_text({s}.ptr, {s}.len, {s});", .{ text, text, self.g.place(step.span.start) });
+                const text = try(.ok) self.value(message);
+                self.line("rt_panic_text({s}.ptr, {s}.len, {s});", .{ text, text, try(.ok) self.g.place(step.span.start) });
             },
             .block(inside) => {
                 self.line("{{", .{});
-                self.nested(inside);
+                try(.ok) self.nested(inside);
                 self.line("}}", .{});
                 if self.is_left[n] { self.line("end{d}:;", .{n}); }
-                return inside.end;
+                return .ok(inside.end);
             },
             .loop(inside) => {
                 if self.is_repeated[n] { self.line("top{d}:;", .{n}); }
                 self.line("{{", .{});
-                self.nested(inside);
+                try(.ok) self.nested(inside);
                 self.line("}}", .{});
                 if self.is_left[n] { self.line("end{d}:;", .{n}); }
-                return inside.end;
+                return .ok(inside.end);
             },
             .if_(i) => {
-                self.line("if ({s}) {{", .{self.value(i.condition)});
-                self.nested(i.then);
+                self.line("if ({s}) {{", .{try(.ok) self.value(i.condition)});
+                try(.ok) self.nested(i.then);
                 if i.else_.start < i.else_.end {
                     self.line("}} else {{", .{});
-                    self.nested(i.else_);
+                    try(.ok) self.nested(i.else_);
                 }
                 self.line("}}", .{});
-                return i.else_.end;
+                return .ok(i.else_.end);
             },
             .switch_(s) => return self.write_switch(n, s.value, s.arms),
             .leave(to) => self.line("goto end{d};", .{to}),
             .repeat(to) => self.line("goto top{d};", .{to}),
-            .return_(result) => if result.is_none() { self.line("return;", .{}); } else { self.line("return {s};", .{self.value(result)}); },
+            .return_(result) => if result.is_none() { self.line("return;", .{}); } else { self.line("return {s};", .{try(.ok) self.value(result)}); },
             .unreachable => self.line("__builtin_unreachable();", .{}),
-            .call(_) | .call_value(_) => self.write_call(n, step),
+            .call(_) | .call_value(_) => try(.ok) self.write_call(n, step),
             .unexpected => {},
-            _ => self.set(n, step.type, self.expression(step)),
+            _ => try(.ok) self.set(n, step.type, try(.ok) self.expression(step)),
         }
-        return n + 1;
+        return .ok(n + 1);
     };
 
     const undefine = fn(self: *Writer, t: Type, place: []const u8) void {
@@ -727,25 +737,27 @@ const Writer = struct {
         self.line("RT_UNDEFINED({s});", .{place});
     };
 
-    const set = fn(self: *Writer, n: u32, t: Type, text: []const u8) void {
-        const name = self.format("t{d}", .{n});
-        self.declare(t, name);
+    const set = fn(self: *Writer, n: u32, t: Type, text: []const u8) Result(void) {
+        const name = try(.ok) self.format("t{d}", .{n});
+        try(.ok) self.declare(t, name);
         self.line("{s} = {s};", .{ name, text });
+        return .ok;
     };
 
-    const write_call = fn(self: *Writer, n: u32, step: ir.Step) void {
-        const text = self.expression(step);
+    const write_call = fn(self: *Writer, n: u32, step: ir.Step) Result(void) {
+        const text = try(.ok) self.expression(step);
         if step.type != .void && step.type != .noreturn { return self.set(n, step.type, text); }
         self.line("{s};", .{text});
         // A function in C could still come back.
         if step.type == .noreturn { self.line("__builtin_trap();", .{}); }
+        return .ok;
     };
 
-    const write_switch = fn(self: *Writer, n: u32, ref: Ref, arms: Part) u32 {
-        const looked_at = self.value(ref);
+    const write_switch = fn(self: *Writer, n: u32, ref: Ref, arms: Part) Result(u32) {
+        const looked_at = try(.ok) self.value(ref);
         // Not every C compiler has a `switch` for 128 bits.
         const is_wide = if const .int(int) = self.type_of(ref) { int.bits == 128 } else { false };
-        self.line("{s}", .{if is_wide { "{" } else { self.format("switch ({s}) {{", .{looked_at}) }});
+        self.line("{s}", .{if is_wide { "{" } else { try(.ok) self.format("switch ({s}) {{", .{looked_at}) }});
         var next = n + 1;
         var has_default = false;
         for arm, i in self.function.arms[arms.start..arms.end], 0.. {
@@ -753,132 +765,135 @@ const Writer = struct {
             if cases.len == 0 { has_default = true; }
             if is_wide {
                 const start = if i == 0 { "" } else { "else " };
-                self.line("{s}{s}{{", .{ start, if cases.len == 0 { "" } else { self.format("if ({s}) ", .{self.any_case(looked_at, cases)}) } });
+                const test_ = if cases.len == 0 { "" } else { try(.ok) self.format("if ({s}) ", .{try(.ok) self.any_case(looked_at, cases)}) };
+                self.line("{s}{s}{{", .{ start, test_ });
             } else {
-                for case in cases { self.line("case {s}:", .{self.range(case)}); }
+                for case in cases { self.line("case {s}:", .{try(.ok) self.range(case)}); }
                 if cases.len == 0 { self.line("default:", .{}); }
                 self.line("{{", .{});
             }
-            self.nested(arm.body);
+            try(.ok) self.nested(arm.body);
             self.line("}}{s}", .{if is_wide { "" } else { " break;" }});
             next = arm.body.end;
         }
         if !has_default { self.line("{s} __builtin_unreachable();", .{if is_wide { "else" } else { "default:" }}); }
         self.line("}}", .{});
-        return next;
+        return .ok(next);
     };
 
-    const range = fn(self: *Writer, case: ir.Case) []const u8 {
-        const first = self.value(case.first);
-        const last = self.value(case.last);
-        return if std.mem.eql(u8, first, last) { first } else { self.format("{s} ... {s}", .{ first, last }) };
+    const range = fn(self: *Writer, case: ir.Case) Result([]const u8) {
+        const first = try(.ok) self.value(case.first);
+        const last = try(.ok) self.value(case.last);
+        return .ok(if std.mem.eql(u8, first, last) { first } else { try(.ok) self.format("{s} ... {s}", .{ first, last }) });
     };
 
     // Whether `looked_at` is one of these.
-    const any_case = fn(self: *Writer, looked_at: []const u8, cases: []const ir.Case) []const u8 {
-        const parts = self.g.gpa.alloc([]const u8, cases.len);
+    const any_case = fn(self: *Writer, looked_at: []const u8, cases: []const ir.Case) Result([]const u8) {
+        const parts = try(.ok) self.g.gpa.alloc([]const u8, cases.len);
         for *part, case in parts, cases {
-            part.* = self.format("{s} >= {s} && {s} <= {s}", .{ looked_at, self.value(case.first), looked_at, self.value(case.last) });
+            const first = try(.ok) self.value(case.first);
+            part.* = try(.ok) self.format("{s} >= {s} && {s} <= {s}", .{ looked_at, first, looked_at, try(.ok) self.value(case.last) });
         }
-        return string.join(self.g.gpa, parts, " || ");
+        return .ok(try(.ok) string.join(self.g.gpa, parts, " || "));
     };
 
     // ---- Expressions ----
 
-    const expression = fn(self: *Writer, step: ir.Step) []const u8 {
+    const expression = fn(self: *Writer, step: ir.Step) Result([]const u8) {
         const t = step.type;
         switch step.kind {
             .load(at) => return self.target(at),
-            .field_at(m) => return self.format("&{s}", .{self.target_field(m.base, self.member(self.child_of(m.base), m.index))}),
+            .field_at(m) => return self.format("&{s}", .{try(.ok) self.target_field(m.base, try(.ok) self.member(self.child_of(m.base), m.index))}),
             .payload_at(m) => {
                 const whole = self.child_of(m.base);
                 // The pointer is all there is.
                 if whole.is_nullable() { return self.value(m.base); }
-                return self.format("&{s}", .{self.target_field(m.base, self.member(whole, m.index))});
+                return self.format("&{s}", .{try(.ok) self.target_field(m.base, try(.ok) self.member(whole, m.index))});
             },
-            .item_at(i) => return self.format("&{s}", .{self.item(i)}),
-            .len_at(at) => return self.format("&{s}", .{self.target_field(at, "len")}),
-            .field(m) => return self.format("{s}.{s}", .{ self.value(m.base), self.member(self.type_of(m.base), m.index) }),
+            .item_at(i) => return self.format("&{s}", .{try(.ok) self.item(i)}),
+            .len_at(at) => return self.format("&{s}", .{try(.ok) self.target_field(at, "len")}),
+            .field(m) => return self.format("{s}.{s}", .{ try(.ok) self.value(m.base), try(.ok) self.member(self.type_of(m.base), m.index) }),
             .item(i) => return self.item(i),
             .payload(m) => {
                 const whole = self.type_of(m.base);
                 if whole.is_nullable() { return self.value(m.base); }
-                return self.format("{s}.{s}", .{ self.value(m.base), self.member(whole, m.index) });
+                return self.format("{s}.{s}", .{ try(.ok) self.value(m.base), try(.ok) self.member(whole, m.index) });
             },
             // `.some` is 0, and `.none` is 1.
             .tag(whole) => {
-                if self.type_of(whole).is_nullable() { return self.format("{s} == 0", .{self.value(whole)}); }
-                return self.format("{s}.tag", .{self.value(whole)});
+                if self.type_of(whole).is_nullable() { return self.format("{s} == 0", .{try(.ok) self.value(whole)}); }
+                return self.format("{s}.tag", .{try(.ok) self.value(whole)});
             },
             .load_tag(at) => {
-                return if self.child_of(at).is_nullable() { self.format("{s} == 0", .{self.target(at)}) } else { self.target_field(at, "tag") };
+                if self.child_of(at).is_nullable() { return self.format("{s} == 0", .{try(.ok) self.target(at)}); }
+                return self.target_field(at, "tag");
             },
-            .len(whole) => return self.format("{s}.len", .{self.value(whole)}),
-            .ptr(whole) => return self.format("{s}.ptr", .{self.value(whole)}),
+            .len(whole) => return self.format("{s}.len", .{try(.ok) self.value(whole)}),
+            .ptr(whole) => return self.format("{s}.ptr", .{try(.ok) self.value(whole)}),
             .make(parts) => return self.make(t, self.function.list(parts)),
             .variant(v) => {
                 if t.is_nullable() { return self.value(v.payload); }
                 const .container(container) = t else { @panic("only a union has payloads"); };
                 return self.format("({s}){{ .tag = {s}, .{s} = {s} }}", .{
-                    self.g.c_type(t), self.g.tag(container, v.index), self.member(t, v.index), self.value(v.payload),
+                    try(.ok) self.g.c_type(t), try(.ok) self.g.tag(container, v.index), try(.ok) self.member(t, v.index), try(.ok) self.value(v.payload),
                 });
             },
             .slice(s) => {
                 const pointer = switch self.type_of(s.base) {
-                    .slice(_) => self.format("{s}.ptr", .{self.value(s.base)}),
-                    .many_pointer(_) => self.value(s.base),
-                    _ => self.target_field(s.base, "items"),
+                    .slice(_) => try(.ok) self.format("{s}.ptr", .{try(.ok) self.value(s.base)}),
+                    .many_pointer(_) => try(.ok) self.value(s.base),
+                    _ => try(.ok) self.target_field(s.base, "items"),
                 };
-                const start = self.value(s.start);
+                const start = try(.ok) self.value(s.start);
                 // C doesn't allow adding to a null pointer, which an empty slice can have.
                 return self.format("({s}){{ {s} ? {s} + {s} : {s}, {s} - {s} }}", .{
-                    self.g.c_type(t), start, pointer, start, pointer, self.value(s.end), start,
+                    try(.ok) self.g.c_type(t), start, pointer, start, pointer, try(.ok) self.value(s.end), start,
                 });
             },
-            .math(m) => return self.math(step, m.op, self.value(m.left), self.value(m.right)),
-            .compare(c) => return self.format("{s} {s} {s}", .{ self.value(c.left), c_compare(c.op), self.value(c.right) }),
-            .not(operand) => return self.format("!{s}", .{self.value(operand)}),
-            .bit_not(operand) => return self.format("({s})~{s}", .{ self.g.c_type(t), self.value(operand) }),
-            .negate(operand) => return self.format("-{s}", .{self.value(operand)}),
+            .math(m) => return self.math(step, m.op, try(.ok) self.value(m.left), try(.ok) self.value(m.right)),
+            .compare(c) => return self.format("{s} {s} {s}", .{ try(.ok) self.value(c.left), c_compare(c.op), try(.ok) self.value(c.right) }),
+            .not(operand) => return self.format("!{s}", .{try(.ok) self.value(operand)}),
+            .bit_not(operand) => return self.format("({s})~{s}", .{ try(.ok) self.g.c_type(t), try(.ok) self.value(operand) }),
+            .negate(operand) => return self.format("-{s}", .{try(.ok) self.value(operand)}),
             .widen(operand) | .truncate(operand) | .ptr_cast(operand) => {
-                return self.format("({s}){s}", .{ self.g.c_type(t), self.value(operand) });
+                return self.format("({s}){s}", .{ try(.ok) self.g.c_type(t), try(.ok) self.value(operand) });
             },
-            .cast(operand) => return self.cast(step, self.type_of(operand), self.value(operand)),
+            .cast(operand) => return self.cast(step, self.type_of(operand), try(.ok) self.value(operand)),
             .bit_cast(operand) => {
                 const from = self.type_of(operand);
-                const given = self.value(operand);
-                const bits = if from == .float { self.format("rt_bits_{s}({s})", .{ from.to_text(self.g.gpa), given }) } else { given };
-                if t == .float { return self.format("rt_{s}_from_bits({s})", .{ t.to_text(self.g.gpa), bits }); }
-                return self.format("({s}){s}", .{ self.g.c_type(t), bits });
+                const given = try(.ok) self.value(operand);
+                const bits = if from == .float { try(.ok) self.format("rt_bits_{s}({s})", .{ try(.ok) from.to_text(self.g.gpa), given }) } else { given };
+                if t == .float { return self.format("rt_{s}_from_bits({s})", .{ try(.ok) t.to_text(self.g.gpa), bits }); }
+                return self.format("({s}){s}", .{ try(.ok) self.g.c_type(t), bits });
             },
-            .call(call) => return self.call_text(self.g.name(call.function.name, call.function.id), call.args),
-            .call_value(call) => return self.call_text(self.value(call.callee), call.args),
+            .call(call) => return self.call_text(try(.ok) self.g.name(call.function.name, call.function.id), call.args),
+            .call_value(call) => return self.call_text(try(.ok) self.value(call.callee), call.args),
             _ => @panic("this step has no value"),
         }
     };
 
-    const call_text = fn(self: *Writer, callee: []const u8, args: Part) []const u8 {
+    const call_text = fn(self: *Writer, callee: []const u8, args: Part) Result([]const u8) {
         const refs = self.function.list(args);
-        const texts = self.g.gpa.alloc([]const u8, refs.len);
-        for *text, ref in texts, refs { text.* = self.value(ref); }
-        return self.format("{s}({s})", .{ callee, string.join(self.g.gpa, texts, ", ") });
+        const texts = try(.ok) self.g.gpa.alloc([]const u8, refs.len);
+        for *text, ref in texts, refs { text.* = try(.ok) self.value(ref); }
+        return self.format("{s}({s})", .{ callee, try(.ok) string.join(self.g.gpa, texts, ", ") });
     };
 
-    const make = fn(self: *Writer, t: Type, parts: []const Ref) []const u8 {
+    const make = fn(self: *Writer, t: Type, parts: []const Ref) Result([]const u8) {
         var text: Text = .{ .gpa = self.g.gpa };
-        text.print("({s}){{ ", .{self.g.c_type(t)});
+        text.print("({s}){{ ", .{try(.ok) self.g.c_type(t)});
         if t == .array { text.add("{ "); }
         // An empty one still has something in it in C.
         if parts.len == 0 { text.add("0 "); }
         for part, i in parts, 0.. {
-            if t != .array { text.print(".{s} = ", .{self.member(t, @cast(u32, i))}); }
-            text.print("{s}, ", .{self.value(part)});
+            if t != .array { text.print(".{s} = ", .{try(.ok) self.member(t, @cast(u32, i))}); }
+            text.print("{s}, ", .{try(.ok) self.value(part)});
         }
         text.add(if t == .array { "} }" } else { "}" });
         return text.bytes();
     };
 
-    const math = fn(self: *Writer, step: ir.Step, op: ir.Step.Math, left: []const u8, right: []const u8) []const u8 {
+    const math = fn(self: *Writer, step: ir.Step, op: ir.Step.Math, left: []const u8, right: []const u8) Result([]const u8) {
         const t = step.type;
         const operator: ?[]const u8 = switch op {
             .both => .some("&"),
@@ -891,7 +906,7 @@ const Writer = struct {
             .div => if t == .float { .some("/") } else { .none },
             _ => .none,
         };
-        const c_type = self.g.c_type(t);
+        const c_type = try(.ok) self.g.c_type(t);
         // C works with an `int` or a `double` if the type is smaller.
         if const .some(text) = operator { return self.format("({s})({s} {s} {s})", .{ c_type, left, text, right }); }
         if t == .float { return self.format("({s})__builtin_fmod({s}, {s})", .{ c_type, left, right }); }
@@ -915,16 +930,16 @@ const Writer = struct {
             .add | .sub | .mul | .div | .rem | .shift_left | .shift_right => true,
             _ => false,
         };
-        const place = if can_stop { self.format(", {s}", .{self.g.place(step.span.start)}) } else { "" };
-        return self.format("rt_{s}_{s}({s}, {s}{s})", .{ helper, t.to_text(self.g.gpa), left, right, place });
+        const place = if can_stop { try(.ok) self.format(", {s}", .{try(.ok) self.g.place(step.span.start)}) } else { "" };
+        return self.format("rt_{s}_{s}({s}, {s}{s})", .{ helper, try(.ok) t.to_text(self.g.gpa), left, right, place });
     };
 
     // To a type that may not have this value.
-    const cast = fn(self: *Writer, step: ir.Step, from: Type, given: []const u8) []const u8 {
+    const cast = fn(self: *Writer, step: ir.Step, from: Type, given: []const u8) Result([]const u8) {
         const t = step.type;
-        if t == .float { return self.format("({s}){s}", .{ self.g.c_type(t), given }); }
-        const place = self.g.place(step.span.start);
-        const name = t.to_text(self.g.gpa);
+        if t == .float { return self.format("({s}){s}", .{ try(.ok) self.g.c_type(t), given }); }
+        const place = try(.ok) self.g.place(step.span.start);
+        const name = try(.ok) t.to_text(self.g.gpa);
         const stored = switch from {
             .int(int) => int,
             .container(container) => container.tag,
@@ -967,7 +982,7 @@ const is_zero = fn(value: Value) bool {
     }
 };
 
-const quoted = fn(gpa: Allocator, text: []const u8) []const u8 {
+const quoted = fn(gpa: Allocator, text: []const u8) Result([]const u8) {
     var result: Text = .{ .gpa = gpa };
     result.add("\"");
     for c, i in text, 0.. {

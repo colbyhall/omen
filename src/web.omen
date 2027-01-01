@@ -5,7 +5,7 @@
 // Text goes in and out as an address and a length. The page gets memory for it from
 // `room`, and everything stays there until `clear`.
 
-const std = @import("old/library.omen");
+const std = @import("std");
 const checker = @import("checker.omen");
 const example = @import("example.omen");
 const files_ = @import("files.omen");
@@ -16,6 +16,8 @@ const typed = @import("typed.omen");
 const wasm = @import("wasm.omen");
 const Target = @import("target.omen").Target;
 const Files = files_.Files;
+const Output = @import("output.omen").Output;
+const Result = std.mem.Result;
 
 // What the page has to do with the result.
 const Outcome = enum(i32) {
@@ -25,13 +27,19 @@ const Outcome = enum(i32) {
     mistakes,
     // The first file isn't there, or doesn't have this example.
     missing,
+    out_of_memory,
 };
+
+const outcome_of = fn(made: Result(Outcome)) Outcome { return if const .ok(outcome) = made { outcome } else { .out_of_memory }; };
 
 var arena: std.heap.Arena = .init(std.heap.default);
 var contents: std.HashMap([]const u8, ?[]const u8) = .empty;
 var result: []const u8 = "";
 
-const room = export fn(size: usize) [*]u8 { return arena.allocator().alloc(u8, size).ptr; };
+// None if there is no memory left, as for `add_file`, which returns whether it worked.
+const room = export fn(size: usize) ?[*]u8 {
+    return if const .ok(bytes) = arena.allocator().alloc(u8, size) { .some(bytes.ptr) } else { .none };
+};
 
 // Frees all of it, for the next program.
 const clear = export fn() void {
@@ -41,19 +49,21 @@ const clear = export fn() void {
     result = "";
 };
 
-const add_file = export fn(path: [*]const u8, path_len: usize, source: [*]const u8, source_len: usize) void {
-    contents.put(arena.allocator(), path[0..path_len], .some(source[0..source_len]));
+const add_file = export fn(path: [*]const u8, path_len: usize, source: [*]const u8, source_len: usize) bool {
+    return contents.put(arena.allocator(), path[0..path_len], .some(source[0..source_len])) == .ok;
 };
 
 // The file with `main`.
-const compile = export fn(path: [*]const u8, path_len: usize) Outcome {
-    const gpa = arena.allocator();
+const compile = export fn(path: [*]const u8, path_len: usize) Outcome { return outcome_of(compile_file(path[0..path_len])); };
+
+const compile_file = fn(path: []const u8) Result(Outcome) {
     var files = new_files();
-    const .some(source) = files.read(path[0..path_len]) else { return .missing; };
-    if files.add(path[0..path_len], source) == .none { return .missing; }
-    return switch checker.check(gpa, &files) {
+    const .some(source) = try(.ok) files.read(path) else { return .ok(.missing); };
+    if try(.ok) files.add(path, source) == .none { return .ok(.missing); }
+    return switch checker.check(arena.allocator(), &files) {
         .ok(program) => write(&files, program),
-        .err(mistakes) => tell(&files, mistakes),
+        .err(.mistakes(mistakes)) => tell(&files, mistakes),
+        .err(.out_of_memory) => .err(.out_of_memory),
     };
 };
 
@@ -62,9 +72,10 @@ const compile_example = export fn(path: [*]const u8, path_len: usize, start: usi
     var files = new_files();
     const place: example.Place = .{ .path = path[0..path_len], .start = start, .end = end };
     return switch example.check(arena.allocator(), &files, place, body[0..body_len]) {
-        .ok(program) => write(&files, program),
-        .err(.mistakes(mistakes)) => tell(&files, mistakes),
+        .ok(program) => outcome_of(write(&files, program)),
+        .err(.mistakes(mistakes)) => outcome_of(tell(&files, mistakes)),
         .err(.not_there) => .missing,
+        .err(.out_of_memory) => .out_of_memory,
     };
 };
 
@@ -74,41 +85,40 @@ const result_len = export fn() usize { return result.len; };
 // The target is what this runs on, so the web.
 const new_files = fn() Files { return .{ .gpa = arena.allocator(), .contents = contents }; };
 
-const write = fn(files: *const Files, program: typed.Program) Outcome {
+const write = fn(files: *const Files, program: typed.Program) Result(Outcome) {
     const gpa = arena.allocator();
-    result = wasm.generate(gpa, lower.program(gpa, program), files);
-    return .program;
+    result = try(.ok) wasm.generate(gpa, try(.ok) lower.program(gpa, program), files);
+    return .ok(.program);
 };
 
-const tell = fn(files: *const Files, mistakes: []const parser.Diagnostic) Outcome {
+const tell = fn(files: *const Files, mistakes: []const parser.Diagnostic) Result(Outcome) {
     const gpa = arena.allocator();
-    var json: std.ArrayList(u8) = .empty;
+    var json: Output = .{ .gpa = gpa };
     for mistake, i in mistakes, 0.. {
         const at = files.locate(mistake.span.start);
-        json.append_slice(gpa, if i == 0 { "[" } else { "," });
-        json.append_slice(gpa, "{\"path\":");
+        json.add(if i == 0 { "[" } else { "," });
+        json.add("{\"path\":");
         add_text(&json, at.file.shown);
-        json.append_slice(gpa, std.fmt.alloc(gpa, ",\"line\":{d},\"column\":{d},\"text\":", .{ at.line, at.column }));
-        add_text(&json, messages.text(gpa, files, mistake));
-        json.append(gpa, '}');
+        json.print(",\"line\":{d},\"column\":{d},\"text\":", .{ at.line, at.column });
+        add_text(&json, try(.ok) messages.text(gpa, files, mistake));
+        json.add("}");
     }
-    json.append(gpa, ']');
-    result = json.items;
-    return .mistakes;
+    json.add("]");
+    result = try(.ok) json.bytes();
+    return .ok(.mistakes);
 };
 
-const add_text = fn(json: *std.ArrayList(u8), text: []const u8) void {
-    const gpa = arena.allocator();
-    json.append(gpa, '"');
+const add_text = fn(json: *Output, text: []const u8) void {
+    json.add("\"");
     for byte in text {
         if byte < ' ' {
-            json.append_slice(gpa, std.fmt.alloc(gpa, "\\u00{x:0>2}", .{byte}));
+            json.print("\\u00{x:0>2}", .{byte});
             continue;
         }
-        if byte == '"' || byte == '\\' { json.append(gpa, '\\'); }
-        json.append(gpa, byte);
+        if byte == '"' || byte == '\\' { json.byte('\\'); }
+        json.byte(byte);
     }
-    json.append(gpa, '"');
+    json.add("\"");
 };
 
 const main = fn() void { };

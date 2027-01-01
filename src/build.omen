@@ -1,6 +1,6 @@
 // What `omen build`, `omen run` and `omen test` do with the generated code.
 
-const std = @import("old/library.omen");
+const std = @import("std");
 const builtin = @import("builtin");
 const files = @import("files.omen");
 const link = @import("link.omen");
@@ -9,6 +9,7 @@ const mem = std.mem;
 const process = std.process;
 const string = std.string;
 const Allocator = mem.Allocator;
+const Result = std.mem.Result;
 
 pub const folder = "omen-out";
 
@@ -19,16 +20,16 @@ pub const stop = fn(code: u8, comptime format: []const u8, args: any) noreturn {
 };
 
 // Where the program made from a file goes.
-pub const path_of = fn(gpa: Allocator, path: []const u8, for_tests: bool) []const u8 {
-    return std.fmt.alloc(gpa, "{s}/{s}{s}", .{ folder, stem(path), if for_tests { "-test" } else { "" } });
+pub const path_of = fn(gpa: Allocator, path: []const u8, for_tests: bool) Result([]const u8) {
+    return .ok(try(.ok) std.fmt.alloc(gpa, "{s}/{s}{s}", .{ folder, stem(path), if for_tests { "-test" } else { "" } }));
 };
 
 // Writes code next to where the program goes, and returns its path.
-pub const save = fn(gpa: Allocator, program_path: []const u8, ending: []const u8, code: []const u8) []const u8 {
-    const code_path = std.fmt.alloc(gpa, "{s}{s}", .{ program_path, ending });
+pub const save = fn(gpa: Allocator, program_path: []const u8, ending: []const u8, code: []const u8) Result([]const u8) {
+    const code_path = try(.ok) std.fmt.alloc(gpa, "{s}{s}", .{ program_path, ending });
     if const .err(problem) = std.fs.make_path(folder) { stop(1, "can't create {s}: {any}\n", .{ folder, problem }); }
     if const .err(problem) = std.fs.write(code_path, code) { stop(1, "can't write {s}: {any}\n", .{ code_path, problem }); }
-    return code_path;
+    return .ok(code_path);
 };
 
 pub const Code = union(enum) {
@@ -41,17 +42,17 @@ const names_text = "check the names of every 'extern fn' and 'export fn', and th
 
 // Compiles code to a program at this path. `given` is what else is on the command line,
 // for the C compiler or the linker.
-pub const program = fn(gpa: Allocator, program_path: []const u8, code: Code, given: []const []const u8) void {
+pub const program = fn(gpa: Allocator, program_path: []const u8, code: Code, given: []const []const u8) Result(void) {
     switch code {
         .c(text) => {
-            const code_path = save(gpa, program_path, ".c", text);
-            if run_cc(gpa, program_path, code_path, given) { return; }
+            const code_path = try(.ok) save(gpa, program_path, ".c", text);
+            if try(.ok) run_cc(gpa, program_path, code_path, given) { return .ok; }
             // Only the linker knows whether a C function exists.
             if given.len > 0 || string.contains(text, "\nextern ") { stop(1, "can't build this with C; {s}\n", .{names_text}); }
             stop(1, "the C compiler rejected {s}; this is a bug in omen\n", .{code_path});
         },
         .bitcode(b) => {
-            const code_path = save(gpa, program_path, ".bc", b.bytes);
+            const code_path = try(.ok) save(gpa, program_path, ".bc", b.bytes);
             const input: link.Input = .{
                 .program_path = program_path,
                 .code_path = code_path,
@@ -59,46 +60,46 @@ pub const program = fn(gpa: Allocator, program_path: []const u8, code: Code, giv
                 .is_release = b.is_release,
                 .given = given,
             };
-            if !link.program(gpa, input) { stop(1, "can't build this; {s}\n", .{names_text}); }
+            if !try(.ok) link.program(gpa, input) { stop(1, "can't build this; {s}\n", .{names_text}); }
         },
     }
+    return .ok;
 };
 
-const run_cc = fn(gpa: Allocator, program_path: []const u8, code_path: []const u8, given: []const []const u8) bool {
-
+const run_cc = fn(gpa: Allocator, program_path: []const u8, code_path: []const u8, given: []const []const u8) Result(bool) {
     // `-ffp-contract=off` stops C from changing how decimals are rounded, and
     // `-fno-strict-aliasing` lets memory be used as another type.
     const arguments: [_][]const u8 = .{
         "cc", "-std=c11", "-O1", "-w", "-ffp-contract=off", "-fno-strict-aliasing", "-o", program_path, code_path,
     };
     var all: std.ArrayList([]const u8) = .empty;
-    all.append_slice(gpa, &arguments);
-    all.append_slice(gpa, given);
-    all.append(gpa, "-lm");
+    try(.ok) all.append_slice(gpa, &arguments);
+    try(.ok) all.append_slice(gpa, given);
+    try(.ok) all.append(gpa, "-lm");
     const .ok(ended) = process.run(all.items, .{}) else .err(problem) {
         stop(1, "can't run the C compiler 'cc': {any}\n", .{problem});
     };
-    return if const .exited(0) = ended { true } else { false };
+    return .ok(if const .exited(0) = ended { true } else { false });
 };
 
 // Where one of LLVM's programs is. Older versions don't know our bitcode, so the right one
 // comes before any other.
-pub const tool = fn(gpa: Allocator, name: []const u8) []const u8 {
+pub const tool = fn(gpa: Allocator, name: []const u8) Result([]const u8) {
     for start in &.{ "/opt/homebrew/opt/llvm@21/bin", "/opt/homebrew/opt/lld@21/bin", "/usr/local/opt/llvm@21/bin", "/usr/local/opt/lld@21/bin", "/usr/lib/llvm-21/bin" } {
-        const path_ = std.fmt.alloc(gpa, "{s}/{s}", .{ start, name });
-        if const .ok(_) = std.fs.info(path_) { return path_; }
+        const path_ = try(.ok) std.fmt.alloc(gpa, "{s}/{s}", .{ start, name });
+        if const .ok(_) = std.fs.info(path_) { return .ok(path_); }
     }
-    return name;
+    return .ok(name);
 };
 
 // Bitcode as text, from LLVM's own program for that.
-pub const llvm_text = fn(gpa: Allocator, program_path: []const u8, bitcode: []const u8) []const u8 {
-    const code_path = save(gpa, program_path, ".bc", bitcode);
-    const printer = tool(gpa, "llvm-dis");
+pub const llvm_text = fn(gpa: Allocator, program_path: []const u8, bitcode: []const u8) Result([]const u8) {
+    const code_path = try(.ok) save(gpa, program_path, ".bc", bitcode);
+    const printer = try(.ok) tool(gpa, "llvm-dis");
     const .ok(output) = process.capture(gpa, &.{ printer, "-o", "-", code_path }, .{}) else .err(problem) {
         stop(1, "can't run '{s}', which is a part of LLVM: {any}\n", .{ printer, problem });
     };
-    if const .exited(0) = output.ended { return output.stdout; }
+    if const .exited(0) = output.ended { return .ok(output.stdout); }
     stop(1, "LLVM rejected {s}; this is a bug in omen\n{s}", .{ code_path, output.stderr });
 };
 
@@ -111,16 +112,16 @@ const stem = fn(path: []const u8) []const u8 {
 
 // Runs a program in this terminal and returns its exit code. A signal gets the code
 // that a shell gives it.
-pub const run = fn(gpa: Allocator, path: []const u8, arguments: []const []const u8) u8 {
+pub const run = fn(gpa: Allocator, path: []const u8, arguments: []const []const u8) Result(u8) {
     var all: std.ArrayList([]const u8) = .empty;
-    all.append(gpa, path);
-    all.append_slice(gpa, arguments);
+    try(.ok) all.append(gpa, path);
+    try(.ok) all.append_slice(gpa, arguments);
     const .ok(ended) = process.run(all.items, .{}) else .err(problem) { stop(1, "can't run {s}: {any}\n", .{ path, problem }); };
-    return switch ended {
+    return .ok(switch ended {
         .exited(code) => code,
         .signal(number) => 128 +| number,
         .timed_out => @panic("there is no timeout"),
-    };
+    });
 };
 
 // ---- Tests ----
@@ -132,10 +133,10 @@ const test_seconds = 60;
 
 // Runs every test by itself, so that one can't stop or change the others. Returns
 // whether all of them passed.
-pub const run_tests = fn(gpa: Allocator, path: []const u8, tests: []const typed.Test) bool {
+pub const run_tests = fn(gpa: Allocator, path: []const u8, tests: []const typed.Test) Result(bool) {
     var failed: usize = 0;
     for one, i in tests, 0.. {
-        const number = std.fmt.alloc(gpa, "{d}", .{i});
+        const number = try(.ok) std.fmt.alloc(gpa, "{d}", .{i});
         const .ok(output) = process.capture(gpa, &.{ path, number }, .{ .timeout_ms = .some(test_seconds * 1000) }) else .err(problem) {
             stop(1, "can't run {s}: {any}\n", .{ path, problem });
         };
@@ -152,7 +153,7 @@ pub const run_tests = fn(gpa: Allocator, path: []const u8, tests: []const typed.
             .exited(code) => if code != 1 || output.stderr.len == 0 {
                 std.io.print("    it ended the program with exit code {d}\n", .{code});
             },
-            .signal(signal) => std.io.print("    it crashed with {s}\n", .{signal_name(gpa, signal)}),
+            .signal(signal) => std.io.print("    it crashed with {s}\n", .{try(.ok) signal_name(gpa, signal)}),
             .timed_out => {},
         }
         if output.stdout.len > 0 {
@@ -166,7 +167,7 @@ pub const run_tests = fn(gpa: Allocator, path: []const u8, tests: []const typed.
     } else {
         std.io.print("{d} passed\n", .{tests.len});
     }
-    return failed == 0;
+    return .ok(failed == 0);
 };
 
 const print_indented = fn(indent: []const u8, text: []const u8) void {
@@ -186,13 +187,13 @@ const signals = switch builtin.os {
 };
 
 // `SIGSEGV` for 11.
-const signal_name = fn(gpa: Allocator, number: u8) []const u8 {
+const signal_name = fn(gpa: Allocator, number: u8) Result([]const u8) {
     var names = string.split(signals, " ");
     for i in 1..32 {
         const .some(name) = names.next() else { break; };
-        if i == number { return std.fmt.alloc(gpa, "SIG{s}", .{name}); }
+        if i == number { return .ok(try(.ok) std.fmt.alloc(gpa, "SIG{s}", .{name})); }
     }
-    return std.fmt.alloc(gpa, "signal {d}", .{number});
+    return .ok(try(.ok) std.fmt.alloc(gpa, "signal {d}", .{number}));
 };
 
 test "the name of a program" {
@@ -205,8 +206,8 @@ test "the name of a program" {
 test "signals" {
     var arena: std.heap.Arena = .init(std.testing.gpa);
     defer arena.deinit();
-    @expectEqual(signal_name(arena.allocator(), 1), "SIGHUP");
-    @expectEqual(signal_name(arena.allocator(), 11), "SIGSEGV");
-    @expectEqual(signal_name(arena.allocator(), 31), if builtin.os == .macos { "SIGUSR2" } else { "SIGSYS" });
-    @expectEqual(signal_name(arena.allocator(), 40), "signal 40");
+    @expectEqual(try(.ok) signal_name(arena.allocator(), 1), "SIGHUP");
+    @expectEqual(try(.ok) signal_name(arena.allocator(), 11), "SIGSEGV");
+    @expectEqual(try(.ok) signal_name(arena.allocator(), 31), if builtin.os == .macos { "SIGUSR2" } else { "SIGSYS" });
+    @expectEqual(try(.ok) signal_name(arena.allocator(), 40), "signal 40");
 }

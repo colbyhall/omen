@@ -1,7 +1,7 @@
 // The compiler, written in its own language. It turns a program into C for a C compiler,
 // or into bitcode for LLVM. For the web it writes WebAssembly by itself.
 
-const std = @import("old/library.omen");
+const std = @import("std");
 const build = @import("build.omen");
 const c = @import("c.omen");
 const checker = @import("checker.omen");
@@ -26,6 +26,7 @@ const Tokenizer = @import("tokenizer.omen").Tokenizer;
 const mem = std.mem;
 const Files = files_.Files;
 const stop = build.stop;
+const Result = std.mem.Result;
 
 const usage =
     "usage: omen <command> <file> [options] [for the C compiler or linker...] [-- arguments...]\n"
@@ -112,10 +113,10 @@ const Option = enum {
     };
 };
 
-pub const main = fn() void {
+pub const main = fn() Result(void) {
     var arena: std.heap.Arena = .init(std.heap.default);
     const gpa = arena.allocator();
-    const args = std.process.args(gpa);
+    const args = try(.ok) std.process.args(gpa);
     if args.len < 3 { fail_usage(); }
     const .some(command) = Target.variant_of(Command, args[1]) else { fail_usage(); };
     var files: Files = .{ .gpa = gpa, .for_tests = command == .@"test" };
@@ -137,7 +138,7 @@ pub const main = fn() void {
             break;
         }
         const .some(option) = Option.parse(arg) else {
-            others.append(gpa, arg);
+            try(.ok) others.append(gpa, arg);
             continue;
         };
         if !option.works_with(command) { stop(2, "'{s}' doesn't work with 'omen {s}'\n", .{ arg, @tagName(command) }); }
@@ -154,7 +155,7 @@ pub const main = fn() void {
                     stop(2, "can't read the standard library in {s}: {any}\n", .{ given, problem });
                 }
             },
-            .target => files.target = target_for(gpa, command, given),
+            .target => files.target = try(.ok) target_for(gpa, command, given),
             .live => {
                 const .ok(bytes) = std.fs.read(gpa, given) else .err(problem) { stop(1, "can't read {s}: {any}\n", .{ given, problem }); };
                 if !std.string.starts_with(bytes, "\0asm") { stop(1, "{s} isn't a '.wasm' file; make it from src/web.omen\n", .{given}); }
@@ -186,80 +187,84 @@ pub const main = fn() void {
 
     // It is part of the compiler, so it can't always have a path.
     const is_std = (files.for_tests || command == .docs) && mem.eql(u8, typed_path, "std");
-    const path = if is_std { files_.std_path } else { files.first_path(typed_path) };
+    const path = if is_std { files_.std_path } else { try(.ok) files.first_path(typed_path) };
     const .ok(source) = files.read_file(path) else .err(problem) {
         stop(1, "can't read {s}: {any}\n", .{ typed_path, problem });
     };
-    const .some(file) = files.add(path, source) else { stop(1, "{s} is too big\n", .{path}); };
+    const .some(file) = try(.ok) files.add(path, source) else { stop(1, "{s} is too big\n", .{path}); };
     if command == .tokens {
         print_tokens(file.source);
-        return;
+        return .ok;
     }
     if command == .parse {
-        const tree = parser.parse(gpa, file.source, file.base);
-        for mistake in tree.mistakes { print_diagnostic(gpa, &files, mistake); }
+        const tree = try(.ok) parser.parse(gpa, file.source, file.base);
+        for mistake in tree.mistakes { try(.ok) print_diagnostic(gpa, &files, mistake); }
         if tree.mistakes.len > 0 { std.process.exit(1); }
-        std.io.print("{s}", .{dump.file(gpa, tree.file, tree.doc)});
-        return;
+        std.io.print("{s}", .{try(.ok) dump.file(gpa, tree.file, tree.doc)});
+        return .ok;
     }
     if command == .docs {
-        const found = docs.collect(&files);
-        for mistake in found.mistakes { print_diagnostic(gpa, &files, mistake); }
+        const found = try(.ok) docs.collect(&files);
+        for mistake in found.mistakes { try(.ok) print_diagnostic(gpa, &files, mistake); }
         if found.mistakes.len > 0 { std.process.exit(1); }
-        write_pages(gpa, &files, found, web_compiler);
-        return;
+        try(.ok) write_pages(gpa, &files, found, web_compiler);
+        return .ok;
     }
 
     var job: Compiling = .{ .files = &files, .output = if files.target.is_web() && output != .ir { .wasm } else { output } };
-    deep.run(Compiling.run, &job);
-    for mistake in job.mistakes { print_diagnostic(gpa, &files, mistake); }
+    deep.run(Compiling.start, &job);
+    try(.ok) job.ended;
+    for mistake in job.mistakes { try(.ok) print_diagnostic(gpa, &files, mistake); }
     if job.mistakes.len > 0 { std.process.exit(1); }
     if command == .llvm {
-        const start = build.path_of(gpa, path, files.for_tests);
-        const place = if files.target.is_host() { start } else { std.fmt.alloc(gpa, "{s}-{s}", .{ start, files.target.to_text(gpa) }) };
-        std.io.print("{s}", .{build.llvm_text(gpa, place, job.code)});
-        return;
+        const start = try(.ok) build.path_of(gpa, path, files.for_tests);
+        const place = if files.target.is_host() { start } else { try(.ok) std.fmt.alloc(gpa, "{s}-{s}", .{ start, try(.ok) files.target.to_text(gpa) }) };
+        std.io.print("{s}", .{try(.ok) build.llvm_text(gpa, place, job.code)});
+        return .ok;
     }
     if command.only_prints() {
         std.io.print("{s}", .{job.code});
-        return;
+        return .ok;
     }
     if files.target.is_web() {
-        const saved = if gives_path { build.save(gpa, for_cc[1], "", job.code) } else {
-            build.save(gpa, build.path_of(gpa, path, files.for_tests), ".wasm", job.code)
+        const saved = if gives_path { try(.ok) build.save(gpa, for_cc[1], "", job.code) } else {
+            try(.ok) build.save(gpa, try(.ok) build.path_of(gpa, path, files.for_tests), ".wasm", job.code)
         };
         std.io.print("{s}\n", .{saved});
-        return;
+        return .ok;
     }
     if command == .@"test" && job.tests.len == 0 {
         std.io.print("there are no tests\n", .{});
-        return;
+        return .ok;
     }
-    const program = build.path_of(gpa, path, files.for_tests);
-    build.program(gpa, program, if output == .llvm {
+    const program = try(.ok) build.path_of(gpa, path, files.for_tests);
+    try(.ok) build.program(gpa, program, if output == .llvm {
         .bitcode(.{ .bytes = job.code, .externs = job.externs, .is_release = is_release })
     } else {
         .c(job.code)
     }, for_cc);
-    if command == .run { std.process.exit(build.run(gpa, program, for_program)); }
-    if command == .@"test" && !build.run_tests(gpa, program, job.tests) { std.process.exit(1); }
+    if command == .run { std.process.exit(try(.ok) build.run(gpa, program, for_program)); }
+    if command == .@"test" && !try(.ok) build.run_tests(gpa, program, job.tests) { std.process.exit(1); }
+    return .ok;
 };
 
-const write_pages = fn(gpa: mem.Allocator, files: *const Files, found: docs.Docs, web_compiler: ?[]const u8) void {
-    const folder = std.fmt.alloc(gpa, "{s}/{s}-docs", .{ build.folder, found.modules[0].name });
+const write_pages = fn(gpa: mem.Allocator, files: *const Files, found: docs.Docs, web_compiler: ?[]const u8) Result(void) {
+    const folder = try(.ok) std.fmt.alloc(gpa, "{s}/{s}-docs", .{ build.folder, found.modules[0].name });
     if const .err(problem) = std.fs.make_path(folder) { stop(1, "can't create {s}: {any}\n", .{ folder, problem }); }
     var live: ?Live = .none;
     if const .some(bytes) = web_compiler {
         var job: Finding = .{ .files = files, .found = found, .compiler = bytes };
-        deep.run(Finding.run, &job);
+        deep.run(Finding.start, &job);
+        try(.ok) job.ended;
         live = job.live;
     }
-    const outputs = pages.make(gpa, files, found, live);
+    const outputs = try(.ok) pages.make(gpa, files, found, live);
     for output in outputs {
-        const path = std.fmt.alloc(gpa, "{s}/{s}", .{ folder, output.name });
+        const path = try(.ok) std.fmt.alloc(gpa, "{s}/{s}", .{ folder, output.name });
         if const .err(problem) = std.fs.write(path, output.text) { stop(1, "can't write {s}: {any}\n", .{ path, problem }); }
     }
     std.io.print("{s}/{s}\n", .{ folder, outputs[0].name });
+    return .ok;
 };
 
 const Finding = struct {
@@ -267,12 +272,18 @@ const Finding = struct {
     found: docs.Docs,
     compiler: []const u8,
     live: ?Live = .none,
+    ended: Result(void) = .ok,
 
-    const run = fn(data: ?*void) ?*void {
+    const start = fn(data: ?*void) ?*void {
         const .some(pointer) = data else { @panic("there is always a job"); };
         const self = @ptrCast(*Finding, pointer);
-        self.live = .some(live_.find(self.files.gpa, self.files, self.found, self.compiler));
+        self.ended = self.run();
         return .none;
+    };
+
+    const run = fn(self: *Finding) Result(void) {
+        self.live = .some(try(.ok) live_.find(self.files.gpa, self.files, self.found, self.compiler));
+        return .ok;
     };
 };
 
@@ -288,33 +299,40 @@ const Compiling = struct {
     // The names of the functions from outside.
     externs: []const []const u8 = &.{},
     mistakes: []const parser.Diagnostic = &.{},
+    ended: Result(void) = .ok,
 
-    const run = fn(data: ?*void) ?*void {
+    const start = fn(data: ?*void) ?*void {
         const .some(pointer) = data else { @panic("there is always a job"); };
         const self = @ptrCast(*Compiling, pointer);
+        self.ended = self.run();
+        return .none;
+    };
+
+    const run = fn(self: *Compiling) Result(void) {
         const gpa = self.files.gpa;
         switch checker.check(gpa, self.files) {
             .ok(program) => {
                 self.code = switch self.output {
-                    .ir => self.steps(program),
-                    .c => c.generate(gpa, lower.program(gpa, program), self.files),
-                    .llvm => llvm.generate(gpa, lower.program(gpa, program), self.files),
-                    .wasm => wasm.generate(gpa, lower.program(gpa, program), self.files),
+                    .ir => try(.ok) self.steps(program),
+                    .c => try(.ok) c.generate(gpa, try(.ok) lower.program(gpa, program), self.files),
+                    .llvm => try(.ok) llvm.generate(gpa, try(.ok) lower.program(gpa, program), self.files),
+                    .wasm => try(.ok) wasm.generate(gpa, try(.ok) lower.program(gpa, program), self.files),
                 };
                 self.tests = program.tests;
                 var externs: std.ArrayList([]const u8) = .empty;
-                for function in program.functions { if const .some(name) = function.extern_name { externs.append(gpa, name); } }
+                for function in program.functions { if const .some(name) = function.extern_name { try(.ok) externs.append(gpa, name); } }
                 self.externs = externs.items;
             },
-            .err(mistakes) => self.mistakes = mistakes,
+            .err(.mistakes(mistakes)) => self.mistakes = mistakes,
+            .err(.out_of_memory) => return .err(.out_of_memory),
         }
-        return .none;
+        return .ok;
     };
 
-    const steps = fn(self: *Compiling, program: typed.Program) []const u8 {
+    const steps = fn(self: *Compiling, program: typed.Program) Result([]const u8) {
         const gpa = self.files.gpa;
-        const lowered = lower.program(gpa, program);
-        const wrong = ir_check.program(gpa, lowered);
+        const lowered = try(.ok) lower.program(gpa, program);
+        const wrong = try(.ok) ir_check.program(gpa, lowered);
         for one in wrong {
             const at = self.files.locate(one.position);
             const place = .{ at.file.shown, at.line, at.column, one.function.name, one.step, one.text };
@@ -325,7 +343,7 @@ const Compiling = struct {
     };
 };
 
-const target_for = fn(gpa: mem.Allocator, command: Command, name: []const u8) Target {
+const target_for = fn(gpa: mem.Allocator, command: Command, name: []const u8) Result(Target) {
     const .some(target) = Target.parse(name) else {
         stop(2, "'{s}' isn't a system that omen knows, like 'aarch64-macos', 'x86_64-linux' or 'wasm32-web'\n", .{name});
     };
@@ -333,10 +351,10 @@ const target_for = fn(gpa: mem.Allocator, command: Command, name: []const u8) Ta
         stop(2, "'{s}' doesn't work for the web; 'omen build' makes a '.wasm' file\n", .{@tagName(command)});
     }
     if command.needs_host() && !target.is_host() && !target.is_web() {
-        const names = .{ @tagName(command), Target.host.to_text(gpa), target.to_text(gpa) };
+        const names = .{ @tagName(command), try(.ok) Target.host.to_text(gpa), try(.ok) target.to_text(gpa) };
         stop(2, "'{s}' only works for this system, {s}; 'omen c' prints the C for {s}\n", names);
     }
-    return target;
+    return .ok(target);
 };
 
 const fail_usage = fn() noreturn {
@@ -353,6 +371,116 @@ const print_tokens = fn(source: []const u8) void {
     }
 };
 
-const print_diagnostic = fn(gpa: mem.Allocator, files: *const Files, diagnostic: parser.Diagnostic) void {
-    std.io.write_all(.stderr, messages.text(gpa, files, diagnostic));
+const print_diagnostic = fn(gpa: mem.Allocator, files: *const Files, diagnostic: parser.Diagnostic) Result(void) {
+    std.io.write_all(.stderr, try(.ok) messages.text(gpa, files, diagnostic));
+    return .ok;
 };
+
+// ---- Tests ----
+
+// Has memory for only so many things. What it gave is freed all at once.
+const Limited = struct {
+    arena: std.heap.Arena,
+    left: usize,
+    used: usize = 0,
+
+    const allocator = fn(self: *Limited) mem.Allocator {
+        return .{ .owner = .some(self), .vtable = &.{ .alloc = alloc, .remap = remap, .free = free } };
+    };
+
+    const alloc = fn(owner: ?*void, size: usize, alignment: usize) ?[*]u8 {
+        const .some(pointer) = owner else { @panic("it has an owner"); };
+        const self = @ptrCast(*Limited, pointer);
+        if self.used == self.left { return .none; }
+        self.used += 1;
+        const inner = self.arena.allocator();
+        return inner.vtable.alloc(inner.owner, size, alignment);
+    };
+    const remap = fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8 { return .none; };
+    const free = fn(owner: ?*void, bytes: []u8, alignment: usize) void {};
+};
+
+const Attempt = struct { ended: Result(void), used: usize, has_code: bool, mistakes: usize };
+
+// Compiles this with memory for `left` things.
+const attempt = fn(source: []const u8, output: Output, is_bare: bool, left: usize) Attempt {
+    var limited: Limited = .{ .arena = .init(std.testing.gpa), .left = left };
+    defer limited.arena.deinit();
+    const gpa = limited.allocator();
+    var files: Files = .{ .gpa = gpa, .is_bare = is_bare };
+    if output == .wasm { files.target = .{ .os = .web, .arch = .wasm32 }; }
+    var job: Compiling = .{ .files = &files, .output = output };
+    job.ended = if files.add("a.omen", source) == .ok { job.run() } else { .err(.out_of_memory) };
+    // The messages are made after that.
+    var ended = job.ended;
+    for mistake in job.mistakes { if messages.text(gpa, &files, mistake) == .err { ended = .err(.out_of_memory); } }
+    return .{ .ended = ended, .used = limited.used, .has_code = job.code.len > 0, .mistakes = job.mistakes.len };
+};
+
+const outputs_of_tests: [_]Output = .{ .ir, .c, .llvm, .wasm };
+
+test "no memory at any point" {
+    const good =
+        "const Shape = union(enum) { square: f64, name: []const u8, pair: struct { a: i32, b: i32 }, none };\n"
+        "const Point = struct { x: i32 = 1, y: ?*const i32 = .none };\n"
+        "const List = fn(comptime T: type) type { return struct { items: [3]T, count: u8 }; };\n"
+        "const area = fn(s: Shape) ?f64 {\n"
+        "    return switch s { .square(side) => .some(side * side), .pair(p) => .some(@cast(f64, p.a + p.b)), _ => .none };\n"
+        "};\n"
+        "const add = fn(comptime T: type, items: []const T) T {\n"
+        "    var sum: T = 0;\n"
+        "    defer sum = 0;\n"
+        "    for item, i in items, 0.. { if i == 7 { break; } else { sum += item; } }\n"
+        "    return sum;\n"
+        "};\n"
+        "const size = comptime add(i32, &.{ 1, 2, 3 });\n"
+        "var total: i32 = 0;\n"
+        "const main = fn() void {\n"
+        "    const list: List(i32) = .{ .items = .{ 1, 2, size }, .count = 3 };\n"
+        "    const point: Point = .{ .y = .some(&list.items[1]) };\n"
+        "    if const .some(y) = point.y { total = add(i32, &list.items) + y.*; }\n"
+        "    const .some(a) = area(.square(2.5)) else { return; };\n"
+        "    while total > 0 { total -= @truncate(i8, total) / 2 + 1; }\n"
+        "    total = @cast(i32, a);\n"
+        "};\n";
+    const with_mistakes =
+        "const a = fn() void { 1 1; if { } };\n"
+        "const b: u8 = 300;\n"
+        "const c = fn(x: bool) i32 { return switch x { true => \"no\" }; };\n"
+        "const main = fn() void { _ = c(5) + missing; }\n"
+        "const d = struct { a: i32 b: i32 };\n";
+    for output in outputs_of_tests {
+        var left: usize = 0;
+        while true {
+            const one = attempt(good, output, true, left);
+            if one.ended == .ok {
+                @expectEqual(one.mistakes, 0);
+                @expect(one.has_code && one.used == left);
+                break;
+            }
+            left += 1;
+        }
+        @expect(left > 100);
+    }
+    var left: usize = 0;
+    while attempt(with_mistakes, .c, true, left).ended == .err { left += 1; }
+    @expect(attempt(with_mistakes, .c, true, left).mistakes > 2);
+}
+
+test "no memory with the standard library" {
+    const source =
+        "const std = @import(\"std\");\n"
+        "const main = fn() std.mem.Result(void) {\n"
+        "    var list: std.ArrayList(u32) = .empty;\n"
+        "    try(.ok) list.append(std.heap.default, 5);\n"
+        "    std.io.print(\"{d} {any}\\n\", .{ list.items.len, list });\n"
+        "    return .ok;\n"
+        "};\n";
+    for output in outputs_of_tests {
+        const all = attempt(source, output, false, std.math.max_int(usize));
+        @expect(all.ended == .ok && all.has_code);
+        // Not at every point, since there are many thousands.
+        for i in 0..20 { @expect(attempt(source, output, false, all.used * i / 20).ended == .err); }
+        @expect(attempt(source, output, false, all.used - 1).ended == .err);
+    }
+}

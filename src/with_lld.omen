@@ -2,12 +2,14 @@
 // default here, since nothing else has to be installed for it. src/llvm/lld/build.sh makes
 // the library that this needs.
 
+const std = @import("std");
 const main_ = @import("main.omen");
 const link = @import("link.omen");
+const Result = std.mem.Result;
 
 const lld = extern("omen_lld") fn(arguments: [*]const [*]const u8, count: usize) i32;
 
-const main = fn() void {
+const main = fn() Result(void) {
     link.inside = .some(lld);
-    main_.main();
+    return main_.main();
 };

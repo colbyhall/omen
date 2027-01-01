@@ -1,7 +1,7 @@
 // Types as data: `@typeInfo`, and `@Struct` and the like, which go the other way. The
 // data follows builtin.omen. See checker.omen.
 
-const std = @import("../old/library.omen");
+const std = @import("std");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
 const interpreter = @import("../interpreter.omen");
@@ -47,34 +47,34 @@ pub const check_make_type = fn(
     const fields = try(.ok) self.check_as(source, try(.ok) list_type(self, span, info, kind));
     if fields.type == .noreturn { return .ok(fields); }
     if self.context.in_comptime && fields.constant() == .none {
-        return .ok(self.node(span, .type, .make_type(.{ .kind = .some(kind), .tag = tag, .fields = fields })));
+        return self.node(span, .type, .make_type(.{ .kind = .some(kind), .tag = tag, .fields = fields }));
     }
     const t = try(.ok) self.make_type(span, kind, tag, try(.ok) self.value_of(fields));
-    return .ok(self.constant(span, .type, .type(t)));
+    return self.constant(span, .type, .type(t));
 };
 
 // `@Tuple(types)`
 pub const check_make_tuple = fn(self: *Checker, span: Span, source: *const ast.Expr) Checked(*Node) {
-    const types = try(.ok) self.check_as(source, self.derive(.slice(.{ .is_const = true, .child = .type })));
+    const types = try(.ok) self.check_as(source, try(.ok) self.derive(.slice(.{ .is_const = true, .child = .type })));
     if types.type == .noreturn { return .ok(types); }
     if self.context.in_comptime && types.constant() == .none {
-        return .ok(self.node(span, .type, .make_type(.{ .kind = .none, .tag = .none, .fields = types })));
+        return self.node(span, .type, .make_type(.{ .kind = .none, .tag = .none, .fields = types }));
     }
-    return .ok(self.constant(span, .type, .type(try(.ok) self.make_tuple(span, try(.ok) self.value_of(types)))));
+    return self.constant(span, .type, .type(try(.ok) self.make_tuple(span, try(.ok) self.value_of(types))));
 };
 
 // The type of a literal without names that has values of these types.
 pub const make_tuple = fn(self: *Checker, span: Span, list: Value) Checked(Type) {
     const types = typed.slice_of(list);
-    const fields = self.gpa.alloc(Container.Field, @cast(usize, types.len));
+    const fields = try(.ok) self.gpa.alloc(Container.Field, @cast(usize, types.len));
     for *field, i in fields, 0.. {
         const t = typed.type_of(types.item(i));
         if t == .void || t == .noreturn {
-            return .err(self.fail(span, "a tuple can't hold '{s}'", .{self.text_of(t)}));
+            return .err(self.fail(span, "a tuple can't hold '{s}'", .{try(.ok) self.text_of(t)}));
         }
-        field.* = .{ .name = std.fmt.alloc(self.gpa, "{d}", .{i}), .type = t };
+        field.* = .{ .name = try(.ok) std.fmt.alloc(self.gpa, "{d}", .{i}), .type = t };
     }
-    return .ok(.container(self.anonymous_type(true, fields)));
+    return .ok(.container(try(.ok) self.anonymous_type(true, fields)));
 };
 
 // The type that a list of fields describes. The same list always gives the same type.
@@ -86,23 +86,23 @@ pub const make_type = fn(self: *Checker, span: Span, kind: Container.Kind, tag: 
             return .ok(.container(other));
         }
     }
-    const container = self.create(Container.{
+    const container = try(.ok) self.create(Container.{
         .id = self.new_id(),
-        .name = made_name(self, kind, fields),
+        .name = try(.ok) made_name(self, kind, fields),
         .kind = kind,
         .fields = fields,
         .tag = stored,
     });
-    self.made.append(self.gpa, container);
-    self.unnamed.put(self.gpa, container, true);
+    try(.ok) self.made.append(self.gpa, container);
+    try(.ok) self.unnamed.put(self.gpa, container, true);
     return .ok(.container(container));
 };
 
 const fields_from = fn(self: *Checker, span: Span, kind: Container.Kind, tag: ?Type.Int, list: Value.Slice) Checked([]Container.Field) {
-    const fields = self.gpa.alloc(Container.Field, @cast(usize, list.len));
+    const fields = try(.ok) self.gpa.alloc(Container.Field, @cast(usize, list.len));
     for *field, i in fields, 0.. {
         const source = list.item(i);
-        const name = self.string_bytes(source.item(0));
+        const name = try(.ok) self.string_bytes(source.item(0));
         field.* = .{ .name = name, .type = .void, .tag_value = .of(i) };
         if name.len == 0 { return .err(self.fail(span, "field {d} has an empty name", .{i})); }
         for other in fields[0..i] {
@@ -124,12 +124,12 @@ const fields_from = fn(self: *Checker, span: Span, kind: Container.Kind, tag: ?T
                 const .some(int) = tag else { @panic("an enum is stored as an integer"); };
                 field.tag_value = number;
                 if !int.fits(number) {
-                    const names = .{ number.to_text(self.gpa), self.text_of(.int(int)) };
+                    const names = .{ try(.ok) number.to_text(self.gpa), try(.ok) self.text_of(.int(int)) };
                     return .err(self.fail(span, "{s} doesn't fit in {s}", names));
                 }
                 for other in fields[0..i] {
                     if other.tag_value.eql(number) {
-                        const names = .{ other.name, name, number.to_text(self.gpa) };
+                        const names = .{ other.name, name, try(.ok) number.to_text(self.gpa) };
                         return .err(self.fail(span, "'{s}' and '{s}' are both {s}", names));
                     }
                 }
@@ -142,12 +142,12 @@ const fields_from = fn(self: *Checker, span: Span, kind: Container.Kind, tag: ?T
 const default_value = fn(self: *Checker, span: Span, field: Container.Field, given: typed.Constant) Checked(Value) {
     const before = self.diagnostics.items.len;
     // The code that made it may still change its copy.
-    const value = self.constant(span, given.type, given.value.clone(self.gpa));
+    const value = try(.ok) self.constant(span, given.type, try(.ok) given.value.clone(self.gpa));
     if given.value.is_undefined() && given.type.eql(field.type) { return interpreter.undefined_of(self, span, field.type); }
     const result = self.coerce(value, field.type);
     if self.diagnostics.items.len > before {
         const diagnostic = &self.diagnostics.items[before];
-        diagnostic.message = std.fmt.alloc(self.gpa, "the default of '{s}': {s}", .{ field.name, diagnostic.message });
+        diagnostic.message = try(.ok) std.fmt.alloc(self.gpa, "the default of '{s}': {s}", .{ field.name, diagnostic.message });
     }
     return self.value_of(try(.ok) result);
 };
@@ -170,20 +170,20 @@ const has_fields = fn(container: *const Container, fields: []const Container.Fie
     return true;
 };
 
-const made_name = fn(self: *Checker, kind: Container.Kind, fields: []const Container.Field) []const u8 {
+const made_name = fn(self: *Checker, kind: Container.Kind, fields: []const Container.Field) Checked([]const u8) {
     const start = switch kind { .@"struct" => "struct", .@"enum" => "enum", .@"union" => "union(enum)" };
-    if fields.len == 0 { return std.fmt.alloc(self.gpa, "{s} {{}}", .{start}); }
+    if fields.len == 0 { return .ok(try(.ok) std.fmt.alloc(self.gpa, "{s} {{}}", .{start})); }
     var parts: ArrayList([]const u8) = .empty;
     for field, i in fields, 0.. {
         if i == 4 {
-            parts.append(self.gpa, "...");
+            try(.ok) parts.append(self.gpa, "...");
             break;
         }
-        parts.append(self.gpa, if field.type == .void { field.name } else {
-            std.fmt.alloc(self.gpa, "{s}: {s}", .{ field.name, self.text_of(field.type) })
+        try(.ok) parts.append(self.gpa, if field.type == .void { field.name } else {
+            try(.ok) std.fmt.alloc(self.gpa, "{s}: {s}", .{ field.name, try(.ok) self.text_of(field.type) })
         });
     }
-    return std.fmt.alloc(self.gpa, "{s} {{ {s} }}", .{ start, std.string.join(self.gpa, parts.items, ", ") });
+    return .ok(try(.ok) std.fmt.alloc(self.gpa, "{s} {{ {s} }}", .{ start, try(.ok) std.string.join(self.gpa, parts.items, ", ") }));
 };
 
 // Types made from a list take the name of the first thing that has them.
@@ -198,74 +198,74 @@ pub const name_made = fn(self: *Checker, value: *const Node, name: []const u8) v
 pub const type_info_of = fn(self: *Checker, span: Span, t: Type) Checked(Value) {
     const info = try(.ok) type_info_type(self, span);
     return switch t {
-        .int(int) => .ok(variant(self, info, "int", &.{ .bool(int.is_signed), .int(.of(int.bits)) })),
-        .float(bits) => .ok(variant(self, info, "float", &.{.int(.of(bits))})),
+        .int(int) => variant(self, info, "int", &.{ .bool(int.is_signed), .int(.of(int.bits)) }),
+        .float(bits) => variant(self, info, "float", &.{.int(.of(bits))}),
         .bool | .void | .noreturn | .type | .generic_function | .comptime_int | .comptime_float => {
-            .ok(variant(self, info, @tagName(t), &.{}))
+            variant(self, info, @tagName(t), &.{})
         },
-        .any => .ok(variant(self, info, "any", &.{})),
+        .any => variant(self, info, "any", &.{}),
         .function(signature) => {
-            const params = self.gpa.alloc(Value, signature.params.len);
+            const params = try(.ok) self.gpa.alloc(Value, signature.params.len);
             for param, *value in signature.params, params { value.* = .type(param); }
-            .ok(variant(self, info, "function", &.{ slice(self, .type, params), .type(signature.return_type) }))
+            variant(self, info, "function", &.{ try(.ok) slice(self, .type, params), .type(signature.return_type) })
         },
-        .pointer(p) | .slice(p) | .many_pointer(p) => .ok(variant(self, info, @tagName(t), &.{ .bool(p.is_const), .type(p.child) })),
-        .array(array) => .ok(variant(self, info, "array", &.{ .int(.of(array.len)), .type(array.child) })),
+        .pointer(p) | .slice(p) | .many_pointer(p) => variant(self, info, @tagName(t), &.{ .bool(p.is_const), .type(p.child) }),
+        .array(array) => variant(self, info, "array", &.{ .int(.of(array.len)), .type(array.child) }),
         .container(container) => container_info(self, span, info, container),
     };
 };
 
 const container_info = fn(self: *Checker, span: Span, info: *Container, container: *Container) Checked(Value) {
-    if const .some(child) = container.optional_child { return .ok(variant(self, info, "optional", &.{.type(child)})); }
+    if const .some(child) = container.optional_child { return variant(self, info, "optional", &.{.type(child)}); }
     try(.ok) self.resolve_fields(container, span);
     const .slice(list) = try(.ok) list_type(self, span, info, container.kind) else { @panic("the fields are a slice"); };
-    const items = self.gpa.alloc(Value, container.fields.len);
+    const items = try(.ok) self.gpa.alloc(Value, container.fields.len);
     for field, *item in container.fields, items {
-        const name = self.string(field.name);
+        const name = try(.ok) self.string(field.name);
         item.* = switch container.kind {
-            .@"struct" => aggregate(self, &.{ name, .type(field.type), default_info(self, field) }),
-            .@"union" => aggregate(self, &.{ name, .type(field.type) }),
+            .@"struct" => try(.ok) aggregate(self, &.{ name, .type(field.type), try(.ok) default_info(self, field) }),
+            .@"union" => try(.ok) aggregate(self, &.{ name, .type(field.type) }),
             .@"enum" => {
                 if field.tag_value.to(i128) == .none {
                     return .err(self.unsupported(span, "information about enums with values this large is"));
                 }
-                aggregate(self, &.{ name, .int(field.tag_value) })
+                try(.ok) aggregate(self, &.{ name, .int(field.tag_value) })
             },
         };
     }
-    const fields = slice(self, list.child, items);
+    const fields = try(.ok) slice(self, list.child, items);
     const kind = @tagName(container.kind);
-    if container.kind != .@"struct" { return .ok(variant(self, info, kind, &.{ .type(.int(container.tag)), fields })); }
+    if container.kind != .@"struct" { return variant(self, info, kind, &.{ .type(.int(container.tag)), fields }); }
     const backing: Value = if const .some(int) = container.backing {
-        .variant(.{ .index = 0, .payload = .some(self.create(Value.type(.int(int)))) })
+        .variant(.{ .index = 0, .payload = .some(try(.ok) self.create(Value.type(.int(int)))) })
     } else {
         .variant(.{ .index = 1, .payload = .none })
     };
-    return .ok(variant(self, info, kind, &.{ .bool(container.is_tuple), backing, fields }));
+    return variant(self, info, kind, &.{ .bool(container.is_tuple), backing, fields });
 };
 
 // A `?any`.
-const default_info = fn(self: *Checker, field: Container.Field) Value {
-    const .some(value) = field.default else { return .variant(.{ .index = 1, .payload = .none }); };
-    const boxed: Value = .any(self.create(typed.Constant.{ .type = field.type, .value = value }));
-    return .variant(.{ .index = 0, .payload = .some(self.create(boxed)) });
+const default_info = fn(self: *Checker, field: Container.Field) Checked(Value) {
+    const .some(value) = field.default else { return .ok(.variant(.{ .index = 1, .payload = .none })); };
+    const boxed: Value = .any(try(.ok) self.create(typed.Constant.{ .type = field.type, .value = value }));
+    return .ok(.variant(.{ .index = 0, .payload = .some(try(.ok) self.create(boxed)) }));
 };
 
 // A variant of `TypeInfo`, which has no value if there are no parts.
-const variant = fn(self: *Checker, info: *const Container, name: []const u8, parts: []const Value) Value {
+const variant = fn(self: *Checker, info: *const Container, name: []const u8, parts: []const Value) Checked(Value) {
     const .some(index) = info.find(name) else { @panic("'TypeInfo' has a variant for every type"); };
-    if parts.len == 0 { return .variant(.{ .index = index, .payload = .none }); }
-    return .variant(.{ .index = index, .payload = .some(self.create(aggregate(self, parts))) });
+    if parts.len == 0 { return .ok(.variant(.{ .index = index, .payload = .none })); }
+    return .ok(.variant(.{ .index = index, .payload = .some(try(.ok) self.create(try(.ok) aggregate(self, parts))) }));
 };
 
-const aggregate = fn(self: *Checker, parts: []const Value) Value {
-    const values = self.gpa.alloc(Value, parts.len);
+const aggregate = fn(self: *Checker, parts: []const Value) Checked(Value) {
+    const values = try(.ok) self.gpa.alloc(Value, parts.len);
     mem.copy(Value, values, parts);
-    return .aggregate(values);
+    return .ok(.aggregate(values));
 };
 
-const slice = fn(self: *Checker, child: Type, items: []Value) Value {
-    const array = self.derive(.array(.{ .len = items.len, .child = child }));
-    const contents = self.create(typed.Constant.{ .type = array, .value = .aggregate(items) });
-    return .slice(.{ .array = contents, .start = 0, .len = items.len });
+const slice = fn(self: *Checker, child: Type, items: []Value) Checked(Value) {
+    const array = try(.ok) self.derive(.array(.{ .len = items.len, .child = child }));
+    const contents = try(.ok) self.create(typed.Constant.{ .type = array, .value = .aggregate(items) });
+    return .ok(.slice(.{ .array = contents, .start = 0, .len = items.len }));
 };

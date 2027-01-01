@@ -2,10 +2,11 @@
 // lists, tables, code in lines of its own, and `code`, [links](address), **bold** and
 // *italic* inside text.
 
-const std = @import("../old/library.omen");
+const std = @import("std");
 const string = std.string;
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
+const Result = std.mem.Result;
 
 pub const Block = union(enum) {
     // From 1 to 3, by how many `#` there are.
@@ -38,10 +39,10 @@ const Lines = struct {
 const fence = "```";
 
 // Free the memory all at once, with an arena.
-pub const parse = fn(gpa: Allocator, text: []const u8) []const Block {
+pub const parse = fn(gpa: Allocator, text: []const u8) Result([]const Block) {
     var list: ArrayList([]const u8) = .empty;
     var split = string.lines(text);
-    while const .some(line) = split.next() { list.append(gpa, line); }
+    while const .some(line) = split.next() { try(.ok) list.append(gpa, line); }
     var lines: Lines = .{ .list = list.items };
 
     var blocks: ArrayList(Block) = .empty;
@@ -49,33 +50,33 @@ pub const parse = fn(gpa: Allocator, text: []const u8) []const Block {
         if string.trim(line).len == 0 {
             lines.index += 1;
         } else if string.starts_with(line, fence) {
-            blocks.append(gpa, fenced(gpa, &lines));
+            try(.ok) blocks.append(gpa, try(.ok) fenced(gpa, &lines));
         } else if string.starts_with(line, "  ") {
-            blocks.append(gpa, indented(gpa, &lines));
+            try(.ok) blocks.append(gpa, try(.ok) indented(gpa, &lines));
         } else if heading_level(line) > 0 {
             const level = heading_level(line);
-            blocks.append(gpa, .heading(.{ .level = level, .text = string.trim(line[level..]) }));
+            try(.ok) blocks.append(gpa, .heading(.{ .level = level, .text = string.trim(line[level..]) }));
             lines.index += 1;
         } else if starts_table(lines.list[lines.index..]) {
-            blocks.append(gpa, table_of(gpa, &lines));
+            try(.ok) blocks.append(gpa, try(.ok) table_of(gpa, &lines));
         } else if starts_list(line) {
-            blocks.append(gpa, list_of(gpa, &lines));
+            try(.ok) blocks.append(gpa, try(.ok) list_of(gpa, &lines));
         } else {
             var words: ArrayList(u8) = .empty;
             while const .some(next) = lines.peek() {
                 if words.items.len > 0 && (string.trim(next).len == 0 || starts_list(next) || heading_level(next) > 0 || string.starts_with(next, fence)) { break; }
-                if words.items.len > 0 { words.append(gpa, ' '); }
-                words.append_slice(gpa, string.trim(next));
+                if words.items.len > 0 { try(.ok) words.append(gpa, ' '); }
+                try(.ok) words.append_slice(gpa, string.trim(next));
                 lines.index += 1;
             }
-            blocks.append(gpa, .paragraph(words.items));
+            try(.ok) blocks.append(gpa, .paragraph(words.items));
         }
     }
-    return blocks.items;
+    return .ok(blocks.items);
 };
 
 // Up to the next fence, or to the end if there is none.
-const fenced = fn(gpa: Allocator, lines: *Lines) Block {
+const fenced = fn(gpa: Allocator, lines: *Lines) Result(Block) {
     const language = string.trim(lines.list[lines.index][fence.len..]);
     lines.index += 1;
     const start = lines.index;
@@ -83,13 +84,13 @@ const fenced = fn(gpa: Allocator, lines: *Lines) Block {
         if string.starts_with(line, fence) { break; }
         lines.index += 1;
     }
-    const code = string.join(gpa, lines.list[start..lines.index], "\n");
+    const code = try(.ok) string.join(gpa, lines.list[start..lines.index], "\n");
     if lines.index < lines.list.len { lines.index += 1; }
-    return .code(.{ .language = language, .text = code });
+    return .ok(.code(.{ .language = language, .text = code }));
 };
 
 // Everything that is as far to the right as the first line.
-const indented = fn(gpa: Allocator, lines: *Lines) Block {
+const indented = fn(gpa: Allocator, lines: *Lines) Result(Block) {
     const first = lines.list[lines.index];
     const spaces = first.len - string.trim_start(first).len;
     var kept: ArrayList([]const u8) = .empty;
@@ -99,12 +100,12 @@ const indented = fn(gpa: Allocator, lines: *Lines) Block {
         const is_empty = string.trim(line).len == 0;
         if !is_empty && !string.starts_with(line, "  ") { break; }
         const extra = line.len - string.trim_start(line).len;
-        kept.append(gpa, if is_empty { "" } else { line[std.algo.min(spaces, extra)..] });
+        try(.ok) kept.append(gpa, if is_empty { "" } else { line[std.algo.min(spaces, extra)..] });
         if !is_empty { end = i + 1; }
     }
     const count = end - lines.index;
     lines.index = end;
-    return .code(.{ .language = "", .text = string.join(gpa, kept.items[0..count], "\n") });
+    return .ok(.code(.{ .language = "", .text = try(.ok) string.join(gpa, kept.items[0..count], "\n") }));
 };
 
 // 0 if it isn't one.
@@ -120,30 +121,30 @@ const starts_table = fn(list: []const []const u8) bool {
     return list.len > 1 && string.starts_with(list[0], "|") && string.starts_with(list[1], "|-");
 };
 
-const table_of = fn(gpa: Allocator, lines: *Lines) Block {
+const table_of = fn(gpa: Allocator, lines: *Lines) Result(Block) {
     var rows: ArrayList([]const []const u8) = .empty;
-    rows.append(gpa, cells_of(gpa, lines.list[lines.index]));
+    try(.ok) rows.append(gpa, try(.ok) cells_of(gpa, lines.list[lines.index]));
     lines.index += 2;
     while const .some(line) = lines.peek() {
         if !string.starts_with(line, "|") { break; }
-        rows.append(gpa, cells_of(gpa, line));
+        try(.ok) rows.append(gpa, try(.ok) cells_of(gpa, line));
         lines.index += 1;
     }
-    return .table(rows.items);
+    return .ok(.table(rows.items));
 };
 
 // Code can have a `|` in it.
-const cells_of = fn(gpa: Allocator, line: []const u8) []const []const u8 {
+const cells_of = fn(gpa: Allocator, line: []const u8) Result([]const []const u8) {
     var cells: ArrayList([]const u8) = .empty;
     var start: usize = 1;
     var is_code = false;
     for c, i in line, 0.. {
         if c == '`' { is_code = !is_code; }
         if i == 0 || c != '|' || is_code { continue; }
-        cells.append(gpa, string.trim(line[start..i]));
+        try(.ok) cells.append(gpa, string.trim(line[start..i]));
         start = i + 1;
     }
-    return cells.items;
+    return .ok(cells.items);
 };
 
 const starts_list = fn(line: []const u8) bool {
@@ -158,31 +159,31 @@ const list_item = fn(line: []const u8, is_numbered: bool) ?[]const u8 {
     return if number.before.len == 0 { .none } else { .some(number.after) };
 };
 
-const list_of = fn(gpa: Allocator, lines: *Lines) Block {
+const list_of = fn(gpa: Allocator, lines: *Lines) Result(Block) {
     const is_numbered = !string.starts_with(lines.list[lines.index], "- ");
     var items: ArrayList([]const u8) = .empty;
     while const .some(line) = lines.peek() {
         const .some(first) = list_item(line, is_numbered) else { break; };
         var words: ArrayList(u8) = .empty;
-        words.append_slice(gpa, string.trim(first));
+        try(.ok) words.append_slice(gpa, string.trim(first));
         lines.index += 1;
         while const .some(next) = lines.peek() {
             if !string.starts_with(next, "  ") || string.trim(next).len == 0 { break; }
-            words.append(gpa, ' ');
-            words.append_slice(gpa, string.trim(next));
+            try(.ok) words.append(gpa, ' ');
+            try(.ok) words.append_slice(gpa, string.trim(next));
             lines.index += 1;
         }
-        items.append(gpa, words.items);
+        try(.ok) items.append(gpa, words.items);
         // There can be empty lines between them.
         var after = lines.index;
         while after < lines.list.len && string.trim(lines.list[after]).len == 0 { after += 1; }
         if after < lines.list.len && list_item(lines.list[after], is_numbered) != .none { lines.index = after; }
     }
-    return .list(.{ .is_numbered = is_numbered, .items = items.items });
+    return .ok(.list(.{ .is_numbered = is_numbered, .items = items.items }));
 };
 
 // The parts of a paragraph or of an item in a list.
-pub const pieces = fn(gpa: Allocator, text: []const u8) []const Piece {
+pub const pieces = fn(gpa: Allocator, text: []const u8) Result([]const Piece) {
     var result: ArrayList(Piece) = .empty;
     var start: usize = 0;
     var i: usize = 0;
@@ -194,13 +195,13 @@ pub const pieces = fn(gpa: Allocator, text: []const u8) []const Piece {
             i += 1;
             continue;
         };
-        if i > start { result.append(gpa, .text(text[start..i])); }
-        result.append(gpa, found.piece);
+        if i > start { try(.ok) result.append(gpa, .text(text[start..i])); }
+        try(.ok) result.append(gpa, found.piece);
         i += found.len;
         start = i;
     }
-    if i > start { result.append(gpa, .text(text[start..i])); }
-    return result.items;
+    if i > start { try(.ok) result.append(gpa, .text(text[start..i])); }
+    return .ok(result.items);
 };
 
 const Found = struct { piece: Piece, len: usize };
@@ -270,71 +271,72 @@ const starts: [_][]const u8 = .{ "https://", "http://", "mailto:", "#" };
 
 // ---- Tests ----
 
-const expect_blocks = fn(text: []const u8, wanted: []const Block) void {
+const expect_blocks = fn(text: []const u8, wanted: []const Block) Result(void) {
     var arena: std.heap.Arena = .init(std.testing.gpa);
     defer arena.deinit();
-    @expectEqual(parse(arena.allocator(), text), wanted);
+    @expectEqual(try(.ok) parse(arena.allocator(), text), wanted);
+    return .ok;
 };
 
 test "paragraphs and code" {
-    expect_blocks("", &.{});
-    expect_blocks("one\ntwo\n\n\nthree", &.{ Block.paragraph("one two"), Block.paragraph("three") });
-    expect_blocks("a:\n\n  b\n\n    c\n\nd", &.{
+    try(.ok) expect_blocks("", &.{});
+    try(.ok) expect_blocks("one\ntwo\n\n\nthree", &.{ Block.paragraph("one two"), Block.paragraph("three") });
+    try(.ok) expect_blocks("a:\n\n  b\n\n    c\n\nd", &.{
         Block.paragraph("a:"),
         Block.code(.{ .language = "", .text = "b\n\n  c" }),
         Block.paragraph("d"),
     });
-    expect_blocks("a\n```sh\n  b\n\n```\nc", &.{
+    try(.ok) expect_blocks("a\n```sh\n  b\n\n```\nc", &.{
         Block.paragraph("a"),
         Block.code(.{ .language = "sh", .text = "  b\n" }),
         Block.paragraph("c"),
     });
-    expect_blocks("```\nnever ends", &.{Block.code(.{ .language = "", .text = "never ends" })});
-    expect_blocks("```", &.{Block.code(.{ .language = "", .text = "" })});
+    try(.ok) expect_blocks("```\nnever ends", &.{Block.code(.{ .language = "", .text = "never ends" })});
+    try(.ok) expect_blocks("```", &.{Block.code(.{ .language = "", .text = "" })});
 }
 
 test "lists" {
-    expect_blocks("a:\n- b\n  c\n\n- d\nwith 1. e", &.{
+    try(.ok) expect_blocks("a:\n- b\n  c\n\n- d\nwith 1. e", &.{
         Block.paragraph("a:"),
         Block.list(.{ .is_numbered = false, .items = &.{ "b c", "d" } }),
         Block.paragraph("with 1. e"),
     });
-    expect_blocks("1. a\n2. b\n- c", &.{
+    try(.ok) expect_blocks("1. a\n2. b\n- c", &.{
         Block.list(.{ .is_numbered = true, .items = &.{ "a", "b" } }),
         Block.list(.{ .is_numbered = false, .items = &.{"c"} }),
     });
     // Only a 1 starts one, since any number can come first on a line.
-    expect_blocks("There were\n2. No, 3.", &.{Block.paragraph("There were 2. No, 3.")});
+    try(.ok) expect_blocks("There were\n2. No, 3.", &.{Block.paragraph("There were 2. No, 3.")});
 }
 
 test "headings and tables" {
-    expect_blocks("# a\nb\n### c `d`\n#e\n#### f", &.{
+    try(.ok) expect_blocks("# a\nb\n### c `d`\n#e\n#### f", &.{
         Block.heading(.{ .level = 1, .text = "a" }),
         Block.paragraph("b"),
         Block.heading(.{ .level = 3, .text = "c `d`" }),
         Block.paragraph("#e #### f"),
     });
-    expect_blocks("| a | b |\n|---|---|\n| `|` | |\nc", &.{
+    try(.ok) expect_blocks("| a | b |\n|---|---|\n| `|` | |\nc", &.{
         Block.table(&.{ &.{ "a", "b" }, &.{ "`|`", "" } }),
         Block.paragraph("c"),
     });
-    expect_blocks("| a |", &.{Block.paragraph("| a |")});
+    try(.ok) expect_blocks("| a |", &.{Block.paragraph("| a |")});
 }
 
 test "pieces" {
     var arena: std.heap.Arena = .init(std.testing.gpa);
     defer arena.deinit();
-    const check = fn(gpa: Allocator, text: []const u8, wanted: []const Piece) void { @expectEqual(pieces(gpa, text), wanted); };
+    const check = fn(gpa: Allocator, text: []const u8, wanted: []const Piece) Result(void) { @expectEqual(try(.ok) pieces(gpa, text), wanted); return .ok; };
     const gpa = arena.allocator();
-    check(gpa, "", &.{});
-    check(gpa, "a `b` c", &.{ Piece.text("a "), Piece.code("b"), Piece.text(" c") });
-    check(gpa, "`` a`b ``", &.{Piece.code("a`b")});
-    check(gpa, "only ` one, x[0](y)", &.{ Piece.text("only "), Piece.text("`"), Piece.text(" one, x[0](y)") });
-    check(gpa, "a ` b``c` d", &.{ Piece.text("a "), Piece.code(" b``c"), Piece.text(" d") });
-    check(gpa, "[a](https://b.c/d).", &.{ Piece.link(.{ .text = "a", .address = "https://b.c/d" }), Piece.text(".") });
-    check(gpa, "[a](javascript:b)", &.{Piece.text("[a](javascript:b)")});
-    check(gpa, "[a](b.md)", &.{Piece.link(.{ .text = "a", .address = "b.md" })});
-    check(gpa, "**a `b`** (*c*)", &.{ Piece.bold("a `b`"), Piece.text(" ("), Piece.italic("c"), Piece.text(")") });
-    check(gpa, "a * b * c, *T and [*]T, 2*x*y", &.{Piece.text("a * b * c, *T and [*]T, 2*x*y")});
-    check(gpa, "a *b", &.{Piece.text("a *b")});
+    try(.ok) check(gpa, "", &.{});
+    try(.ok) check(gpa, "a `b` c", &.{ Piece.text("a "), Piece.code("b"), Piece.text(" c") });
+    try(.ok) check(gpa, "`` a`b ``", &.{Piece.code("a`b")});
+    try(.ok) check(gpa, "only ` one, x[0](y)", &.{ Piece.text("only "), Piece.text("`"), Piece.text(" one, x[0](y)") });
+    try(.ok) check(gpa, "a ` b``c` d", &.{ Piece.text("a "), Piece.code(" b``c"), Piece.text(" d") });
+    try(.ok) check(gpa, "[a](https://b.c/d).", &.{ Piece.link(.{ .text = "a", .address = "https://b.c/d" }), Piece.text(".") });
+    try(.ok) check(gpa, "[a](javascript:b)", &.{Piece.text("[a](javascript:b)")});
+    try(.ok) check(gpa, "[a](b.md)", &.{Piece.link(.{ .text = "a", .address = "b.md" })});
+    try(.ok) check(gpa, "**a `b`** (*c*)", &.{ Piece.bold("a `b`"), Piece.text(" ("), Piece.italic("c"), Piece.text(")") });
+    try(.ok) check(gpa, "a * b * c, *T and [*]T, 2*x*y", &.{Piece.text("a * b * c, *T and [*]T, 2*x*y")});
+    try(.ok) check(gpa, "a *b", &.{Piece.text("a *b")});
 }

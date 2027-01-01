@@ -2,7 +2,7 @@
 // something that only exists while compiling, such as a type, and no function may return
 // a pointer to its own variables.
 
-const std = @import("old/library.omen");
+const std = @import("std");
 const checker_ = @import("checker.omen");
 const typed = @import("typed.omen");
 const Allocator = std.mem.Allocator;
@@ -17,25 +17,27 @@ pub const Functions = struct {
     list: std.ArrayList(*typed.Function) = .empty,
     seen: std.HashMap(*typed.Function, bool) = .empty,
 
-    pub const add = fn(self: *Functions, f: *typed.Function) void {
-        if self.seen.contains(f) { return; }
-        self.seen.put(self.gpa, f, true);
-        self.list.append(self.gpa, f);
+    pub const add = fn(self: *Functions, f: *typed.Function) Checked(void) {
+        if self.seen.contains(f) { return .ok; }
+        try(.ok) self.seen.put(self.gpa, f, true);
+        try(.ok) self.list.append(self.gpa, f);
+        return .ok;
     };
 
     // Every function in a known value.
-    pub const add_value = fn(self: *Functions, value: typed.Value) void {
+    pub const add_value = fn(self: *Functions, value: typed.Value) Checked(void) {
         switch value {
-            .function(f) => self.add(f),
-            .aggregate(items) => for item in items { self.add_value(item); },
-            .repeat(repeat) => self.add_value(repeat.item.*),
-            .variant(v) => if const .some(payload) = v.payload { self.add_value(payload.*); },
-            .pointer(target) => self.add_value(target.*),
-            .slice(slice) => self.add_value(slice.array.value),
-            .any(boxed) => self.add_value(boxed.value),
+            .function(f) => try(.ok) self.add(f),
+            .aggregate(items) => for item in items { try(.ok) self.add_value(item); },
+            .repeat(repeat) => try(.ok) self.add_value(repeat.item.*),
+            .variant(v) => if const .some(payload) = v.payload { try(.ok) self.add_value(payload.*); },
+            .pointer(target) => try(.ok) self.add_value(target.*),
+            .slice(slice) => try(.ok) self.add_value(slice.array.value),
+            .any(boxed) => try(.ok) self.add_value(boxed.value),
             // Globals are looked at on their own.
             .int(_) | .float(_) | .bool(_) | .void | .type(_) | .bytes(_) | .global(_) | .undefined_ => {},
         }
+        return .ok;
     };
 };
 
@@ -50,10 +52,10 @@ const check = fn(checker: *Checker, node: *const Node, used: *Functions) Checked
         if node.type.is_literal() {
             return .err(checker.fail(node.span, "this number needs a type, since it's only known when the program runs", .{}));
         }
-        return .err(checker.fail(node.span, "{s} only exists while compiling, so this has to be known then", .{checker.text_of(node.type)}));
+        return .err(checker.fail(node.span, "{s} only exists while compiling, so this has to be known then", .{try(.ok) checker.text_of(node.type)}));
     }
     switch node.kind {
-        .constant(value) => used.add_value(value),
+        .constant(value) => try(.ok) used.add_value(value),
         .local(_) | .global(_) | .undefined_ => {},
         .field(f) => return check(checker, f.base, used),
         .bits(b) => return check(checker, b.base, used),
@@ -90,7 +92,7 @@ const check = fn(checker: *Checker, node: *const Node, used: *Functions) Checked
             for arm in switch_.arms { try(.ok) check(checker, arm.body, used); }
         },
         .call(call) => {
-            used.add(call.function);
+            try(.ok) used.add(call.function);
             for arg in call.args { try(.ok) check(checker, arg, used); }
         },
         .call_value(call) => {

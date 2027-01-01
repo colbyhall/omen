@@ -7,12 +7,13 @@
 // The codes are from LLVMBitCodes.h. To see a file as text, use `llvm-dis file.bc -o -`,
 // and `llvm-bcanalyzer -dump file.bc` if that can't read it.
 
-const std = @import("../old/library.omen");
+const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
 const Function = @import("function.omen").Function;
 const HashMap = std.HashMap;
 const Writer = @import("write.omen").Writer;
+const Result = std.mem.Result;
 
 // The same type always has the same number.
 pub const Type = struct { index: u32 };
@@ -121,6 +122,8 @@ pub const function_place = 0xffffffff;
 pub const Module = struct {
     // Nothing is freed, so this should be an arena.
     gpa: Allocator,
+    // Whether there was none for an instruction.
+    is_out_of_memory: bool = false,
     // Such as `arm64-apple-macosx11.0.0`.
     triple: []const u8,
     // How types are stored, which has to be what LLVM thinks of for this system.
@@ -140,32 +143,32 @@ pub const Module = struct {
 
     // ---- Types ----
 
-    pub const type_of = fn(self: *Module, shape: Shape) Type {
-        if const .some(found) = self.type_indexes.get(shape) { return found; }
+    pub const type_of = fn(self: *Module, shape: Shape) Result(Type) {
+        if const .some(found) = self.type_indexes.get(shape) { return .ok(found); }
         const kept: Shape = switch shape {
-            .fields(f) => .fields(.{ .types = keep(self.gpa, f.types), .is_packed = f.is_packed }),
-            .function(f) => .function(.{ .result = f.result, .params = keep(self.gpa, f.params), .is_variadic = f.is_variadic }),
+            .fields(f) => .fields(.{ .types = try(.ok) keep(self.gpa, f.types), .is_packed = f.is_packed }),
+            .function(f) => .function(.{ .result = f.result, .params = try(.ok) keep(self.gpa, f.params), .is_variadic = f.is_variadic }),
             _ => shape,
         };
         const new: Type = .{ .index = @cast(u32, self.types.items.len) };
-        self.types.append(self.gpa, kept);
-        self.type_indexes.put(self.gpa, kept, new);
-        return new;
+        try(.ok) self.types.append(self.gpa, kept);
+        try(.ok) self.type_indexes.put(self.gpa, kept, new);
+        return .ok(new);
     };
 
     pub const shape_of = fn(self: *const Module, t: Type) Shape { return self.types.items[t.index]; };
 
-    pub const int_type = fn(self: *Module, count: u32) Type { return self.type_of(.int(count)); };
+    pub const int_type = fn(self: *Module, count: u32) Result(Type) { return self.type_of(.int(count)); };
 
     // ---- Constants ----
 
     // All bits are 0.
-    pub const zero = fn(self: *Module, t: Type) Ref { return self.constant(t, .zero); };
+    pub const zero = fn(self: *Module, t: Type) Result(Ref) { return self.constant(t, .zero); };
 
-    pub const undefined_ = fn(self: *Module, t: Type) Ref { return self.constant(t, .undefined_); };
+    pub const undefined_ = fn(self: *Module, t: Type) Result(Ref) { return self.constant(t, .undefined_); };
 
     // The lowest bits of `value`, as many as the type has.
-    pub const int = fn(self: *Module, t: Type, value: u128) Ref {
+    pub const int = fn(self: *Module, t: Type, value: u128) Result(Ref) {
         const .int(count) = self.shape_of(t) else { @panic("expected the type of a whole number"); };
         if count > 128 { @panic("this number is too wide"); }
         const unused = 128 - count;
@@ -174,25 +177,25 @@ pub const Module = struct {
     };
 
     // From its bits, which are the lowest ones of `value`.
-    pub const float = fn(self: *Module, t: Type, value: u64) Ref { return self.constant(t, .float(value)); };
+    pub const float = fn(self: *Module, t: Type, value: u64) Result(Ref) { return self.constant(t, .float(value)); };
 
     // A struct or an array.
-    pub const parts = fn(self: *Module, t: Type, items: []const Ref) Ref { return self.constant(t, .parts(items)); };
+    pub const parts = fn(self: *Module, t: Type, items: []const Ref) Result(Ref) { return self.constant(t, .parts(items)); };
 
     // An array of bytes, without a 0 at the end.
-    pub const text = fn(self: *Module, value: []const u8) Ref {
-        const byte = self.int_type(8);
-        const t = self.type_of(.array(.{ .len = value.len, .item = byte }));
+    pub const text = fn(self: *Module, value: []const u8) Result(Ref) {
+        const byte = try(.ok) self.int_type(8);
+        const t = try(.ok) self.type_of(.array(.{ .len = value.len, .item = byte }));
         // The format has no empty ones.
         return self.constant(t, if value.len == 0 { .zero } else { .text(value) });
     };
 
     // An address `offset` bytes after the start of a global.
-    pub const inside = fn(self: *Module, base: Ref, offset: u64) Ref {
+    pub const inside = fn(self: *Module, base: Ref, offset: u64) Result(Ref) {
         if base != .global { @panic("only globals have a known address"); }
-        if offset == 0 { return base; }
-        const at = self.int(self.int_type(64), offset);
-        return self.constant(self.type_of(.pointer), .inside(.{ .base = base, .offset = at }));
+        if offset == 0 { return .ok(base); }
+        const at = try(.ok) self.int(try(.ok) self.int_type(64), offset);
+        return self.constant(try(.ok) self.type_of(.pointer), .inside(.{ .base = base, .offset = at }));
     };
 
     // Whether all bits of a constant are 0. False if in doubt.
@@ -206,21 +209,21 @@ pub const Module = struct {
         };
     };
 
-    const constant = fn(self: *Module, t: Type, kind: Kind) Ref {
+    const constant = fn(self: *Module, t: Type, kind: Kind) Result(Ref) {
         const wanted: Constant = .{ .type = t, .kind = kind };
-        if const .some(found) = self.constant_indexes.get(wanted) { return .constant(found); }
+        if const .some(found) = self.constant_indexes.get(wanted) { return .ok(.constant(found)); }
         const kept: Constant = .{ .type = t, .kind = switch kind {
             .parts(items) => {
                 for item in items { if item != .constant && item != .global { @panic("a constant can't have this in it"); } }
-                .parts(keep(self.gpa, items))
+                .parts(try(.ok) keep(self.gpa, items))
             },
-            .text(value) => .text(keep(self.gpa, value)),
+            .text(value) => .text(try(.ok) keep(self.gpa, value)),
             _ => kind,
         } };
         const index = @cast(u32, self.constants.items.len);
-        self.constants.append(self.gpa, kept);
-        self.constant_indexes.put(self.gpa, kept, index);
-        return .constant(index);
+        try(.ok) self.constants.append(self.gpa, kept);
+        try(.ok) self.constant_indexes.put(self.gpa, kept, index);
+        return .ok(.constant(index));
     };
 
     // ---- Globals ----
@@ -235,7 +238,7 @@ pub const Module = struct {
         alignment: u64 = 0,
     };
 
-    pub const variable = fn(self: *Module, options: VariableOptions) Ref {
+    pub const variable = fn(self: *Module, options: VariableOptions) Result(Ref) {
         return self.add_global(.{
             .name = options.name,
             .type = options.type,
@@ -261,7 +264,7 @@ pub const Module = struct {
     };
 
     // It is in another file, unless it gets a body.
-    pub const function = fn(self: *Module, options: FunctionOptions) Ref {
+    pub const function = fn(self: *Module, options: FunctionOptions) Result(Ref) {
         if self.shape_of(options.type) != .function { @panic("expected the type of a function"); }
         return self.add_global(.{
             .name = options.name,
@@ -273,16 +276,16 @@ pub const Module = struct {
     };
 
     // Starts to write what a function does.
-    pub const body = fn(self: *Module, ref: Ref) *Function {
+    pub const body = fn(self: *Module, ref: Ref) Result(*Function) {
         const global = self.global_of(ref);
         const .function(signature) = self.shape_of(global.type) else { @panic("expected a function"); };
-        const new = self.gpa.create(Function);
-        new.* = .{ .module = self, .param_names = self.gpa.alloc([]const u8, signature.params.len) };
+        const new = try(.ok) self.gpa.create(Function);
+        new.* = .{ .module = self, .param_names = try(.ok) self.gpa.alloc([]const u8, signature.params.len) };
         for *name in new.param_names { name.* = ""; }
         const .function(*found) = global.kind else { @panic("expected a function"); };
         if found.body != .none { @panic("this function has a body already"); }
         found.body = .some(new);
-        return new;
+        return .ok(new);
     };
 
     const global_of = fn(self: *Module, ref: Ref) *Global {
@@ -290,47 +293,49 @@ pub const Module = struct {
         return &self.globals.items[index];
     };
 
-    const add_global = fn(self: *Module, global: Global) Ref {
+    const add_global = fn(self: *Module, global: Global) Result(Ref) {
         const index = @cast(u32, self.globals.items.len);
-        self.globals.append(self.gpa, global);
-        return .global(index);
+        try(.ok) self.globals.append(self.gpa, global);
+        return .ok(.global(index));
     };
 
     // ---- Attributes ----
 
-    pub const attributes = fn(self: *Module, lists: AttributeLists) Attributes {
+    pub const attributes = fn(self: *Module, lists: AttributeLists) Result(Attributes) {
         var found: ArrayList(u32) = .empty;
-        if lists.result.len > 0 { found.append(self.gpa, self.group(0, lists.result)); }
+        if lists.result.len > 0 { try(.ok) found.append(self.gpa, try(.ok) self.group(0, lists.result)); }
         for list, i in lists.params, 1.. {
-            if list.len > 0 { found.append(self.gpa, self.group(@cast(u32, i), list)); }
+            if list.len > 0 { try(.ok) found.append(self.gpa, try(.ok) self.group(@cast(u32, i), list)); }
         }
-        if lists.function.len > 0 { found.append(self.gpa, self.group(function_place, lists.function)); }
-        if found.items.len == 0 { return .none; }
-        if const .some(known) = self.list_indexes.get(found.items) { return known; }
-        self.lists.append(self.gpa, found.items);
+        if lists.function.len > 0 { try(.ok) found.append(self.gpa, try(.ok) self.group(function_place, lists.function)); }
+        if found.items.len == 0 { return .ok(.none); }
+        if const .some(known) = self.list_indexes.get(found.items) { return .ok(known); }
+        try(.ok) self.lists.append(self.gpa, found.items);
         const new: Attributes = .{ .index = @cast(u32, self.lists.items.len) };
-        self.list_indexes.put(self.gpa, found.items, new);
-        return new;
+        try(.ok) self.list_indexes.put(self.gpa, found.items, new);
+        return .ok(new);
     };
 
-    const group = fn(self: *Module, place: u32, list: []const Attribute) u32 {
-        if const .some(found) = self.group_indexes.get(.{ .place = place, .list = list }) { return found; }
-        const new: Group = .{ .place = place, .list = keep(self.gpa, list) };
-        self.groups.append(self.gpa, new);
+    const group = fn(self: *Module, place: u32, list: []const Attribute) Result(u32) {
+        if const .some(found) = self.group_indexes.get(.{ .place = place, .list = list }) { return .ok(found); }
+        const new: Group = .{ .place = place, .list = try(.ok) keep(self.gpa, list) };
+        try(.ok) self.groups.append(self.gpa, new);
         const id = @cast(u32, self.groups.items.len);
-        self.group_indexes.put(self.gpa, new, id);
-        return id;
+        try(.ok) self.group_indexes.put(self.gpa, new, id);
+        return .ok(id);
     };
 
     // ---- Writing ----
 
     // The bytes of the file.
-    pub const write = fn(self: *Module) []const u8 { return Writer.write(self); };
+    pub const write = fn(self: *Module) Result([]const u8) {
+        return if self.is_out_of_memory { .err(.out_of_memory) } else { Writer.write(self) };
+    };
 };
 
-const keep = fn(gpa: Allocator, items: any) @TypeOf(items) {
+const keep = fn(gpa: Allocator, items: any) Result(@TypeOf(items)) {
     const .slice(info) = @typeInfo(@TypeOf(items)) else { @compileError("'keep' takes a slice"); };
-    const copy = gpa.alloc(info.child, items.len);
+    const copy = try(.ok) gpa.alloc(info.child, items.len);
     std.mem.copy(info.child, copy, items);
-    return copy;
+    return .ok(copy);
 };
