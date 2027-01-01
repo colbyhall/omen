@@ -45,3 +45,13 @@ const one_by_one = fn(user: ?i32) i32 {
 };
 
 const main = fn() void { };
+
+// Labels can't hide each other either.
+const label_in_loop = fn() void { outer: while true { outer: while true { break :outer; } } };
+const label_in_block = fn() i32 { return there: { there: { break :there; } break :there 1; }; };
+const label_in_for = fn(n: i32) void { outer: for _ in 0..2 { if n > 1 { { outer: switch n { 1 => { }, _ => break :outer } } } } };
+const label_in_known = fn() void { outer: { comptime outer: for _ in 0..2 { break :outer; } } };
+// Nothing is hidden here.
+const label_twice = fn() void { outer: { break :outer; } outer: while true { break :outer; } };
+const label_and_value = fn(outer: i32) i32 { outer: while true { break :outer; } return outer; };
+const label_in_function = fn() void { outer: while true { const f = fn() void { outer: while true { break :outer; } }; f(); break :outer; } };

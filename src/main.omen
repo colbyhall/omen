@@ -190,11 +190,11 @@ pub const main = fn() void {
     const .ok(source) = files.read_file(path) else .err(problem) {
         stop(1, "can't read {s}: {any}\n", .{ typed_path, problem });
     };
+    const .some(file) = files.add(path, source) else { stop(1, "{s} is too big\n", .{path}); };
     if command == .tokens {
-        print_tokens(source);
+        print_tokens(file.source);
         return;
     }
-    const .some(file) = files.add(path, source) else { stop(1, "{s} is too big\n", .{path}); };
     if command == .parse {
         const tree = parser.parse(gpa, file.source, file.base);
         for mistake in tree.mistakes { print_diagnostic(gpa, &files, mistake); }

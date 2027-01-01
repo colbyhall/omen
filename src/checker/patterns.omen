@@ -215,11 +215,12 @@ const pointer_hint = fn(t: Type) []const u8 {
 pub const check_switch = fn(
     self: *Checker,
     span: Span,
-    label: ?[]const u8,
+    label: ?ast.Label,
     operand_source: *const ast.Expr,
     sources: []const ast.Arm,
     expected: ?Type,
 ) Checked(*Node) {
+    try(.ok) self.check_label(label);
     var operand = try(.ok) self.with_default_type(try(.ok) self.check_expr(operand_source, .none));
     const t = operand.type;
     if t == .noreturn { return .ok(operand); }

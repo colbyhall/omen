@@ -132,6 +132,9 @@ if const .code(c) = key { }      // c is new
 if const .code(113) = key { }    // compares
 ```
 
+Labels can't hide each other either: a loop or block can't have the label of one around
+it. A label and a value can have the same name.
+
 A type can have functions with the same name as something outside it, such as `File.read`
 in a file that has a `read` of its own. Where both can be seen, `read` alone is an error.
 

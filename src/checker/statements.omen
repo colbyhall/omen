@@ -21,6 +21,7 @@ pub const check_block = fn(self: *Checker, source: *const ast.Block, expected: ?
     self.push_scope();
     defer self.pop_scope();
     const block = self.create(typed.Block.{ .id = self.new_id() });
+    try(.ok) self.check_label(source.label);
     const outer = self.context.target;
     var target: Target = .{ .parent = outer, .label = source.label, .kind = .block(block), .type = expected };
     if source.label != .none { self.context.target = .some(&target); }
@@ -255,11 +256,26 @@ pub const new_local = fn(self: *Checker, name: []const u8, t: Type, is_var: bool
     });
 };
 
+// A label can't hide another one.
+pub const check_label = fn(self: *Checker, label: ?ast.Label) Checked(void) {
+    const .some(new) = label else { return .ok; };
+    var next = self.context.target;
+    while const .some(target) = next {
+        if const .some(found) = target.label {
+            if std.mem.eql(u8, found.name, new.name) {
+                return .err(self.fail_name(new.span, "there is already something around this labeled '{s}'", new.name, &.{found.span}));
+            }
+        }
+        next = target.parent;
+    }
+    return .ok;
+};
+
 const find_target = fn(self: *Checker, span: Span, what: []const u8, label: ?[]const u8) Checked(*Target) {
     var next = self.context.target;
     while const .some(target) = next {
         if const .some(wanted) = label {
-            if const .some(found) = target.label { if std.mem.eql(u8, found, wanted) { return .ok(target); } }
+            if const .some(found) = target.label { if std.mem.eql(u8, found.name, wanted) { return .ok(target); } }
         } else if target.kind == .loop || target.round != .none {
             return .ok(target);
         }
@@ -410,7 +426,7 @@ const compound_operator = fn(op: Tag) ?Tag {
 pub const check_while = fn(
     self: *Checker,
     span: Span,
-    label: ?[]const u8,
+    label: ?ast.Label,
     condition_source: ast.Condition,
     body: *const ast.Block,
 ) Checked(*Node) {
@@ -424,7 +440,8 @@ pub const check_while = fn(
     return .ok(self.node(span, if is_endless { .noreturn } else { .void }, .loop(loop)));
 };
 
-const check_body = fn(self: *Checker, label: ?[]const u8, loop: *typed.Loop, source: *const ast.Block) Checked(void) {
+const check_body = fn(self: *Checker, label: ?ast.Label, loop: *typed.Loop, source: *const ast.Block) Checked(void) {
+    try(.ok) self.check_label(label);
     const outer = self.context.target;
     var target: Target = .{ .parent = outer, .label = label, .kind = .loop(loop) };
     self.context.target = .some(&target);
@@ -490,11 +507,12 @@ const known_length = fn(items: *const Node) ?u128 {
 pub const check_comptime_for = fn(
     self: *Checker,
     span: Span,
-    label: ?[]const u8,
+    label: ?ast.Label,
     names: []const ast.Name,
     sources: []const ast.Input,
     body: *const ast.Block,
 ) Checked(*Node) {
+    try(.ok) self.check_label(label);
     const inputs = self.gpa.alloc(KnownInput, sources.len);
     var length: ?u128 = .none;
     for source, name, *input in sources, names, inputs {
@@ -577,7 +595,7 @@ const check_open_ranges = fn(self: *Checker, inputs: []const typed.Loop.Input, c
 pub const check_for = fn(
     self: *Checker,
     span: Span,
-    label: ?[]const u8,
+    label: ?ast.Label,
     names: []const ast.Name,
     sources: []const ast.Input,
     body: *const ast.Block,

@@ -581,7 +581,7 @@ const Parser = struct {
         });
     };
 
-    const parse_block = fn(self: *Parser, label: ?[]const u8, kind: BlockKind) Parsed(*Block) {
+    const parse_block = fn(self: *Parser, label: ?ast.Label, kind: BlockKind) Parsed(*Block) {
         const from = self.start();
         try(.ok) self.expect(.l_brace);
         var statements: ArrayList(ast.Statement) = .empty;
@@ -717,9 +717,10 @@ const Parser = struct {
             const body = try(.ok) self.parse_block_like();
             return .ok(self.new_expr(from, .comptime_(body)));
         }
-        var label: ?[]const u8 = .none;
+        var label: ?ast.Label = .none;
         if is_name(self.peek()) {
-            label = .some(try(.ok) self.expect_name());
+            const name = try(.ok) self.expect_name();
+            label = .some(.{ .name = name, .span = self.span_from(from) });
             try(.ok) self.expect(.colon);
         }
         switch self.peek() {
@@ -766,7 +767,7 @@ const Parser = struct {
         return .ok(self.new_expr(from, .if_(.{ .condition = condition, .then = then, .else_ = else_ })));
     };
 
-    const parse_for = fn(self: *Parser, from: u32, label: ?[]const u8) Parsed(*Expr) {
+    const parse_for = fn(self: *Parser, from: u32, label: ?ast.Label) Parsed(*Expr) {
         try(.ok) self.expect(.kw_for);
         var names: ArrayList(ast.Name) = .empty;
         while true {
@@ -813,7 +814,7 @@ const Parser = struct {
         })));
     };
 
-    const parse_switch = fn(self: *Parser, from: u32, label: ?[]const u8) Parsed(*Expr) {
+    const parse_switch = fn(self: *Parser, from: u32, label: ?ast.Label) Parsed(*Expr) {
         try(.ok) self.expect(.kw_switch);
         const operand = try(.ok) self.parse_head();
         try(.ok) self.expect(.l_brace);

@@ -212,7 +212,7 @@ pub const ComptimeBlock = struct { source: *const ast.Block, scope: *Scope, trac
 // Something a `break` or `continue` can refer to.
 pub const Target = struct {
     parent: ?*Target,
-    label: ?[]const u8,
+    label: ?ast.Label,
     kind: typed.Target,
     // For a labeled block or `switch`: what its value should be, once known.
     type: ?Type = .none,
@@ -310,6 +310,7 @@ pub const Checker = struct {
     pub const check_comptime_for = statements.check_comptime_for;
     pub const new_local = statements.new_local;
     pub const returning_function = statements.returning_function;
+    pub const check_label = statements.check_label;
 
     pub const check_expr = expressions.check_expr;
     pub const check_as = expressions.check_as;
