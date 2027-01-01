@@ -21,7 +21,8 @@ const File = fs.File;
 
 pub const Error = os.Error;
 
-const Result = fn(comptime T: type) type {
+/// What everything that can fail returns: `.ok` with its value, or `.err` with an `Error`.
+pub const Result = fn(comptime T: type) type {
     return std.Result(T, Error);
 };
 

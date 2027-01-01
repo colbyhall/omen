@@ -3,6 +3,11 @@ const std = @import("std");
 const show = @import("../show.omen").show;
 const process = std.process;
 
+const exit_code = fn(command: []const u8) process.Result(?i32) {
+    const ended = try(.ok) process.run(&.{ "sh", "-c", command }, .{});
+    return .ok(if const .exited(code) = ended { .some(code) } else { .none });
+};
+
 const main = fn() void {
     const gpa = std.heap.default;
     std.io.print("first\n", .{}); //== first
@@ -14,6 +19,8 @@ const main = fn() void {
     std.io.print("{s}{any}\n", .{ output.stdout, output.ended });
     //== kept
     //== .exited(5)
+
+    std.io.print("{any}\n", .{exit_code("exit 7")}); //== .ok(.some(7))
 
     if const .err(problem) = process.run(&.{"there-is-no-such-program"}, .{}) { show(problem); } //== .not_found
 };

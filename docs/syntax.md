@@ -1217,6 +1217,7 @@ The standard library so far:
   `defer`. What was printed is still written.
 - `std.process.run(arguments, options)` runs another program and waits for it. It
   uses the same terminal. `capture(gpa, …)` returns what the program printed instead.
+  Everything that can fail returns a `process.Result(T)`.
 
   ```zig
   const ended = try(.ok) std.process.run(&.{ "cc", "-o", "tool", "tool.c" }, .{});
