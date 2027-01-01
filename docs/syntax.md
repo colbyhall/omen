@@ -1163,7 +1163,7 @@ The standard library so far:
     text)` and `to_lower` make a new string, which you free. Only the letters from a
     to z have an upper and a lower case.
 - `std.fs` has files and folders. Everything that can fail returns a
-  `Result(T, fs.Error)`. Paths are relative to where the program was started.
+  `fs.Result(T)`. Paths are relative to where the program was started.
 
   ```zig
   const text = try(.ok) fs.read(gpa, "notes.txt");

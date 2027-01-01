@@ -17,7 +17,8 @@ pub const Error = os.Error;
 pub const Kind = os.Kind;
 pub const Info = os.Info;
 
-const Result = fn(comptime T: type) type {
+/// What everything that can fail returns: `.ok` with its value, or `.err` with an `Error`.
+pub const Result = fn(comptime T: type) type {
     return std.Result(T, Error);
 };
 
