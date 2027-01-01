@@ -1,0 +1,23 @@
+const std = @import("std");
+const fs = std.fs;
+
+const path = "omen-out/reports/birds.txt";
+
+const save = fn() fs.Result(void) {
+    try(.ok) fs.make_path("omen-out/reports");
+
+    const file = try(.ok) fs.File.open(path, .writing);
+    defer file.close();
+    var writer = file.writer();
+    for count in 1..=3 { writer.print("crow {d}\n", .{count * 10}); }
+    return writer.flush();
+};
+
+const main = fn() void {
+    if const .err(problem) = save() {
+        std.debug.print("can't write {s}: {any}\n", .{ path, problem });
+        std.process.exit(1);
+    }
+    const .ok(info) = fs.info(path) else { return; };
+    std.io.print("{d} bytes\n", .{info.size});
+};

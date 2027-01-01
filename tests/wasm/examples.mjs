@@ -104,7 +104,7 @@ for (const [path, page, topic] of pages) {
     const [, html] = topic ? whole_page.match(new RegExp(`(<h2 id="${topic}">.*?)(<h2 id=|</main>)`, 's')) ?? [, ''] : [, whole_page];
     const boxes = [...html.matchAll(/<div class="example" data-program[^>]*><pre class="look">(.*?)<\/pre><pre class="out[^>]*>(.*?)<\/pre>/gs)];
     // The examples with C in them can't run on a page.
-    check((examples.length > 0 || topic === 'calling-c') && boxes.length === examples.length, page, `it has ${boxes.length} of ${examples.length} examples`);
+    check((examples.length > 0 || path.endsWith('/calling-c.md')) && boxes.length === examples.length, page, `it has ${boxes.length} of ${examples.length} examples`);
     for (const [i, { name, code, prints }] of examples.entries()) {
         check(plain(boxes[i]?.[1] ?? '') === code && plain(boxes[i]?.[2] ?? '') === prints, name, 'the page shows something else');
         check(await unpack(await pack(code)) === code, name, 'its link to the sandbox is wrong');

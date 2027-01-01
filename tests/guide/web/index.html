@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Ball</title>
+<canvas width="300" height="150" style="border: 1px solid gray"></canvas>
+<script type="module">
+  const canvas = document.querySelector('canvas');
+  const brush = canvas.getContext('2d');
+
+  const env = {
+    // The library needs these two.
+    write: (stream, start, count) =>
+      console.log(new TextDecoder().decode(new Uint8Array(omen.memory.buffer, start, count))),
+    exit: code => { throw new Error(`the program ended with ${code}`); },
+
+    // These are for this program.
+    clear: () => brush.clearRect(0, 0, canvas.width, canvas.height),
+    draw_circle: (x, y, radius) => {
+      brush.beginPath();
+      brush.arc(x, y, radius, 0, 2 * Math.PI);
+      brush.fill();
+    },
+  };
+  const { instance } = await WebAssembly.instantiateStreaming(fetch('ball.wasm'), { env });
+  const omen = instance.exports;
+  omen.main();
+
+  canvas.onclick = event => omen.on_click(event.offsetX, event.offsetY);
+  let before = performance.now();
+  const frame = now => {
+    omen.on_frame(Math.min(now - before, 100) / 1000);
+    before = now;
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+</script>

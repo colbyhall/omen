@@ -1,0 +1,5 @@
+failed: prices
+    price.omen:15:5: this isn't what was expected
+        expected: .some(700)
+        found:    .none
+1 passed, 1 failed

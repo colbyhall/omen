@@ -1,0 +1,5 @@
+const show_price = extern fn(name: [*]const u8, price: f64) void;
+
+const main = fn() void {
+    show_price("bread\0".ptr, 3.5);
+};

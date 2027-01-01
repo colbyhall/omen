@@ -31,18 +31,20 @@ const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
 const Html = html_.Html;
 
-// In this order, with the names of their files. The others are still to come.
+// In this order, with the names of their files.
 pub const parts: [_]Part = .{
     .{ .name = "Start", .chapters = &.{"first-program"} },
     .{ .name = "Basics", .chapters = &.{ "values", "functions", "loops", "structs", "unions", "patterns", "state-machines" } },
     .{ .name = "Optionals and errors", .chapters = &.{ "optionals", "errors" } },
     .{ .name = "Memory", .chapters = &.{ "pointers", "allocators", "defer" } },
-    .{ .name = "Compile time", .chapters = &.{"comptime"} },
+    .{ .name = "Library", .chapters = &.{ "text-lists-maps", "files-imports", "tests" } },
+    .{ .name = "Compile time", .chapters = &.{ "comptime", "generics" } },
+    .{ .name = "Beyond Omen", .chapters = &.{ "calling-c", "web" } },
 };
 
 pub const Part = struct { name: []const u8, chapters: []const []const u8 };
 
-// What the reference is about, in the order of the page. The others are still to come.
+// What the reference is about, in the order of the page.
 pub const topics: [_][]const u8 = .{ "names", "types", "operators", "statements", "functions", "comptime", "calling-c", "at-functions", "formats" };
 
 pub const Chapter = struct {
@@ -385,7 +387,7 @@ test "the reference has every function with an '@'" {
 
 const check_has = fn(page: []const u8, text: []const u8) void {
     if string.contains(page, text) { return; }
-    std.debug.print("the reference doesn't have '{s}'\n", .{string.trim(text)});
+    std.debug.print("the page doesn't have '{s}'\n", .{string.trim(text)});
     @panic("it has to be complete");
 };
 
@@ -541,7 +543,7 @@ test "the reference has every statement and pattern" {
 
 const check_found = fn(names: []const []const u8, name: []const u8) void {
     for one in names { if std.mem.eql(u8, one, name) { return; } }
-    std.debug.print("the reference doesn't have '{s}'\n", .{name});
+    std.debug.print("the page doesn't have '{s}'\n", .{name});
     @panic("it has to be complete");
 };
 
@@ -590,6 +592,36 @@ test "the examples with C are the ones in tests/c" {
     check_has(page, @embedFile("../tests/c/library.omen"));
     check_has(page, @embedFile("../tests/c/nest.c"));
     check_has(page, @embedFile("../tests/c/nest.omen"));
+}
+
+// The same for whole programs in the guide. Some of them are in files.
+test "the programs in the guide are the ones in tests/guide" {
+    const files = @embedFile("guide/files-imports.md");
+    check_has(files, @embedFile("../tests/guide/birds/sightings.omen"));
+    check_has(files, @embedFile("../tests/guide/birds/watch.omen"));
+    check_has(files, @embedFile("../tests/guide/birds/march.txt"));
+    check_has(files, @embedFile("../tests/guide/birds/total.omen"));
+    check_has(files, @embedFile("../tests/guide/birds/notes.omen"));
+
+    const tests = @embedFile("guide/tests.md");
+    check_has(tests, @embedFile("../tests/guide/price.omen"));
+    check_has(tests, @embedFile("../tests/guide/price.txt"));
+    check_has(tests, @embedFile("../tests/guide/average.omen"));
+    const .some(fix) = string.cut(tests, "prints `2 passed`:\n\n```omen part\n") else { @panic("it has the fix"); };
+    const .some(lines) = string.cut(fix.after, "```") else { @panic("the fix has an end"); };
+    check_has(@embedFile("../tests/guide/price_fixed.omen"), lines.before);
+
+    const c = @embedFile("guide/calling-c.md");
+    check_has(c, @embedFile("../tests/guide/c/greeting.omen"));
+    check_has(c, @embedFile("../tests/guide/c/price.c"));
+    check_has(c, @embedFile("../tests/guide/c/price.omen"));
+    check_has(c, @embedFile("../tests/guide/c/birds.omen"));
+
+    const web = @embedFile("guide/web.md");
+    check_has(web, @embedFile("../tests/guide/web/ball.omen"));
+    check_has(web, @embedFile("../tests/guide/web/index.html"));
+    check_has(web, @embedFile("../tests/guide/web/words.omen"));
+    check_has(web, @embedFile("../tests/guide/web/words.js"));
 }
 
 test "the reference has every type that C knows" {

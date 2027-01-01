@@ -1,0 +1,30 @@
+const std = @import("std");
+const sightings = @import("sightings.omen");
+
+const main = fn() void {
+    var arena: std.heap.Arena = .init(std.heap.default);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+
+    const args = std.process.args(gpa);
+    if args.len != 2 {
+        std.debug.print("usage: {s} <file>\n", .{args[0]});
+        std.process.exit(2);
+    }
+
+    const .ok(text) = std.fs.read(gpa, args[1]) else .err(problem) {
+        std.debug.print("can't read {s}: {any}\n", .{ args[1], problem });
+        std.process.exit(1);
+    };
+
+    var total: u32 = 0;
+    var lines = std.string.lines(text);
+    while const .some(line) = lines.next() {
+        const .some(found) = sightings.parse(line) else {
+            std.debug.print("skipped: {s}\n", .{line});
+            continue;
+        };
+        total += found.count;
+    }
+    std.io.print("{d} birds\n", .{total});
+};

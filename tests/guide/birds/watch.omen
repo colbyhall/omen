@@ -1,0 +1,10 @@
+const std = @import("std");
+const sightings = @import("sightings.omen");
+const Sighting = sightings.Sighting;
+
+const main = fn() void {
+    const first: Sighting = .{ .bird = "owl", .count = 1 };
+    std.io.print("{any}\n", .{first});
+    std.io.print("{any}\n", .{sightings.parse("crow 12")});
+    std.io.print("{any}\n", .{sightings.parse("no birds today")});
+};

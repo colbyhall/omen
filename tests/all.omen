@@ -97,6 +97,33 @@ const add_all = fn(self: *Tests) void {
         .exit_code = 1,
         .stderr = .contains(&.{"tests/c/wrong_enum.omen:4:49: panic: no variant of Color has this number"}),
     });
+    // The programs in the guide.
+    self.add(.{
+        .arguments = &.{ "run", "tests/guide/birds/watch.omen" },
+        .stdout = .exactly(".{ .bird = \"owl\", .count = 1 }\n.some(.{ .bird = \"crow\", .count = 12 })\n.none\n"),
+    });
+    self.add(.{
+        .arguments = &.{ "run", "tests/guide/birds/total.omen", "--", "tests/guide/birds/march.txt" },
+        .stdout = .exactly("49 birds\n"),
+        .stderr = .exactly("skipped: it rained\n"),
+    });
+    self.add(.{ .arguments = &.{ "run", "tests/guide/birds/notes.omen" }, .stdout = .exactly("24 bytes\n") });
+    self.add(.{
+        .arguments = &.{ "test", "tests/guide/price.omen" },
+        .exit_code = 1,
+        .stdout = .exactly(string.replace(gpa, self.read("tests/guide/price.txt"), "    price.omen", "    tests/guide/price.omen")),
+    });
+    self.add(.{ .arguments = &.{ "test", "tests/guide/price_fixed.omen" }, .stdout = .exactly("2 passed\n") });
+    self.add(.{ .arguments = &.{ "test", "tests/guide/average.omen" }, .stdout = .exactly("1 passed\n") });
+    self.add(.{ .arguments = &.{ "run", "tests/guide/c/greeting.omen" }, .stdout = .exactly("Hello, whoever you are!\n") });
+    self.add(.{ .arguments = &.{ "run", "tests/guide/c/price.omen", "tests/guide/c/price.c" }, .stdout = .exactly("bread: 3.50\n") });
+    // Only macOS always has this library.
+    if builtin.os == .macos {
+        self.add(.{
+            .arguments = &.{ "run", "tests/guide/c/birds.omen", "-lsqlite3" },
+            .stdout = .exactly("0\n0\n19\nerror: no such table: sen\n"),
+        });
+    }
     // It needs a library, so it is only compiled.
     self.add(.{ .arguments = &.{ "c", "examples/breakout/main.omen" }, .prints_c = true });
     self.add(.{
@@ -176,6 +203,9 @@ const add_all = fn(self: *Tests) void {
             });
         }
         self.add(.{ .arguments = &.{"tests/wasm/calls.omen"}, .is_web = true, .stdout = self.comments("tests/wasm/calls.omen") });
+    // These two are in the guide.
+    self.add(.{ .arguments = &.{"tests/guide/web/ball.omen"}, .is_web = true, .stdout = .exactly("the ball is ready\n") });
+    self.add(.{ .arguments = &.{"tests/guide/web/words.omen"}, .is_web = true });
         self.add(.{ .arguments = &.{ "std", "--tests" }, .is_web = true, .stdout = .contains(&.{" passed\n"}) });
         // The compiler itself, as the pages use it. This also makes the whole website.
         self.add(.{
@@ -302,8 +332,8 @@ const example_names: [_][]const u8 = .{ "fib", "hello", "words", "collatz" };
 // Those that use files, other programs or functions from C.
 const needs_system = fn(path: []const u8) bool {
     const names: [_][]const u8 = .{
-        "tests/c/", "tests/panic/enum_from_c.omen", "tests/panic/fs_", "tests/process/", "tests/run/builtin.omen", "tests/run/call.omen",
-        "tests/run/noreturn.omen", "tests/run/output.omen", "tests/run/std.omen",
+        "tests/c/", "tests/guide/birds/notes.omen", "tests/guide/c/", "tests/panic/enum_from_c.omen", "tests/panic/fs_",
+        "tests/process/", "tests/run/builtin.omen", "tests/run/call.omen", "tests/run/noreturn.omen", "tests/run/output.omen", "tests/run/std.omen",
     };
     for name in names { if string.starts_with(path, name) { return true; } }
     return false;

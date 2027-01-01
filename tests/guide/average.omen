@@ -1,0 +1,14 @@
+const std = @import("std");
+
+/// The average of some numbers, or `.none` if there are none.
+pub const average = fn(numbers: []const f64) ?f64 {
+    if numbers.len == 0 { return .none; }
+    var sum: f64 = 0;
+    for n in numbers { sum += n; }
+    return .some(sum / @cast(f64, numbers.len));
+};
+
+test average {
+    @expectEqual(average(&.{ 1, 2, 6 }), .some(3));
+    @expectEqual(average(&.{}), .none);
+}

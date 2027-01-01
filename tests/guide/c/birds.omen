@@ -1,0 +1,63 @@
+const std = @import("std");
+const Result = std.Result;
+
+const Database = struct {
+    handle: *void,
+
+    const sqlite3_open = extern fn(path: [*]const u8, database: *?*void) i32;
+    const sqlite3_close = extern fn(database: *void) i32;
+    const sqlite3_errmsg = extern fn(database: *void) [*]const u8;
+    const sqlite3_prepare_v2 = extern fn(
+        database: *void, sql: [*]const u8, length: i32, query: *?*void, rest: ?*[*]const u8,
+    ) i32;
+    const sqlite3_step = extern fn(query: *void) i32;
+    const sqlite3_column_int = extern fn(query: *void, column: i32) i32;
+    const sqlite3_finalize = extern fn(query: *void) i32;
+
+    // The path ends with a '\0'.
+    pub const open = fn(path: []const u8) ?Database {
+        var handle: ?*void = .none;
+        const code = sqlite3_open(path.ptr, &handle);
+        const self: Database = .{ .handle = try(.some) handle };
+        if code != 0 { self.close(); return .none; }
+        return .some(self);
+    };
+
+    pub const close = fn(self: Database) void { _ = sqlite3_close(self.handle); };
+
+    // Runs some SQL. The result is the first number in it, or 0 if there is none.
+    pub const run = fn(self: Database, sql: []const u8) Result(i32, []const u8) {
+        var handle: ?*void = .none;
+        _ = sqlite3_prepare_v2(self.handle, sql.ptr, @cast(i32, sql.len), &handle, .none);
+        const .some(query) = handle else { return .err(self.problem()); };
+        defer _ = sqlite3_finalize(query);
+
+        return switch sqlite3_step(query) {
+            100 => .ok(sqlite3_column_int(query, 0)),
+            101 => .ok(0),
+            _ => .err(self.problem()),
+        };
+    };
+
+    // It's only there until the next call.
+    const problem = fn(self: Database) []const u8 {
+        return std.c.text(sqlite3_errmsg(self.handle));
+    };
+};
+
+const main = fn() void {
+    const .some(birds) = Database.open(":memory:\0") else { @panic("can't open a database"); };
+    defer birds.close();
+
+    for sql in &.{
+        "create table seen (bird text, count int)",
+        "insert into seen values ('crow', 12), ('wren', 7)",
+        "select sum(count) from seen",
+        "select sum(count) from sen",
+    } {
+        switch birds.run(sql) {
+            .ok(number) => std.io.print("{d}\n", .{number}),
+            .err(message) => std.io.print("error: {s}\n", .{message}),
+        }
+    }
+};
