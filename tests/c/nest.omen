@@ -1,0 +1,31 @@
+const std = @import("std");
+
+const Place = struct { x: f32, y: f32 };
+
+const Nest = struct {
+    handle: *void,
+
+    const nest_open = extern fn(place: Place) ?*void;
+    const nest_lay = extern fn(nest: *void) void;
+    const nest_place = extern fn(nest: *const void) Place;
+    const nest_close = extern fn(nest: *void) void;
+
+    const open = fn(at: Place) ?Nest {
+        return .some(.{ .handle = try(.some) nest_open(at) });
+    };
+    const lay = fn(self: Nest) void { nest_lay(self.handle); };
+    const place = fn(self: Nest) Place { return nest_place(self.handle); };
+    const close = fn(self: Nest) void { nest_close(self.handle); };
+};
+
+const egg_laid = export fn(eggs: i32) void {
+    std.io.print("egg number {d}\n", .{eggs});
+};
+
+const main = fn() void {
+    const .some(nest) = Nest.open(.{ .x = 1.5, .y = 2 }) else { @panic("no memory"); };
+    defer nest.close();
+    nest.lay();
+    nest.lay();
+    std.io.print("{any}\n", .{nest.place()});
+};

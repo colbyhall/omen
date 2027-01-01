@@ -43,7 +43,7 @@ pub const parts: [_]Part = .{
 pub const Part = struct { name: []const u8, chapters: []const []const u8 };
 
 // What the reference is about, in the order of the page. The others are still to come.
-pub const topics: [_][]const u8 = .{ "names", "types", "operators", "statements", "functions", "comptime", "at-functions" };
+pub const topics: [_][]const u8 = .{ "names", "types", "operators", "statements", "functions", "comptime", "calling-c", "at-functions", "formats" };
 
 pub const Chapter = struct {
     // The name of its file, without `.md`.
@@ -583,6 +583,44 @@ const with_commas = fn(gpa: Allocator, number: u64) []const u8 {
     }
     return text.items;
 };
+
+// What is in the examples with C is run in tests/all.omen.
+test "the examples with C are the ones in tests/c" {
+    const page = @embedFile("reference/calling-c.md");
+    check_has(page, @embedFile("../tests/c/library.omen"));
+    check_has(page, @embedFile("../tests/c/nest.c"));
+    check_has(page, @embedFile("../tests/c/nest.omen"));
+}
+
+test "the reference has every type that C knows" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const .some(rest) = string.cut(@embedFile("reference/calling-c.md"), "| In C | In Omen |") else { @panic("it has a table"); };
+    const .some(table) = string.cut(rest.after, "\n\n") else { @panic("the table has an end"); };
+    const names = checker.built_in_types(gpa, .int(.{ .is_signed = false, .bits = 64, .is_size = true }));
+    var each = names.iterator();
+    while const .some(entry) = each.next() {
+        if entry.value.* == .type || entry.value.* == .any { continue; }
+        check_has(table.before, std.fmt.alloc(gpa, "`{s}`", .{entry.key}));
+    }
+}
+
+test "the reference has every format" {
+    // The comment of `std.fmt.write` and the code that reads a format have them too.
+    const page = @embedFile("reference/formats.md");
+    var rest: []const u8 = @embedFile("../std/fmt.omen");
+    var count: usize = 0;
+    while const .some(found) = string.cut(rest, "if eql(u8, name, \"") {
+        const .some(name) = string.cut(found.after, "\"") else { @panic("the name has an end"); };
+        var arena: std.heap.Arena = .init(std.testing.gpa);
+        defer arena.deinit();
+        check_has(page, std.fmt.alloc(arena.allocator(), "\n| `{{{s}}}` |", .{name.before}));
+        count += 1;
+        rest = found.after;
+    }
+    @expectEqual(count, 6);
+}
 
 test "the reference has every type with a name" {
     var arena: std.heap.Arena = .init(std.testing.gpa);

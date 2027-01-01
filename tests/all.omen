@@ -86,6 +86,12 @@ const add_all = fn(self: *Tests) void {
     // With code in C.
     self.add(.{ .arguments = &.{ "run", "tests/c/main.omen", "tests/c/helper.c" }, .stdout = self.comments("tests/c/main.omen") });
     self.add(.{ .arguments = &.{ "run", "tests/c/structs.omen", "tests/c/structs.c" }, .stdout = self.comments("tests/c/structs.omen") });
+    // These two are in the reference.
+    self.add(.{ .arguments = &.{ "run", "tests/c/library.omen" }, .stdout = .exactly(".{ 10, 20, 30 } 4\n") });
+    self.add(.{
+        .arguments = &.{ "run", "tests/c/nest.omen", "tests/c/nest.c" },
+        .stdout = .exactly("egg number 1\negg number 2\n.{ .x = 1.5, .y = 2 }\n"),
+    });
     self.add(.{
         .arguments = &.{ "run", "tests/c/wrong_enum.omen", "tests/c/wrong_enum.c" },
         .exit_code = 1,
@@ -296,7 +302,7 @@ const example_names: [_][]const u8 = .{ "fib", "hello", "words", "collatz" };
 // Those that use files, other programs or functions from C.
 const needs_system = fn(path: []const u8) bool {
     const names: [_][]const u8 = .{
-        "tests/panic/enum_from_c.omen", "tests/panic/fs_", "tests/process/", "tests/run/builtin.omen", "tests/run/call.omen",
+        "tests/c/", "tests/panic/enum_from_c.omen", "tests/panic/fs_", "tests/process/", "tests/run/builtin.omen", "tests/run/call.omen",
         "tests/run/noreturn.omen", "tests/run/output.omen", "tests/run/std.omen",
     };
     for name in names { if string.starts_with(path, name) { return true; } }

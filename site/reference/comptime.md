@@ -112,7 +112,7 @@ Almost everything does: variables, loops, pointers, functions that call themselv
 | Only when the program runs | What to do instead |
 |---|---|
 | printing, files and other programs | `@embedFile` for a file |
-| an allocator, and what needs one | an array, or `++` for lists that grow |
+| an allocator, and what needs one | an array, or `++` for lists that grow. For numbers as text, `std.fmt.into` |
 | functions from C | |
 | reading a `var` from outside of functions | make it a `const`, or only take its address |
 | changing the type of a pointer with `@ptrCast` | `@bitCast` for the value |

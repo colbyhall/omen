@@ -103,12 +103,14 @@ for (const [path, page, topic] of pages) {
     const whole_page = readFileSync(`${site}/${page}`, 'utf8');
     const [, html] = topic ? whole_page.match(new RegExp(`(<h2 id="${topic}">.*?)(<h2 id=|</main>)`, 's')) ?? [, ''] : [, whole_page];
     const boxes = [...html.matchAll(/<div class="example" data-program[^>]*><pre class="look">(.*?)<\/pre><pre class="out[^>]*>(.*?)<\/pre>/gs)];
-    check(examples.length > 0 && boxes.length === examples.length, page, `it has ${boxes.length} of ${examples.length} examples`);
+    // The examples with C in them can't run on a page.
+    check((examples.length > 0 || topic === 'calling-c') && boxes.length === examples.length, page, `it has ${boxes.length} of ${examples.length} examples`);
     for (const [i, { name, code, prints }] of examples.entries()) {
         check(plain(boxes[i]?.[1] ?? '') === code && plain(boxes[i]?.[2] ?? '') === prints, name, 'the page shows something else');
         check(await unpack(await pack(code)) === code, name, 'its link to the sandbox is wrong');
     }
-    check(!whole_page.includes('{{'), page, 'something is missing in it');
+    // A name between the braces is from site/page.html.
+    check(!/\{\{\w+\}\}/.test(whole_page), page, 'something is missing in it');
     const ids = [...whole_page.matchAll(/ id="([^"]+)"/g)].map(([, id]) => id);
     for (const [i, id] of ids.entries()) check(ids.indexOf(id) === i, page, `two things in it are at '#${id}'`);
     // Links to other pages of the website, and to headings.

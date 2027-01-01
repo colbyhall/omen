@@ -13,6 +13,7 @@ main h2:first-of-type{margin-top:36px}main h3{font-size:21px;margin:36px 0 8px}
 .reference main h4{margin:44px 0 10px;padding-top:20px;border-top:1px solid var(--line)}.reference main h3+h4{border:0;padding:0;margin-top:24px}
 .reference main h4 code{font-size:20px;font-weight:600}.reference main h4 a{text-decoration:none}
 .reference main h4+.look{margin:0 0 14px;padding:10px 16px}
+.reference td code{white-space:pre-wrap}
 .reference .side h2 a{padding:4px 0;display:block}.reference nav.side{scrollbar-width:thin}
 .reference .side .m{padding:2px 0 2px 14px}.reference .menu .m{padding-left:14px}
 @media(max-width:820px){.reference .cols{display:block}.reference main>h2{font-size:31px}
