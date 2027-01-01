@@ -136,8 +136,8 @@ const Checker = struct {
             .make(parts) => self.check_make(self.function.list(parts), t),
             .variant(v) => self.expect(fits(self.type_of(v.payload), self.member(t, v.index, .@"union")), "the payload has another type"),
             .splat(one) => {
-                const .array(array) = t else {
-                    self.fail("only arrays are filled");
+                const .some(array) = t.items() else {
+                    self.fail("only arrays and vectors are filled");
                     return .ok(index + 1);
                 };
                 self.expect(fits(self.type_of(one), array.child), "the item has another type");
@@ -150,24 +150,25 @@ const Checker = struct {
                 self.expect(t == .slice && fits(item, child_or_void(t)), "the slice has other items");
             },
             .math(m) => {
-                const left = self.type_of(m.left);
+                const whole = self.type_of(m.left);
+                const left = whole.one();
                 const right = self.type_of(m.right);
                 const is_shift = m.op == .shift_left || m.op == .shift_right;
                 const is_logic = m.op == .both || m.op == .either;
                 const is_plain = m.op == .add || m.op == .sub || m.op == .mul || m.op == .div || m.op == .rem;
                 self.expect(left == .int || left == .float && is_plain || left == .bool && is_logic, "this doesn't work on the left side");
-                self.expect(if is_shift { right == .int } else { left.eql(right) }, "the right side has the wrong type");
-                self.expect(left.eql(t), "the result has another type");
+                self.expect(if is_shift { left == .int && right == .int } else { whole.eql(right) }, "the right side has the wrong type");
+                self.expect(whole.eql(t), "the result has another type");
             },
             .compare(c) => {
                 const left = self.type_of(c.left);
                 self.expect(fits(left, self.type_of(c.right)) || fits(self.type_of(c.right), left), "the sides have different types");
-                self.expect(is_scalar(left), "this can't be compared in one step");
-                self.expect(t == .bool, "the result is a 'bool'");
+                self.expect(is_scalar(left.one()), "this can't be compared in one step");
+                self.expect(is_same_size(left, t) && t.one() == .bool, "the result is a 'bool' for each comparison");
             },
-            .not(operand) => self.expect(self.type_of(operand) == .bool && t == .bool, "this only works on a 'bool'"),
-            .bit_not(operand) => self.expect(t == .int && self.type_of(operand).eql(t), "this only works on whole numbers"),
-            .negate(operand) => self.expect(t == .float && self.type_of(operand).eql(t), "this only works on floats"),
+            .not(operand) => self.expect(t.one() == .bool && self.type_of(operand).eql(t), "this only works on a 'bool'"),
+            .bit_not(operand) => self.expect(t.one() == .int && self.type_of(operand).eql(t), "this only works on whole numbers"),
+            .negate(operand) => self.expect(t.one() == .float && self.type_of(operand).eql(t), "this only works on floats"),
             .widen(operand) => {
                 const from = self.type_of(operand);
                 const is_right = if const .int(to) = t {
@@ -292,17 +293,17 @@ const Checker = struct {
 
     const check_make = fn(self: *Checker, parts: []const Ref, t: Type) void {
         switch t {
-            .array(array) => {
+            .array(array) | .vector(array) => {
                 self.expect(parts.len == array.len, "some items are missing");
                 for part in parts { self.expect(fits(self.type_of(part), array.child), "an item has another type"); }
             },
             .container(container) => {
-                self.expect(container.kind == .@"struct" && container.backing == .none, "only structs and arrays are made of parts");
+                self.expect(container.kind == .@"struct" && container.backing == .none, "only structs, arrays and vectors are made of parts");
                 self.expect(parts.len == container.fields.len, "some fields are missing");
                 if self.mistake != .none { return; }
                 for part, field in parts, container.fields { self.expect(fits(self.type_of(part), field.type), "a field has another type"); }
             },
-            _ => self.fail("only structs and arrays are made of parts"),
+            _ => self.fail("only structs, arrays and vectors are made of parts"),
         }
     };
 
@@ -390,10 +391,11 @@ const Checker = struct {
         return container.fields[index].type;
     };
 
-    const item_type = fn(self: *Checker, base: Ref, allows_array: bool) Type {
+    const item_type = fn(self: *Checker, base: Ref, is_address: bool) Type {
         const t = self.type_of(base);
         if t == .slice || t == .many_pointer { return child_or_void(t); }
-        if const .pointer(p) = t { if const .array(array) = p.child { if allows_array { return array.child; } } }
+        if const .vector(vector) = t { if !is_address { return vector.child; } }
+        if const .pointer(p) = t { if const .some(array) = p.child.items() { if is_address { return array.child; } } }
         self.fail("this has no items");
         return .void;
     };
@@ -417,6 +419,12 @@ const fits = fn(from: Type, to: Type) bool {
 };
 
 const is_pointer = fn(t: Type) bool { return t == .pointer || t == .many_pointer || t == .function || t.is_nullable(); };
+
+// Whether both are vectors of the same length, or neither is one.
+const is_same_size = fn(a: Type, b: Type) bool {
+    const .vector(x) = a else { return b != .vector; };
+    return if const .vector(y) = b { x.len == y.len } else { false };
+};
 
 const is_number = fn(t: Type) bool { return t == .int || t == .float || t.enum_container() != .none; };
 

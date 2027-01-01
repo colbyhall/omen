@@ -25,10 +25,11 @@ pub const Derived = union(enum) {
     slice: Type.Pointer,
     many_pointer: Type.Pointer,
     array: Type.Array,
+    vector: Type.Array,
     optional: Type,
 };
 
-// Creates each pointer, slice, array and optional type only once.
+// Creates each pointer, slice, array, vector and optional type only once.
 pub const derive = fn(self: *Checker, key: Derived) Checked(Type) {
     if const .some(known) = self.derived.get(key) { return .ok(known); }
     const made: Type = switch key {
@@ -36,6 +37,7 @@ pub const derive = fn(self: *Checker, key: Derived) Checked(Type) {
         .slice(p) => .slice(try(.ok) self.create(p)),
         .many_pointer(p) => .many_pointer(try(.ok) self.create(p)),
         .array(array) => .array(try(.ok) self.create(array)),
+        .vector(vector) => .vector(try(.ok) self.create(vector)),
         .optional(child) => {
             const fields = try(.ok) self.gpa.alloc(Container.Field, 2);
             fields[0] = .{ .name = "some", .type = child };
@@ -110,7 +112,7 @@ const find_comptime_only = fn(self: *Checker, search: *Search, t: Type) Checked(
             for field in container.fields { if try(.ok) find_comptime_only(self, search, field.type) { return .ok(true); } }
             return .ok(false);
         },
-        .int(_) | .float(_) | .bool | .void | .noreturn => return .ok(false),
+        .int(_) | .float(_) | .bool | .vector(_) | .void | .noreturn => return .ok(false),
     }
 };
 
@@ -400,7 +402,7 @@ const layout_of = fn(self: *Checker, span: Span, t: Type) Checked(Size) {
             const pointer_size = self.files.target.pointer_size();
             return .ok(.{ .size = pointer_size * 2, .alignment = pointer_size });
         },
-        .array(array) => {
+        .array(array) | .vector(array) => {
             const child = try(.ok) layout_of(self, span, array.child);
             // C has no arrays of length 0.
             const count = if array.len == 0 { 1 } else { array.len };

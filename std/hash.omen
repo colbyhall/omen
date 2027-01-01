@@ -19,6 +19,10 @@ pub const eql = fn(comptime T: type, a: T, b: T) bool {
             return eql_items(T, a, b);
         },
         .array(_) => { return eql_items(T, a, b); },
+        .vector(info) => {
+            for i in 0..info.len { if a[i] != b[i] { return false; } }
+            return true;
+        },
         .optional(info) => {
             const .some(x) = a else { return b == .none; };
             const .some(y) = b else { return false; };
@@ -80,6 +84,11 @@ const add = fn(hash: u64, value: any) u64 {
             return if info.child == u8 { add_bytes(start, value) } else { add_items(start, value) };
         },
         .array(_) => { return add_items(hash, &value); },
+        .vector(info) => {
+            var result = hash;
+            for i in 0..info.len { result = add(result, value[i]); }
+            return result;
+        },
         .optional(_) => {
             const .some(payload) = value else { return mix(hash, 0); };
             return add(mix(hash, 1), payload);

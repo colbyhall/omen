@@ -17,9 +17,14 @@ const int_of = typed.int_of;
 
 pub const is_shift = fn(op: Tag) bool { return op == .less_less || op == .greater_greater; };
 
+const works_on_floats = fn(op: Tag) bool {
+    return op == .plus || op == .minus || op == .star || op == .slash || op == .percent;
+};
+
 pub const arithmetic = fn(self: *Checker, span: Span, op: Tag, left_: *Node, right_: *Node) Checked(*Node) {
     var left = left_;
     var right = right_;
+    if left.type == .vector || right.type == .vector { return vector_arithmetic(self, span, op, left, right); }
     const both: [2]*Node = .{ left, right };
     for side in both {
         if side.type == .any { return .err(self.unknown_type(side)); }
@@ -39,17 +44,12 @@ pub const arithmetic = fn(self: *Checker, span: Span, op: Tag, left_: *Node, rig
         left = try(.ok) self.coerce(left, t);
         right = try(.ok) self.coerce(right, t);
     }
-    const works_on_floats = op == .plus || op == .minus || op == .star || op == .slash || op == .percent;
-    if !works_on_floats && (t == .float || t == .comptime_float) {
+    if !works_on_floats(op) && (t == .float || t == .comptime_float) {
         return .err(self.fail(span, "this operator only works on whole numbers, not {s}", .{try(.ok) self.text_of(t)}));
     }
 
     if const .some(b) = right.constant() {
-        if op == .slash || op == .percent {
-            const is_zero = switch b { .int(value) => value.size == 0, .float(float) => t == .comptime_float && float.value == 0, _ => false };
-            if is_zero { return .err(self.fail(right.span, "division by zero", .{})); }
-        }
-        if is_shift(op) { try(.ok) check_shift(self, right.span, t, int_of(b)); }
+        try(.ok) check_right(self, right.span, op, t, b);
         if const .some(a) = left.constant() {
             if const .float(x) = a { return self.constant(span, t, try(.ok) fold_float(self, span, op, t, x, float_of(b))); }
             return self.constant(span, t, try(.ok) self.fold_int(span, op, t, int_of(a), int_of(b)));
@@ -63,6 +63,113 @@ pub const arithmetic = fn(self: *Checker, span: Span, op: Tag, left_: *Node, rig
     }
     return self.node(span, t, .arithmetic(.{ .op = op, .left = left, .right = right }));
 };
+
+// What an operator can't have on its right side.
+const check_right = fn(self: *Checker, span: Span, op: Tag, t: Type, value: Value) Checked(void) {
+    if op == .slash || op == .percent {
+        const is_zero = switch value { .int(int) => int.size == 0, .float(float) => t == .comptime_float && float.value == 0, _ => false };
+        if is_zero { return .err(self.fail(span, "division by zero", .{})); }
+    }
+    return if is_shift(op) { check_shift(self, span, t, int_of(value)) } else { .ok };
+};
+
+// ---- Vectors ----
+
+// Turns a number or `bool` next to a vector into a vector of it. The items of that are a
+// `child`, unless this is how far to shift.
+const spread = fn(self: *Checker, value: *Node, len: u64, child: ?Type) Checked(*Node) {
+    if value.type == .vector || value.type == .noreturn { return .ok(value); }
+    const wanted = if const .some(t) = child { t } else if value.type == .comptime_int { Type.u64_ } else { value.type };
+    const item = try(.ok) self.coerce(value, wanted);
+    const t = try(.ok) self.derive(.vector(.{ .len = len, .child = wanted }));
+    const .some(known) = item.constant() else { return self.node(value.span, t, .splat(item)); };
+    return self.constant(value.span, t, .repeat(.{ .item = try(.ok) self.create(known), .count = len }));
+};
+
+// Both sides as the same type, if one of them is a vector.
+const spread_both = fn(self: *Checker, left: *Node, right: *Node) Checked([2]*Node) {
+    const t = if left.type == .vector { left.type } else { right.type };
+    const .vector(v) = t else { return .ok(.{ left, right }); };
+    return .ok(.{ try(.ok) spread(self, left, v.len, .some(v.child)), try(.ok) spread(self, right, v.len, .some(v.child)) });
+};
+
+const vector_arithmetic = fn(self: *Checker, span: Span, op: Tag, left_: *Node, right_: *Node) Checked(*Node) {
+    var left = left_;
+    var right = right_;
+    if is_shift(op) {
+        const .vector(v) = left.type else {
+            return .err(self.fail(right.span, "expected a whole number of bits, found {s}", .{try(.ok) self.text_of(right.type)}));
+        };
+        right = try(.ok) spread(self, right, v.len, .none);
+        const is_fine = if const .vector(amount) = right.type { amount.child == .int && amount.len == v.len } else { right.type == .noreturn };
+        if !is_fine {
+            const text = "expected a whole number of bits, or {d} of them, found {s}";
+            return .err(self.fail(right.span, text, .{ v.len, try(.ok) self.text_of(right_.type) }));
+        }
+    } else {
+        const both = try(.ok) spread_both(self, left, right);
+        left = both[0];
+        right = both[1];
+        _ = try(.ok) self.common_type(span, left, right);
+    }
+    const t = if left.type == .vector { left.type } else { right.type };
+    const .vector(v) = t else { @panic("one of them is a vector"); };
+    if v.child == .bool && op != .ampersand && op != .pipe {
+        return .err(self.fail(span, "only '&', '|', '==', '!=' and '!' work on {s}", .{try(.ok) self.text_of(t)}));
+    }
+    if v.child == .float && !works_on_floats(op) {
+        return .err(self.fail(span, "this operator only works on whole numbers, not {s}", .{try(.ok) self.text_of(t)}));
+    }
+    if left.type == .noreturn || right.type == .noreturn { return self.sequence(span, left, right); }
+    if const .some(b) = right.constant() {
+        for i in 0..v.len { try(.ok) check_right(self, right.span, op, v.child, b.item(i)); }
+        if const .some(a) = left.constant() {
+            const items = try(.ok) self.gpa.alloc(Value, @cast(usize, v.len));
+            for *item, i in items, 0.. {
+                item.* = if const .bool(x) = a.item(i) {
+                    const y = is_true(b.item(i));
+                    .bool(if op == .ampersand { x && y } else { x || y })
+                } else {
+                    try(.ok) fold(self, span, op, right.span, v.child, a.item(i), b.item(i))
+                };
+            }
+            return self.constant(span, t, .aggregate(items));
+        }
+    }
+    return self.node(span, t, .arithmetic(.{ .op = op, .left = left, .right = right }));
+};
+
+// A `bool` for each pair of items.
+const compare_vectors = fn(self: *Checker, span: Span, op: Tag, left_: *Node, right_: *Node) Checked(*Node) {
+    const both = try(.ok) spread_both(self, left_, right_);
+    const left = both[0];
+    const right = both[1];
+    const t = try(.ok) self.common_type(span, left, right);
+    const .vector(v) = t else { @panic("one of them is a vector"); };
+    if v.child == .bool && op != .equal_equal && op != .bang_equal {
+        return .err(self.fail(span, "{s} can't be compared like this", .{try(.ok) self.text_of(t)}));
+    }
+    if left.type == .noreturn || right.type == .noreturn { return self.sequence(span, left, right); }
+    const result = try(.ok) self.derive(.vector(.{ .len = v.len, .child = .bool }));
+    if const .some(a) = left.constant() {
+        if const .some(b) = right.constant() {
+            const items = try(.ok) self.gpa.alloc(Value, @cast(usize, v.len));
+            for *item, i in items, 0.. { item.* = .bool(compare_values(op, a.item(i), b.item(i))); }
+            return self.constant(span, result, .aggregate(items));
+        }
+    }
+    return self.node(span, result, .compare(.{ .op = op, .left = left, .right = right }));
+};
+
+// The same operator on every item of a vector that is known.
+const each_item = fn(self: *Checker, span: Span, t: Type, whole: Value, what: fn(*Checker, Span, Type, Value) Checked(Value)) Checked(*Node) {
+    const .vector(v) = t else { @panic("expected a vector"); };
+    const items = try(.ok) self.gpa.alloc(Value, @cast(usize, v.len));
+    for *item, i in items, 0.. { item.* = try(.ok) what(self, span, v.child, whole.item(i)); }
+    return self.constant(span, t, .aggregate(items));
+};
+
+const is_true = fn(value: Value) bool { return if const .bool(b) = value { b } else { false }; };
 
 // For operands that never finish: runs them in order, with no operator.
 pub const sequence = fn(self: *Checker, span: Span, left: *Node, right: *Node) Checked(*Node) {
@@ -85,6 +192,7 @@ pub const unfinished = fn(self: *Checker, span: Span, nodes: []const *Node) Chec
 };
 
 pub const compare = fn(self: *Checker, span: Span, op: Tag, left_: *Node, right_: *Node) Checked(*Node) {
+    if left_.type == .vector || right_.type == .vector { return compare_vectors(self, span, op, left_, right_); }
     const t = try(.ok) self.common_type(span, left_, right_);
     const left = try(.ok) self.coerce(left_, t);
     const right = try(.ok) self.coerce(right_, t);
@@ -133,7 +241,14 @@ pub const check_unary = fn(self: *Checker, span: Span, op: Tag, source: *const a
     }
     try(.ok) self.needs_value(source);
     if op == .bang {
-        const operand = try(.ok) self.check_as(source, .bool);
+        const given = try(.ok) self.check_expr(source, .some(.bool));
+        if const .vector(v) = given.type {
+            if v.child == .bool {
+                if const .some(known) = given.constant() { return each_item(self, span, given.type, known, opposite); }
+                return self.node(span, given.type, .not(given));
+            }
+        }
+        const operand = try(.ok) self.coerce(given, .bool);
         if operand.constant() != .none { return self.constant(span, .bool, .bool(operand.is_known(false))); }
         return self.node(span, .bool, .not(operand));
     }
@@ -144,24 +259,41 @@ pub const check_unary = fn(self: *Checker, span: Span, op: Tag, source: *const a
 
 pub const negate = fn(self: *Checker, span: Span, operand: *Node) Checked(*Node) {
     const t = operand.type;
-    if !t.is_number() { return .err(self.fail(operand.span, "'-' needs a number, found {s}", .{try(.ok) self.text_of(t)})); }
-    if const .int(int) = t {
+    const one = t.one();
+    if !one.is_number() { return .err(self.fail(operand.span, "'-' needs a number, found {s}", .{try(.ok) self.text_of(t)})); }
+    if const .int(int) = one {
         if !int.is_signed { return .err(self.fail(span, "{s} can't be negative; use a signed type", .{try(.ok) self.text_of(t)})); }
     }
     if const .some(known) = operand.constant() {
-        if const .float(float) = known { return self.constant(span, t, .float(float.negate())); }
-        return self.int_constant(span, t, int_of(known).negate());
+        if t == .vector { return each_item(self, span, t, known, negative); }
+        return self.constant(span, t, try(.ok) negative(self, span, t, known));
     }
     if t != .comptime_int { try(.ok) self.needs_runtime_type(operand); }
     return self.node(span, t, .negate(operand));
+};
+
+const negative = fn(self: *Checker, span: Span, t: Type, value: Value) Checked(Value) {
+    if const .float(float) = value { return .ok(.float(float.negate())); }
+    return self.int_value(span, t, int_of(value).negate());
+};
+
+// For `~`, and for `!` on a `bool`.
+const opposite = fn(self: *Checker, span: Span, t: Type, value: Value) Checked(Value) {
+    if const .bool(b) = value { return .ok(.bool(!b)); }
+    const .int(int) = t else { @panic("only whole numbers have bits to turn around"); };
+    return .ok(.int(int.wrap(~int_of(value).to_bits())));
 };
 
 pub const bit_not = fn(self: *Checker, span: Span, operand: *Node) Checked(*Node) {
     const t = operand.type;
     // It gets its type from what is around it.
     if t == .comptime_int { return self.node(span, t, .bit_not(operand)); }
-    const .int(int) = t else { return .err(needs_int(self, operand)); };
-    if const .some(known) = operand.constant() { return self.constant(span, t, .int(int.wrap(~int_of(known).to_bits()))); }
+    const one = t.one();
+    if one != .int { return .err(needs_int(self, operand)); }
+    if const .some(known) = operand.constant() {
+        if t == .vector { return each_item(self, span, t, known, opposite); }
+        return self.constant(span, t, try(.ok) opposite(self, span, t, known));
+    }
     return self.node(span, t, .bit_not(operand));
 };
 

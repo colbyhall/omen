@@ -1,0 +1,9 @@
+// One item that doesn't fit is enough.
+const show = @import("../show.omen").show;
+
+const double = fn(v: @Vector(4, i32)) @Vector(4, i32) { return v * 2; };
+pub const main = fn() void {
+    show(double(.{ 1, 2, 3, 1 << 29 })); //== .{ 2, 4, 6, 1073741824 }
+    show(double(.{ 1, 2, 1 << 30, 4 }));
+};
+//# integer overflow

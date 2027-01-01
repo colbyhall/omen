@@ -307,8 +307,8 @@ const Writer = struct {
 
 const item_type = fn(t: Type, index: usize) Type {
     return switch t {
-        .array(array) => array.child,
+        .array(array) | .vector(array) => array.child,
         .container(container) => container.fields[index].type,
-        _ => @panic("only arrays and structs have items"),
+        _ => @panic("only arrays, vectors and structs have items"),
     };
 };

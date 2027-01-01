@@ -21,6 +21,8 @@ pub const TypeInfo = union(enum) {
     // `[*]T`
     many_pointer: Pointer,
     array: struct { len: usize, child: type },
+    // `@Vector(3, f32)`
+    vector: struct { len: usize, child: type },
     optional: struct { child: type },
     // `backing` is the `u32` in `packed struct(u32)`.
     @"struct": struct { is_tuple: bool, backing: ?type, fields: []const Field },

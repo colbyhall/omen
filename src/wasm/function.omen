@@ -654,6 +654,8 @@ pub const Writer = struct {
     const write_step = fn(self: *Writer, n: u32) Result(u32) {
         const step = self.function.steps[n];
         const t = step.type;
+        // The items were used instead.
+        if t == .vector && self.uses[n] == 0 && (step.kind == .make || step.kind == .splat) { return .ok(n + 1); }
         switch step.kind {
             .param(_) => @panic("these are only at the start"),
             .var_(_) => {
@@ -768,7 +770,7 @@ pub const Writer = struct {
                 const place = try(.ok) self.new_place(t);
                 for ref, i in self.function.list(parts), 0.. {
                     const index = @cast(u32, i);
-                    const offset = if t == .array { index * (try(.ok) self.g.layout(self.type_of(ref))).size } else { try(.ok) self.g.offset_of(t, index) };
+                    const offset = if t.items() != .none { index * (try(.ok) self.g.layout(self.type_of(ref))).size } else { try(.ok) self.g.offset_of(t, index) };
                     try(.ok) self.store(moved(place, offset), ref);
                 }
                 self.share(n, .place(place));
@@ -961,6 +963,7 @@ pub const Writer = struct {
                     .{ .base = .some(locals[0]), .offset = 0 }
                 }
             },
+            .vector(_) => try(.ok) self.value_place(i.base),
             _ => try(.ok) self.target(i.base),
         };
         const size = (try(.ok) self.g.layout(child)).size;
@@ -986,7 +989,7 @@ pub const Writer = struct {
     };
 
     const splat = fn(self: *Writer, n: u32, t: Type, one: Ref) Result(void) {
-        const .array(array) = t else { @panic("only arrays are filled"); };
+        const .some(array) = t.items() else { @panic("only arrays and vectors are filled"); };
         self.keep();
         const place = try(.ok) self.new_place(t);
         self.held[n] = .place(place);

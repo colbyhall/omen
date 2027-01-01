@@ -352,9 +352,9 @@ const Compiling = struct {
             .ok(program) => {
                 self.code = switch self.output {
                     .ir => try(.ok) self.steps(program),
-                    .c => try(.ok) c.generate(gpa, try(.ok) lower.program(gpa, program), self.files),
-                    .llvm => try(.ok) llvm.generate(gpa, try(.ok) lower.program(gpa, program), self.files),
-                    .wasm => try(.ok) wasm.generate(gpa, try(.ok) lower.program(gpa, program), self.files),
+                    .c => try(.ok) c.generate(gpa, try(.ok) lower.program(gpa, program, false), self.files),
+                    .llvm => try(.ok) llvm.generate(gpa, try(.ok) lower.program(gpa, program, true), self.files),
+                    .wasm => try(.ok) wasm.generate(gpa, try(.ok) lower.program(gpa, program, false), self.files),
                 };
                 self.tests = program.tests;
                 var externs: std.ArrayList([]const u8) = .empty;
@@ -369,7 +369,7 @@ const Compiling = struct {
 
     const steps = fn(self: *Compiling, program: typed.Program) Result([]const u8) {
         const gpa = self.files.gpa;
-        const lowered = try(.ok) lower.program(gpa, program);
+        const lowered = try(.ok) lower.program(gpa, program, true);
         const wrong = try(.ok) ir_check.program(gpa, lowered);
         for one in wrong {
             const at = self.files.locate(one.position);

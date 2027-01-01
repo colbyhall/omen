@@ -1,0 +1,111 @@
+tests/wrong/vectors.omen:6:37: error: @Vector(3, f32) has no field 'q'; its items are '.x', '.y', '.z' and '.w', and '.xy' gives two of them
+    const a1 = fn(v: Vec3) f32 { return v.q; };
+                                        ^^^
+tests/wrong/vectors.omen:7:35: error: @Vector(2, f32) has 2 item(s), so there is no '.z'
+    const a2 = fn(v: V2) f32 { return v.z; };
+                                      ^^^
+tests/wrong/vectors.omen:8:36: error: expected @Vector(2, f32), found @Vector(3, f32)
+    const a3 = fn(v: Vec3) V2 { return v + 1.0; };
+                                       ^^^^^^^
+tests/wrong/vectors.omen:9:45: error: @Vector(3, f32) and @Vector(2, f32) don't mix
+    const a4 = fn(v: Vec3, w: V2) Vec3 { return v + w; };
+                                                ^^^^^
+tests/wrong/vectors.omen:10:64: error: division by zero
+    const a6 = fn(v: @Vector(2, i32)) @Vector(2, i32) { return v / .{ 1, 0 }; };
+                                                                   ^^^^^^^^^
+tests/wrong/vectors.omen:11:38: error: this operator only works on whole numbers, not @Vector(3, f32)
+    const a7 = fn(v: Vec3) Vec3 { return v & v; };
+                                         ^^^^^
+tests/wrong/vectors.omen:12:38: error: only '&', '|', '==', '!=' and '!' work on @Vector(3, bool)
+    const a8 = fn(v: Mask) Mask { return v + v; };
+                                         ^^^^^
+tests/wrong/vectors.omen:13:38: error: @Vector(3, bool) can't be compared like this
+    const a9 = fn(v: Mask) Mask { return v < v; };
+                                         ^^^^^
+tests/wrong/vectors.omen:14:34: error: expected bool, found @Vector(3, bool); 'std.math.all' tells whether all of them are true
+    const b1 = fn(v: Vec3) void { if v == v { } };
+                                     ^^^^^^
+tests/wrong/vectors.omen:15:42: error: only one item of a vector can be assigned at a time
+    const b2 = fn(v: Vec3) Vec3 { var c = v; c.xy = .{ 1, 2 }; return c; };
+                                             ^^^^
+tests/wrong/vectors.omen:16:31: error: this can't be changed, because it is 'const'
+    const b3 = fn(v: Vec3) Vec3 { v.x = 1; return v; };
+                                  ^^^
+tests/wrong/vectors.omen:17:31: error: expected @Vector(3, f32), found a decimal number; '@splat' makes a vector of it
+    const b4 = fn() Vec3 { return 1.0; };
+                                  ^^^
+tests/wrong/vectors.omen:18:31: error: @Vector(3, f32) needs 3 item(s), found 2
+    const b5 = fn() Vec3 { return .{ 1, 2 }; };
+                                  ^^^^^^^^^
+tests/wrong/vectors.omen:19:39: error: the items of a vector don't have names
+    const b6 = fn() Vec3 { return .{ .x = 1, .y = 2, .z = 3 }; };
+                                          ^
+tests/wrong/vectors.omen:20:39: error: there is no item 3, since the length is 3
+    const b7 = fn(v: Vec3) f32 { return v[3]; };
+                                          ^
+tests/wrong/vectors.omen:21:20: error: a vector has 1 to 64 items, not 0
+    const b8 = @Vector(0, f32);
+                       ^
+tests/wrong/vectors.omen:22:20: error: a vector has 1 to 64 items, not 65
+    const b9 = @Vector(65, f32);
+                       ^^
+tests/wrong/vectors.omen:23:23: error: a vector is made of numbers or 'bool', not []const u8
+    const c1 = @Vector(3, []const u8);
+                          ^^^^^^^^^^
+tests/wrong/vectors.omen:24:23: error: a vector is made of numbers or 'bool', not void
+    const c2 = @Vector(3, void);
+                          ^^^^
+tests/wrong/vectors.omen:25:40: error: expected an array or a slice, found @Vector(3, f32)
+    const c3 = fn(v: Vec3) void { for x in v { _ = x; } };
+                                           ^
+tests/wrong/vectors.omen:26:25: error: C has no vectors; pass a pointer instead of @Vector(3, f32)
+    const c4 = extern fn(v: Vec3) void;
+                            ^^^^
+tests/wrong/vectors.omen:27:25: error: C has no vectors; pass a pointer instead of @Vector(3, f32)
+    const c5 = export fn(v: Vec3) void { _ = v; };
+                            ^^^^
+tests/wrong/vectors.omen:28:50: error: expected f32, found f64; use '@cast(f32, ...)' to convert it
+    const c6 = fn(v: Vec3, x: f64) Vec3 { return v * x; };
+                                                     ^
+tests/wrong/vectors.omen:29:49: error: expected @Vector(3, f64), found @Vector(3, f32)
+    const c7 = fn(v: Vec3) @Vector(3, f64) { return v; };
+                                                    ^
+tests/wrong/vectors.omen:30:49: error: '@cast' keeps the number of items, so it can't make @Vector(3, f32) into @Vector(4, f64)
+    const c8 = fn(v: Vec3) @Vector(4, f64) { return @cast(@Vector(4, f64), v); };
+                                                    ^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/vectors.omen:31:60: error: @Vector(2, u32) can't be negative; use a signed type
+    const c9 = fn(v: @Vector(2, u32)) @Vector(2, u32) { return -v; };
+                                                               ^^
+tests/wrong/vectors.omen:32:63: error: can't shift u8 by 8 bits
+    const d1 = fn(v: @Vector(2, u8)) @Vector(2, u8) { return v << 8; };
+                                                                  ^
+tests/wrong/vectors.omen:33:62: error: 256 doesn't fit in u8
+    const d2 = fn(v: @Vector(2, u8)) @Vector(2, u8) { return v + 256; };
+                                                                 ^^^
+tests/wrong/vectors.omen:34:39: error: '~' needs an integer with a type, found @Vector(3, f32)
+    const d3 = fn(v: Vec3) Vec3 { return ~v; };
+                                          ^
+tests/wrong/vectors.omen:35:39: error: expected bool, found @Vector(3, f32)
+    const d4 = fn(v: Vec3) Vec3 { return !v; };
+                                          ^
+tests/wrong/vectors.omen:36:37: error: @Vector(3, f32) has no field 'xyzxy'; its items are '.x', '.y', '.z' and '.w', and '.xy' gives two of them
+    const d5 = fn(v: Vec3) f32 { return v.xyzxy.x; };
+                                        ^^^^^^^
+tests/wrong/vectors.omen:37:43: error: expected a whole number of bits, found @Vector(3, f32)
+    const d6 = fn(v: Vec3) Vec3 { return 1 << v; };
+                                              ^
+tests/wrong/vectors.omen:38:35: error: expected bool, found @Vector(3, bool); 'std.math.all' tells whether all of them are true
+    const d7 = fn(v: Mask) void { _ = v && v; };
+                                      ^
+tests/wrong/vectors.omen:39:42: error: expected f32, found bool
+    const d8 = fn(v: Vec3) Vec3 { return v + true; };
+                                             ^^^^
+tests/wrong/vectors.omen:40:45: error: expected an array or a slice, found @Vector(3, f32)
+    const d9 = fn(v: Vec3) []const f32 { return v[0..2]; };
+                                                ^
+tests/wrong/vectors.omen:41:28: error: 300 doesn't fit in u8
+    const e2: @Vector(2, u8) = @cast(@Vector(2, u8), @Vector(2, i32).{ 1, 300 });
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/vectors.omen:42:38: error: 'switch' doesn't work on @Vector(3, f32)
+    const e3 = fn(v: Vec3) void { switch v { _ => {} } };
+                                         ^

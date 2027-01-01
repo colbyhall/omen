@@ -34,6 +34,9 @@ pub const Type = union(enum) {
     // `[*]T`: like a slice, but without a length.
     many_pointer: *const Pointer,
     array: *const Array,
+    // `@Vector(3, f32)`: numbers or bools that operators work on all at once. It is stored like
+    // an array.
+    vector: *const Array,
     container: *Container,
 
     pub const Signature = struct { params: []const Type, return_type: Type };
@@ -83,6 +86,14 @@ pub const Type = union(enum) {
 
     // Of a number that has no other type yet.
     pub const is_literal = fn(self: Type) bool { return self == .comptime_int || self == .comptime_float; };
+
+    // What an array or a vector is made of.
+    pub const items = fn(self: Type) ?*const Array {
+        return switch self { .array(array) | .vector(array) => .some(array), _ => .none };
+    };
+
+    // What an operator works on at a time: an item of a vector, and otherwise all of it.
+    pub const one = fn(self: Type) Type { return if const .vector(vector) = self { vector.child } else { self }; };
 
     // The enum or union, if this is one.
     pub const variants = fn(self: Type) ?*Container {
@@ -150,6 +161,7 @@ pub const Type = union(enum) {
             .slice(p) => try(.ok) p.to_text(gpa, "[]"),
             .many_pointer(p) => try(.ok) p.to_text(gpa, "[*]"),
             .array(array) => try(.ok) std.fmt.alloc(gpa, "[{d}]{s}", .{ array.len, try(.ok) array.child.inner_text(gpa) }),
+            .vector(v) => try(.ok) std.fmt.alloc(gpa, "@Vector({d}, {s})", .{ v.len, try(.ok) v.child.to_text(gpa) }),
             .container(container) => if const .some(child) = container.optional_child {
                 try(.ok) std.fmt.alloc(gpa, "?{s}", .{try(.ok) child.inner_text(gpa)})
             } else {
@@ -211,11 +223,11 @@ pub const Value = union(enum) {
     void,
     type: Type,
     function: *Function,
-    // The fields of a struct or the items of an array.
+    // The fields of a struct or the items of an array or vector.
     aggregate: []Value,
     // An array of `u8`, from a string.
     bytes: []const u8,
-    // An array with the same item everywhere, from `@splat`.
+    // An array or vector with the same item everywhere, from `@splat`.
     repeat: struct { item: *Value, count: u64 },
     variant: struct { index: u32, payload: ?*Value },
     pointer: *Value,
@@ -488,9 +500,11 @@ pub const Node = struct {
         len: *Node,
         // Of a slice, but not a place.
         ptr: *Node,
-        // The base is a slice, an array or a `[*]T`.
+        // The base is a slice, an array, a vector or a `[*]T`.
         index: struct { base: *Node, index: *Node },
         deref: *Node,
+        // `.xyz`: some items of a vector, as another vector.
+        parts: struct { base: *Node, indexes: []const u8 },
 
         // Of a place, or of a copy if the operand isn't one.
         address: *Node,
@@ -501,7 +515,7 @@ pub const Node = struct {
         variant: struct { index: u32, payload: *Node },
         // A packed struct, with one field replaced.
         with_bits: struct { base: *Node, index: u32, value: *Node },
-        // An array with this value everywhere.
+        // An array or vector with this value everywhere.
         splat: *Node,
 
         // To a type that can hold every value of the old one.

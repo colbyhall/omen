@@ -59,6 +59,7 @@ const check = fn(checker: *Checker, node: *const Node, used: *Functions) Checked
         .local(_) | .global(_) | .undefined_ => {},
         .field(f) => return check(checker, f.base, used),
         .bits(b) => return check(checker, b.base, used),
+        .parts(p) => return check(checker, p.base, used),
         .with_bits(b) => {
             try(.ok) check(checker, b.base, used);
             return check(checker, b.value, used);
@@ -195,7 +196,7 @@ const check_place = fn(checker: *Checker, span: Span, place: *const Node) Checke
         .len(base) => return check_place(checker, span, base),
         .deref(pointer) => return check_returned(checker, pointer),
         .index(i) => {
-            if i.base.type == .array { return check_place(checker, span, i.base); }
+            if i.base.type == .array || i.base.type == .vector { return check_place(checker, span, i.base); }
             return check_returned(checker, i.base);
         },
         _ => {},

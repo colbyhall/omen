@@ -15,7 +15,7 @@ They work everywhere, without an `@import` for them. Your own names can't start 
 | `@tag` | which variant a union has |
 | `@tagName` | the name of a variant, as text |
 | `@variant` | what a variant holds, by its name |
-| `@splat` | fills an array with one value |
+| `@splat` | fills an array or a vector with one value |
 | `@field` | gets a field or a declaration by its name |
 | `@call` | calls a function with a tuple of arguments |
 | `@TypeOf` | the type of a value |
@@ -29,6 +29,7 @@ They work everywhere, without an `@import` for them. Your own names can't start 
 | `@Union` | makes a union from a list of variants |
 | `@Enum` | makes an enum from a list of names and numbers |
 | `@Tuple` | makes a tuple from a list of types |
+| `@Vector` | makes the type of a few numbers that are calculated with at once |
 | `@panic` | stops the program |
 | `@compileError` | stops the compiler |
 | `@expect` | stops the program if something isn't true |
@@ -103,6 +104,7 @@ const main = fn() void {
 - An integer that no variant of the enum has stops the program. `std.enum_from` gives you an optional instead.
 - If the compiler knows the value, one that doesn't fit is an error.
 - It doesn't take a `bool`. Write `if b { 1 } else { 0 }`.
+- It also converts each item of a [vector](#vectors) at once, to another vector that is as long.
 
 This one is stopped. Change `300` to `200`, and it runs.
 
@@ -284,9 +286,10 @@ const main = fn() void {
 
 ```omen part
 @splat(value: Item) [n]Item
+@splat(value: Item) @Vector(n, Item)
 ```
 
-An array with `value` in every place. How long it is comes from where the array goes, so that needs a type.
+An array or a vector with `value` in every place. How long it is comes from where it goes, so that needs a type.
 
 ```omen
 const std = @import("std");
@@ -498,6 +501,7 @@ These are the variants, and what each of them holds:
 | `.many_pointer` | `[*]T` | `is_const: bool`, `child: type` |
 | `.slice` | `[]T` | `is_const: bool`, `child: type` |
 | `.array` | `[4]T` | `len: usize`, `child: type` |
+| `.vector` | `@Vector(4, T)` | `len: usize`, `child: type` |
 | `.optional` | `?T` | `child: type` |
 | `.function` | `fn(A) B` | `params: []const type`, `return_type: type` |
 | `.generic_function` | a function with `comptime` or `any` parameters | |
@@ -587,7 +591,7 @@ const main = fn() void { std.io.print("{d} {d}\n", .{ @alignOf(u8), @alignOf(Mix
 
 ## Making types
 
-These turn a list into a type, which is the opposite of `@typeInfo`. The lists hold the same structs that it returns. The same list always gives the same type, and that type has no functions. To add some, put it in a struct of your own.
+The first four turn a list into a type, which is the opposite of `@typeInfo`. The lists hold the same structs that it returns. The same list always gives the same type, and that type has no functions. To add some, put it in a struct of your own.
 
 ### `@Struct`
 
@@ -694,6 +698,30 @@ const main = fn() void {
 ```output
 .{ 2, false }
 ```
+
+### `@Vector`
+
+```omen part
+@Vector(comptime len: usize, comptime Item: type) type
+```
+
+A few numbers that operators work on all at once, such as a place in a game. The [section about vectors](#vectors) has everything you can do with one.
+
+```omen
+const std = @import("std");
+
+const main = fn() void {
+    var place: @Vector(2, f32) = .{ 3, 4 };
+    place += .{ 0.5, 1 };
+    std.io.print("{any}\n", .{place * 2.0});
+};
+```
+
+```output
+.{ 7, 10 }
+```
+
+`len` is from 1 to 64, and `Item` is a number type or `bool`. `std.math` has `Vec2`, `Vec3` and `Vec4` for `f32`.
 
 ## Stopping
 

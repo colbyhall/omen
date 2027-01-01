@@ -23,12 +23,12 @@ const Value = typed.Value;
 pub const check_literal = fn(self: *Checker, span: Span, t: Type, source: []const ast.Element) Checked(*Node) {
     var elements: ArrayList(Node.Element) = .empty;
     switch t {
-        .array(array) => {
+        .array(array) | .vector(array) => {
             if source.len != array.len {
                 return .err(self.fail(span, "{s} needs {d} item(s), found {d}", .{ try(.ok) self.text_of(t), array.len, source.len }));
             }
             for element, i in source, 0.. {
-                if element.name != .none { return .err(self.fail(element.value.span, "the items of an array don't have names", .{})); }
+                if element.name != .none { return .err(self.fail(element.value.span, "the items of {s} don't have names", .{if t == .array { "an array" } else { "a vector" }})); }
                 const value = try(.ok) self.check_as(element.value, array.child);
                 try(.ok) elements.append(self.gpa, .{ .index = @cast(u32, i), .value = value });
             }
@@ -255,6 +255,9 @@ pub const field_of = fn(self: *Checker, span: Span, base_: *Node, name: []const 
             if found != .none { return .err(self.fail(span, "use 'switch' or 'if const' to get at '.{s}'", .{name})); }
         },
         .array(array) => if is_len { return size_constant(self, span, array.len); },
+        .vector(vector) => if is_len { return size_constant(self, span, vector.len); } else {
+            return vector_parts(self, span, base, vector, name);
+        },
         .slice(p) => if is_len {
             if const .constant(.slice(known)) = base.kind { return size_constant(self, span, known.len); }
             return self.node(span, self.usize_type, .len(base));
@@ -266,6 +269,38 @@ pub const field_of = fn(self: *Checker, span: Span, base_: *Node, name: []const 
         _ => {},
     }
     return .err(self.fail(span, "{s} has no field '{s}'", .{ try(.ok) self.text_of(base.type), name }));
+};
+
+// How many items have a name.
+const max_parts = 4;
+
+// `.x` is the first item of a vector, and `.xyz` the first three as a vector of their own.
+const vector_parts = fn(self: *Checker, span: Span, base: *Node, vector: *const Type.Array, name: []const u8) Checked(*Node) {
+    const indexes = try(.ok) self.gpa.alloc(u8, name.len);
+    for c, *index in name, indexes {
+        index.* = switch c {
+            'x'..='z' => c - 'x',
+            'w' => 3,
+            _ => max_parts,
+        };
+        if index.* == max_parts || name.len > max_parts {
+            const text = "{s} has no field '{s}'; its items are '.x', '.y', '.z' and '.w', and '.xy' gives two of them";
+            return .err(self.fail(span, text, .{ try(.ok) self.text_of(base.type), name }));
+        }
+        if index.* >= vector.len {
+            return .err(self.fail(span, "{s} has {d} item(s), so there is no '.{c}'", .{ try(.ok) self.text_of(base.type), vector.len, c }));
+        }
+    }
+    const known = base.constant();
+    if indexes.len == 1 {
+        if const .some(whole) = known { return self.constant(span, vector.child, whole.item(indexes[0])); }
+        return self.node(span, vector.child, .index(.{ .base = base, .index = try(.ok) size_constant(self, span, indexes[0]) }));
+    }
+    const t = try(.ok) self.derive(.vector(.{ .len = indexes.len, .child = vector.child }));
+    const .some(whole) = known else { return self.node(span, t, .parts(.{ .base = base, .indexes = indexes })); };
+    const items = try(.ok) self.gpa.alloc(Value, indexes.len);
+    for *item, index in items, indexes { item.* = whole.item(index); }
+    return self.constant(span, t, .aggregate(items));
 };
 
 const size_constant = fn(self: *Checker, span: Span, value: u64) Checked(*Node) {
@@ -339,20 +374,23 @@ pub const check_index = fn(self: *Checker, span: Span, base_source: *const ast.E
     var base = try(.ok) self.check_expr(base_source, .none);
     const through = if const .pointer(p) = base.type { p.child } else { base.type };
     if const .container(tuple) = through { if tuple.is_tuple { return check_tuple_index(self, span, base, tuple, index_source); } }
-    if base.type != .many_pointer { base = try(.ok) self.items_of(base); }
+    if through == .vector {
+        if base.type == .pointer { base = try(.ok) self.deref(base.span, base); }
+    } else if base.type != .many_pointer {
+        base = try(.ok) self.items_of(base);
+    }
     const index = try(.ok) self.check_as(index_source, self.usize_type);
     if base.type == .noreturn || index.type == .noreturn { return self.sequence(span, base, index); }
     const child = switch base.type {
         .many_pointer(p) => return self.node(span, p.child, .index(.{ .base = base, .index = index })),
         .slice(p) => p.child,
-        .array(array) => array.child,
+        .array(array) | .vector(array) => array.child,
         _ => @panic("only these have items"),
     };
     const known = base.constant();
-    const len: ?u64 = if const .array(array) = base.type { .some(array.len) } else if const .some(.slice(slice)) = known {
-        .some(slice.len)
-    } else {
-        .none
+    const len: ?u64 = switch base.type {
+        .array(array) | .vector(array) => .some(array.len),
+        _ => if const .some(.slice(slice)) = known { .some(slice.len) } else { .none },
     };
     if const .constant(.int(i)) = index.kind {
         if const .some(limit) = len {

@@ -142,6 +142,8 @@ pub const Stored = union(enum) {
     bool,
     pointer,
     slice,
+    // In memory, a `bool` in one of these is a byte too.
+    vector: *const Type.Array,
     // An address, where it is.
     memory,
 };
@@ -154,6 +156,7 @@ pub const stored = fn(t: Type) Stored {
         .pointer(_) | .many_pointer(_) | .function(_) => .pointer,
         .slice(_) => .slice,
         .array(_) => .memory,
+        .vector(vector) => .vector(vector),
         .container(container) => {
             if container.kind == .@"enum" { return .int(container.tag); }
             if const .some(int) = container.backing { return .int(int); }
@@ -264,8 +267,28 @@ pub const Generator = struct {
             .pointer => self.pointer,
             .nothing => self.nothing,
             .slice => try(.ok) self.module.type_of(.fields(.{ .types = &.{ self.pointer, self.size } })),
+            .vector(vector) => try(.ok) self.vector_type(vector.len, try(.ok) self.value_type(vector.child)),
             .memory => @panic("this is always in memory"),
         });
+    };
+
+    pub const vector_type = fn(self: *Generator, len: u64, item: module_.Type) Result(module_.Type) {
+        return self.module.type_of(.vector(.{ .len = len, .item = item }));
+    };
+
+    // The type of a value while it is in memory.
+    pub const memory_type = fn(self: *Generator, t: Type) Result(module_.Type) {
+        if t == .bool { return .ok(self.byte); }
+        if const .vector(vector) = t { return self.vector_type(vector.len, try(.ok) self.memory_type(vector.child)); }
+        return self.value_type(t);
+    };
+
+    // The same constant everywhere, for type `t`. If that isn't a vector, it is only `one`.
+    pub const everywhere = fn(self: *Generator, t: Type, one: Ref) Result(Ref) {
+        const .vector(vector) = t else { return .ok(one); };
+        const items = try(.ok) self.gpa.alloc(Ref, @cast(usize, vector.len));
+        for *item in items { item.* = one; }
+        return self.module.parts(try(.ok) self.value_type(t), items);
     };
 
     // Something of this size, whatever is in it.
@@ -428,7 +451,7 @@ pub const Generator = struct {
         }
     };
 
-    // A number or an address.
+    // A number, a vector or an address.
     const single = fn(self: *Generator, t: Type, value: Value) Result(Ref) {
         const m = &self.module;
         switch stored(t) {
@@ -440,6 +463,12 @@ pub const Generator = struct {
                 return m.float(try(.ok) self.value_type(t), pattern);
             },
             .pointer => return self.address(t, value),
+            .vector(vector) => {
+                if value == .undefined_ { return m.undefined_(try(.ok) self.value_type(t)); }
+                const items = try(.ok) self.gpa.alloc(Ref, @cast(usize, vector.len));
+                for *item, i in items, 0.. { item.* = try(.ok) self.single(vector.child, value.item(i)); }
+                return m.parts(try(.ok) self.value_type(t), items);
+            },
             .nothing | .slice | .memory => @panic("this isn't a single value"),
         }
     };
@@ -514,7 +543,7 @@ pub const Generator = struct {
                 };
                 return self.join(&parts, size);
             },
-            .memory => {},
+            .vector(_) | .memory => {},
         }
         var parts: ArrayList(Constant) = .empty;
         // How much of it is in `parts`.
@@ -525,7 +554,7 @@ pub const Generator = struct {
                 return .ok(.{ .type = try(.ok) self.bytes_type(bytes.len), .ref = try(.ok) self.module.text(bytes) });
             },
             .repeat(repeat) => {
-                const .array(array) = t else { @panic("expected an array type"); };
+                const .some(array) = t.items() else { @panic("expected an array or a vector"); };
                 const one = try(.ok) self.stored_constant(array.child, repeat.item.*);
                 if repeat.count == 0 || self.module.is_zero(one.ref) { return self.zeros(size); }
                 for _ in 0..repeat.count { try(.ok) parts.append(self.gpa, one); }
@@ -533,12 +562,12 @@ pub const Generator = struct {
             .aggregate(items) => {
                 for item, i in items, 0.. {
                     const child = switch t {
-                        .array(array) => array.child,
+                        .array(array) | .vector(array) => array.child,
                         .container(container) => container.fields[i].type,
-                        _ => @panic("only arrays and structs have parts"),
+                        _ => @panic("only arrays, vectors and structs have parts"),
                     };
                     if child == .void { continue; }
-                    if t != .array { try(.ok) self.pad(&parts, &done, try(.ok) self.layouts.offset_of(t, @cast(u32, i))); }
+                    if t.items() == .none { try(.ok) self.pad(&parts, &done, try(.ok) self.layouts.offset_of(t, @cast(u32, i))); }
                     try(.ok) parts.append(self.gpa, try(.ok) self.stored_constant(child, item));
                     done += (try(.ok) self.layouts.of(child)).size;
                 }

@@ -216,7 +216,8 @@ const Generator = struct {
                 try(.ok) self.add_type(text, t);
                 return .ok(text);
             },
-            .array(array) => {
+            // They are stored the same way.
+            .array(array) | .vector(array) => {
                 const text = try(.ok) self.format("array{d}_{s}", .{ array.len, try(.ok) self.identifier(try(.ok) self.c_type(array.child)) });
                 try(.ok) self.add_type(text, t);
                 return .ok(text);
@@ -251,7 +252,7 @@ const Generator = struct {
     // Writes the struct for a type, after the ones it contains.
     const define = fn(self: *Generator, t: Type) Result(void) {
         switch t {
-            .slice(_) | .array(_) => {},
+            .slice(_) | .array(_) | .vector(_) => {},
             .container(container) => {
                 if container.kind == .@"enum" || container.backing != .none || t.is_nullable() { return .ok; }
             },
@@ -269,7 +270,7 @@ const Generator = struct {
                 const child = try(.ok) self.c_type(p.child);
                 body.print("    {s} *ptr;\n    uint64_t len;\n", .{child});
             },
-            .array(array) => {
+            .array(array) | .vector(array) => {
                 try(.ok) self.define(array.child);
                 // C has no arrays of length 0.
                 body.print("    {s} items[{d}];\n", .{ try(.ok) self.c_type(array.child), if array.len == 0 { 1 } else { array.len } });
@@ -344,7 +345,7 @@ const Generator = struct {
             .slice(slice) => return self.slice_initializer(t, slice),
             .bytes(bytes) => return .ok(if bytes.len == 0 { "{ 0 }" } else { try(.ok) self.format("{{ {s} }}", .{try(.ok) quoted(self.gpa, bytes)}) }),
             .repeat(repeat) => {
-                const .array(array) = t else { @panic("expected an array type"); };
+                const .some(array) = t.items() else { @panic("expected an array or a vector"); };
                 if array.len == 0 || is_zero(value) { return .ok("{ 0 }"); }
                 return self.format("{{ {{ [0 ... {d}] = {s} }} }}", .{ array.len - 1, try(.ok) self.initializer(array.child, repeat.item.*) });
             },
@@ -385,7 +386,7 @@ const Generator = struct {
         if items.len == 0 { return .ok("{ 0 }"); }
         var text: Text = .{ .gpa = self.gpa };
         switch t {
-            .array(array) => {
+            .array(array) | .vector(array) => {
                 text.add("{ { ");
                 for item in items { text.print("{s}, ", .{try(.ok) self.initializer(array.child, item)}); }
                 text.add("} }");
@@ -397,7 +398,7 @@ const Generator = struct {
                 }
                 text.add("}");
             },
-            _ => @panic("only arrays and structs have parts"),
+            _ => @panic("only arrays, vectors and structs have parts"),
         }
         return text.bytes();
     };
@@ -405,7 +406,7 @@ const Generator = struct {
     // C can hold it without braces.
     const is_scalar = fn(self: *const Generator, t: Type) bool {
         return switch t {
-            .slice(_) | .array(_) => false,
+            .slice(_) | .array(_) | .vector(_) => false,
             .container(container) => container.kind == .@"enum" || t.is_nullable() || t.backing() != .none,
             _ => true,
         };
@@ -415,7 +416,7 @@ const Generator = struct {
     const literal = fn(self: *Generator, t: Type, value: Value) Result([]const u8) {
         if t.backing() != .none { return self.initializer(t, value); }
         const text = switch t {
-            .array(_) => return self.static(t, value),
+            .array(_) | .vector(_) => return self.static(t, value),
             .container(container) => {
                 if container.kind == .@"enum" { return self.initializer(t, value); }
                 if t.is_nullable() { return self.format("(({s}){s})", .{ try(.ok) self.c_type(t), try(.ok) self.initializer(t, value) }); }
@@ -631,6 +632,7 @@ const Writer = struct {
         return .ok(switch self.type_of(i.base) {
             .slice(_) => try(.ok) self.format("{s}.ptr[{s}]", .{ try(.ok) self.value(i.base), index }),
             .many_pointer(_) => try(.ok) self.format("{s}[{s}]", .{ try(.ok) self.value(i.base), index }),
+            .vector(_) => try(.ok) self.format("{s}.items[{s}]", .{ try(.ok) self.value(i.base), index }),
             _ => try(.ok) self.format("{s}[{s}]", .{ try(.ok) self.target_field(i.base, "items"), index }),
         });
     };
@@ -669,7 +671,7 @@ const Writer = struct {
                 self.undefine(step.type, name);
             },
             .splat(one) => {
-                const .array(array) = step.type else { @panic("only arrays are filled"); };
+                const .some(array) = step.type.items() else { @panic("only arrays and vectors are filled"); };
                 try(.ok) self.declare(step.type, try(.ok) self.format("t{d}", .{n}));
                 self.line("for (uint64_t i = 0; i < {d}; i++) t{d}.items[i] = {s};", .{ array.len, n, try(.ok) self.value(one) });
             },
@@ -882,14 +884,15 @@ const Writer = struct {
     const make = fn(self: *Writer, t: Type, parts: []const Ref) Result([]const u8) {
         var text: Text = .{ .gpa = self.g.gpa };
         text.print("({s}){{ ", .{try(.ok) self.g.c_type(t)});
-        if t == .array { text.add("{ "); }
+        const has_items = t.items() != .none;
+        if has_items { text.add("{ "); }
         // An empty one still has something in it in C.
         if parts.len == 0 { text.add("0 "); }
         for part, i in parts, 0.. {
-            if t != .array { text.print(".{s} = ", .{try(.ok) self.member(t, @cast(u32, i))}); }
+            if !has_items { text.print(".{s} = ", .{try(.ok) self.member(t, @cast(u32, i))}); }
             text.print("{s}, ", .{try(.ok) self.value(part)});
         }
-        text.add(if t == .array { "} }" } else { "}" });
+        text.add(if has_items { "} }" } else { "}" });
         return text.bytes();
     };
 

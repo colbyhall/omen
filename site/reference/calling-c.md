@@ -84,8 +84,8 @@ Code in C needs a C compiler, such as `clang`. An Omen program without any doesn
 | a number made of flags | `packed struct(u32)`, or the number |
 | `int (*f)(int)` | `fn(i32) i32`, or `?fn(i32) i32` if it can be `NULL` |
 
-- C can't take slices, arrays, unions or other options by themselves. For a slice, pass its `ptr` and its `len`. For an array called `a`, that's `a[0..].ptr`.
-- Structs are [stored like in C](#in-memory), with the fields in the same order. An array is fine in a struct.
+- C can't take slices, arrays, vectors, unions or other options by themselves. For a slice, pass its `ptr` and its `len`. For an array called `a`, that's `a[0..].ptr`.
+- Structs are [stored like in C](#in-memory), with the fields in the same order. An array or a [vector](#vectors) is fine in a struct.
 - A pointer without a `?` promises that it's never `NULL`, and nobody checks that.
 
 ## Text for C

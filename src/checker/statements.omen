@@ -3,6 +3,7 @@
 const std = @import("std");
 const ast = @import("../ast.omen");
 const checker = @import("../checker.omen");
+const expressions = @import("expressions.omen");
 const operators = @import("operators.omen");
 const patterns = @import("patterns.omen");
 const typed = @import("../typed.omen");
@@ -357,7 +358,10 @@ const check_assign = fn(
     }
     switch patterns.place_of(target) {
         .variable => if target.kind == .bits { return assign_bits(self, span, op, target, value_source, out); },
-        .none => return .err(self.fail(target.span, "this can't be assigned to", .{})),
+        .none => {
+            const text = if target.kind == .parts { "only one item of a vector can be assigned at a time" } else { "this can't be assigned to" };
+            return .err(self.fail(target.span, "{s}", .{text}));
+        },
         .fixed => {
             if name.len == 0 { return .err(self.fail(target.span, "this can't be changed, because it is 'const'", .{})); }
             return .err(self.fail(target.span, "'{s}' can't be changed; only a 'var' can", .{name}));
@@ -365,7 +369,8 @@ const check_assign = fn(
     }
     const value = if const .some(plain) = compound_operator(op) {
         try(.ok) self.needs_value(value_source);
-        const right = try(.ok) self.check_expr(value_source, if operators.is_shift(plain) { .none } else { .some(target.type) });
+        const hint: ?Type = if operators.is_shift(plain) && target.type != .vector { .none } else { .some(target.type) };
+        const right = try(.ok) self.check_expr(value_source, expressions.vector_hint(value_source, hint));
         if target.kind != .local && target.kind != .global { target = try(.ok) fixed_target(self, target, out); }
         const current = try(.ok) self.node(target.span, target.type, target.kind);
         try(.ok) self.coerce(try(.ok) self.arithmetic(span, plain, current, right), target.type)

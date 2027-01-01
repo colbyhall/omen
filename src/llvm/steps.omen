@@ -28,6 +28,7 @@ const Span = @import("../ast.omen").Span;
 const Step = ir.Step;
 const Type = typed.Type;
 const has_enum = @import("../lower.omen").has_enum;
+const is_whole = @import("../lower.omen").is_whole;
 const number_of = @import("../layout.omen").number_of;
 const stored = llvm.stored;
 
@@ -174,6 +175,19 @@ pub const Writer = struct {
             .nothing => .nothing,
             .int(_) | .float(_) | .pointer => .one(self.f.load(try(.ok) self.g.value_type(t), at, alignment)),
             .bool => .one(self.f.cast(.truncate, self.f.load(self.g.byte, at, 1), self.g.bit)),
+            .vector(vector) => {
+                if !is_whole(vector.len) {
+                    const item = try(.ok) self.g.memory_type(vector.child);
+                    const size = (try(.ok) self.layout(vector.child)).size;
+                    var whole = try(.ok) self.g.module.undefined_(try(.ok) self.g.memory_type(t));
+                    for i in 0..vector.len {
+                        whole = self.f.with_item(whole, self.f.load(item, try(.ok) self.moved(at, i * size), size), try(.ok) self.g.number(i));
+                    }
+                    return .ok(.one(if vector.child == .bool { self.f.cast(.truncate, whole, try(.ok) self.g.value_type(t)) } else { whole }));
+                }
+                const given = self.f.load(try(.ok) self.g.memory_type(t), at, alignment);
+                .one(if vector.child == .bool { self.f.cast(.truncate, given, try(.ok) self.g.value_type(t)) } else { given })
+            },
             .slice => {
                 const ptr = self.f.load(self.g.pointer, at, 8);
                 .slice(.{ .ptr = ptr, .len = self.f.load(self.g.size, try(.ok) self.moved(at, 8), 8) })
@@ -192,6 +206,16 @@ pub const Writer = struct {
             .nothing => {},
             .int(_) | .float(_) | .pointer => self.f.store(single(held), at, needed.alignment),
             .bool => self.f.store(self.f.cast(.extend, single(held), self.g.byte), at, 1),
+            .vector(vector) => {
+                const known = single(held);
+                const given = if vector.child == .bool { self.f.cast(.extend, known, try(.ok) self.g.memory_type(t)) } else { known };
+                if !is_whole(vector.len) {
+                    const size = (try(.ok) self.layout(vector.child)).size;
+                    for i in 0..vector.len { self.f.store(self.f.item(given, try(.ok) self.g.number(i)), try(.ok) self.moved(at, i * size), size); }
+                    return .ok;
+                }
+                self.f.store(given, at, needed.alignment);
+            },
             .slice => {
                 const .slice(slice) = held else { @panic("expected a slice"); };
                 self.f.store(slice.ptr, at, 8);
@@ -551,6 +575,7 @@ pub const Writer = struct {
                 return .ok(.one(try(.ok) self.moved(try(.ok) self.one(m.base), try(.ok) g.layouts.offset_of(whole, m.index))));
             },
             .item_at(i) | .item(i) => {
+                if self.type_of(i.base) == .vector { return .ok(.one(f.item(try(.ok) self.one(i.base), try(.ok) self.one(i.index)))); }
                 const start = if self.type_of(i.base) == .slice { (try(.ok) self.slice_of(i.base)).ptr } else { try(.ok) self.one(i.base) };
                 if step.kind == .item { return self.load(t, try(.ok) self.item_at(start, t, try(.ok) self.one(i.index))); }
                 return .ok(.one(try(.ok) self.item_at(start, pointee(t), try(.ok) self.one(i.index))));
@@ -591,11 +616,11 @@ pub const Writer = struct {
                 return .ok(.slice(.{ .ptr = try(.ok) self.item_at(base, pointee(t), start), .len = f.binary(.sub, try(.ok) self.one(s.end), start) }));
             },
             .math(m) => return .ok(.one(try(.ok) self.math(step, m.op, m.left, m.right))),
-            .compare(c) => return .ok(.one(self.compare(c.op, self.type_of(c.left), try(.ok) self.one(c.left), try(.ok) self.one(c.right)))),
-            .not(operand) => return .ok(.one(f.binary(.one, try(.ok) self.one(operand), try(.ok) g.module.int(g.bit, 1)))),
+            .compare(c) => return .ok(.one(self.compare(c.op, self.type_of(c.left).one(), try(.ok) self.one(c.left), try(.ok) self.one(c.right)))),
+            .not(operand) => return .ok(.one(f.binary(.one, try(.ok) self.one(operand), try(.ok) g.everywhere(t, try(.ok) g.module.int(g.bit, 1))))),
             .bit_not(operand) => {
-                const all = try(.ok) g.module.int(try(.ok) g.value_type(t), 0 -% @cast(u128, 1));
-                return .ok(.one(f.binary(.one, try(.ok) self.one(operand), all)));
+                const all = try(.ok) g.module.int(try(.ok) g.value_type(t.one()), 0 -% @cast(u128, 1));
+                return .ok(.one(f.binary(.one, try(.ok) self.one(operand), try(.ok) g.everywhere(t, all))));
             },
             .negate(operand) => return .ok(.one(f.negate(try(.ok) self.one(operand)))),
             .widen(operand) | .truncate(operand) | .ptr_cast(operand) => {
@@ -619,6 +644,7 @@ pub const Writer = struct {
             .int(int) => .one(try(.ok) m.int(try(.ok) self.g.int_type(int), pattern)),
             .float(bits) => .one(try(.ok) m.float(try(.ok) self.g.value_type(t), if bits == 32 { 0xaaaaaaaa } else { 0xaaaaaaaaaaaaaaaa })),
             .bool => .one(try(.ok) m.int(self.g.bit, 1)),
+            .vector(vector) => .one(try(.ok) self.g.everywhere(t, single(try(.ok) self.undefined_value(vector.child)))),
             .pointer => .one(try(.ok) address(self)),
             .slice => .slice(.{ .ptr = try(.ok) address(self), .len = try(.ok) self.g.number(0xaaaaaaaaaaaaaaaa) }),
             .memory => {
@@ -635,6 +661,11 @@ pub const Writer = struct {
     };
 
     const make = fn(self: *Writer, t: Type, parts: []const ir.Ref) Result(Ref) {
+        if t == .vector {
+            var whole = try(.ok) self.g.module.undefined_(try(.ok) self.g.value_type(t));
+            for part, i in parts, 0.. { whole = self.f.with_item(whole, try(.ok) self.one(part), try(.ok) self.g.number(i)); }
+            return .ok(whole);
+        }
         const at = try(.ok) self.room(t, "");
         for part, i in parts, 0.. {
             const child = self.type_of(part);
@@ -647,7 +678,13 @@ pub const Writer = struct {
     const splat = fn(self: *Writer, t: Type, item: ir.Ref) Result(Ref) {
         const f = self.f;
         const g = self.g;
-        const .array(array) = t else { @panic("only arrays are filled"); };
+        if const .vector(vector) = t {
+            const one_item = try(.ok) self.one(item);
+            var whole = try(.ok) g.module.undefined_(try(.ok) g.value_type(t));
+            for i in 0..vector.len { whole = f.with_item(whole, one_item, try(.ok) g.number(i)); }
+            return .ok(whole);
+        }
+        const .array(array) = t else { @panic("only arrays and vectors are filled"); };
         const at = try(.ok) self.room(t, "");
         const held = try(.ok) self.value(item);
         const needed = try(.ok) self.layout(t);
@@ -679,6 +716,7 @@ pub const Writer = struct {
         return .ok(at);
     };
 
+    // For vectors, `t` is the type of an item.
     const compare = fn(self: *Writer, op: Step.Compare, t: Type, left: Ref, right: Ref) Ref {
         const is_signed = if const .int(int) = stored(t) { int.is_signed } else { false };
         const chosen: function.Compare = if t == .float {
@@ -709,7 +747,9 @@ pub const Writer = struct {
         const f = self.f;
         const left = try(.ok) self.one(left_ref);
         const right = try(.ok) self.one(right_ref);
-        if step.type == .float {
+        const t = step.type.one();
+        const len: ?u64 = if const .vector(vector) = step.type { .some(vector.len) } else { .none };
+        if t == .float {
             return .ok(f.binary(switch op {
                 .add => .add,
                 .sub => .sub,
@@ -720,7 +760,7 @@ pub const Writer = struct {
             }, left, right));
         }
         if op == .mul || op == .mul_wrap || op == .mul_saturate {
-            if const .int(whole) = stored(step.type) { if whole.bits == 128 { self.g.multiplies_wide = true; } }
+            if const .int(whole) = stored(t) { if whole.bits == 128 { self.g.multiplies_wide = true; } }
         }
         const always: ?function.Binary = switch op {
             .both => .some(.both),
@@ -732,24 +772,24 @@ pub const Writer = struct {
             _ => .none,
         };
         if const .some(known) = always { return .ok(f.binary(known, left, right)); }
-        const .int(int) = stored(step.type) else { @panic("expected a whole number"); };
+        const .int(int) = stored(t) else { @panic("expected a whole number"); };
         switch op {
             .add | .sub | .mul => {
-                const result = try(.ok) checked.math(self.g, f, op, int, left, right);
+                const result = try(.ok) checked.math(self.g, f, op, int, len, left, right);
                 try(.ok) self.check_text(try(.ok) self.is_not(result.is_wrong), "integer overflow", step.span);
                 return .ok(result.value);
             },
             .div | .rem => return self.divide(step, op, int, left, right),
             .shift_left | .shift_right => return self.shift(step, op, int, left, right, self.type_of(right_ref)),
             .add_saturate | .sub_saturate => {
-                const t = try(.ok) self.g.int_type(int);
+                const known_type = try(.ok) self.g.value_type(step.type);
                 const what = if op == .add_saturate { "add" } else { "sub" };
-                const name = try(.ok) std.fmt.alloc(self.g.gpa, "llvm.{s}{s}.sat.i{d}", .{ sign_letter(int), what, int.bits });
-                const known = try(.ok) self.g.intrinsic(name, t, &.{ t, t });
+                const name = try(.ok) std.fmt.alloc(self.g.gpa, "llvm.{s}{s}.sat.{s}", .{ sign_letter(int), what, try(.ok) checked.suffix(self.g, int.bits, len) });
+                const known = try(.ok) self.g.intrinsic(name, known_type, &.{ known_type, known_type });
                 return f.call(known.type, known.ref, &.{ left, right }, .none);
             },
             .mul_saturate => {
-                const result = try(.ok) checked.math(self.g, f, .mul, int, left, right);
+                const result = try(.ok) checked.math(self.g, f, .mul, int, .none, left, right);
                 const zero = try(.ok) self.number(int, .zero);
                 var limit = try(.ok) self.number(int, int.max());
                 if int.is_signed {

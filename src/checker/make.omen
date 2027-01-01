@@ -210,7 +210,7 @@ pub const type_info_of = fn(self: *Checker, span: Span, t: Type) Checked(Value) 
             variant(self, info, "function", &.{ try(.ok) slice(self, .type, params), .type(signature.return_type) })
         },
         .pointer(p) | .slice(p) | .many_pointer(p) => variant(self, info, @tagName(t), &.{ .bool(p.is_const), .type(p.child) }),
-        .array(array) => variant(self, info, "array", &.{ .int(.of(array.len)), .type(array.child) }),
+        .array(array) | .vector(array) => variant(self, info, @tagName(t), &.{ .int(.of(array.len)), .type(array.child) }),
         .container(container) => container_info(self, span, info, container),
     };
 };

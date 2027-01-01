@@ -151,7 +151,7 @@ tests/bare/wrong/data.omen:55:45: error: *u8 can't be compared like this
 tests/bare/wrong/data.omen:56:28: error: '@splat' needs to know what it fills, as in 'const a: [4]u8 = @splat(0)'
     const f1 = fn() void { _ = @splat(1); };
                                ^^^^^^^^^
-tests/bare/wrong/data.omen:57:39: error: '@splat' fills an array, but this should be i32
+tests/bare/wrong/data.omen:57:39: error: '@splat' fills an array or a vector, but this should be i32
     const f2 = fn() void { const x: i32 = @splat(1); };
                                           ^^^^^^^^^
 tests/bare/wrong/data.omen:58:43: error: *const u8 can't change what it points to, but *u32 could

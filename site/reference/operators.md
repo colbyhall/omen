@@ -27,7 +27,7 @@ The ones at the top go first. Those in the same row go from left to right.
 
 ## Arithmetic
 
-`+` `-` `*` `/` and `%` work on two numbers. If their types aren't the same, one has to [convert by itself](#what-converts-by-itself), and the result has the larger type.
+`+` `-` `*` `/` and `%` work on two numbers. If their types aren't the same, one has to [convert by itself](#what-converts-by-itself), and the result has the larger type. They also work on [vectors](#vectors), for all items at once.
 
 ```omen
 const std = @import("std");
@@ -121,6 +121,7 @@ A comparison gives a `bool`. What works depends on the type:
 | types | yes | no |
 | unions and optionals | only which variant: `x == .some` | no |
 | structs, arrays, slices | no | no |
+| vectors | yes, with a `bool` for each item | the same, for numbers |
 
 ```omen
 const std = @import("std");

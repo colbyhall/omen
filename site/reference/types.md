@@ -21,6 +21,7 @@ And these are made from other types:
 | Type | What it holds |
 |---|---|
 | `[4]T` | four `T` in a row |
+| `@Vector(4, T)` | four numbers that are calculated with at once |
 | `[]T` | where some `T` start, and how many there are |
 | `*T` | where one `T` is |
 | `[*]T` | where some `T` start, but not how many |
@@ -108,6 +109,59 @@ const main = fn() void {
 - Both have a `len`. A slice also has a `ptr`, which is a `[*]T`.
 - An index that's out of range stops the program.
 - A text is a `[]const u8`, in UTF-8. Its `len` is the number of bytes, so `"é".len` is 2.
+
+## Vectors
+
+A vector is a few numbers that belong together, such as a place, a speed or a color. Operators work on all of them at once. `@Vector(3, f32)` has three `f32`, and `std.math` calls it `Vec3`.
+
+```omen
+const std = @import("std");
+const math = std.math;
+const Vec3 = math.Vec3;
+
+const main = fn() void {
+    var place: Vec3 = .{ 1, 2, 3 };
+    const speed: Vec3 = .{ 0, 10, 0 };
+    place += speed * 0.5;
+    place.x = -1;
+    std.io.print("{any} {any} {d}\n", .{ place, place.zy, math.dot(place, speed) });
+};
+```
+
+```output
+.{ -1, 7, 3 } .{ 3, 7 } 70
+```
+
+- **Items:** `.x`, `.y`, `.z` and `.w` are the first four. `v[i]` works for all of them, and stops the program if there is no such item. `v.len` is how many there are.
+- **Several items:** up to four letters make a new vector, in any order, like `v.zyx` or `v.xxy`. You can only assign one item at a time, so `v.xy = …` is an error.
+- **Operators:** `+` `-` `*` `/` `%`, and for integers also those for bits and the forms with `%` and `|`. Each item is calculated on its own, and has to fit as usual.
+- **Two vectors** need the same length and the same type of items. To convert one, use `@cast(@Vector(3, f64), v)`.
+- **A plain number** next to an operator counts for every item, as in `v * 2.0` or `1.0 - v`. Anywhere else, write `@splat(1.0)`.
+
+Comparing gives a vector of `bool`, with an answer for each item. An `if` needs a single one, which `math.all` makes of it. `!`, `&` and `|` work on those vectors.
+
+```omen
+const std = @import("std");
+const math = std.math;
+
+const main = fn() void {
+    const numbers: @Vector(4, i32) = .{ 3, -1, 4, -5 };
+    const is_negative = numbers < 0;
+    std.io.print("{any}\n", .{is_negative});
+    std.io.print("{any}\n", .{math.select(is_negative, -numbers, numbers)});
+    if math.all(numbers > -10) { std.io.print("none is that small\n", .{}); }
+};
+```
+
+```output
+.{ false, true, false, true }
+.{ 3, 1, 4, 5 }
+none is that small
+```
+
+`std.math` also has `cross`, `sum`, `min`, `max` and `join`, and [matrices](../std/std.math.Matrix/) to turn and move vectors.
+
+Programs made with LLVM use the instructions of the processor for several numbers at once. Those exist for 2, 4, 8 or 16 items, so these lengths are the fastest.
 
 ## Pointers
 
@@ -288,7 +342,7 @@ Everything is stored the way C does it, so your types work with code in C. `@siz
 | `bool` | one byte |
 | pointers, functions | 8 bytes, and 4 on the web |
 | `[]T` | a pointer and then a `usize` |
-| `[4]T` | the items, with nothing between them |
+| `[4]T`, `@Vector(4, T)` | the items, with nothing between them |
 | `struct` | the fields in the order that you wrote them |
 | `packed struct(u16)`, `enum(u16)` | like a `u16` |
 | `union(enum)` | the number of the variant, and then space for the largest one |

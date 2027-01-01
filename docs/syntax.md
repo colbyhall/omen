@@ -552,7 +552,7 @@ Array literals take their type from the name. `_` counts the items. There is no
 const inputs: [_][]const u8 = .{ "1 + 2", "3 * 4" };
 ```
 
-`@splat(x)` fills an array with one value, which is worked out once. The type has
+`@splat(x)` fills an array or a vector with one value, which is worked out once. The type has
 to be known from where it goes.
 
 ```zig
@@ -573,6 +573,34 @@ This looks at what is written in the `return`, also inside structs and variants 
 `.some(&x)`. It doesn't follow variables, so `const p = &x; return p;` isn't noticed.
 While compiling, variables stay for as long as something leads to them, so functions
 that only run then may do it.
+
+### Vectors
+
+`@Vector(3, f32)` is three `f32` that operators work on all at once. The length comes
+first, as in `[3]f32`. `std.math` has `Vec2`, `Vec3` and `Vec4` for `f32`.
+
+```zig
+var place: Vec3 = .{ 1, 2, 3 };
+place += speed * 0.5;
+place.y -= 1;
+const side = place.zx;
+if math.all(place == goal) { … }
+```
+
+- Items are numbers or `bool`, from 1 to 64 of them.
+- `.x`, `.y`, `.z`, `.w` and `v[i]` are one item. Up to four letters give a new vector.
+  There is no `.rgb`, and only one item can be assigned at a time.
+- A plain number next to an operator counts for every item. Anywhere else, such as for an
+  argument, it takes `@splat`. So a number doesn't turn into a vector unseen.
+- Two vectors need the same type. `@cast` converts each item.
+- Integers still stop the program if one item doesn't fit.
+- A comparison gives a vector of `bool`, also with `==`. `math.all` makes one `bool` of it.
+- In memory a vector is the same as an array, so `Vec3` takes 12 bytes. C gets one
+  through a pointer or in a struct.
+- There are no loops over a vector, and no slices of one.
+
+A matrix is a struct in `std.math`, made of columns. `m.apply(v)` is the matrix times a
+vector on its right, and `a.mul(b)` does `b` first. There is no `*` for it.
 
 ### `undefined`
 

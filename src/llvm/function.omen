@@ -27,7 +27,7 @@ pub const Operand = union(enum) {
 pub const Instruction = struct { code: Code, start: u32, end: u32, has_result: bool };
 
 pub const Code = enum(u32) {
-    binary = 2, cast = 3, return_ = 10, branch = 11, switch_ = 12, unreachable_ = 15, local = 19, load = 20,
+    binary = 2, cast = 3, item = 6, with_item = 7, return_ = 10, branch = 11, switch_ = 12, unreachable_ = 15, local = 19, load = 20,
     part = 26, with_part = 27, compare = 28, select = 29, call = 34, address = 43, store = 44, unary = 56,
 };
 
@@ -182,6 +182,13 @@ pub const Function = struct {
 
     pub const with_part = fn(self: *Function, whole: Ref, value: Ref, index: u32) Ref {
         return self.add(.with_part, &.{ .value(whole), .value(value), .number(index) });
+    };
+
+    // An item of a vector.
+    pub const item = fn(self: *Function, vector: Ref, index: Ref) Ref { return self.add(.item, &.{ .value(vector), .value(index) }); };
+
+    pub const with_item = fn(self: *Function, vector: Ref, value: Ref, index: Ref) Ref {
+        return self.add(.with_item, &.{ .value(vector), .value(value), .value(index) });
     };
 
     // `t` is the type of the function, which has a result.

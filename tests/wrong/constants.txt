@@ -22,7 +22,7 @@ tests/wrong/constants.omen:11:82: error: an enum converts to and from whole numb
 tests/wrong/constants.omen:12:63: error: '@splat' needs to know what it fills, as in 'const a: [4]u8 = @splat(0)'
     const f8 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x = @splat(0); };
                                                                   ^^^^^^^^^
-tests/wrong/constants.omen:13:75: error: '@splat' fills an array, but this should be []const u8
+tests/wrong/constants.omen:13:75: error: '@splat' fills an array or a vector, but this should be []const u8
     const f9 = fn(a: i32, b: u8, c: bool, d: f64) i32 { const x: []const u8 = @splat(0); };
                                                                               ^^^^^^^^^
 tests/wrong/constants.omen:14:78: error: 300 doesn't fit in u8

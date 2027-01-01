@@ -1,0 +1,44 @@
+// Vectors that are used in a way that doesn't work.
+const Vec3 = @Vector(3, f32);
+const Mask = @Vector(3, bool);
+const V2 = @Vector(2, f32);
+
+const a1 = fn(v: Vec3) f32 { return v.q; };
+const a2 = fn(v: V2) f32 { return v.z; };
+const a3 = fn(v: Vec3) V2 { return v + 1.0; };
+const a4 = fn(v: Vec3, w: V2) Vec3 { return v + w; };
+const a6 = fn(v: @Vector(2, i32)) @Vector(2, i32) { return v / .{ 1, 0 }; };
+const a7 = fn(v: Vec3) Vec3 { return v & v; };
+const a8 = fn(v: Mask) Mask { return v + v; };
+const a9 = fn(v: Mask) Mask { return v < v; };
+const b1 = fn(v: Vec3) void { if v == v { } };
+const b2 = fn(v: Vec3) Vec3 { var c = v; c.xy = .{ 1, 2 }; return c; };
+const b3 = fn(v: Vec3) Vec3 { v.x = 1; return v; };
+const b4 = fn() Vec3 { return 1.0; };
+const b5 = fn() Vec3 { return .{ 1, 2 }; };
+const b6 = fn() Vec3 { return .{ .x = 1, .y = 2, .z = 3 }; };
+const b7 = fn(v: Vec3) f32 { return v[3]; };
+const b8 = @Vector(0, f32);
+const b9 = @Vector(65, f32);
+const c1 = @Vector(3, []const u8);
+const c2 = @Vector(3, void);
+const c3 = fn(v: Vec3) void { for x in v { _ = x; } };
+const c4 = extern fn(v: Vec3) void;
+const c5 = export fn(v: Vec3) void { _ = v; };
+const c6 = fn(v: Vec3, x: f64) Vec3 { return v * x; };
+const c7 = fn(v: Vec3) @Vector(3, f64) { return v; };
+const c8 = fn(v: Vec3) @Vector(4, f64) { return @cast(@Vector(4, f64), v); };
+const c9 = fn(v: @Vector(2, u32)) @Vector(2, u32) { return -v; };
+const d1 = fn(v: @Vector(2, u8)) @Vector(2, u8) { return v << 8; };
+const d2 = fn(v: @Vector(2, u8)) @Vector(2, u8) { return v + 256; };
+const d3 = fn(v: Vec3) Vec3 { return ~v; };
+const d4 = fn(v: Vec3) Vec3 { return !v; };
+const d5 = fn(v: Vec3) f32 { return v.xyzxy.x; };
+const d6 = fn(v: Vec3) Vec3 { return 1 << v; };
+const d7 = fn(v: Mask) void { _ = v && v; };
+const d8 = fn(v: Vec3) Vec3 { return v + true; };
+const d9 = fn(v: Vec3) []const f32 { return v[0..2]; };
+const e2: @Vector(2, u8) = @cast(@Vector(2, u8), @Vector(2, i32).{ 1, 300 });
+const e3 = fn(v: Vec3) void { switch v { _ => {} } };
+
+const main = fn() void {};

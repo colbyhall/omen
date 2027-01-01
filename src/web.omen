@@ -87,7 +87,7 @@ const new_files = fn() Files { return .{ .gpa = arena.allocator(), .contents = c
 
 const write = fn(files: *const Files, program: typed.Program) Result(Outcome) {
     const gpa = arena.allocator();
-    result = try(.ok) wasm.generate(gpa, try(.ok) lower.program(gpa, program), files);
+    result = try(.ok) wasm.generate(gpa, try(.ok) lower.program(gpa, program, false), files);
     return .ok(.program);
 };
 

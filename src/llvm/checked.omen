@@ -13,15 +13,33 @@ const Result = std.mem.Result;
 // `is_wrong` says whether the value doesn't fit.
 pub const Checked = struct { value: Ref, is_wrong: Ref };
 
-pub const math = fn(g: *Generator, f: *Function, op: Step.Math, int: Int, left: Ref, right: Ref) Result(Checked) {
+// For vectors, `len` is how many numbers each side has.
+pub const math = fn(g: *Generator, f: *Function, op: Step.Math, int: Int, len: ?u64, left: Ref, right: Ref) Result(Checked) {
     if op == .mul && int.is_signed && int.bits == 128 { return multiply_wide(g, f, int, left, right); }
     const what = switch op { .add => "add", .sub => "sub", _ => "mul" };
-    const name = try(.ok) std.fmt.alloc(g.gpa, "llvm.{s}{s}.with.overflow.i{d}", .{ if int.is_signed { "s" } else { "u" }, what, int.bits });
-    const t = try(.ok) g.int_type(int);
-    const both = try(.ok) g.module.type_of(.fields(.{ .types = &.{ t, g.bit } }));
+    const name = try(.ok) std.fmt.alloc(g.gpa, "llvm.{s}{s}.with.overflow.{s}", .{ if int.is_signed { "s" } else { "u" }, what, try(.ok) suffix(g, int.bits, len) });
+    var t = try(.ok) g.int_type(int);
+    var bit = g.bit;
+    if const .some(count) = len {
+        t = try(.ok) g.vector_type(count, t);
+        bit = try(.ok) g.vector_type(count, bit);
+    }
+    const both = try(.ok) g.module.type_of(.fields(.{ .types = &.{ t, bit } }));
     const known = try(.ok) g.intrinsic(name, both, &.{ t, t });
     const result = try(.ok) f.call(known.type, known.ref, &.{ left, right }, .none);
-    return .ok(.{ .value = f.part(result, 0), .is_wrong = f.part(result, 1) });
+    var is_wrong = f.part(result, 1);
+    if len != .none {
+        const any_name = try(.ok) std.fmt.alloc(g.gpa, "llvm.vector.reduce.or.{s}", .{try(.ok) suffix(g, 1, len)});
+        const any_of = try(.ok) g.intrinsic(any_name, g.bit, &.{bit});
+        is_wrong = try(.ok) f.call(any_of.type, any_of.ref, &.{is_wrong}, .none);
+    }
+    return .ok(.{ .value = f.part(result, 0), .is_wrong = is_wrong });
+};
+
+// What the name of one of LLVM's functions ends with: `i32`, or `v4i32` for a vector.
+pub const suffix = fn(g: *Generator, bits: u16, len: ?u64) Result([]const u8) {
+    const .some(count) = len else { return .ok(try(.ok) std.fmt.alloc(g.gpa, "i{d}", .{bits})); };
+    return .ok(try(.ok) std.fmt.alloc(g.gpa, "v{d}i{d}", .{ count, bits }));
 };
 
 // LLVM can call `__muloti4` for this, so it multiplies without the signs.
@@ -33,7 +51,7 @@ const multiply_wide = fn(g: *Generator, f: *Function, int: Int, left: Ref, right
     const is_negative = f.binary(.one, is_left_negative, is_right_negative);
     const a = f.select(is_left_negative, f.binary(.sub, zero, left), left);
     const b = f.select(is_right_negative, f.binary(.sub, zero, right), right);
-    const size = try(.ok) math(g, f, .mul, .{ .is_signed = false, .bits = 128 }, a, b);
+    const size = try(.ok) math(g, f, .mul, .{ .is_signed = false, .bits = 128 }, .none, a, b);
     // There is one more negative number than positive ones.
     const limit = f.binary(.add, try(.ok) g.module.int(t, int.max().to_bits()), f.cast(.extend, is_negative, t));
     return .ok(.{

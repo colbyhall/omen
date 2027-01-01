@@ -50,7 +50,7 @@ pub const run = fn(checker: *Checker, node: *typed.Node) Checked(Value) {
 pub const undefined_of = fn(checker: *Checker, span: Span, t: Type) Checked(Value) {
     switch t {
         .void => return .ok(.void),
-        .array(array) => {
+        .array(array) | .vector(array) => {
             const item = try(.ok) checker.create(try(.ok) undefined_of(checker, span, array.child));
             return .ok(.repeat(.{ .item = item, .count = array.len }));
         },
@@ -107,7 +107,7 @@ const check_result = fn(checker: *Checker, span: Span, t: Type, value: Value, de
             const .any(boxed) = value else { @panic("expected any value"); };
             return check_result(checker, span, boxed.type, boxed.value, depth + 1);
         },
-        .array(array) => switch value {
+        .array(array) | .vector(array) => switch value {
             .aggregate(items) => for item in items { try(.ok) check_result(checker, span, array.child, item, depth + 1); },
             .repeat(repeat) => if repeat.count > 0 {
                 return check_result(checker, span, array.child, repeat.item.*, depth + 1);
@@ -326,6 +326,10 @@ const Interpreter = struct {
 
     const items_at = fn(self: *Interpreter, span: Span, ref: Ref) Checked(Items) {
         const t = self.type_of(ref);
+        if t == .vector {
+            const whole = try(.ok) self.value(ref);
+            return .ok(.{ .array = whole, .start = 0, .len = whole.len() });
+        }
         const .pointer(p) = t else {
             const slice = slice_of(try(.ok) self.value(ref));
             // A `[*]T` doesn't know, but going past the array is wrong.
@@ -487,7 +491,7 @@ const Interpreter = struct {
             },
             .variant(v) => self.set(.variant(.{ .index = v.index, .payload = .some(try(.ok) checker.create(self.any_value(v.payload))) })),
             .splat(one) => {
-                const .array(array) = t else { @panic("only arrays are filled"); };
+                const .some(array) = t.items() else { @panic("only arrays and vectors are filled"); };
                 self.set(.repeat(.{ .item = try(.ok) checker.create(self.any_value(one)), .count = array.len }));
             },
             .slice(s) => {

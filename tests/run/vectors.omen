@@ -1,0 +1,141 @@
+// Operators on whole vectors, their items, and matrices. Everything that `work` does gives
+// the same while compiling.
+const std = @import("std");
+const math = std.math;
+const show = @import("../show.omen").show;
+const Vec3 = math.Vec3;
+const Int4 = @Vector(4, i32);
+const Mask = @Vector(3, bool);
+
+// Keeps the compiler from working out the rest.
+const id = fn(value: any) @TypeOf(value) { var copy = value; return copy; };
+
+const Ball = struct { name: u8, place: Vec3, speed: Vec3, is_on: Mask, id: u16 };
+
+const Results = struct {
+    floats: [12]Vec3,
+    ints: [15]Int4,
+    masks: [6]Mask,
+    ball: Ball,
+    bytes: @Vector(4, u8),
+    wide: @Vector(2, i128),
+    large: @Vector(16, u16),
+    sum: f32,
+};
+
+const work = fn(a: Vec3, b: Vec3, i: Int4, at: usize) Results {
+    var ball: Ball = .{ .name = 1, .place = a, .speed = b * 0.5, .is_on = a < b, .id = 7 };
+    ball.place += ball.speed * 2.0;
+    ball.place.y -= 1.5;
+    ball.place[at] *= 2.0;
+    ball.is_on[at] = !ball.is_on[at];
+    var filled: Vec3 = undefined;
+    filled.x = 1;
+    filled.y = a.z;
+    (&filled).z = 3;
+    const inside = &filled.y;
+    inside.* += 10;
+    var moved = i;
+    moved <<= 2;
+    moved |= 1;
+    moved[at] = 100;
+    var large: @Vector(16, u16) = @splat(3);
+    large[at + 9] = 200;
+    var wide: @Vector(2, i128) = .{ 1 << 100, -3 };
+    wide = wide * 4 + .{ i.x, i.y };
+    wide = wide *% wide +| 1;
+    return .{
+        .floats = .{
+            a + b, a - b * 2.0, 1.0 - a, 10.0 / a, b % a, -a, a.zyx, math.cross(a, b), filled, a.xxy,
+            math.min(a, b), @cast(Vec3, i.xyz),
+        },
+        .ints = .{
+            i * 3 - 1, -i, ~i, i / 2, i % 3, i / .{ 1, 2, 3, 4 }, i << 2 | 1, i >> .{ 0, 1, 2, 3 }, (i ^ 5) & 7,
+            i +% 2147483647, i +| 2147483647, i -| 2147483647, i *| -1000000000, i *% 1000000000, moved,
+        },
+        .masks = .{ a == b, a != a.xxx, a >= 2.0, !(a < b), (a < b) & (a > 1.0) | (a == 1.0), a.xyz <= a.zyx },
+        .ball = ball,
+        .bytes = @cast(@Vector(4, u8), i * i),
+        .wide = wide,
+        .large = large * large + large,
+        .sum = math.sum(a) + math.dot(a, b),
+    };
+};
+
+const calls = fn(count: *u32) Vec3 { count.* += 1; return @splat(@cast(f32, count.*)); };
+
+const choose = fn(is_first: bool, a: Int4) Int4 { return if is_first { a } else { a.wzyx }; };
+
+var outside: @Vector(4, f64) = .{ 1, 2, 3, 4 };
+
+const main = fn() void {
+    const results = work(id(Vec3.{ 1, 2, 3 }), id(Vec3.{ 4, 5, 2.5 }), id(Int4.{ 5, 6, 10, -5 }), id(@cast(usize, 1)));
+    for v in results.floats { show(v); }
+    //== .{ 5, 7, 5.5 }
+    //== .{ -7, -8, -2 }
+    //== .{ 0, -1, -2 }
+    //== .{ 10, 5, 3.3333333 }
+    //== .{ 0, 1, 2.5 }
+    //== .{ -1, -2, -3 }
+    //== .{ 3, 2, 1 }
+    //== .{ -10, 9.5, -3 }
+    //== .{ 1, 13, 3 }
+    //== .{ 1, 1, 2 }
+    //== .{ 1, 2, 2.5 }
+    //== .{ 5, 6, 10 }
+    for v in results.ints { show(v); }
+    //== .{ 14, 17, 29, -16 }
+    //== .{ -5, -6, -10, 5 }
+    //== .{ -6, -7, -11, 4 }
+    //== .{ 2, 3, 5, -2 }
+    //== .{ 2, 0, 1, -2 }
+    //== .{ 5, 3, 3, -1 }
+    //== .{ 21, 25, 41, -19 }
+    //== .{ 5, 3, 2, -1 }
+    //== .{ 0, 3, 7, 6 }
+    //== .{ -2147483644, -2147483643, -2147483639, 2147483642 }
+    //== .{ 2147483647, 2147483647, 2147483647, 2147483642 }
+    //== .{ -2147483642, -2147483641, -2147483637, -2147483648 }
+    //== .{ -2147483648, -2147483648, -2147483648, 2147483647 }
+    //== .{ 705032704, 1705032704, 1410065408, -705032704 }
+    //== .{ 21, 100, 41, -19 }
+    for v in results.masks { show(v); }
+    //== .{ false, false, false }
+    //== .{ false, true, true }
+    //== .{ false, true, true }
+    //== .{ false, false, true }
+    //== .{ true, true, false }
+    //== .{ true, true, false }
+    show(results.ball);
+    //== .{ .name = 1, .place = .{ 5, 11, 5.5 }, .speed = .{ 2, 2.5, 1.25 }, .is_on = .{ true, false, false }, .id = 7 }
+    show(results.bytes); //== .{ 25, 36, 100, 25 }
+    show(results.wide); //== .{ 50706024009129176059868128215066, 37 }
+    show(results.large[9]); //= 12
+    show(results.large[10]); //= 40200
+    show(results.sum); //= 27.5
+    const known = comptime work(.{ 1, 2, 3 }, .{ 4, 5, 2.5 }, .{ 5, 6, 10, -5 }, 1);
+    @expectEqual(results, known);
+
+    // Each side runs once, and the left one first.
+    var count: u32 = 0;
+    show(calls(&count) * 10.0 + calls(&count)); //== .{ 12, 12, 12 }
+    show(choose(id(false), .{ 1, 2, 3, 4 })); //== .{ 4, 3, 2, 1 }
+    outside *= 0.5;
+    show(outside); //== .{ 0.5, 1, 1.5, 2 }
+
+    // In memory they are like arrays.
+    show(@sizeOf(Vec3)); //= 12
+    show(@alignOf(Vec3)); //= 4
+    show(@sizeOf(@Vector(5, u16))); //= 10
+    show(@sizeOf(Mask)); //= 3
+    const list: []const f32 = &.{ 1, 2, 3, 4, 5, 6 };
+    for v in @ptrCast([*]const Vec3, list.ptr)[0..2] { show(v); }
+    //== .{ 1, 2, 3 }
+    //== .{ 4, 5, 6 }
+
+    show(@typeName(Vec3)); //== @Vector(3, f32)
+    show(@typeInfo(Vec3) == .vector); //= true
+    show(id(Vec3.{ 1, 2, 3 }).len); //= 3
+    const camera = math.Mat4.translation(.{ 1, 2, 3 }).mul(math.Mat4.scaling(.{ 2, 2, 2, 1 }));
+    show(camera.apply(math.join(id(Vec3.{ 1, 1, 1 }), 1.0))); //== .{ 3, 4, 5, 1 }
+};

@@ -370,6 +370,11 @@ const write_any = fn(writer: any, value: any, comptime uses_format: bool) void {
             }
         },
         .array(_) => write_items(writer, &value, uses_format),
+        .vector(info) => {
+            var items: [info.len]info.child = undefined;
+            for *item, i in items, 0.. { item.* = value[i]; }
+            write_items(writer, &items, uses_format);
+        },
         .@"enum"(_) => { writer.add("."); writer.add(@tagName(value)); },
         .@"union"(info) => {
             writer.add(".");

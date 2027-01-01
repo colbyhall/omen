@@ -182,6 +182,17 @@ const coerce_literal = fn(self: *Checker, value: *Node, to: Type, is_cast: bool)
         const wanted = try(.ok) self.text_of(to);
         return .err(self.fail(span, "expected {s}, found {s}; use '@cast({s}, ...)' to convert it", .{ wanted, try(.ok) self.text_of(from), wanted }));
     }
+    if const .vector(v) = from {
+        if to == .bool && v.child == .bool {
+            const text = "expected bool, found {s}; 'std.math.all' tells whether all of them are true";
+            return .err(self.fail(span, text, .{try(.ok) self.text_of(from)}));
+        }
+    }
+    if const .vector(v) = to {
+        if from.is_number() && v.child.is_number() {
+            return .err(self.fail(span, "expected {s}, found {s}; '@splat' makes a vector of it", .{ try(.ok) self.text_of(to), try(.ok) self.text_of(from) }));
+        }
+    }
     return .err(self.fail(span, "expected {s}, found {s}", .{ try(.ok) self.text_of(to), try(.ok) self.text_of(from) }));
 };
 
@@ -285,6 +296,7 @@ pub const Builtin = enum {
     Union,
     Enum,
     Tuple,
+    Vector,
     call,
     typeInfo,
     tag,
@@ -305,7 +317,7 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
         return .err(self.fail(span, "'@{s}' is unknown or not supported by the compiler yet", .{name}));
     };
     const count: usize = switch builtin {
-        .cast | .truncate | .bitCast | .ptrCast | .field | .variant | .Enum | .call | .hasDecl | .expectEqual => 2,
+        .cast | .truncate | .bitCast | .ptrCast | .field | .variant | .Enum | .Vector | .call | .hasDecl | .expectEqual => 2,
         .This => 0,
         _ => 1,
     };
@@ -374,6 +386,7 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
             return self.check_make_type(span, .@"enum", .some(int), args[1]);
         },
         .Tuple => return self.check_make_tuple(span, args[0]),
+        .Vector => return check_vector_type(self, span, args[0], args[1]),
         .call => return self.check_call_builtin(span, args[0], args[1]),
         .tag => {
             const value = try(.ok) self.check_expr(args[0], .none);
@@ -400,6 +413,22 @@ pub const check_builtin = fn(self: *Checker, span: Span, name: []const u8, args:
         .expect => return self.check_expect(span, args[0]),
         .expectEqual => return self.check_expect_equal(span, args[0], args[1]),
     }
+};
+
+// The most items that a vector can have.
+const max_vector_len = 64;
+
+const check_vector_type = fn(self: *Checker, span: Span, len_source: *const ast.Expr, child_source: *const ast.Expr) Checked(*Node) {
+    const .int(len) = try(.ok) self.value_of(try(.ok) self.check_as(len_source, self.usize_type)) else { @panic("expected a whole number"); };
+    if len.size == 0 || len.size > max_vector_len {
+        const numbers = .{ max_vector_len, try(.ok) len.to_text(self.gpa) };
+        return .err(self.fail(len_source.span, "a vector has 1 to {d} items, not {s}", numbers));
+    }
+    const child = try(.ok) self.type_value(child_source);
+    if child != .int && child != .float && child != .bool {
+        return .err(self.fail(child_source.span, "a vector is made of numbers or 'bool', not {s}", .{try(.ok) self.text_of(child)}));
+    }
+    return self.constant(span, .type, .type(try(.ok) self.derive(.vector(.{ .len = @cast(u64, len.size), .child = child }))));
 };
 
 const check_this = fn(self: *Checker, span: Span) Checked(*Node) {
@@ -429,6 +458,15 @@ const check_truncate = fn(self: *Checker, span: Span, to: Type, value: *Node) Ch
 
 const check_cast = fn(self: *Checker, span: Span, to: Type, value: *Node) Checked(*Node) {
     if value.type == .noreturn { return .ok(value); }
+    if const .vector(b) = to {
+        if const .vector(a) = value.type {
+            if a.len == b.len && a.child.is_number() && b.child.is_number() { return cast_vector(self, span, to, value); }
+            if a.len != b.len {
+                const names = .{ try(.ok) self.text_of(value.type), try(.ok) self.text_of(to) };
+                return .err(self.fail(span, "'@cast' keeps the number of items, so it can't make {s} into {s}", names));
+            }
+        }
+    }
     const enum_type = if to.enum_container() == .none { value.type } else { to };
     if const .some(container) = enum_type.enum_container() {
         if value.type.eql(to) { return .ok(value); }
@@ -451,6 +489,17 @@ const check_cast = fn(self: *Checker, span: Span, to: Type, value: *Node) Checke
     if value.type.is_literal() { return coerce_literal(self, value, to, true); }
     if value.type.eql(to) { return .ok(value); }
     return self.node(span, to, .cast(value));
+};
+
+// Converts each item.
+const cast_vector = fn(self: *Checker, span: Span, to: Type, value: *Node) Checked(*Node) {
+    if value.type.eql(to) { return .ok(value); }
+    const .some(known) = value.constant() else { return self.node(span, to, .cast(value)); };
+    const .vector(from) = value.type else { @panic("expected a vector"); };
+    const .vector(wanted) = to else { @panic("expected a vector"); };
+    const items = try(.ok) self.gpa.alloc(Value, @cast(usize, wanted.len));
+    for *item, i in items, 0.. { item.* = try(.ok) self.cast_value(span, from.child, wanted.child, known.item(i)); }
+    return self.constant(span, to, .aggregate(items));
 };
 
 pub const cast_value = fn(self: *Checker, span: Span, from: Type, to: Type, value: Value) Checked(Value) {
@@ -596,8 +645,9 @@ const check_splat = fn(self: *Checker, span: Span, source: *const ast.Expr, expe
     const .some(t) = expected else {
         return .err(self.fail(span, "'@splat' needs to know what it fills, as in 'const a: [4]u8 = @splat(0)'", .{}));
     };
-    const .array(array) = t else {
-        return .err(self.fail(span, "'@splat' fills an array, but this should be {s}", .{try(.ok) self.text_of(t)}));
+    const array = switch t {
+        .array(array) | .vector(array) => array,
+        _ => return .err(self.fail(span, "'@splat' fills an array or a vector, but this should be {s}", .{try(.ok) self.text_of(t)})),
     };
     const value = try(.ok) self.check_as(source, array.child);
     if value.type == .noreturn { return .ok(value); }

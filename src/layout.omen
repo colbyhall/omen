@@ -31,7 +31,7 @@ pub const Layouts = struct {
             .bool => return .ok(same(1)),
             .pointer(_) | .many_pointer(_) | .function(_) => return .ok(same(self.pointer_size)),
             .slice(_) => return .ok(.{ .size = self.pointer_size * 2, .alignment = self.pointer_size }),
-            .array(array) => {
+            .array(array) | .vector(array) => {
                 const child = try(.ok) self.of(array.child);
                 // C has no arrays of length 0.
                 return .ok(.{ .size = child.size * if array.len == 0 { 1 } else { array.len }, .alignment = child.alignment });

@@ -27,6 +27,8 @@ pub const Shape = union(enum) {
     int: u32,
     pointer,
     array: struct { len: u64, item: Type },
+    // Numbers that instructions work on all at once.
+    vector: struct { len: u64, item: Type },
     // Without padding between the fields if it is packed.
     fields: struct { types: []const Type, is_packed: bool = false },
     function: Signature,
@@ -179,7 +181,7 @@ pub const Module = struct {
     // From its bits, which are the lowest ones of `value`.
     pub const float = fn(self: *Module, t: Type, value: u64) Result(Ref) { return self.constant(t, .float(value)); };
 
-    // A struct or an array.
+    // A struct, an array or a vector.
     pub const parts = fn(self: *Module, t: Type, items: []const Ref) Result(Ref) { return self.constant(t, .parts(items)); };
 
     // An array of bytes, without a 0 at the end.

@@ -142,6 +142,7 @@ const needs_c_type = fn(self: *Checker, span: Span, t: Type) Checked(void) {
     switch t {
         .slice(_) => return .err(self.fail(span, "C has no slices; pass '.ptr' and '.len' instead of {s}", .{text})),
         .array(_) => return .err(self.fail(span, "C can't take an array itself; pass a pointer instead of {s}", .{text})),
+        .vector(_) => return .err(self.fail(span, "C has no vectors; pass a pointer instead of {s}", .{text})),
         .container(_) => if t.is_union() && !t.is_nullable() {
             return .err(self.fail(span, "C doesn't know {s}; only an optional pointer or function works", .{text}));
         },

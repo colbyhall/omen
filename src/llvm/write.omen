@@ -29,7 +29,7 @@ const BlockId = enum(u32) {
 const IdentificationCode = enum(u32) { producer = 1, epoch = 2 };
 const ModuleCode = enum(u32) { version = 1, triple = 2, layout = 3, assembly = 4, variable = 7, function = 8, source = 16 };
 const TypeCode = enum(u32) {
-    count = 1, void = 2, float = 3, double = 4, int = 7, half = 10, array = 11, fields = 18, function = 21, pointer = 25,
+    count = 1, void = 2, float = 3, double = 4, int = 7, half = 10, array = 11, fields = 18, function = 21, pointer = 25, vector = 12,
 };
 const ConstantCode = enum(u32) {
     type = 1, zero = 2, undefined_ = 3, int = 4, wide_int = 5, float = 6, parts = 7, text = 8, inside = 20,
@@ -111,6 +111,7 @@ pub const Writer = struct {
                 .int(count) => self.out.record(TypeCode.int, &.{count}),
                 .pointer => self.out.record(TypeCode.pointer, &.{0}),
                 .array(array) => self.out.record(TypeCode.array, &.{ array.len, array.item.index }),
+                .vector(vector) => self.out.record(TypeCode.vector, &.{ vector.len, vector.item.index }),
                 .fields(f) => {
                     var list: ArrayList(u64) = .empty;
                     try(.ok) list.append(gpa, if f.is_packed { 1 } else { 0 });

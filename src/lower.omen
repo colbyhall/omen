@@ -22,14 +22,20 @@ const Pattern = typed.Pattern;
 const Ref = ir.Ref;
 const Result = std.mem.Result;
 const Type = typed.Type;
+
+// Whether a vector of this length is used as a whole when LLVM makes the program. The
+// others are only slower: they don't fill a register, and LLVM can't do several rounds of a
+// loop at once with them, as it can with separate items.
+pub const is_whole = fn(len: u64) bool { return len & (len - 1) == 0; };
 const Value = typed.Value;
 
 // Nothing is freed by any of these, so `gpa` should be an arena.
-pub const program = fn(gpa: Allocator, source: typed.Program) Result(ir.Program) {
+// What is made from the steps has to do vectors item by item, unless it `has_vectors`.
+pub const program = fn(gpa: Allocator, source: typed.Program, has_vectors: bool) Result(ir.Program) {
     var functions: ArrayList(ir.Function) = .empty;
     var next_id = source.next_id;
     for function in source.functions {
-        if function.extern_name == .none { try(.ok) functions.append(gpa, try(.ok) lower(gpa, function, .program, source.usize_type, &next_id)); }
+        if function.extern_name == .none { try(.ok) functions.append(gpa, try(.ok) lower(gpa, function, if has_vectors { .vectors } else { .program }, source.usize_type, &next_id)); }
     }
     return .ok(.{ .source = source, .functions = functions.items });
 };
@@ -46,8 +52,13 @@ pub const expression = fn(gpa: Allocator, node: *typed.Node, usize_type: Type, n
     return lower(gpa, source, .expression, usize_type, next_id);
 };
 
-// What the steps are for: the program, or running something while compiling.
-const Purpose = enum { program, function, expression };
+// What the steps are for: the program, which can have steps for whole vectors, or running
+// something while compiling.
+const Purpose = enum {
+    program, vectors, function, expression,
+
+    const is_program = fn(self: Purpose) bool { return self == .program || self == .vectors; };
+};
 
 const lower = fn(gpa: Allocator, function: *const typed.Function, purpose: Purpose, usize_type: Type, next_id: *u32) Result(ir.Function) {
     var addressed: HashMap(*Local, bool) = .empty;
@@ -152,7 +163,7 @@ const Lowering = struct {
             try(.ok) self.values.put(self.gpa, local, param);
         }
         // They can be from C.
-        if self.function.export_name != .none && self.purpose == .program {
+        if self.function.export_name != .none && self.purpose.is_program() {
             for local in self.function.params {
                 const .some(param) = self.values.get(local) else { @panic("it was just added"); };
                 _ = try(.ok) self.from_c(param, local.type, start);
@@ -172,9 +183,61 @@ const Lowering = struct {
 
     const emit = fn(self: *Lowering, kind: Kind, t: Type, span: ast.Span) Result(Ref) {
         if self.has_ended { return .ok(.none); }
+        if const .vector(vector) = t { if self.is_split(kind, vector) { return self.split(kind, vector, t, span); } }
         try(.ok) self.steps.append(self.gpa, .{ .kind = kind, .type = t, .span = span });
         if t == .noreturn { self.has_ended = true; }
         return .ok(if t == .void || t == .noreturn { .none } else { .of_step(self.steps.items.len - 1) });
+    };
+
+    // Whether this is done for each item on its own.
+    const is_split = fn(self: *const Lowering, kind: Kind, vector: *const Type.Array) bool {
+        const is_wide = if const .int(int) = vector.child { int.bits == 128 } else { false };
+        const has_step = self.purpose == .vectors && !is_wide && is_whole(vector.len);
+        return switch kind {
+            .math(m) => {
+                // Processors do these one by one, or the check before them.
+                const is_hard = switch m.op { .div => vector.child == .int, .rem | .shift_left | .shift_right | .mul_saturate => true, _ => false };
+                is_hard || !has_step
+            },
+            .compare(_) | .not(_) | .bit_not(_) | .negate(_) => !has_step,
+            .cast(_) => true,
+            _ => false,
+        };
+    };
+
+    const split = fn(self: *Lowering, kind: Kind, vector: *const Type.Array, t: Type, span: ast.Span) Result(Ref) {
+        const items = try(.ok) self.gpa.alloc(Ref, @cast(usize, vector.len));
+        for *item, i in items, 0.. {
+            const one: Kind = switch kind {
+                .math(m) => {
+                    const left = try(.ok) self.item_of(m.left, i, span);
+                    .math(.{ .op = m.op, .left = left, .right = try(.ok) self.item_of(m.right, i, span) })
+                },
+                .compare(c) => {
+                    const left = try(.ok) self.item_of(c.left, i, span);
+                    .compare(.{ .op = c.op, .left = left, .right = try(.ok) self.item_of(c.right, i, span) })
+                },
+                .not(operand) => .not(try(.ok) self.item_of(operand, i, span)),
+                .bit_not(operand) => .bit_not(try(.ok) self.item_of(operand, i, span)),
+                .negate(operand) => .negate(try(.ok) self.item_of(operand, i, span)),
+                .cast(operand) => .cast(try(.ok) self.item_of(operand, i, span)),
+                _ => @panic("this isn't done item by item"),
+            };
+            item.* = try(.ok) self.emit(one, vector.child, span);
+        }
+        return self.emit(.make(try(.ok) self.list(items)), t, span);
+    };
+
+    // An item of a vector, without a step if it is known where that came from.
+    const item_of = fn(self: *Lowering, whole: Ref, index: usize, span: ast.Span) Result(Ref) {
+        if self.has_ended { return .ok(.none); }
+        const .vector(vector) = self.type_of(whole) else { @panic("expected a vector"); };
+        if const .some(found) = self.known(whole) { return self.constant(vector.child, found.item(index)); }
+        return switch self.steps.items[whole.number].kind {
+            .make(parts) => .ok(self.refs.items[parts.start + index]),
+            .splat(one) => .ok(one),
+            _ => self.emit(.item(.{ .base = whole, .index = try(.ok) self.size(index) }), vector.child, span),
+        };
     };
 
     // For a step without a value.
@@ -370,7 +433,15 @@ const Lowering = struct {
                 .value(base) => return .ok(.value(try(.ok) self.emit(.len(base), node.type, span))),
             },
             .deref(pointer) => return .ok(.at(try(.ok) self.eval(pointer))),
-            .index(i) => {
+            .index(i) => if i.base.type == .vector {
+                const whole = try(.ok) self.find(i.base);
+                const index = try(.ok) self.eval(i.index);
+                try(.ok) self.check_index(.none, i.base.type, index, i.index.span);
+                return .ok(switch whole {
+                    .at(at) => .at(try(.ok) self.inside(.item_at(.{ .base = at, .index = index }), at, node.type, span)),
+                    .value(base) => .value(try(.ok) self.emit(.item(.{ .base = base, .index = index }), node.type, span)),
+                });
+            } else {
                 const base = try(.ok) self.items_of(i.base);
                 const index = try(.ok) self.eval(i.index);
                 try(.ok) self.check_index(base, i.base.type, index, i.index.span);
@@ -398,11 +469,11 @@ const Lowering = struct {
 
     const check_index = fn(self: *Lowering, base: Ref, t: Type, index: Ref, span: ast.Span) Result(void) {
         if self.has_ended || t == .many_pointer { return .ok; }
-        if const .array(array) = t {
+        if const .some(array) = t.items() {
             // The checker has already looked at this one.
             if const .some(.int(number)) = self.known(index) { if number.compare(.of(array.len)) == .less { return .ok; } }
         }
-        const count = if const .array(array) = t { try(.ok) self.size(array.len) } else { try(.ok) self.emit(.len(base), self.usize_type, span) };
+        const count = if const .some(array) = t.items() { try(.ok) self.size(array.len) } else { try(.ok) self.emit(.len(base), self.usize_type, span) };
         return self.add(.check_index(.{ .index = index, .len = count }), span);
     };
 
@@ -416,6 +487,7 @@ const Lowering = struct {
             root = switch root.kind {
                 .field(f) => f.base,
                 .len(base) => base,
+                .index(i) => i.base,
                 .local(local) => {
                     try(.ok) self.addressed.put(self.gpa, local, true);
                     break;
@@ -486,7 +558,7 @@ const Lowering = struct {
         };
         self.next_id.* += 1;
         // While compiling, `@tag` can still ask for one with everything that a type has.
-        if self.purpose == .program { container.tag_enum = .some(.container(made)); }
+        if self.purpose.is_program() { container.tag_enum = .some(.container(made)); }
         try(.ok) self.tags.put(self.gpa, container, .container(made));
         return .ok(.container(made));
     };
@@ -625,7 +697,7 @@ const Lowering = struct {
                 _ => try(.ok) self.constant(t, found),
             }),
             .index(i) => {
-                if i.base.type == .array { return self.load_from(try(.ok) self.find(node), t, span); }
+                if i.base.type.items() != .none { return self.load_from(try(.ok) self.find(node), t, span); }
                 const base = try(.ok) self.eval(i.base);
                 const index = try(.ok) self.eval(i.index);
                 try(.ok) self.check_index(base, i.base.type, index, i.index.span);
@@ -661,6 +733,13 @@ const Lowering = struct {
                 const payload = try(.ok) self.eval(v.payload);
                 return self.emit(.variant(.{ .index = v.index, .payload = payload }), t, span);
             },
+            .parts(p) => {
+                const whole = try(.ok) self.eval(p.base);
+                const items = try(.ok) self.gpa.alloc(Ref, p.indexes.len);
+                for *item, index in items, p.indexes { item.* = try(.ok) self.item_of(whole, index, span); }
+                if self.has_ended { return .ok(.none); }
+                return self.emit(.make(try(.ok) self.list(items)), t, span);
+            },
             .splat(operand) => return self.emit(.splat(try(.ok) self.eval(operand)), t, span),
             .bits(b) => return self.take_bits(try(.ok) self.eval(b.base), b.base.type, b.index, span),
             .with_bits(b) => {
@@ -683,8 +762,14 @@ const Lowering = struct {
             .bit_cast(operand) => return self.emit(.bit_cast(try(.ok) self.eval(operand)), t, span),
             .negate(operand) => {
                 const positive = try(.ok) self.eval(operand);
-                if t == .float { return self.emit(.negate(positive), t, span); }
-                return self.math(.sub, try(.ok) self.constant(t, .int(.zero)), positive, t, span);
+                if t.one() == .float { return self.emit(.negate(positive), t, span); }
+                var zero: Value = .int(.zero);
+                if const .vector(vector) = t {
+                    const item = try(.ok) self.gpa.create(Value);
+                    item.* = zero;
+                    zero = .repeat(.{ .item = item, .count = vector.len });
+                }
+                return self.math(.sub, try(.ok) self.constant(t, zero), positive, t, span);
             },
             .not(operand) => return self.emit(.not(try(.ok) self.eval(operand)), t, span),
             .bit_not(operand) => return self.emit(.bit_not(try(.ok) self.eval(operand)), t, span),
@@ -694,7 +779,8 @@ const Lowering = struct {
             },
             .compare(binary) => {
                 const left = try(.ok) self.eval(binary.left);
-                return self.compare(compare_of(binary.op), left, try(.ok) self.eval(binary.right), span);
+                const right = try(.ok) self.eval(binary.right);
+                return self.emit(.compare(.{ .op = compare_of(binary.op), .left = left, .right = right }), t, span);
             },
             .logical(binary) => return self.logical(binary, span),
             .call(call) => {

@@ -275,6 +275,11 @@ pub const write = fn(writer: any, value: any) void {
         .optional(_) => { if const .some(inner) = value { write(writer, inner); } else { writer.add("null"); } },
         .slice(_) => write_items(writer, value),
         .array(_) => write_items(writer, &value),
+        .vector(info) => {
+            var items: [info.len]info.child = undefined;
+            for *item, i in items, 0.. { item.* = value[i]; }
+            write_items(writer, &items);
+        },
         .@"struct"(info) => {
             writer.add(if info.is_tuple { "[" } else { "{" });
             comptime for field, i in info.fields, 0.. {

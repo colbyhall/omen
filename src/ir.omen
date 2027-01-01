@@ -88,15 +88,15 @@ pub const Step = struct {
         store: struct { to: Ref, value: Ref },
         // Leaves what is there without a value.
         undefine: Ref,
-        // From an address to one inside of it. The base of an item can also be a slice
-        // or a `[*]T`.
+        // From an address to one inside of it. Items are in an array or a vector, and the base
+        // can also be a slice or a `[*]T`.
         field_at: Member,
         item_at: Item,
         payload_at: Member,
         // Of a slice.
         len_at: Ref,
 
-        // Parts of a value. Only slices and `[*]T` have items like this.
+        // Parts of a value. Only slices, `[*]T` and vectors have items like this.
         field: Member,
         item: Item,
         // Of a union that has this variant.
@@ -110,14 +110,16 @@ pub const Step = struct {
         // `undefined`: anything could be in it.
         undefined_,
 
-        // Whole values. This has every field of a struct, or every item of an array.
+        // Whole values. This has every field of a struct, or every item of an array or vector.
         make: Part,
         variant: struct { index: u32, payload: Ref },
-        // An array with this everywhere.
+        // An array or vector with this everywhere.
         splat: Ref,
         // Of a slice, a `[*]T` or the address of an array. Nothing is checked.
         slice: struct { base: Ref, start: Ref, end: Ref },
 
+        // Some kinds of output can do these on vectors, all items at once. For the others,
+        // `lower` does one item after the other.
         math: struct { op: Math, left: Ref, right: Ref },
         compare: struct { op: Compare, left: Ref, right: Ref },
         not: Ref,

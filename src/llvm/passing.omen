@@ -96,7 +96,7 @@ pub const Rules = struct {
         const size = (try(.ok) self.layouts.of(t)).size;
         switch t {
             .void => {},
-            .array(array) => {
+            .array(array) | .vector(array) => {
                 const child = (try(.ok) self.layouts.of(array.child)).size;
                 for i in 0..array.len { if !try(.ok) self.add_leaves(to, array.child, offset + i * child) { return .ok(false); } }
             },

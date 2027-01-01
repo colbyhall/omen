@@ -1,5 +1,5 @@
 //! Arithmetic on whole numbers that says when a result doesn't fit, instead of
-//! stopping the program.
+//! stopping the program. Also what vectors need besides operators, and matrices.
 
 /// `a + b`, or none if it doesn't fit. `+%` and `+|` always give a result.
 pub const add = fn(a: any, b: @TypeOf(a)) ?@TypeOf(a) {
@@ -50,6 +50,134 @@ const int_info = fn(comptime T: type) @TypeOf(@typeInfo(T)).Int {
     return info;
 };
 
+// ---- Vectors ----
+
+pub const Vec2 = @Vector(2, f32);
+pub const Vec3 = @Vector(3, f32);
+pub const Vec4 = @Vector(4, f32);
+
+/// All items added together, from the first to the last.
+pub const sum = fn(v: any) Item(@TypeOf(v)) {
+    var result = v[0];
+    for i in 1..v.len { result += v[i]; }
+    return result;
+};
+
+/// The sum of `a * b`. For two directions of length 1, it is 1 if they are the same, 0 if
+/// they are at a right angle and -1 if they are opposite.
+pub const dot = fn(a: any, b: @TypeOf(a)) Item(@TypeOf(a)) { return sum(a * b); };
+
+/// A vector at a right angle to both, which have 3 items.
+pub const cross = fn(a: any, b: @TypeOf(a)) @TypeOf(a) {
+    if a.len != 3 { @compileError("'cross' needs vectors with 3 items, not " ++ @typeName(@TypeOf(a))); }
+    return a.yzx * b.zxy - a.zxy * b.yzx;
+};
+
+/// Whether every item is true, as in `if math.all(a == b)`. To ask for at least one, use
+/// `!math.all(!mask)`.
+pub const all = fn(mask: any) bool {
+    for i in 0..mask.len { if !mask[i] { return false; } }
+    return true;
+};
+
+/// The items of `a` where `mask` is true, and those of `b` elsewhere.
+pub const select = fn(mask: any, a: any, b: @TypeOf(a)) @TypeOf(a) {
+    if @TypeOf(mask) != @Vector(a.len, bool) {
+        @compileError("the mask for " ++ @typeName(@TypeOf(a)) ++ " needs a 'bool' for each item, but it is " ++ @typeName(@TypeOf(mask)));
+    }
+    var result = b;
+    for i in 0..a.len { result[i] = if mask[i] { a[i] } else { b[i] }; }
+    return result;
+};
+
+/// The smaller one of each pair of items.
+pub const min = fn(a: any, b: @TypeOf(a)) @TypeOf(a) { return select(a < b, a, b); };
+
+/// The larger one of each pair of items.
+pub const max = fn(a: any, b: @TypeOf(a)) @TypeOf(a) { return select(a > b, a, b); };
+
+/// A longer vector, with the items of `a` first. `b` is another vector or a single item.
+pub const join = fn(a: any, b: any) Joined(@TypeOf(a), @TypeOf(b)) {
+    var result: Joined(@TypeOf(a), @TypeOf(b)) = undefined;
+    for i in 0..a.len { result[i] = a[i]; }
+    if @typeInfo(@TypeOf(b)) == .vector {
+        for i in 0..b.len { result[a.len + i] = b[i]; }
+    } else {
+        result[a.len] = b;
+    }
+    return result;
+};
+
+// What a vector is made of.
+const Item = fn(comptime V: type) type {
+    const .vector(info) = @typeInfo(V) else { @compileError("expected a vector, not " ++ @typeName(V)); };
+    return info.child;
+};
+
+const Joined = fn(comptime A: type, comptime B: type) type {
+    const Child = Item(A);
+    const .vector(a) = @typeInfo(A) else { @compileError("expected a vector, not " ++ @typeName(A)); };
+    const .vector(b) = @typeInfo(B) else { return @Vector(a.len + 1, Child); };
+    if b.child != Child { @compileError(@typeName(A) ++ " and " ++ @typeName(B) ++ " don't have the same items"); }
+    return @Vector(a.len + b.len, Child);
+};
+
+// ---- Matrices ----
+
+pub const Mat2 = Matrix(2, 2, f32);
+pub const Mat3 = Matrix(3, 3, f32);
+pub const Mat4 = Matrix(4, 4, f32);
+
+/// Turns vectors with `width` items into ones with `height` items. In memory, one column
+/// comes after the other.
+pub const Matrix = fn(comptime width: usize, comptime height: usize, comptime T: type) type {
+    return struct {
+        columns: [width]@Vector(height, T),
+
+        /// Leaves every vector as it is. Only for a matrix that is as wide as it is high.
+        pub const identity: @This() = scaling(@splat(1));
+
+        /// Makes the items of a vector larger by these factors.
+        pub const scaling = fn(by: @Vector(width, T)) @This() {
+            if width != height { @compileError("only a matrix that is as wide as it is high has this"); }
+            var result: @This() = .{ .columns = @splat(@splat(0)) };
+            for i in 0..width { result.columns[i][i] = by[i]; }
+            return result;
+        };
+
+        /// Moves a point by this much. The last item of the point has to be 1, as in
+        /// `join(point, 1.0)`.
+        pub const translation = fn(by: @Vector(height - 1, T)) @This() {
+            var result = identity;
+            for i in 0..by.len { result.columns[width - 1][i] = by[i]; }
+            return result;
+        };
+
+        /// The matrix times a vector, which is on its right.
+        pub const apply = fn(self: @This(), v: @Vector(width, T)) @Vector(height, T) {
+            var result = self.columns[0] * v[0];
+            for i in 1..width { result += self.columns[i] * v[i]; }
+            return result;
+        };
+
+        /// Does what `other` does first, and then what this one does.
+        pub const mul = fn(self: @This(), other: any) Matrix(other.columns.len, height, T) {
+            var result: Matrix(other.columns.len, height, T) = undefined;
+            for *column, from in result.columns, other.columns { column.* = self.apply(from); }
+            return result;
+        };
+
+        /// Turns rows into columns.
+        pub const transpose = fn(self: @This()) Matrix(height, width, T) {
+            var result: Matrix(height, width, T) = undefined;
+            for column, x in self.columns, 0.. {
+                for y in 0..height { result.columns[y][x] = column[y]; }
+            }
+            return result;
+        };
+    };
+};
+
 // ---- Examples ----
 
 test add {
@@ -57,6 +185,45 @@ test add {
     @expectEqual(add(almost, 5), .some(255));
     // This doesn't fit in a u8.
     @expectEqual(add(almost, 6), .none);
+}
+
+test dot {
+    const right: Vec3 = .{ 1, 0, 0 };
+    const up: Vec3 = .{ 0, 1, 0 };
+    @expectEqual(dot(right, up), 0);
+    @expectEqual(dot(right, right * 2.0), 2);
+}
+
+test cross {
+    const right: Vec3 = .{ 1, 0, 0 };
+    const up: Vec3 = .{ 0, 1, 0 };
+    @expectEqual(cross(right, up), .{ 0, 0, 1 });
+}
+
+test all {
+    const sizes: @Vector(3, i32) = .{ 4, 5, 6 };
+    @expect(all(sizes > 3));
+    @expect(!all(sizes > 4));
+}
+
+test select {
+    const numbers: @Vector(4, i32) = .{ 3, -1, 4, -5 };
+    @expectEqual(select(numbers < 0, -numbers, numbers), .{ 3, 1, 4, 5 });
+}
+
+test join {
+    const point: Vec3 = .{ 1, 2, 3 };
+    @expectEqual(join(point, 1.0), .{ 1, 2, 3, 1 });
+    @expectEqual(join(point.xy, point.yz), .{ 1, 2, 2, 3 });
+}
+
+test Matrix {
+    const grow = Mat4.scaling(.{ 2, 2, 2, 1 });
+    const move = Mat4.translation(.{ 10, 0, 0 });
+    const point: Vec4 = .{ 1, 2, 3, 1 };
+    // This grows it first, and then moves it.
+    @expectEqual(move.mul(grow).apply(point), .{ 12, 4, 6, 1 });
+    @expectEqual(grow.mul(move).apply(point), .{ 22, 4, 6, 1 });
 }
 
 // ---- Tests ----
@@ -114,4 +281,38 @@ test "the ends of every type" {
 test "while compiling" {
     @expect(comptime add(@cast(u8, 200), 55) == .some);
     @expect(comptime mul(@cast(i64, 1 << 62), 2) == .none);
+}
+
+test "vectors" {
+    const a: @Vector(4, i32) = .{ 1, -2, 3, -4 };
+    const b: @Vector(4, i32) = .{ 0, 5, 3, -6 };
+    @expectEqual(sum(a), -2);
+    @expectEqual(sum(@Vector(1, u8).{7}), 7);
+    @expectEqual(min(a, b), .{ 0, -2, 3, -6 });
+    @expectEqual(max(a, b), .{ 1, 5, 3, -4 });
+    @expectEqual(dot(a, b), 23);
+    @expect(!all(!(a == b)));
+    const c: Vec3 = .{ 1, 2, 3 };
+    const d: Vec3 = .{ -2, 0.5, 4 };
+    const e = cross(c, d);
+    @expect(dot(e, c) == 0 && dot(e, d) == 0 && all(e == -cross(d, c)));
+}
+
+test "matrices" {
+    // 3 wide and 2 high.
+    const a: Matrix(3, 2, i32) = .{ .columns = .{ .{ 1, 4 }, .{ 2, 5 }, .{ 3, 6 } } };
+    @expectEqual(a.apply(.{ 1, 10, 100 }), .{ 321, 654 });
+    @expectEqual(a.transpose().apply(.{ 1, 10 }), .{ 41, 52, 63 });
+    @expectEqual(a.transpose().transpose(), a);
+    @expectEqual(a.mul(a.transpose()).columns, .{ .{ 14, 32 }, .{ 32, 77 } });
+    @expectEqual(a.transpose().mul(a).columns[2], .{ 27, 36, 45 });
+    @expectEqual(Mat3.identity.mul(Mat3.identity), Mat3.identity);
+    @expectEqual(Mat4.identity.apply(.{ 1, 2, 3, 4 }), .{ 1, 2, 3, 4 });
+    @expect(@sizeOf(Mat3) == 36 && @sizeOf(Mat4) == 64);
+}
+
+test "vectors and matrices while compiling" {
+    const moved = comptime Mat3.translation(.{ 4, 5 }).apply(.{ 1, 1, 1 });
+    @expectEqual(moved, .{ 5, 6, 1 });
+    @expect(comptime all(min(moved, .{ 9, 0, 9 }) == .{ 5, 0, 1 }));
 }

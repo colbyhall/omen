@@ -3,6 +3,8 @@
 const std = @import("std");
 
 const Three = struct { x: f32, y: f32, z: f32 };
+// The same to C.
+const ThreeVector = struct { all: @Vector(3, f32) };
 const Four = struct { a: f64, b: f64, c: f64, d: f64 };
 const Mixed = struct { x: f32, n: i32, y: f64 };
 const Small = struct { a: u8, b: i16 };
@@ -11,6 +13,7 @@ const Large = struct { a: i64, inner: Three, b: i8 };
 const Wide = struct { n: u128 };
 
 const three = extern fn(Three, f32) Three;
+const three_vector = extern("three") fn(ThreeVector, f32) ThreeVector;
 const four = extern fn(i32, Four) Four;
 const mixed = extern fn(Mixed, Mixed) Mixed;
 const small = extern fn(Small, Small) Small;
@@ -34,6 +37,8 @@ const call_omen = extern fn() Long;
 const main = fn() void {
     std.io.print("{any}\n", .{three(.{ .x = 1, .y = 2, .z = 3 }, 10)});
     //== .{ .x = 30, .y = 20, .z = 10 }
+    std.io.print("{any}\n", .{three_vector(.{ .all = .{ 1, 2, 3 } }, 10)});
+    //== .{ .all = .{ 30, 20, 10 } }
     std.io.print("{any}\n", .{four(2, .{ .a = 1, .b = 2, .c = 3, .d = 4 })});
     //== .{ .a = 8, .b = 6, .c = 4, .d = 2 }
     std.io.print("{any}\n", .{mixed(.{ .x = 1, .n = -2, .y = 3 }, .{ .x = 10, .n = 20, .y = 30 })});

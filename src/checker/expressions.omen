@@ -167,6 +167,19 @@ const check_variant = fn(
     return self.check_variant(span, t, name, args);
 };
 
+// What a side of an operator probably is. Next to a vector it can also be a number, so
+// only something that needs to know gets one as its type.
+pub const vector_hint = fn(source: *const ast.Expr, t: ?Type) ?Type {
+    const .some(known) = t else { return .none; };
+    if known != .vector { return t; }
+    const needs_it = switch source.kind {
+        .literal(_) | .unary(_) | .binary(_) => true,
+        .call(call) => call.callee.kind == .builtin,
+        _ => false,
+    };
+    return if needs_it { t } else { .none };
+};
+
 const check_binary = fn(self: *Checker, expr: *const ast.Expr, expected: ?Type) Checked(*Node) {
     const .binary(binary) = expr.kind else { @panic("this isn't an operator"); };
     const span = expr.span;
@@ -203,16 +216,19 @@ const check_binary = fn(self: *Checker, expr: *const ast.Expr, expected: ?Type) 
                 return self.compare(span, op, tag, try(.ok) self.tag_named(binary.right, left.type, tag.type));
             }
             // Numbers of different types can still be compared.
-            const right = try(.ok) self.check_expr(binary.right, if left.type.is_number() { .none } else { .some(left.type) });
+            const hint: ?Type = if left.type.is_number() { .none } else { .some(left.type) };
+            const right = try(.ok) self.check_expr(binary.right, vector_hint(binary.right, hint));
             return self.compare(span, op, left, right);
         },
         .plus_plus => return self.check_concat(span, binary.left, binary.right),
         _ => {
             const is_number = if const .some(t) = expected { t.is_number() } else { false };
-            const number: ?Type = if is_number { expected } else { .none };
-            const left = try(.ok) self.check_expr(binary.left, number);
+            const is_vector = if const .some(t) = expected { t == .vector } else { false };
+            const number: ?Type = if is_number || is_vector { expected } else { .none };
+            const left = try(.ok) self.check_expr(binary.left, vector_hint(binary.left, number));
             // How far to shift has nothing to do with the result.
-            const right = try(.ok) self.check_expr(binary.right, if operators.is_shift(op) { .none } else { number });
+            const right_hint: ?Type = if left.type == .vector { .some(left.type) } else if operators.is_shift(op) { .none } else { number };
+            const right = try(.ok) self.check_expr(binary.right, vector_hint(binary.right, right_hint));
             return self.arithmetic(span, op, left, right);
         },
     }
