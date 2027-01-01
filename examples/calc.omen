@@ -41,10 +41,10 @@ const Token = union(enum) {
     close,
 };
 
-const LexError = union(enum) {
+const LexError = std.Errors(&.{ std.mem.Error, union(enum) {
     bad_character: struct { at: usize, found: u8 },
     bad_number: usize,
-};
+} });
 
 const is_number_part = fn(c: u8) bool {
     return switch c {
@@ -79,7 +79,7 @@ const tokenize = fn(gpa: Allocator, src: []const u8) Result(ArrayList(Token), Le
             },
             _ => return .err(.bad_character(.{ .at = i, .found = c })),
         };
-        tokens.append(gpa, token);
+        try(.ok) tokens.append(gpa, token);
         i += 1;
     }
     return .ok(tokens);
@@ -93,11 +93,11 @@ const Expr = union(enum) {
     binary: struct { op: Op, left: *Expr, right: *Expr },
 };
 
-const ParseError = union(enum) {
+const ParseError = std.Errors(&.{ std.mem.Error, union(enum) {
     unexpected_token: Token,
     unexpected_end,
     unclosed_paren,
-};
+} });
 
 // Nodes live in an arena, so nothing here frees them one by one.
 const Parser = struct {
@@ -118,7 +118,7 @@ const Parser = struct {
             self.pos += 1;
 
             const right = try(.ok) self.parse_expr(op.precedence() + 1);
-            left = self.create(.binary(.{ .op = op, .left = left, .right = right }));
+            left = try(.ok) self.create(.binary(.{ .op = op, .left = left, .right = right }));
         }
         return .ok(left);
     };
@@ -128,10 +128,10 @@ const Parser = struct {
         self.pos += 1;
 
         return switch token {
-            .number(n) => .ok(self.create(.number(n))),
+            .number(n) => self.create(.number(n)),
             .op(.sub) => {
                 const operand = try(.ok) self.parse_operand();
-                .ok(self.create(.negate(operand)))
+                self.create(.negate(operand))
             },
             .open => {
                 const inner = try(.ok) self.parse_expr(1);
@@ -148,20 +148,17 @@ const Parser = struct {
         return .some(self.tokens[self.pos]);
     };
 
-    const create = fn(self: *Parser, value: Expr) *Expr {
-        const expr = self.arena.create(Expr);
+    const create = fn(self: *Parser, value: Expr) Result(*Expr, ParseError) {
+        const expr = try(.ok) self.arena.create(Expr);
         expr.* = value;
-        return expr;
+        return .ok(expr);
     };
 };
 
 // ---- Evaluation ----
 
-const CalcError = union(enum) {
-    lex: LexError,
-    parse: ParseError,
-    divide_by_zero,
-};
+// Everything that can go wrong in any step, so `try` can pass on all of it.
+const CalcError = std.Errors(&.{ LexError, ParseError, union(enum) { divide_by_zero } });
 
 const eval = fn(expr: *const Expr) Result(f64, CalcError) {
     return switch expr.* {
@@ -180,27 +177,27 @@ const eval = fn(expr: *const Expr) Result(f64, CalcError) {
 };
 
 const calculate = fn(gpa: Allocator, src: []const u8) Result(f64, CalcError) {
-    const .ok(tokens) = tokenize(gpa, src) else .err(e) { return .err(.lex(e)); };
+    const tokens = try(.ok) tokenize(gpa, src);
     defer tokens.deinit(gpa);
 
     var arena = std.heap.Arena.init(gpa);
     defer arena.deinit();
 
     var parser = Parser.{ .arena = arena.allocator(), .tokens = tokens.items };
-    const .ok(expr) = parser.parse() else .err(e) { return .err(.parse(e)); };
-    return eval(expr);
+    return eval(try(.ok) parser.parse());
 };
 
 // ---- Output ----
 
 const report = fn(e: CalcError) void {
     switch e {
-        .lex(.bad_character(c)) => print("unexpected '{c}' at {d}\n", .{ c.found, c.at }),
-        .lex(.bad_number(at)) => print("bad number at {d}\n", .{at}),
-        .parse(.unexpected_token(token)) => print("unexpected {any}\n", .{token}),
-        .parse(.unexpected_end) => print("unexpected end of input\n", .{}),
-        .parse(.unclosed_paren) => print("missing ')'\n", .{}),
+        .bad_character(c) => print("unexpected '{c}' at {d}\n", .{ c.found, c.at }),
+        .bad_number(at) => print("bad number at {d}\n", .{at}),
+        .unexpected_token(token) => print("unexpected {any}\n", .{token}),
+        .unexpected_end => print("unexpected end of input\n", .{}),
+        .unclosed_paren => print("missing ')'\n", .{}),
         .divide_by_zero => print("divided by zero\n", .{}),
+        .out_of_memory => print("there is no memory for it\n", .{}),
     }
 };
 

@@ -1,7 +1,0 @@
-const std = @import("std");
-const main = fn() void {
-    // More than any system has.
-    const bytes = std.heap.default.alloc(u8, std.math.max_int(usize) / 2 + 2);
-    std.io.print("{d}\n", .{bytes.len});
-};
-//# out of memory

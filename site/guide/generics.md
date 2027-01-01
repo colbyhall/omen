@@ -110,7 +110,7 @@ const main = fn() void {
 
 `Recent(f32, 3)` is a type like any other. You can give it a name, with `const Times = Recent(f32, 3);`, or use it for a field. `@This()` is the struct around it, which has no name of its own.
 
-`std.ArrayList` and `std.HashMap` are made in just this way. You can read how in the [library](../std/index.html).
+`std.ArrayList` and `std.HashMap` are made in just this way. You can read how in the [library](../std/).
 
 ## What a type has to be able to do
 

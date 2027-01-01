@@ -9,6 +9,7 @@ const ArrayList = std.ArrayList;
 const Attributes = module.Attributes;
 const Module = module.Module;
 const Ref = module.Ref;
+const Result = std.mem.Result;
 const Type = module.Type;
 
 pub const Block = struct { index: u32 };
@@ -85,11 +86,11 @@ pub const Function = struct {
     // ---- Blocks ----
 
     // Something can go to it from now on. The name is only for reading the output.
-    pub const block = fn(self: *Function, name: []const u8) Block {
+    pub const block = fn(self: *Function, name: []const u8) Result(Block) {
         const index = @cast(u32, self.places.items.len);
-        self.places.append(self.module.gpa, .none);
-        self.names.append(self.module.gpa, name);
-        return .{ .index = index };
+        try(.ok) self.places.append(self.module.gpa, .none);
+        try(.ok) self.names.append(self.module.gpa, name);
+        return .ok(.{ .index = index });
     };
 
     // What is added from now on is in this block. The one before has to have ended.
@@ -114,12 +115,13 @@ pub const Function = struct {
     };
 
     // The cases are constants of type `t`.
-    pub const switch_ = fn(self: *Function, t: Type, value: Ref, default: Block, cases: []const Case) void {
+    pub const switch_ = fn(self: *Function, t: Type, value: Ref, default: Block, cases: []const Case) Result(void) {
         const gpa = self.module.gpa;
         var list: ArrayList(Operand) = .empty;
-        list.append_slice(gpa, &.{ .number(t.index), .value(value), .block(default) });
-        for case in cases { list.append_slice(gpa, &.{ .exact(case.value), .block(case.block) }); }
+        try(.ok) list.append_slice(gpa, &.{ .number(t.index), .value(value), .block(default) });
+        for case in cases { try(.ok) list.append_slice(gpa, &.{ .exact(case.value), .block(case.block) }); }
         self.end(.switch_, list.items);
+        return .ok;
     };
 
     pub const unreachable_ = fn(self: *Function) void { self.end(.unreachable_, &.{}); };
@@ -128,10 +130,10 @@ pub const Function = struct {
 
     // The address of a variable, which is the same in all of the function. It can be added
     // anywhere, but its place is made when the function begins.
-    pub const local = fn(self: *Function, t: Type, alignment: u64, name: []const u8) Ref {
+    pub const local = fn(self: *Function, t: Type, alignment: u64, name: []const u8) Result(Ref) {
         const index = @cast(u32, self.locals.items.len);
-        self.locals.append(self.module.gpa, .{ .type = t, .alignment = alignment, .name = name });
-        return .local(index);
+        try(.ok) self.locals.append(self.module.gpa, .{ .type = t, .alignment = alignment, .name = name });
+        return .ok(.local(index));
     };
 
     pub const load = fn(self: *Function, t: Type, address: Ref, alignment: u64) Ref {
@@ -144,12 +146,12 @@ pub const Function = struct {
 
     // An address inside of what `base` leads to. It counts items of type `t` first, and
     // then goes into the item, by field or by index. Fields need an `i32` constant.
-    pub const address_of = fn(self: *Function, t: Type, base: Ref, indexes: []const Ref) Ref {
+    pub const address_of = fn(self: *Function, t: Type, base: Ref, indexes: []const Ref) Result(Ref) {
         var list: ArrayList(Operand) = .empty;
         // It stays inside, or at the end.
-        list.append_slice(self.module.gpa, &.{ .number(1), .number(t.index), .value(base) });
-        for index in indexes { list.append(self.module.gpa, .value(index)); }
-        return self.add(.address, list.items);
+        try(.ok) list.append_slice(self.module.gpa, &.{ .number(1), .number(t.index), .value(base) });
+        for index in indexes { try(.ok) list.append(self.module.gpa, .value(index)); }
+        return .ok(self.add(.address, list.items));
     };
 
     // ---- Values ----
@@ -183,16 +185,17 @@ pub const Function = struct {
     };
 
     // `t` is the type of the function, which has a result.
-    pub const call = fn(self: *Function, t: Type, callee: Ref, args: []const Ref, attributes: Attributes) Ref {
-        if self.signature_of(t, args.len).result.index == self.module.type_of(.void).index { @panic("this call has no result"); }
-        return self.add(.call, self.call_operands(t, callee, args, attributes));
+    pub const call = fn(self: *Function, t: Type, callee: Ref, args: []const Ref, attributes: Attributes) Result(Ref) {
+        if self.signature_of(t, args.len).result.index == (try(.ok) self.module.type_of(.void)).index { @panic("this call has no result"); }
+        return .ok(self.add(.call, try(.ok) self.call_operands(t, callee, args, attributes)));
     };
 
     // For a function without a result, or if that doesn't matter.
-    pub const call_nothing = fn(self: *Function, t: Type, callee: Ref, args: []const Ref, attributes: Attributes) void {
-        const has_result = self.signature_of(t, args.len).result.index != self.module.type_of(.void).index;
-        const operands = self.call_operands(t, callee, args, attributes);
+    pub const call_nothing = fn(self: *Function, t: Type, callee: Ref, args: []const Ref, attributes: Attributes) Result(void) {
+        const has_result = self.signature_of(t, args.len).result.index != (try(.ok) self.module.type_of(.void)).index;
+        const operands = try(.ok) self.call_operands(t, callee, args, attributes);
         if has_result { _ = self.add(.call, operands); } else { self.do(.call, operands); }
+        return .ok;
     };
 
     const signature_of = fn(self: *const Function, t: Type, count: usize) module.Signature {
@@ -203,13 +206,13 @@ pub const Function = struct {
         return signature;
     };
 
-    const call_operands = fn(self: *Function, t: Type, callee: Ref, args: []const Ref, attributes: Attributes) []const Operand {
+    const call_operands = fn(self: *Function, t: Type, callee: Ref, args: []const Ref, attributes: Attributes) Result([]const Operand) {
         var list: ArrayList(Operand) = .empty;
         // Says that the type is part of the record.
         const flags = 1 << 15;
-        list.append_slice(self.module.gpa, &.{ .number(attributes.index), .number(flags), .number(t.index), .value(callee) });
-        for arg in args { list.append(self.module.gpa, .value(arg)); }
-        return list.items;
+        try(.ok) list.append_slice(self.module.gpa, &.{ .number(attributes.index), .number(flags), .number(t.index), .value(callee) });
+        for arg in args { try(.ok) list.append(self.module.gpa, .value(arg)); }
+        return .ok(list.items);
     };
 
     // ---- Adding them ----
@@ -227,12 +230,18 @@ pub const Function = struct {
         self.is_open = false;
     };
 
+    // There are so many of these that they don't say if there is no memory for one. The
+    // module remembers it, and `write` returns it.
     const add_record = fn(self: *Function, code: Code, operands: []const Operand, has_result: bool) void {
         if !self.is_open { @panic("this isn't in a block"); }
+        if self.module.is_out_of_memory { return; }
         const first = @cast(u32, self.operands.items.len);
-        self.operands.append_slice(self.module.gpa, operands);
-        const last = @cast(u32, self.operands.items.len);
-        self.instructions.append(self.module.gpa, .{ .code = code, .start = first, .end = last, .has_result = has_result });
+        const last = first + @cast(u32, operands.len);
+        const new: Instruction = .{ .code = code, .start = first, .end = last, .has_result = has_result };
+        const gpa = self.module.gpa;
+        if self.operands.append_slice(gpa, operands) == .err || self.instructions.append(gpa, new) == .err {
+            self.module.is_out_of_memory = true;
+        }
     };
 };
 

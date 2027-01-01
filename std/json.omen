@@ -35,7 +35,7 @@ pub const Value = union(enum) {
     };
 };
 
-/// Why a text isn't JSON.
+/// Why a text couldn't be read.
 pub const Error = union(enum) {
     /// What is at this byte can't be there.
     unexpected: usize,
@@ -43,6 +43,8 @@ pub const Error = union(enum) {
     unfinished,
     /// It has more than `max_depth` arrays and objects inside each other.
     too_deep,
+    /// There is no memory for what it holds.
+    out_of_memory,
 };
 
 /// How many arrays and objects can be inside each other.
@@ -76,7 +78,7 @@ const Parser = struct {
                 var items: ArrayList(Value) = .empty;
                 if try(.ok) self.peek() == ']' { self.at += 1; return .ok(.array(&.{})); }
                 while true {
-                    items.append(self.gpa, try(.ok) self.value(depth + 1));
+                    try(.ok) items.append(self.gpa, try(.ok) self.value(depth + 1));
                     if !try(.ok) self.goes_on(']') { return .ok(.array(items.items)); }
                 }
             },
@@ -89,7 +91,7 @@ const Parser = struct {
                     const name = try(.ok) self.string();
                     if try(.ok) self.peek() != ':' { return .err(.unexpected(self.at)); }
                     self.at += 1;
-                    members.append(self.gpa, .{ .name = name, .value = try(.ok) self.value(depth + 1) });
+                    try(.ok) members.append(self.gpa, .{ .name = name, .value = try(.ok) self.value(depth + 1) });
                     if !try(.ok) self.goes_on('}') { return .ok(.object(members.items)); }
                 }
             },
@@ -166,7 +168,7 @@ const Parser = struct {
             while self.at < self.text.len && self.text[self.at] >= ' ' && self.text[self.at] != '"' && self.text[self.at] != '\\' {
                 self.at += 1;
             }
-            bytes.append_slice(self.gpa, self.text[start..self.at]);
+            try(.ok) bytes.append_slice(self.gpa, self.text[start..self.at]);
             switch try(.ok) self.byte() {
                 '"' => { self.at += 1; return .ok(bytes.items); },
                 '\\' => { self.at += 1; try(.ok) self.escape(&bytes); },
@@ -187,13 +189,12 @@ const Parser = struct {
             't' => '\t',
             'u' => {
                 self.at += 1;
-                self.add_character(bytes, try(.ok) self.character());
-                return .ok;
+                return self.add_character(bytes, try(.ok) self.character());
             },
             _ => return .err(.unexpected(self.at)),
         };
         self.at += 1;
-        bytes.append(self.gpa, plain);
+        try(.ok) bytes.append(self.gpa, plain);
         return .ok;
     };
 
@@ -232,20 +233,21 @@ const Parser = struct {
     };
 
     // As UTF-8.
-    const add_character = fn(self: *Parser, bytes: *ArrayList(u8), c: u32) void {
-        if c < 0x80 { bytes.append(self.gpa, @cast(u8, c)); return; }
+    const add_character = fn(self: *Parser, bytes: *ArrayList(u8), c: u32) Result(void, Error) {
+        if c < 0x80 { try(.ok) bytes.append(self.gpa, @cast(u8, c)); return .ok; }
         if c < 0x800 {
-            bytes.append(self.gpa, @cast(u8, 0xc0 | c >> 6));
+            try(.ok) bytes.append(self.gpa, @cast(u8, 0xc0 | c >> 6));
         } else {
             if c < 0x10000 {
-                bytes.append(self.gpa, @cast(u8, 0xe0 | c >> 12));
+                try(.ok) bytes.append(self.gpa, @cast(u8, 0xe0 | c >> 12));
             } else {
-                bytes.append(self.gpa, @cast(u8, 0xf0 | c >> 18));
-                bytes.append(self.gpa, @cast(u8, 0x80 | c >> 12 & 0x3f));
+                try(.ok) bytes.append(self.gpa, @cast(u8, 0xf0 | c >> 18));
+                try(.ok) bytes.append(self.gpa, @cast(u8, 0x80 | c >> 12 & 0x3f));
             }
-            bytes.append(self.gpa, @cast(u8, 0x80 | c >> 6 & 0x3f));
+            try(.ok) bytes.append(self.gpa, @cast(u8, 0x80 | c >> 6 & 0x3f));
         }
-        bytes.append(self.gpa, @cast(u8, 0x80 | c & 0x3f));
+        try(.ok) bytes.append(self.gpa, @cast(u8, 0x80 | c & 0x3f));
+        return .ok;
     };
 };
 
@@ -290,17 +292,28 @@ pub const write = fn(writer: any, value: any) void {
 };
 
 /// Writes to new memory, which has exactly the right size. `gpa.free` frees it.
-pub const alloc = fn(gpa: Allocator, value: any) []u8 {
-    var list: List = .{ .gpa = gpa };
-    write(&list, value);
-    return list.bytes.to_slice(gpa);
+pub const alloc = fn(gpa: Allocator, value: any) mem.Result([]u8) {
+    var length: Length = .{};
+    write(&length, value);
+    var text: Text = .{ .bytes = try(.ok) gpa.alloc(u8, length.used) };
+    write(&text, value);
+    return .ok(text.bytes);
 };
 
-const List = struct {
-    gpa: Allocator,
-    bytes: ArrayList(u8) = .empty,
+const Length = struct {
+    used: usize = 0,
 
-    pub const add = fn(self: *List, bytes: []const u8) void { self.bytes.append_slice(self.gpa, bytes); };
+    pub const add = fn(self: *Length, bytes: []const u8) void { self.used += bytes.len; };
+};
+
+const Text = struct {
+    bytes: []u8,
+    used: usize = 0,
+
+    pub const add = fn(self: *Text, bytes: []const u8) void {
+        mem.copy(u8, self.bytes[self.used..self.used + bytes.len], bytes);
+        self.used += bytes.len;
+    };
 };
 
 const write_json = fn(writer: any, value: Value) void {
@@ -376,7 +389,7 @@ test parse {
 
 test alloc {
     const gpa = testing.gpa;
-    const text = alloc(gpa, .{ .name = "owl", .eggs = .{ 3, 4 }, .can_fly = true });
+    const text = try(.ok) alloc(gpa, .{ .name = "owl", .eggs = .{ 3, 4 }, .can_fly = true });
     defer gpa.free(text);
     @expectEqual(text, "{\"name\":\"owl\",\"eggs\":[3,4],\"can_fly\":true}");
 }
@@ -384,7 +397,7 @@ test alloc {
 // ---- Tests ----
 
 // Reads it, and writes it again.
-const again = fn(arena: *heap.Arena, text: []const u8) []const u8 {
+const again = fn(arena: *heap.Arena, text: []const u8) mem.Result([]u8) {
     return switch parse(arena, text) {
         .ok(value) => alloc(arena.allocator(), value),
         .err(problem) => fmt.alloc(arena.allocator(), "{any}", .{problem}),
@@ -398,10 +411,10 @@ test "what is read is written the same" {
         "null", "true", "false", "0", "-1", "12.5", "\"\"", "\"é🐦\"", "[]", "{}", "[[],{}]",
         "{\"a\":1,\"b\":[true,null],\"a\":2}", "\"\\\"\\\\\\n\\r\\t\\u0001\"",
     };
-    for text in same { @expectEqual(again(&arena, text), text); }
-    @expectEqual(again(&arena, " [ 1 ,\t2 ]\r\n"), "[1,2]");
-    @expectEqual(again(&arena, "{ \"a\" : { } }"), "{\"a\":{}}");
-    @expectEqual(again(&arena, "\"\\/\\b\\f\""), "\"/\\u0008\\u000c\"");
+    for text in same { @expectEqual(try(.ok) again(&arena, text), text); }
+    @expectEqual(try(.ok) again(&arena, " [ 1 ,\t2 ]\r\n"), "[1,2]");
+    @expectEqual(try(.ok) again(&arena, "{ \"a\" : { } }"), "{\"a\":{}}");
+    @expectEqual(try(.ok) again(&arena, "\"\\/\\b\\f\""), "\"/\\u0008\\u000c\"");
 }
 
 test "characters by their number" {
@@ -460,18 +473,37 @@ test "too many arrays inside each other" {
     @expectEqual(parse(&arena, text[0..max_depth]), .err(.unfinished));
 }
 
+test "no memory" {
+    const text = "{\"name\": \"owl \\u00e9\", \"eggs\": [3, {\"a\": []}]}";
+    // Each time it gets one step further.
+    var steps: usize = 0;
+    while true {
+        var failing: testing.Failing = .{ .left = steps };
+        var arena: heap.Arena = .init(failing.allocator());
+        defer arena.deinit();
+        const found = parse(&arena, text);
+        if found == .ok { break; }
+        @expectEqual(found, .err(.out_of_memory));
+        steps += 1;
+    }
+    @expect(steps > 0);
+
+    var failing: testing.Failing = .{ .left = 0 };
+    @expectEqual(alloc(failing.allocator(), .{1}), .err(.out_of_memory));
+}
+
 test "writing any type" {
     const gpa = testing.gpa;
     const Color = enum { red, green };
     const Bird = struct { color: Color, weight: f32, owner: ?[]const u8, eggs: []const u8, places: [2]i8 };
     const bird: Bird = .{ .color = .green, .weight = 0.5, .owner = .none, .eggs = "\x7f", .places = .{ -1, 2 } };
-    const text = alloc(gpa, .{ .bird = bird, .also = Value.array(&.{.null}), .empty = .{} });
+    const text = try(.ok) alloc(gpa, .{ .bird = bird, .also = Value.array(&.{.null}), .empty = .{} });
     defer gpa.free(text);
     @expectEqual(text, "{\"bird\":{\"color\":\"green\",\"weight\":0.5,\"owner\":null,\"eggs\":\"\x7f\",\"places\":[-1,2]},\"also\":[null],\"empty\":[]}");
 
     var infinite: f64 = 1e300;
     infinite *= 1e300;
-    const none = alloc(gpa, .{ infinite, infinite - infinite });
+    const none = try(.ok) alloc(gpa, .{ infinite, infinite - infinite });
     defer gpa.free(none);
     @expectEqual(none, "[null,null]");
 }

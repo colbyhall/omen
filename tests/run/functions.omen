@@ -139,13 +139,14 @@ const Counting = struct {
         return .{ .owner = .some(self), .vtable = &.{ .alloc = alloc, .remap = remap, .free = free } };
     };
 
-    const alloc = fn(owner: ?*void, size: usize, alignment: usize) [*]u8 {
+    const alloc = fn(owner: ?*void, size: usize, alignment: usize) ?[*]u8 {
         const self = self_of(owner);
+        const .ok(bytes) = self.child.alloc_bytes(size, alignment) else { return .none; };
         self.calls += 1;
         self.alignments += alignment;
         self.used += size;
         if self.used > self.most { self.most = self.used; }
-        return self.child.alloc_bytes(size, alignment);
+        return .some(bytes);
     };
 
     const remap = fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8 {
@@ -175,14 +176,15 @@ const Fixed = struct {
 
     const vtable = Allocator.VTable.{ .alloc = alloc, .remap = remap, .free = free };
 
-    const alloc = fn(owner: ?*void, size: usize, alignment: usize) [*]u8 {
+    const alloc = fn(owner: ?*void, size: usize, alignment: usize) ?[*]u8 {
         const .some(self_) = owner else { @panic("no owner"); };
         const self = @ptrCast(*Fixed, self_);
         if alignment > 8 { @panic("the fixed memory is only aligned to 8"); }
         const start = self.used;
-        self.used += (size + 7) / 8;
-        if self.used > self.memory.len { @panic("the fixed memory is full"); }
-        return @ptrCast([*]u8, self.memory[start..].ptr);
+        const end = start + (size + 7) / 8;
+        if end > self.memory.len { return .none; }
+        self.used = end;
+        return .some(@ptrCast([*]u8, self.memory[start..].ptr));
     };
 
     const remap = fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8 {
@@ -196,30 +198,30 @@ var global_memory: [4]u64 = @splat(0);
 var global_fixed = Fixed.{ .memory = &.{} };
 const global_gpa = Allocator.{ .owner = .some(&global_fixed), .vtable = &Fixed.vtable };
 
-const work = fn(gpa: Allocator) u64 {
-    const numbers = gpa.alloc(u32, 10);
+const work = fn(gpa: Allocator) std.mem.Result(u64) {
+    const numbers = try(.ok) gpa.alloc(u32, 10);
     defer gpa.free(numbers);
-    const one = gpa.create(u64);
+    const one = try(.ok) gpa.create(u64);
     defer gpa.destroy(one);
     one.* = 0;
     for *n, i in numbers, 0.. { n.* = @cast(u32, i); one.* += n.*; }
-    return one.*;
+    return .ok(one.*);
 };
 
-const allocators = fn() void {
+const allocators = fn() std.mem.Result(void) {
     var counting = Counting.{ .child = std.heap.default };
     const gpa = counting.allocator();
-    print("{d}\n", .{work(gpa)});
+    print("{d}\n", .{try(.ok) work(gpa)});
     //== 45
     print("{d} {d} {d}\n", .{ counting.used, counting.most, counting.calls });
     //== 0 48 2
 
     // An arena gives back exactly what it took.
     var arena = std.heap.Arena.init(gpa);
-    for _ in 0..1000 { _ = work(arena.allocator()); }
+    for _ in 0..1000 { _ = try(.ok) work(arena.allocator()); }
     print("{any} {d}\n", .{ counting.used >= 48000, counting.calls });
     //== true 6
-    _ = arena.allocator().alloc_bytes(8, 256);
+    _ = try(.ok) arena.allocator().alloc_bytes(8, 256);
     print("{d}\n", .{counting.alignments});
     //== 320
     arena.deinit();
@@ -229,24 +231,27 @@ const allocators = fn() void {
     var memory: [6]u64 = .{ 0, 0, 0, 0, 0, 0 };
     var fixed = Fixed.{ .memory = memory[0..] };
     const fixed_gpa = Allocator.{ .owner = .some(&fixed), .vtable = &Fixed.vtable };
-    print("{d} {d} {d}\n", .{ work(fixed_gpa), fixed.used, memory[5] });
+    print("{d} {d} {d}\n", .{ try(.ok) work(fixed_gpa), fixed.used, memory[5] });
     //== 45 6 45
+    print("{any} {d}\n", .{ work(fixed_gpa), fixed.used });
+    //== .err(.out_of_memory) 6
 
     global_fixed.memory = &global_memory;
-    const one = global_gpa.create(u64);
+    const one = try(.ok) global_gpa.create(u64);
     one.* = 7;
     print("{d} {d}\n", .{ global_memory[0], global_fixed.used });
     //== 7 1
+    return .ok;
 };
 
-const remapping = fn() void {
+const remapping = fn() std.mem.Result(void) {
     var counting = Counting.{ .child = std.heap.default };
     var arena = std.heap.Arena.init(counting.allocator());
     defer arena.deinit();
     const gpa = arena.allocator();
 
     // What an arena handed out last can grow until the block is full.
-    const first = gpa.alloc(u32, 3);
+    const first = try(.ok) gpa.alloc(u32, 3);
     for *n, i in first, 3.. { n.* = @cast(u32, i); }
     const .some(bigger) = gpa.remap(first, 500) else { @panic("no room"); };
     bigger[499] = 6;
@@ -256,7 +261,7 @@ const remapping = fn() void {
     //== .none
 
     // The rest can only shrink.
-    const second = gpa.alloc(u8, 1);
+    const second = try(.ok) gpa.alloc(u8, 1);
     second[0] = 9;
     print("{any}\n", .{gpa.remap(bigger, 501)});
     //== .none
@@ -267,18 +272,18 @@ const remapping = fn() void {
     // With nothing left there is nothing to free.
     const plain = counting.allocator();
     const before = counting.used;
-    const items = plain.alloc(u16, 8);
+    const items = try(.ok) plain.alloc(u16, 8);
     if const .some(half) = plain.remap(items, 4) {
         print("{d} {d}\n", .{ half.len, counting.used - before });
         //== 4 8
         if const .some(empty) = plain.remap(half, 0) { print("{d} {d}\n", .{ empty.len, counting.used - before }); }
         //== 0 0
-        print("{any}\n", .{plain.remap(plain.alloc(u16, 0), 1)});
+        print("{any}\n", .{plain.remap(try(.ok) plain.alloc(u16, 0), 1)});
         //== .none
     }
 
     // The system's memory can always grow, and may move.
-    var many = plain.alloc(u64, 2);
+    var many = try(.ok) plain.alloc(u64, 2);
     many[0] = 11;
     many[1] = 22;
     var count: usize = 2;
@@ -295,14 +300,15 @@ const remapping = fn() void {
     //== 0
 
     // Unless it has a large alignment.
-    const bytes = plain.alloc_bytes(64, 64)[0..64];
+    const bytes = (try(.ok) plain.alloc_bytes(64, 64))[0..64];
     const moved = plain.remap_bytes(bytes, 64, 65) != .none;
     print("{any} {d}\n", .{ moved, counting.used - before });
     //== false 64
     plain.free_bytes(bytes, 64);
+    return .ok;
 };
 
-const alignments = fn() void {
+const alignments = fn() std.mem.Result(void) {
     var arena = std.heap.Arena.init(std.heap.default);
     defer arena.deinit();
     const gpa = arena.allocator();
@@ -310,8 +316,8 @@ const alignments = fn() void {
     const sizes: [_]usize = .{ 1, 3, 100, 5000 };
     for alignment in all {
         for size in sizes {
-            const from_system = std.heap.default.alloc_bytes(size, alignment);
-            const from_arena = gpa.alloc_bytes(size, alignment);
+            const from_system = try(.ok) std.heap.default.alloc_bytes(size, alignment);
+            const from_arena = try(.ok) gpa.alloc_bytes(size, alignment);
             const both: [_][]u8 = .{ from_system[0..size], from_arena[0..size] };
             for bytes in both {
                 bytes[0] = 1;
@@ -323,6 +329,7 @@ const alignments = fn() void {
     }
     print("aligned\n", .{});
     //== aligned
+    return .ok;
 };
 
 // A pointer has the size of a `usize`.
@@ -331,12 +338,12 @@ const address_of = fn(pointer: [*]u8) usize {
     return @ptrCast(*usize, &copy).*;
 };
 
-const main = fn() void {
+const main = fn() std.mem.Result(void) {
     values();
     fields();
     order();
     generic();
-    allocators();
-    remapping();
-    alignments();
+    try(.ok) allocators();
+    try(.ok) remapping();
+    return alignments();
 };

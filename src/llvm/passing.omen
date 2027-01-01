@@ -12,6 +12,7 @@ const Arch = @import("../target.omen").Arch;
 const ArrayList = std.ArrayList;
 const Layouts = layout_.Layouts;
 const Module = module.Module;
+const Result = std.mem.Result;
 
 pub const Passing = union(enum) {
     // It has no value.
@@ -39,16 +40,16 @@ pub const Rules = struct {
     ints: u32 = 6,
     floats: u32 = 8,
 
-    pub const of_result = fn(self: *Rules, t: typed.Type) Passing {
-        const passing = self.of(t);
+    pub const of_result = fn(self: *Rules, t: typed.Type) Result(Passing) {
+        const passing = try(.ok) self.of(t);
         // There is no stack to put it on.
-        return if passing == .stack_copy { .address } else { passing };
+        return .ok(if passing == .stack_copy { .address } else { passing });
     };
 
     // Parameters have to be asked for in order.
-    pub const of_param = fn(self: *Rules, t: typed.Type) Passing {
-        const passing = self.of(t);
-        if self.arch != .x86_64 { return passing; }
+    pub const of_param = fn(self: *Rules, t: typed.Type) Result(Passing) {
+        const passing = try(.ok) self.of(t);
+        if self.arch != .x86_64 { return .ok(passing); }
         // One that doesn't fit in the registers that are left is on the stack, and never
         // partly.
         var ints: u32 = 0;
@@ -66,87 +67,90 @@ pub const Rules = struct {
                 if self.module.shape_of(piece.type) == .int { ints += 1; } else { floats += 1; }
             },
         }
-        if passing == .pieces && (ints > self.ints || floats > self.floats) { return .stack_copy; }
+        if passing == .pieces && (ints > self.ints || floats > self.floats) { return .ok(.stack_copy); }
         self.ints -|= ints;
         self.floats -|= floats;
-        return passing;
+        return .ok(passing);
     };
 
-    const of = fn(self: *Rules, t: typed.Type) Passing {
+    const of = fn(self: *Rules, t: typed.Type) Result(Passing) {
         switch t {
-            .void | .noreturn => return .nothing,
+            .void | .noreturn => return .ok(.nothing),
             // C can't pass these, so any way will do.
-            .array(_) => return .address,
+            .array(_) => return .ok(.address),
             .container(container) => {
-                if container.kind == .@"enum" || container.backing != .none || t.is_nullable() { return .direct; }
+                if container.kind == .@"enum" || container.backing != .none || t.is_nullable() { return .ok(.direct); }
             },
-            _ => return .direct,
+            _ => return .ok(.direct),
         }
         var leaves: ArrayList(Leaf) = .empty;
-        const size = self.layouts.of(t).size;
+        const size = (try(.ok) self.layouts.of(t)).size;
         // Everything larger is in memory, whatever is in it.
-        if size > 32 || !self.add_leaves(&leaves, t, 0) { return if self.arch == .x86_64 { .stack_copy } else { .address }; }
-        return if self.arch == .x86_64 { self.x86_64(leaves.items, size) } else { self.aarch64(leaves.items, self.layouts.of(t)) };
+        if size > 32 || !try(.ok) self.add_leaves(&leaves, t, 0) { return .ok(if self.arch == .x86_64 { .stack_copy } else { .address }); }
+        return if self.arch == .x86_64 { self.x86_64(leaves.items, size) } else { self.aarch64(leaves.items, try(.ok) self.layouts.of(t)) };
     };
 
     // False if there are more than could ever matter.
-    const add_leaves = fn(self: *Rules, to: *ArrayList(Leaf), t: typed.Type, offset: u64) bool {
+    const add_leaves = fn(self: *Rules, to: *ArrayList(Leaf), t: typed.Type, offset: u64) Result(bool) {
         const gpa = self.module.gpa;
-        const size = self.layouts.of(t).size;
+        const size = (try(.ok) self.layouts.of(t)).size;
         switch t {
             .void => {},
             .array(array) => {
-                const child = self.layouts.of(array.child).size;
-                for i in 0..array.len { if !self.add_leaves(to, array.child, offset + i * child) { return false; } }
+                const child = (try(.ok) self.layouts.of(array.child)).size;
+                for i in 0..array.len { if !try(.ok) self.add_leaves(to, array.child, offset + i * child) { return .ok(false); } }
             },
             .slice(_) => {
-                to.append(gpa, .{ .offset = offset, .size = 8, .float_bits = 0 });
-                to.append(gpa, .{ .offset = offset + 8, .size = 8, .float_bits = 0 });
+                try(.ok) to.append(gpa, .{ .offset = offset, .size = 8, .float_bits = 0 });
+                try(.ok) to.append(gpa, .{ .offset = offset + 8, .size = 8, .float_bits = 0 });
             },
-            .float(bits) => to.append(gpa, .{ .offset = offset, .size = size, .float_bits = bits }),
+            .float(bits) => try(.ok) to.append(gpa, .{ .offset = offset, .size = size, .float_bits = bits }),
             .container(container) => {
                 if container.kind == .@"enum" || container.backing != .none || t.is_nullable() {
-                    to.append(gpa, .{ .offset = offset, .size = size, .float_bits = 0 });
+                    try(.ok) to.append(gpa, .{ .offset = offset, .size = size, .float_bits = 0 });
                 } else {
-                    if container.kind == .@"union" { to.append(gpa, .{ .offset = offset, .size = container.tag.bits / 8, .float_bits = 0 }); }
+                    if container.kind == .@"union" { try(.ok) to.append(gpa, .{ .offset = offset, .size = container.tag.bits / 8, .float_bits = 0 }); }
                     for field, i in container.fields, 0.. {
                         if field.type == .void { continue; }
-                        if !self.add_leaves(to, field.type, offset + self.layouts.offset_of(t, @cast(u32, i))) { return false; }
+                        if !try(.ok) self.add_leaves(to, field.type, offset + try(.ok) self.layouts.offset_of(t, @cast(u32, i))) { return .ok(false); }
                     }
                 }
             },
-            _ => to.append(gpa, .{ .offset = offset, .size = size, .float_bits = 0 }),
+            _ => try(.ok) to.append(gpa, .{ .offset = offset, .size = size, .float_bits = 0 }),
         }
-        return to.items.len <= 64;
+        return .ok(to.items.len <= 64);
     };
 
-    const float_type = fn(self: *Rules, bits: u16) module.Type { return self.module.type_of(if bits == 32 { .float } else { .double }); };
+    const float_type = fn(self: *Rules, bits: u16) Result(module.Type) { return self.module.type_of(if bits == 32 { .float } else { .double }); };
 
     // Up to four floats of the same type have a register each. Everything else is in one or
     // two for whole numbers.
-    const aarch64 = fn(self: *Rules, leaves: []const Leaf, layout: layout_.Layout) Passing {
-        const one = fn(rules: *Rules, t: module.Type) Passing {
-            const pieces = rules.module.gpa.alloc(Piece, 1);
+    const aarch64 = fn(self: *Rules, leaves: []const Leaf, layout: layout_.Layout) Result(Passing) {
+        const one = fn(rules: *Rules, t: module.Type) Result(Passing) {
+            const pieces = try(.ok) rules.module.gpa.alloc(Piece, 1);
             pieces[0] = .{ .type = t, .offset = 0 };
-            return .pieces(pieces);
+            return .ok(.pieces(pieces));
         };
         if leaves.len > 0 && leaves.len <= 4 {
             var is_same = true;
             for leaf in leaves { if leaf.float_bits == 0 || leaf.float_bits != leaves[0].float_bits { is_same = false; } }
             // As an array, all of it is in registers or none of it.
-            if is_same { return one(self, self.module.type_of(.array(.{ .len = leaves.len, .item = self.float_type(leaves[0].float_bits) }))); }
+            if is_same {
+                const item = try(.ok) self.float_type(leaves[0].float_bits);
+                return one(self, try(.ok) self.module.type_of(.array(.{ .len = leaves.len, .item = item })));
+            }
         }
-        if layout.size > 16 { return .address; }
-        const long = self.module.int_type(64);
+        if layout.size > 16 { return .ok(.address); }
+        const long = try(.ok) self.module.int_type(64);
         if layout.size <= 8 { return one(self, long); }
-        if layout.alignment == 16 { return one(self, self.module.int_type(128)); }
-        return one(self, self.module.type_of(.array(.{ .len = 2, .item = long })));
+        if layout.alignment == 16 { return one(self, try(.ok) self.module.int_type(128)); }
+        return one(self, try(.ok) self.module.type_of(.array(.{ .len = 2, .item = long })));
     };
 
     // Each 8 bytes are in a register of their own, which is one for floats if nothing else
     // is in them.
-    const x86_64 = fn(self: *Rules, leaves: []const Leaf, size: u64) Passing {
-        if size > 16 { return .stack_copy; }
+    const x86_64 = fn(self: *Rules, leaves: []const Leaf, size: u64) Result(Passing) {
+        if size > 16 { return .ok(.stack_copy); }
         var pieces: ArrayList(Piece) = .empty;
         for part in 0..(size + 7) / 8 {
             var is_float = false;
@@ -155,9 +159,9 @@ pub const Rules = struct {
                 if leaf.offset / 8 > part || (leaf.offset + leaf.size - 1) / 8 < part { continue; }
                 if leaf.float_bits > 0 { is_float = true; } else { has_int = true; }
             }
-            const t = if is_float && !has_int { self.float_type(64) } else { self.module.int_type(64) };
-            pieces.append(self.module.gpa, .{ .type = t, .offset = part * 8 });
+            const t = if is_float && !has_int { try(.ok) self.float_type(64) } else { try(.ok) self.module.int_type(64) };
+            try(.ok) pieces.append(self.module.gpa, .{ .type = t, .offset = part * 8 });
         }
-        return .pieces(pieces.items);
+        return .ok(.pieces(pieces.items));
     };
 };

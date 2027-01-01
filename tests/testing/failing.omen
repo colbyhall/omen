@@ -59,11 +59,11 @@ test "crash" {
 }
 
 test "leak" {
-    _ = std.testing.gpa.alloc(u32, 10);
+    _ = try(.ok) std.testing.gpa.alloc(u32, 10);
 }
 
 test "freed twice" {
-    const items = std.testing.gpa.alloc(u32, 10);
+    const items = try(.ok) std.testing.gpa.alloc(u32, 10);
     std.testing.gpa.free(items);
     std.testing.gpa.free(items);
 }

@@ -4,6 +4,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const string = std.string;
 const Allocator = std.mem.Allocator;
+const Result = std.mem.Result;
 
 // The compiler can know more of these than the one that it was compiled with.
 pub const Os = enum { macos, linux, web };
@@ -40,13 +41,13 @@ pub const Target = struct {
 
     pub const is_host = fn(self: Target) bool { return self.os == host.os && self.arch == host.arch; };
 
-    pub const to_text = fn(self: Target, gpa: Allocator) []const u8 {
-        return std.fmt.alloc(gpa, "{s}-{s}", .{ @tagName(self.arch), @tagName(self.os) });
+    pub const to_text = fn(self: Target, gpa: Allocator) Result([]const u8) {
+        return .ok(try(.ok) std.fmt.alloc(gpa, "{s}-{s}", .{ @tagName(self.arch), @tagName(self.os) }));
     };
 
     // What `@import("builtin")` returns.
-    pub const source = fn(self: Target, gpa: Allocator) []const u8 {
-        return std.fmt.alloc(gpa,
+    pub const source = fn(self: Target, gpa: Allocator) Result([]const u8) {
+        return .ok(try(.ok) std.fmt.alloc(gpa,
             "// What the compiler knows about this build. It writes this file itself.\n"
             "\n"
             "pub const Os = enum {{ {s} }};\n"
@@ -55,7 +56,7 @@ pub const Target = struct {
             "pub const os: Os = .{s};\n"
             "pub const arch: Arch = .{s};\n",
             .{ comptime names(Os), comptime names(Arch), @tagName(self.os), @tagName(self.arch) },
-        );
+        ));
     };
 
     const names = fn(comptime E: type) []const u8 {
@@ -66,15 +67,15 @@ pub const Target = struct {
     };
 
     // Makes C refuse to compile the program for another system.
-    pub const guard = fn(self: Target, gpa: Allocator) []const u8 {
+    pub const guard = fn(self: Target, gpa: Allocator) Result([]const u8) {
         const os = switch self.os { .macos => "__APPLE__", .linux => "__linux__", .web => "__wasm__" };
         const arch = switch self.arch { .aarch64 => "__aarch64__", .x86_64 => "__x86_64__", .wasm32 => "__wasm32__" };
-        return std.fmt.alloc(gpa,
+        return .ok(try(.ok) std.fmt.alloc(gpa,
             "#if !defined({s}) || !defined({s})\n"
             "#error \"this program was compiled for {s}; use '--target' for another system\"\n"
             "#endif\n",
-            .{ os, arch, self.to_text(gpa) },
-        );
+            .{ os, arch, try(.ok) self.to_text(gpa) },
+        ));
     };
 };
 

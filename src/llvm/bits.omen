@@ -6,6 +6,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
+const Result = std.mem.Result;
 
 // What comes next in a block. A block can define more of these for its own records.
 const Next = enum(u32) { end = 0, block = 1, definition = 2, record = 3, first_defined = 4 };
@@ -15,6 +16,8 @@ const Encoding = enum(u32) { fixed = 1, array = 3, blob = 5 };
 
 pub const Bits = struct {
     gpa: Allocator,
+    // Nothing that adds bits says so if there is no memory for them, but `bytes_of` does.
+    is_out_of_memory: bool = false,
     // The lowest bits of a word come first.
     words: ArrayList(u32) = .empty,
     // The start of the next word, and how many bits of it there are.
@@ -32,10 +35,15 @@ pub const Bits = struct {
         self.rest |= @cast(u64, value) << self.count;
         self.count += count;
         if self.count >= 32 {
-            self.words.append(self.gpa, @truncate(u32, self.rest));
+            self.add_word(@truncate(u32, self.rest));
             self.rest >>= 32;
             self.count -= 32;
         }
+    };
+
+    const add_word = fn(self: *Bits, word: u32) void {
+        if self.is_out_of_memory { return; }
+        if self.words.append(self.gpa, word) == .err { self.is_out_of_memory = true; }
     };
 
     // As many parts of `size` bits as it takes, the lowest first. The highest bit of each
@@ -61,14 +69,16 @@ pub const Bits = struct {
         self.number(@cast(u32, id), 8);
         self.number(width, 4);
         self.align_();
-        self.words.append(self.gpa, 0);
-        self.blocks.append(self.gpa, .{ .start = self.words.items.len, .width_outside = self.width });
+        self.add_word(0);
+        const block: Block = .{ .start = self.words.items.len, .width_outside = self.width };
+        if self.blocks.append(self.gpa, block) == .err { self.is_out_of_memory = true; }
         self.width = width;
     };
 
     pub const end = fn(self: *Bits) void {
         self.next(.end);
         self.align_();
+        if self.is_out_of_memory { return; }
         const .some(block) = self.blocks.pop() else { @panic("there is no block to end"); };
         self.words.items[block.start - 1] = @cast(u32, self.words.items.len - block.start);
         self.width = block.width_outside;
@@ -137,13 +147,14 @@ pub const Bits = struct {
     };
 
     // The whole file, once every block has ended.
-    pub const bytes_of = fn(self: *Bits) []const u8 {
+    pub const bytes_of = fn(self: *Bits) Result([]const u8) {
+        if self.is_out_of_memory { return .err(.out_of_memory); }
         if self.blocks.items.len > 0 || self.count > 0 { @panic("a block hasn't ended"); }
-        const result = self.gpa.alloc(u8, self.words.items.len * 4);
+        const result = try(.ok) self.gpa.alloc(u8, self.words.items.len * 4);
         for word, i in self.words.items, 0.. {
             for part in 0..4 { result[i * 4 + part] = @truncate(u8, word >> (@cast(u32, part) * 8)); }
         }
-        return result;
+        return .ok(result);
     };
 };
 
@@ -161,7 +172,7 @@ test "numbers" {
     bits.number(27, 4);
     bits.align_();
     @expectEqual(bits.words.items, &.{0b0011_1011_101});
-    @expectEqual(bits.bytes_of(), &.{ 0xdd, 1, 0, 0 });
+    @expectEqual(try(.ok) bits.bytes_of(), &.{ 0xdd, 1, 0, 0 });
 }
 
 test "signs" {

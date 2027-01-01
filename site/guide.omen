@@ -30,6 +30,7 @@ const string = std.string;
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
 const Html = html_.Html;
+const Result = std.mem.Result;
 
 // In this order, with the names of their files.
 pub const parts: [_]Part = .{
@@ -57,12 +58,12 @@ pub const Chapter = struct {
     blocks: []const markdown.Block,
 };
 
-pub const parse = fn(gpa: Allocator, file: []const u8, part: ?Part, text: []const u8) ?Chapter {
-    const blocks = markdown.parse(gpa, text);
-    if blocks.len < 2 { return .none; }
-    const .heading(name) = blocks[0] else { return .none; };
-    if blocks[1] != .paragraph { return .none; }
-    return .some(.{ .file = file, .part = part, .name = name.text, .intro = blocks[1], .blocks = blocks[2..blocks.len] });
+pub const parse = fn(gpa: Allocator, file: []const u8, part: ?Part, text: []const u8) Result(?Chapter) {
+    const blocks = try(.ok) markdown.parse(gpa, text);
+    if blocks.len < 2 { return .ok(.none); }
+    const .heading(name) = blocks[0] else { return .ok(.none); };
+    if blocks[1] != .paragraph { return .ok(.none); }
+    return .ok(.some(.{ .file = file, .part = part, .name = name.text, .intro = blocks[1], .blocks = blocks[2..blocks.len] }));
 };
 
 // What the pages need to know about the website.
@@ -74,63 +75,63 @@ pub const Site = struct {
     index: []const u8,
     version: []const u8,
 
-    pub const page_of = fn(self: *const Site, index: usize) []const u8 {
+    pub const page_of = fn(self: *const Site, index: usize) Result([]const u8) {
         const chapter = self.chapters[index];
-        var toc: Html = .{ .gpa = self.gpa };
-        var text: Html = .{ .gpa = self.gpa };
-        self.add_text(&text, &toc, .{ .site = self, .root = "../" }, chapter);
+        var toc: Html = .init(self.gpa);
+        var text: Html = .init(self.gpa);
+        try(.ok) self.add_text(&text, &toc, .{ .site = self, .root = "../../", .to_file = "../" }, chapter);
         text.raw("<div class=\"next\">");
-        if index > 0 { self.neighbor(&text, "Before", self.chapters[index - 1]); }
-        if index + 1 < self.chapters.len { self.neighbor(&text, "Next", self.chapters[index + 1]); }
+        if index > 0 { try(.ok) self.neighbor(&text, "Before", self.chapters[index - 1]); }
+        if index + 1 < self.chapters.len { try(.ok) self.neighbor(&text, "Next", self.chapters[index + 1]); }
         text.raw("</div>");
         return self.fill(chapter, .{
-            .name = std.fmt.alloc(self.gpa, "{s} – Omen guide", .{chapter.name}),
+            .name = try(.ok) std.fmt.alloc(self.gpa, "{s} – Omen guide", .{chapter.name}),
             .kind = "guide",
             .place = .some(.guide),
-            .names = .{ .site = self, .root = "../" },
+            .names = .{ .site = self, .root = "../../", .to_file = "../" },
             .menu = "All pages",
-            .nav = self.nav(chapter),
-            .text = text.done(),
-            .toc = std.fmt.alloc(self.gpa, "<h2>On this page</h2><ul>{s}</ul>", .{toc.done()}),
+            .nav = try(.ok) self.nav(chapter),
+            .text = try(.ok) text.done(),
+            .toc = try(.ok) std.fmt.alloc(self.gpa, "<h2>On this page</h2><ul>{s}</ul>", .{try(.ok) toc.done()}),
             .after = "",
         });
     };
 
     // `start` is what comes before the topics.
-    pub const reference_page = fn(self: *const Site, start: Chapter) []const u8 {
+    pub const reference_page = fn(self: *const Site, start: Chapter) Result([]const u8) {
         const names: Names = .{ .site = self, .root = "../", .is_reference = true };
-        var contents: Html = .{ .gpa = self.gpa };
-        var text: Html = .{ .gpa = self.gpa };
+        var contents: Html = .init(self.gpa);
+        var text: Html = .init(self.gpa);
         for topic in self.topics {
             contents.raw("<h2>");
-            contents.anchor(std.fmt.alloc(self.gpa, "#{s}", .{topic.file}), topic.name);
+            contents.anchor(try(.ok) std.fmt.alloc(self.gpa, "#{s}", .{topic.file}), topic.name);
             contents.raw("</h2><ul>");
-            text.raw(std.fmt.alloc(self.gpa, "<h2 id=\"{s}\">", .{topic.file}));
+            text.raw(try(.ok) std.fmt.alloc(self.gpa, "<h2 id=\"{s}\">", .{topic.file}));
             text.text(topic.name);
             text.raw("</h2>");
-            text.block_of(names, topic.intro);
-            self.add_text(&text, &contents, names, topic);
+            try(.ok) text.block_of(names, topic.intro);
+            try(.ok) self.add_text(&text, &contents, names, topic);
             contents.raw("</ul>");
         }
-        text.raw(std.fmt.alloc(self.gpa, "<script type=\"module\" src=\"contents.js?v={s}\"></script>", .{self.version}));
+        text.raw(try(.ok) std.fmt.alloc(self.gpa, "<script type=\"module\" src=\"contents.js?v={s}\"></script>", .{self.version}));
         return self.fill(start, .{
             .name = "Omen reference",
             .kind = "reference",
             .place = .some(.reference),
             .names = names,
             .menu = "Contents",
-            .nav = contents.done(),
-            .text = text.done(),
+            .nav = try(.ok) contents.done(),
+            .text = try(.ok) text.done(),
             .toc = "",
             .after = "",
         });
     };
 
-    pub const front_page = fn(self: *const Site, front: Chapter) []const u8 {
+    pub const front_page = fn(self: *const Site, front: Chapter) Result([]const u8) {
         const names: Names = .{ .site = self, .root = "" };
-        var toc: Html = .{ .gpa = self.gpa };
-        var text: Html = .{ .gpa = self.gpa };
-        self.add_text(&text, &toc, names, front);
+        var toc: Html = .init(self.gpa);
+        var text: Html = .init(self.gpa);
+        try(.ok) self.add_text(&text, &toc, names, front);
         return self.fill(front, .{
             .name = "Omen, a small systems language",
             .kind = "front",
@@ -138,50 +139,52 @@ pub const Site = struct {
             .names = names,
             .menu = "All pages",
             .nav = "",
-            .text = text.done(),
+            .text = try(.ok) text.done(),
             .toc = "",
-            .after = "<div class=\"start\"><a href=\"guide/first-program.html\">Start with the guide</a><a href=\"play/\">Try it here</a></div>",
+            .after = "<div class=\"start\"><a href=\"guide/first-program/\">Start with the guide</a><a href=\"play/\">Try it here</a></div>",
         });
     };
 
     // The heading in the reference that explains something.
-    const explained = fn(self: *const Site, name: []const u8) ?[]const u8 {
+    const explained = fn(self: *const Site, name: []const u8) Result(?[]const u8) {
         for topic in self.topics {
             for block in topic.blocks {
                 const .heading(h) = block else { continue; };
-                if std.mem.eql(u8, plain_text(self.gpa, h.text), name) { return .some(id_of(self.gpa, name)); }
+                if std.mem.eql(u8, try(.ok) plain_text(self.gpa, h.text), name) { return .ok(.some(try(.ok) id_of(self.gpa, name))); }
             }
         }
-        return .none;
+        return .ok(.none);
     };
 
     // For search.js of the docs. The addresses in there start from `std/`.
-    pub const search_entries = fn(self: *const Site) []const u8 {
+    pub const search_entries = fn(self: *const Site) Result([]const u8) {
         var text: ArrayList(u8) = .empty;
         for chapter in self.chapters {
-            const page = std.fmt.alloc(self.gpa, "../guide/{s}.html", .{chapter.file});
-            self.add_entry(&text, chapter.name, "guide", page);
-            self.add_headings(&text, chapter, "guide", page);
+            const page = try(.ok) std.fmt.alloc(self.gpa, "../guide/{s}/", .{chapter.file});
+            try(.ok) self.add_entry(&text, chapter.name, "guide", page);
+            try(.ok) self.add_headings(&text, chapter, "guide", page);
         }
         for topic in self.topics {
-            self.add_entry(&text, topic.name, "reference", std.fmt.alloc(self.gpa, "../reference/#{s}", .{topic.file}));
-            self.add_headings(&text, topic, "reference", "../reference/");
+            try(.ok) self.add_entry(&text, topic.name, "reference", try(.ok) std.fmt.alloc(self.gpa, "../reference/#{s}", .{topic.file}));
+            try(.ok) self.add_headings(&text, topic, "reference", "../reference/");
         }
-        return text.items;
+        return .ok(text.items);
     };
 
-    const add_headings = fn(self: *const Site, text: *ArrayList(u8), chapter: Chapter, kind: []const u8, page: []const u8) void {
+    const add_headings = fn(self: *const Site, text: *ArrayList(u8), chapter: Chapter, kind: []const u8, page: []const u8) Result(void) {
         for block in chapter.blocks {
             const .heading(h) = block else { continue; };
-            const address = std.fmt.alloc(self.gpa, "{s}#{s}", .{ page, id_of(self.gpa, h.text) });
-            self.add_entry(text, plain_text(self.gpa, h.text), kind, address);
+            const address = try(.ok) std.fmt.alloc(self.gpa, "{s}#{s}", .{ page, try(.ok) id_of(self.gpa, h.text) });
+            try(.ok) self.add_entry(text, try(.ok) plain_text(self.gpa, h.text), kind, address);
         }
+        return .ok;
     };
 
-    const add_entry = fn(self: *const Site, text: *ArrayList(u8), name: []const u8, kind: []const u8, address: []const u8) void {
-        text.append_slice(self.gpa, std.fmt.alloc(self.gpa, "[{s},\"{s}\",{s}],\n", .{
-            html_.quoted(self.gpa, name), kind, html_.quoted(self.gpa, address),
+    const add_entry = fn(self: *const Site, text: *ArrayList(u8), name: []const u8, kind: []const u8, address: []const u8) Result(void) {
+        try(.ok) text.append_slice(self.gpa, try(.ok) std.fmt.alloc(self.gpa, "[{s},\"{s}\",{s}],\n", .{
+            try(.ok) html_.quoted(self.gpa, name), kind, try(.ok) html_.quoted(self.gpa, address),
         }));
+        return .ok;
     };
 
     // ---- Parts of a page ----
@@ -201,21 +204,21 @@ pub const Site = struct {
         after: []const u8,
     };
 
-    const fill = fn(self: *const Site, chapter: Chapter, around: Parts) []const u8 {
+    const fill = fn(self: *const Site, chapter: Chapter, around: Parts) Result([]const u8) {
         const gpa = self.gpa;
-        var intro: Html = .{ .gpa = gpa };
+        var intro: Html = .init(gpa);
         const root = around.names.root;
-        intro.block_of(around.names, chapter.intro);
+        try(.ok) intro.block_of(around.names, chapter.intro);
         intro.raw(around.after);
         const .paragraph(about) = chapter.intro else { @panic("'parse' made sure of this"); };
         const given: [_]struct { name: []const u8, value: []const u8 } = .{
-            .{ .name = "name", .value = html_.escape(gpa, around.name) },
-            .{ .name = "title", .value = html_.escape(gpa, chapter.name) },
-            .{ .name = "about", .value = html_.escape(gpa, plain_text(gpa, about)) },
+            .{ .name = "name", .value = try(.ok) html_.escape(gpa, around.name) },
+            .{ .name = "title", .value = try(.ok) html_.escape(gpa, chapter.name) },
+            .{ .name = "about", .value = try(.ok) html_.escape(gpa, try(.ok) plain_text(gpa, about)) },
             .{ .name = "kind", .value = around.kind },
             .{ .name = "home", .value = if root.len == 0 { "./" } else { root } },
-            .{ .name = "links", .value = links(gpa, root, around.place) },
-            .{ .name = "intro", .value = intro.done() },
+            .{ .name = "links", .value = try(.ok) links(gpa, root, around.place) },
+            .{ .name = "intro", .value = try(.ok) intro.done() },
             .{ .name = "menu", .value = around.menu },
             .{ .name = "nav", .value = around.nav },
             .{ .name = "toc", .value = around.toc },
@@ -225,12 +228,12 @@ pub const Site = struct {
             .{ .name = "text", .value = around.text },
         };
         var page: []const u8 = @embedFile("page.html");
-        for one in given { page = string.replace(gpa, page, std.fmt.alloc(gpa, "{{{{{s}}}}}", .{one.name}), one.value); }
-        return page;
+        for one in given { page = try(.ok) string.replace(gpa, page, try(.ok) std.fmt.alloc(gpa, "{{{{{s}}}}}", .{one.name}), one.value); }
+        return .ok(page);
     };
 
-    const nav = fn(self: *const Site, here: Chapter) []const u8 {
-        var html: Html = .{ .gpa = self.gpa };
+    const nav = fn(self: *const Site, here: Chapter) Result([]const u8) {
+        var html: Html = .init(self.gpa);
         var part: []const u8 = "";
         for chapter in self.chapters {
             const .some(around) = chapter.part else { continue; };
@@ -241,37 +244,38 @@ pub const Site = struct {
                 html.text(part);
                 html.raw("</h2><ul>");
             }
-            html.entry(address_of(self.gpa, chapter), chapter.name, false, std.mem.eql(u8, chapter.file, here.file));
+            html.entry(try(.ok) address_of(self.gpa, chapter), chapter.name, false, std.mem.eql(u8, chapter.file, here.file));
         }
         html.raw("</ul>");
         return html.done();
     };
 
-    const neighbor = fn(self: *const Site, html: *Html, what: []const u8, chapter: Chapter) void {
+    const neighbor = fn(self: *const Site, html: *Html, what: []const u8, chapter: Chapter) Result(void) {
         html.raw("<span>");
         html.raw(what);
         html.raw("<b>");
-        html.anchor(address_of(self.gpa, chapter), chapter.name);
+        html.anchor(try(.ok) address_of(self.gpa, chapter), chapter.name);
         html.raw("</b></span>");
+        return .ok;
     };
 
     // Without its name and its intro. The headings also go into `toc`.
-    const add_text = fn(self: *const Site, html: *Html, toc: *Html, names: Names, chapter: Chapter) void {
+    const add_text = fn(self: *const Site, html: *Html, toc: *Html, names: Names, chapter: Chapter) Result(void) {
         for block, i in chapter.blocks, 0.. {
             if const .heading(h) = block {
                 const is_entry = h.level > 2;
                 // In the reference, the topics are above them.
                 const tag = if names.is_reference { if is_entry { "h4" } else { "h3" } } else if is_entry { "h3" } else { "h2" };
-                const id = id_of(self.gpa, h.text);
-                html.raw(std.fmt.alloc(self.gpa, "<{s} id=\"{s}\">", .{ tag, id }));
-                html.pieces(names, h.text);
-                html.raw(std.fmt.alloc(self.gpa, "</{s}>", .{tag}));
+                const id = try(.ok) id_of(self.gpa, h.text);
+                html.raw(try(.ok) std.fmt.alloc(self.gpa, "<{s} id=\"{s}\">", .{ tag, id }));
+                try(.ok) html.pieces(names, h.text);
+                html.raw(try(.ok) std.fmt.alloc(self.gpa, "</{s}>", .{tag}));
                 if !is_entry || names.is_reference {
-                    toc.entry(std.fmt.alloc(self.gpa, "#{s}", .{id}), plain_text(self.gpa, h.text), is_entry, false);
+                    toc.entry(try(.ok) std.fmt.alloc(self.gpa, "#{s}", .{id}), try(.ok) plain_text(self.gpa, h.text), is_entry, false);
                 }
                 continue;
             }
-            const .code(c) = block else { html.block_of(names, block); continue; };
+            const .code(c) = block else { try(.ok) html.block_of(names, block); continue; };
             // It is part of the example before it.
             if std.mem.eql(u8, c.language, "output") { continue; }
             const is_broken = std.mem.eql(u8, c.language, "omen broken");
@@ -281,7 +285,7 @@ pub const Site = struct {
                 html.raw("</pre>");
                 continue;
             }
-            html.raw(std.fmt.alloc(self.gpa, "<div class=\"example\" data-program data-sandbox=\"{s}play/\"", .{names.root}));
+            html.raw(try(.ok) std.fmt.alloc(self.gpa, "<div class=\"example\" data-program data-sandbox=\"{s}play/\"", .{names.root}));
             html.raw(if is_broken { " data-broken>" } else { ">" });
             html.raw("<pre class=\"look\">");
             html.code(c.text, 0, &.{});
@@ -293,6 +297,7 @@ pub const Site = struct {
             }
             html.raw("</div>");
         }
+        return .ok;
     };
 };
 
@@ -308,20 +313,29 @@ const Names = struct {
     root: []const u8,
     // Whether this is in the reference itself.
     is_reference: bool = false,
+    // From the page to where its file would be, which the links in that start from.
+    to_file: []const u8 = "",
 
-    pub const look_up = fn(self: Names, name: []const u8) ?[]const u8 {
+    // The page of a file is a folder.
+    pub const link_address = fn(self: Names, address: []const u8) Result([]const u8) {
+        if !html_.is_relative(address) { return .ok(address); }
+        const gpa = self.site.gpa;
+        return .ok(try(.ok) string.join(gpa, &.{ self.to_file, try(.ok) string.replace(gpa, address, ".md", "/") }, ""));
+    };
+
+    pub const look_up = fn(self: Names, name: []const u8) Result(?[]const u8) {
         const gpa = self.site.gpa;
         if string.starts_with(name, "@") {
-            const id = try(.some) self.site.explained(name);
-            if self.is_reference { return .some(std.fmt.alloc(gpa, "#{s}", .{id})); }
-            return .some(std.fmt.alloc(gpa, "{s}reference/#{s}", .{ self.root, id }));
+            const .some(id) = try(.ok) self.site.explained(name) else { return .ok(.none); };
+            if self.is_reference { return .ok(.some(try(.ok) std.fmt.alloc(gpa, "#{s}", .{id}))); }
+            return .ok(.some(try(.ok) std.fmt.alloc(gpa, "{s}reference/#{s}", .{ self.root, id })));
         }
-        if !string.starts_with(name, "std.") { return .none; }
-        const entry = try(.some) string.cut(self.site.index, std.fmt.alloc(gpa, "[{s},", .{html_.quoted(gpa, name)}));
+        if !string.starts_with(name, "std.") { return .ok(.none); }
+        const .some(entry) = string.cut(self.site.index, try(.ok) std.fmt.alloc(gpa, "[{s},", .{try(.ok) html_.quoted(gpa, name)})) else { return .ok(.none); };
         // The kind comes first, and then the address.
-        const rest = try(.some) string.cut(entry.after, ",\"");
-        const address = try(.some) string.cut(rest.after, "\"");
-        return .some(std.fmt.alloc(gpa, "{s}std/{s}", .{ self.root, address.before }));
+        const .some(rest) = string.cut(entry.after, ",\"") else { return .ok(.none); };
+        const .some(address) = string.cut(rest.after, "\"") else { return .ok(.none); };
+        return .ok(.some(try(.ok) std.fmt.alloc(gpa, "{s}std/{s}", .{ self.root, address.before })));
     };
 };
 
@@ -330,41 +344,42 @@ const Names = struct {
 pub const Place = enum { guide, reference, library, sandbox };
 
 // The ones at the top of every page. `root` leads to the front page.
-pub const links = fn(gpa: Allocator, root: []const u8, here: ?Place) []const u8 {
+pub const links = fn(gpa: Allocator, root: []const u8, here: ?Place) Result([]const u8) {
     const all: [_]struct { place: Place, name: []const u8, address: []const u8 } = .{
-        .{ .place = .guide, .name = "Guide", .address = "guide/first-program.html" },
+        .{ .place = .guide, .name = "Guide", .address = "guide/first-program/" },
         .{ .place = .reference, .name = "Reference", .address = "reference/" },
         .{ .place = .library, .name = "Library", .address = "std/" },
         .{ .place = .sandbox, .name = "Sandbox", .address = "play/" },
     };
-    var html: Html = .{ .gpa = gpa };
+    var html: Html = .init(gpa);
     for one in all {
         const is_here = if const .some(place) = here { place == one.place } else { false };
-        html.raw(std.fmt.alloc(gpa, "<a href=\"{s}{s}\"{s}>{s}</a>", .{
+        html.raw(try(.ok) std.fmt.alloc(gpa, "<a href=\"{s}{s}\"{s}>{s}</a>", .{
             root, one.address, if is_here { " aria-current=\"true\"" } else { "" }, one.name,
         }));
     }
     return html.done();
 };
 
-const address_of = fn(gpa: Allocator, chapter: Chapter) []const u8 { return std.fmt.alloc(gpa, "{s}.html", .{chapter.file}); };
+// From the page of another chapter.
+const address_of = fn(gpa: Allocator, chapter: Chapter) Result([]const u8) { return .ok(try(.ok) std.fmt.alloc(gpa, "../{s}/", .{chapter.file})); };
 
 // "Run a function early" is at `#run-a-function-early`, and "`@cast`" at `#cast`.
-const id_of = fn(gpa: Allocator, heading: []const u8) []const u8 {
-    const name = plain_text(gpa, heading);
-    return html_.slug(gpa, string.to_lower(gpa, if string.starts_with(name, "@") { name[1..] } else { name }));
+const id_of = fn(gpa: Allocator, heading: []const u8) Result([]const u8) {
+    const name = try(.ok) plain_text(gpa, heading);
+    return html_.slug(gpa, try(.ok) string.to_lower(gpa, if string.starts_with(name, "@") { name[1..] } else { name }));
 };
 
-const plain_text = fn(gpa: Allocator, text: []const u8) []const u8 {
+const plain_text = fn(gpa: Allocator, text: []const u8) Result([]const u8) {
     var result: ArrayList(u8) = .empty;
-    for piece in markdown.pieces(gpa, text) {
+    for piece in try(.ok) markdown.pieces(gpa, text) {
         switch piece {
-            .text(part) | .code(part) => result.append_slice(gpa, part),
-            .link(l) => result.append_slice(gpa, plain_text(gpa, l.text)),
-            .bold(part) | .italic(part) => result.append_slice(gpa, plain_text(gpa, part)),
+            .text(part) | .code(part) => try(.ok) result.append_slice(gpa, part),
+            .link(l) => try(.ok) result.append_slice(gpa, try(.ok) plain_text(gpa, l.text)),
+            .bold(part) | .italic(part) => try(.ok) result.append_slice(gpa, try(.ok) plain_text(gpa, part)),
         }
     }
-    return result.items;
+    return .ok(result.items);
 };
 
 test "the reference has every function with an '@'" {
@@ -378,7 +393,7 @@ test "the reference has every function with an '@'" {
         check_has(page, "\n### `@" ++ one.name ++ "`\n");
     }
     var count: usize = 0;
-    for block in markdown.parse(arena.allocator(), page) { if const .heading(h) = block { if h.level == 3 { count += 1; } } }
+    for block in try(.ok) markdown.parse(arena.allocator(), page) { if const .heading(h) = block { if h.level == 3 { count += 1; } } }
     @expectEqual(count, functions.fields.len);
 
     const .@"union"(kinds) = @typeInfo(std.TypeInfo) else { @compileError("expected a union"); };
@@ -427,7 +442,7 @@ test "the reference has every escape" {
         const text: [4]u8 = .{ '\\', @cast(u8, c), '1', 'b' };
         if expressions.decode_escape(&text) == .none { continue; }
         const digits = if c == 'x' { "1b" } else { "" };
-        check_has(page, string.join(arena.allocator(), &.{ "\n| `", text[0..2], digits, "` | " }, ""));
+        check_has(page, try(.ok) string.join(arena.allocator(), &.{ "\n| `", text[0..2], digits, "` | " }, ""));
         count += 1;
     }
     @expectEqual(count_of(page, "\n| `\\"), count);
@@ -440,9 +455,9 @@ test "the reference has every kind of literal" {
     const page = @embedFile("reference/names.md");
     var found: ArrayList([]const u8) = .empty;
     for before in &.{ "| Written | What it is |", "## Writing numbers" } {
-        for code in code_in(gpa, page, before) {
-            const file = tokenizer.all(gpa, code);
-            found.append(gpa, @tagName(file.tokens[0].tag));
+        for code in try(.ok) code_in(gpa, page, before) {
+            const file = try(.ok) tokenizer.all(gpa, code);
+            try(.ok) found.append(gpa, @tagName(file.tokens[0].tag));
             if string.starts_with(before, "##") { @expectEqual(file.tokens.len, 2); }
         }
     }
@@ -465,24 +480,24 @@ test "the reference has every operator, in the right order" {
         var level: u8 = 0;
         for symbol in tokenizer.symbols {
             const here = parser.precedence(symbol.tag);
-            if here > 0 && string.contains(line, std.fmt.alloc(gpa, "`{s}`", .{symbol.text})) { level = here; }
+            if here > 0 && string.contains(line, try(.ok) std.fmt.alloc(gpa, "`{s}`", .{symbol.text})) { level = here; }
         }
         for symbol in tokenizer.symbols {
-            if level > 0 && parser.precedence(symbol.tag) == level { check_has(line, std.fmt.alloc(gpa, "`{s}`", .{symbol.text})); }
+            if level > 0 && parser.precedence(symbol.tag) == level { check_has(line, try(.ok) std.fmt.alloc(gpa, "`{s}`", .{symbol.text})); }
         }
-        if level > 0 { levels.append(gpa, level); }
+        if level > 0 { try(.ok) levels.append(gpa, level); }
     }
     @expectEqual(levels.items, &.{ 9, 8, 7, 6, 5, 4, 3, 2, 1 });
     for symbol in tokenizer.symbols {
         if symbol.text.len > 1 && parser.is_assignment(symbol.tag) && symbol.tag != .plus_equal {
-            check_has(page, std.fmt.alloc(gpa, "`{s}`", .{symbol.text}));
+            check_has(page, try(.ok) std.fmt.alloc(gpa, "`{s}`", .{symbol.text}));
         }
     }
 }
 
 // The first column of the table that starts after `before`, as code. `…` stands for
 // anything, so it's left out.
-const code_in = fn(gpa: Allocator, page: []const u8, before: []const u8) []const []const u8 {
+const code_in = fn(gpa: Allocator, page: []const u8, before: []const u8) Result([]const []const u8) {
     const .some(rest) = string.cut(page, before) else { @panic("it has this table"); };
     const .some(start) = string.cut(rest.after, "|---|---|\n") else { @panic("it has a table"); };
     const .some(table) = string.cut(start.after, "\n\n") else { @panic("the table has an end"); };
@@ -494,20 +509,20 @@ const code_in = fn(gpa: Allocator, page: []const u8, before: []const u8) []const
         var parts_ = string.split(cell.before, "` `");
         while const .some(part) = parts_.next() {
             const code = if string.starts_with(part, "| `") { part[3..] } else { part };
-            all.append(gpa, string.replace(gpa, code, "…", ""));
+            try(.ok) all.append(gpa, try(.ok) string.replace(gpa, code, "…", ""));
         }
     }
-    return all.items;
+    return .ok(all.items);
 };
 
-const statement_in = fn(gpa: Allocator, code: []const u8) ast.Statement.Kind {
-    const tree = parser.parse(gpa, std.fmt.alloc(gpa, "const f = fn() void {{ {s} }};", .{code}), 0);
+const statement_in = fn(gpa: Allocator, code: []const u8) Result(ast.Statement.Kind) {
+    const tree = try(.ok) parser.parse(gpa, try(.ok) std.fmt.alloc(gpa, "const f = fn() void {{ {s} }};", .{code}), 0);
     if tree.mistakes.len > 0 { std.debug.print("'{s}': {s}\n", .{ code, tree.mistakes[0].message }); }
     @expectEqual(tree.mistakes.len, 0);
     const .declaration(d) = tree.file.members[0] else { @panic("it's a declaration"); };
     const .function(f) = d.declaration.value.kind else { @panic("it's a function"); };
     const .some(body) = f.body else { @panic("it has a body"); };
-    return body.statements[0].kind;
+    return .ok(body.statements[0].kind);
 };
 
 test "the reference has every statement and pattern" {
@@ -516,25 +531,25 @@ test "the reference has every statement and pattern" {
     const gpa = arena.allocator();
     const page = @embedFile("reference/statements.md");
     var found: ArrayList([]const u8) = .empty;
-    for code in code_in(gpa, page, "| Statement |") {
-        const statement = statement_in(gpa, code);
-        found.append(gpa, @tagName(@tag(statement)));
-        if const .expression(e) = statement { found.append(gpa, @tagName(@tag(e.kind))); }
+    for code in try(.ok) code_in(gpa, page, "| Statement |") {
+        const statement = try(.ok) statement_in(gpa, code);
+        try(.ok) found.append(gpa, @tagName(@tag(statement)));
+        if const .expression(e) = statement { try(.ok) found.append(gpa, @tagName(@tag(e.kind))); }
     }
     const .@"union"(statements) = @typeInfo(ast.Statement.Kind) else { @compileError("needs a union"); };
     comptime for field in statements.fields { check_found(found.items, field.name); }
     for name in &.{ "block", "if_", "while_", "for_", "switch_" } { check_found(found.items, name); }
 
     var kinds: ArrayList([]const u8) = .empty;
-    for code in code_in(gpa, page, "| Pattern |") {
-        const statement = statement_in(gpa, std.fmt.alloc(gpa, "switch x {{ {s} => {{}} }}", .{code}));
+    for code in try(.ok) code_in(gpa, page, "| Pattern |") {
+        const statement = try(.ok) statement_in(gpa, try(.ok) std.fmt.alloc(gpa, "switch x {{ {s} => {{}} }}", .{code}));
         const .expression(e) = statement else { @panic("it's a 'switch'"); };
         const .switch_(s) = e.kind else { @panic("it's a 'switch'"); };
         const kind = s.arms[0].pattern.kind;
-        kinds.append(gpa, @tagName(@tag(kind)));
+        try(.ok) kinds.append(gpa, @tagName(@tag(kind)));
         // A name only works in a variant. The others need a row of their own.
         if const .variant(v) = kind {
-            if const .some(inner) = v.payload { if inner.kind == .name { kinds.append(gpa, "name"); } }
+            if const .some(inner) = v.payload { if inner.kind == .name { try(.ok) kinds.append(gpa, "name"); } }
         }
     }
     const .@"union"(patterns) = @typeInfo(ast.Pattern.Kind) else { @compileError("needs a union"); };
@@ -552,14 +567,14 @@ test "the reference has every way to write a function" {
     defer arena.deinit();
     const gpa = arena.allocator();
     var found: ArrayList([]const u8) = .empty;
-    for code in code_in(gpa, @embedFile("reference/functions.md"), "| Written |") {
-        const .declaration(d) = statement_in(gpa, std.fmt.alloc(gpa, "const x = {s};", .{code})) else { @panic("it's a declaration"); };
-        found.append(gpa, @tagName(@tag(d.value.kind)));
+    for code in try(.ok) code_in(gpa, @embedFile("reference/functions.md"), "| Written |") {
+        const .declaration(d) = try(.ok) statement_in(gpa, try(.ok) std.fmt.alloc(gpa, "const x = {s};", .{code})) else { @panic("it's a declaration"); };
+        try(.ok) found.append(gpa, @tagName(@tag(d.value.kind)));
         const .function(f) = d.value.kind else { continue; };
-        found.append(gpa, if f.body == .none { "type" } else { "body" });
+        try(.ok) found.append(gpa, if f.body == .none { "type" } else { "body" });
         for param in f.params {
-            if param.is_comptime { found.append(gpa, "comptime"); }
-            if const .identifier(name) = param.type.kind { found.append(gpa, name); }
+            if param.is_comptime { try(.ok) found.append(gpa, "comptime"); }
+            if const .identifier(name) = param.type.kind { try(.ok) found.append(gpa, name); }
         }
     }
     for name in &.{ "body", "type", "comptime", "any", "extern_", "export_" } { check_found(found.items, name); }
@@ -571,19 +586,19 @@ test "the reference has the limits of the compiler" {
     const gpa = arena.allocator();
     const page = @embedFile("reference/comptime.md");
     for limit in &.{ @cast(u64, interpreter.max_rounds), checker.max_depth, statements_.max_unrolled } {
-        check_has(page, std.fmt.alloc(gpa, " | {s} |\n", .{with_commas(gpa, limit)}));
+        check_has(page, try(.ok) std.fmt.alloc(gpa, " | {s} |\n", .{try(.ok) with_commas(gpa, limit)}));
     }
 }
 
 // 1000 is "1,000".
-const with_commas = fn(gpa: Allocator, number: u64) []const u8 {
-    const digits = std.fmt.alloc(gpa, "{d}", .{number});
+const with_commas = fn(gpa: Allocator, number: u64) Result([]const u8) {
+    const digits = try(.ok) std.fmt.alloc(gpa, "{d}", .{number});
     var text: ArrayList(u8) = .empty;
     for c, i in digits, 0.. {
-        if i > 0 && (digits.len - i) % 3 == 0 { text.append(gpa, ','); }
-        text.append(gpa, c);
+        if i > 0 && (digits.len - i) % 3 == 0 { try(.ok) text.append(gpa, ','); }
+        try(.ok) text.append(gpa, c);
     }
-    return text.items;
+    return .ok(text.items);
 };
 
 // What is in the examples with C is run in tests/all.omen.
@@ -630,11 +645,11 @@ test "the reference has every type that C knows" {
     const gpa = arena.allocator();
     const .some(rest) = string.cut(@embedFile("reference/calling-c.md"), "| In C | In Omen |") else { @panic("it has a table"); };
     const .some(table) = string.cut(rest.after, "\n\n") else { @panic("the table has an end"); };
-    const names = checker.built_in_types(gpa, .int(.{ .is_signed = false, .bits = 64, .is_size = true }));
+    const names = try(.ok) checker.built_in_types(gpa, .int(.{ .is_signed = false, .bits = 64, .is_size = true }));
     var each = names.iterator();
     while const .some(entry) = each.next() {
         if entry.value.* == .type || entry.value.* == .any { continue; }
-        check_has(table.before, std.fmt.alloc(gpa, "`{s}`", .{entry.key}));
+        check_has(table.before, try(.ok) std.fmt.alloc(gpa, "`{s}`", .{entry.key}));
     }
 }
 
@@ -647,7 +662,7 @@ test "the reference has every format" {
         const .some(name) = string.cut(found.after, "\"") else { @panic("the name has an end"); };
         var arena: std.heap.Arena = .init(std.testing.gpa);
         defer arena.deinit();
-        check_has(page, std.fmt.alloc(arena.allocator(), "\n| `{{{s}}}` |", .{name.before}));
+        check_has(page, try(.ok) std.fmt.alloc(arena.allocator(), "\n| `{{{s}}}` |", .{name.before}));
         count += 1;
         rest = found.after;
     }
@@ -659,7 +674,7 @@ test "the reference has every type with a name" {
     defer arena.deinit();
     const gpa = arena.allocator();
     const .some(list) = string.cut(@embedFile("reference/types.md"), "And these are made") else { @panic("it has a list"); };
-    const names = checker.built_in_types(gpa, .int(.{ .is_signed = false, .bits = 64, .is_size = true }));
+    const names = try(.ok) checker.built_in_types(gpa, .int(.{ .is_signed = false, .bits = 64, .is_size = true }));
     var each = names.iterator();
-    while const .some(entry) = each.next() { check_has(list.before, std.fmt.alloc(gpa, "`{s}`", .{entry.key})); }
+    while const .some(entry) = each.next() { check_has(list.before, try(.ok) std.fmt.alloc(gpa, "`{s}`", .{entry.key})); }
 }

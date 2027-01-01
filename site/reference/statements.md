@@ -292,7 +292,8 @@ const main = fn() void {
 .some(9) .none
 ```
 
-- What the function returns needs a variant with the same name for each of the others, and holding the same type. Nothing is converted.
+- What the function returns needs a variant with the same name for each of the others, and holding the same type.
+- An error can also go into a larger type, if that is a union with all of its variants. `std.Errors(&.{ A, B })` makes one out of several enums and unions. Nothing else is converted.
 - `try(.some) f().x` is `try(.some) (f().x)`, so to get a field of the result, write `(try(.some) f()).x`.
 - It counts as a `return`, so every `defer` runs.
 - In a `test`, any other variant makes the test fail.

@@ -92,7 +92,7 @@ What a test prints is only shown if it fails. So you can leave a `print` in ther
 
 ## Memory
 
-Use `std.testing.gpa` in tests, and not `std.heap.default`. It's an allocator that fails the test if something wasn't freed. The chapter about [allocators](allocators.md) has an example.
+Use `std.testing.gpa` in tests, and not `std.heap.default`. It's an allocator that fails the test if something wasn't freed. The chapter about [allocators](allocators.md) has an example, and one for an allocator that runs out of memory.
 
 To get that for everything, write functions so that they take the allocator from whoever calls them. Then the program gives them one, and the test another one.
 
@@ -117,7 +117,7 @@ test average {
 }
 ```
 
-`omen docs` shows the example under the description, as on the pages of the [library](../std/index.html). Since it's also a test, it can't be out of date. There can be one for each name, and as many other tests as you like.
+`omen docs` shows the example under the description, as on the pages of the [library](../std/). Since it's also a test, it can't be out of date. There can be one for each name, and as many other tests as you like.
 
 ## More than one file
 

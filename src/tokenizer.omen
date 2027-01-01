@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const string = std.string;
+const Result = std.mem.Result;
 
 pub const Tag = enum {
     eof,
@@ -213,18 +214,18 @@ pub const text_of = fn(tag: Tag) []const u8 {
 // apart, since they can be between any two tokens.
 pub const File = struct { tokens: []const Token, comments: []const Token };
 
-pub const all = fn(gpa: std.mem.Allocator, source: []const u8) File {
+pub const all = fn(gpa: std.mem.Allocator, source: []const u8) Result(File) {
     var tokens: std.ArrayList(Token) = .empty;
     var comments: std.ArrayList(Token) = .empty;
     var tokenizer: Tokenizer = .{ .source = source };
     while true {
         const token = tokenizer.next();
         if token.tag == .doc_comment || token.tag == .file_comment {
-            comments.append(gpa, token);
+            try(.ok) comments.append(gpa, token);
             continue;
         }
-        tokens.append(gpa, token);
-        if token.tag == .eof { return .{ .tokens = tokens.items, .comments = comments.items }; }
+        try(.ok) tokens.append(gpa, token);
+        if token.tag == .eof { return .ok(.{ .tokens = tokens.items, .comments = comments.items }); }
     }
 };
 
@@ -453,7 +454,7 @@ test "comments" {
     var arena: std.heap.Arena = .init(std.testing.gpa);
     defer arena.deinit();
     const source = "//! a\nb /// c\n";
-    const file = all(arena.allocator(), source);
+    const file = try(.ok) all(arena.allocator(), source);
     @expectEqual(file.tokens.len, 2);
     @expectEqual(file.comments.len, 2);
     @expectEqual(file.comments[1].text(source), "/// c");

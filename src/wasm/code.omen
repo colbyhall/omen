@@ -2,7 +2,8 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ArrayList = std.ArrayList;
+const Output = @import("../output.omen").Output;
+const Result = std.mem.Result;
 
 // What a value is on the stack and in a variable. The numbers are from the format.
 pub const Kind = enum(u8) { f64 = 0x7c, f32 = 0x7d, i64 = 0x7e, i32 = 0x7f };
@@ -39,14 +40,20 @@ pub const Op = enum(u8) {
 };
 
 pub const Code = struct {
-    gpa: Allocator,
-    list: ArrayList(u8) = .empty,
+    out: Output,
 
-    pub const bytes = fn(self: Code) []const u8 { return self.list.items; };
+    pub const init = fn(gpa: Allocator) Code { return .{ .out = .{ .gpa = gpa } }; };
 
-    pub const add = fn(self: *Code, more: []const u8) void { self.list.append_slice(self.gpa, more); };
+    pub const bytes = fn(self: Code) Result([]const u8) { return self.out.bytes(); };
 
-    pub const byte = fn(self: *Code, one: u8) void { self.list.append(self.gpa, one); };
+    pub const len = fn(self: Code) usize { return self.out.list.items.len; };
+
+    // Takes back everything after the first `count` bytes.
+    pub const shorten = fn(self: *Code, count: usize) void { self.out.list.items.len = count; };
+
+    pub const add = fn(self: *Code, more: []const u8) void { self.out.add(more); };
+
+    pub const byte = fn(self: *Code, one: u8) void { self.out.byte(one); };
 
     pub const op = fn(self: *Code, one: Op) void { self.byte(@cast(u8, one)); };
 
@@ -80,27 +87,28 @@ pub const Code = struct {
         for i in 0..count { self.byte(@truncate(u8, given >> (i * 8))); }
     };
 
-    pub const section = fn(self: *Code, id: u8, inside: Code) void {
+    pub const section = fn(self: *Code, id: u8, inside: Code) Result(void) {
         self.byte(id);
-        self.text(inside.bytes());
+        self.text(try(.ok) inside.bytes());
+        return .ok;
     };
 };
 
 test "numbers" {
     var arena: std.heap.Arena = .init(std.testing.gpa);
     defer arena.deinit();
-    var code: Code = .{ .gpa = arena.allocator() };
+    var code: Code = .init(arena.allocator());
     code.number(0);
     code.number(127);
     code.number(128);
     code.number(624485);
-    @expectEqual(code.bytes(), &.{ 0, 127, 0x80, 1, 0xe5, 0x8e, 0x26 });
-    code.list.items.len = 0;
+    @expectEqual(try(.ok) code.bytes(), &.{ 0, 127, 0x80, 1, 0xe5, 0x8e, 0x26 });
+    code.shorten(0);
     code.signed(-1);
     code.signed(63);
     code.signed(64);
     code.signed(-64);
     code.signed(-65);
     code.signed(-123456);
-    @expectEqual(code.bytes(), &.{ 0x7f, 0x3f, 0xc0, 0, 0x40, 0xbf, 0x7f, 0xc0, 0xbb, 0x78 });
+    @expectEqual(try(.ok) code.bytes(), &.{ 0x7f, 0x3f, 0xc0, 0, 0x40, 0xbf, 0x7f, 0xc0, 0xbb, 0x78 });
 }

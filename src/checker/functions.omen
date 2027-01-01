@@ -18,34 +18,34 @@ const Value = typed.Value;
 pub const check_function = fn(self: *Checker, expr: *const ast.Expr, name: []const u8) Checked(*Node) {
     const .function(source) = expr.kind else { @panic("this isn't a function"); };
     const .some(body) = source.body else { return check_function_type(self, expr.span, source.params, source.return_type); };
-    const function = self.create(typed.Function.{ .id = self.new_id(), .name = name });
+    const function = try(.ok) self.create(typed.Function.{ .id = self.new_id(), .name = name });
     for param in source.params {
         if !param.is_comptime && !is_any(param.type) { continue; }
-        self.generics.put(self.gpa, function, self.create(Generic.{
+        try(.ok) self.generics.put(self.gpa, function, try(.ok) self.create(Generic.{
             .name = name,
             .params = source.params,
             .return_type = source.return_type,
             .body = body,
             .scope = self.context.scope,
         }));
-        return .ok(self.constant(expr.span, .generic_function, .function(function)));
+        return self.constant(expr.span, .generic_function, .function(function));
     }
 
-    const scope = self.create(Scope.{ .parent = .some(self.context.scope) });
+    const scope = try(.ok) self.create(Scope.{ .parent = .some(self.context.scope) });
     const saved = self.enter(scope, self.context.trace);
     defer self.context = saved;
     self.context.function = .some(function);
 
-    const params = self.gpa.alloc(*typed.Local, source.params.len);
-    const types = self.gpa.alloc(Type, source.params.len);
+    const params = try(.ok) self.gpa.alloc(*typed.Local, source.params.len);
+    const types = try(.ok) self.gpa.alloc(Type, source.params.len);
     for param, *local, *t in source.params, params, types {
         t.* = try(.ok) param_type(self, param);
         local.* = try(.ok) declare_param(self, function, param, t.*);
     }
     function.params = params;
     function.return_type = try(.ok) self.return_type(source.return_type);
-    add_body(self, function, body, scope);
-    return .ok(self.constant(expr.span, self.function_type(types, function.return_type), .function(function)));
+    try(.ok) add_body(self, function, body, scope);
+    return self.constant(expr.span, try(.ok) self.function_type(types, function.return_type), .function(function));
 };
 
 const is_any = fn(source: *const ast.Expr) bool {
@@ -58,16 +58,16 @@ pub const check_extern = fn(self: *Checker, expr: *const ast.Expr, name: ?[]cons
     const symbol = try(.ok) symbol_of(self, expr, source.name, name, "this needs its name in C, as in 'extern(\"puts\") fn'");
     const .function(parts) = source.function.kind else { @panic("'extern' is only for functions"); };
     const signature = try(.ok) signature_of(self, parts.params, parts.return_type);
-    const function = self.create(typed.Function.{
+    const function = try(.ok) self.create(typed.Function.{
         .id = self.new_id(),
         .name = symbol,
         .return_type = signature.return_type,
         .extern_name = .some(symbol),
     });
-    const params = self.gpa.alloc(*typed.Local, parts.params.len);
+    const params = try(.ok) self.gpa.alloc(*typed.Local, parts.params.len);
     for param, t, *local in parts.params, signature.params, params {
         try(.ok) needs_c_type(self, param.type.span, t);
-        local.* = self.create(typed.Local.{
+        local.* = try(.ok) self.create(typed.Local.{
             .id = self.new_id(),
             .name = if const .some(param_name) = param.name { param_name } else { "" },
             .type = t,
@@ -77,7 +77,7 @@ pub const check_extern = fn(self: *Checker, expr: *const ast.Expr, name: ?[]cons
     }
     try(.ok) needs_c_type(self, parts.return_type.span, function.return_type);
     function.params = params;
-    return .ok(self.constant(expr.span, .function(signature), .function(function)));
+    return self.constant(expr.span, .function(signature), .function(function));
 };
 
 // `export fn(a: A, b: B) C { }`. It is a function like any other, but it is always part of
@@ -103,8 +103,8 @@ pub const check_export = fn(self: *Checker, expr: *const ast.Expr, name: ?[]cons
     if const .some(other) = self.export_names.get(symbol) {
         return .err(self.fail_name(span, "there is already an exported function named '{s}'", symbol, &.{other}));
     }
-    self.export_names.put(self.gpa, symbol, span);
-    self.exports.append(self.gpa, function);
+    try(.ok) self.export_names.put(self.gpa, symbol, span);
+    try(.ok) self.exports.append(self.gpa, function);
     function.export_name = .some(symbol);
     return .ok(node);
 };
@@ -135,7 +135,7 @@ const is_c_name = fn(text: []const u8) bool {
 
 // Fails for types that a C function can't take or return.
 const needs_c_type = fn(self: *Checker, span: Span, t: Type) Checked(void) {
-    const text = self.text_of(t);
+    const text = try(.ok) self.text_of(t);
     if try(.ok) self.is_comptime_only(t) {
         return .err(self.fail(span, "{s} only exists while compiling, so C can't use it", .{text}));
     }
@@ -156,11 +156,11 @@ const needs_c_type = fn(self: *Checker, span: Span, t: Type) Checked(void) {
 
 // `fn(A, B) C`, without a body.
 const check_function_type = fn(self: *Checker, span: Span, params: []const ast.Param, result: *const ast.Expr) Checked(*Node) {
-    return .ok(self.constant(span, .type, .type(.function(try(.ok) signature_of(self, params, result)))));
+    return self.constant(span, .type, .type(.function(try(.ok) signature_of(self, params, result))));
 };
 
 const signature_of = fn(self: *Checker, params: []const ast.Param, result: *const ast.Expr) Checked(*const Type.Signature) {
-    const types = self.gpa.alloc(Type, params.len);
+    const types = try(.ok) self.gpa.alloc(Type, params.len);
     for param, *t in params, types {
         const is_generic = param.is_comptime || is_any(param.type);
         if !is_generic { t.* = try(.ok) self.type_value(param.type); }
@@ -169,7 +169,7 @@ const signature_of = fn(self: *Checker, params: []const ast.Param, result: *cons
         }
         if t.* == .void { return .err(self.fail(param.type.span, "a parameter can't be 'void'", .{})); }
     }
-    const .function(signature) = self.function_type(types, try(.ok) self.return_type(result)) else { @panic("expected a function type"); };
+    const .function(signature) = try(.ok) self.function_type(types, try(.ok) self.return_type(result)) else { @panic("expected a function type"); };
     return .ok(signature);
 };
 
@@ -184,7 +184,7 @@ const param_type = fn(self: *Checker, param: ast.Param) Checked(Type) {
 
 const declare_param = fn(self: *Checker, function: *typed.Function, param: ast.Param, t: Type) Checked(*typed.Local) {
     const .some(name) = param.name else { @panic("a function with a body has names for its parameters"); };
-    const local = self.create(typed.Local.{
+    const local = try(.ok) self.create(typed.Local.{
         .id = self.new_id(),
         .name = name,
         .type = t,
@@ -195,10 +195,11 @@ const declare_param = fn(self: *Checker, function: *typed.Function, param: ast.P
     return .ok(local);
 };
 
-pub const add_body = fn(self: *Checker, function: *typed.Function, body: *ast.Block, scope: *Scope) void {
-    const pending = self.create(checker.Pending.{ .function = function, .body = body, .scope = scope, .trace = self.context.trace });
-    self.pending.append(self.gpa, pending);
-    self.bodies.put(self.gpa, function, pending);
+pub const add_body = fn(self: *Checker, function: *typed.Function, body: *ast.Block, scope: *Scope) Checked(void) {
+    const pending = try(.ok) self.create(checker.Pending.{ .function = function, .body = body, .scope = scope, .trace = self.context.trace });
+    try(.ok) self.pending.append(self.gpa, pending);
+    try(.ok) self.bodies.put(self.gpa, function, pending);
+    return .ok;
 };
 
 // Checks the body of a function unless that already happened.
@@ -228,7 +229,7 @@ pub const need_body = fn(self: *Checker, function: *typed.Function, used_at: Spa
         if function.return_type == .noreturn {
             return .err(self.fail(span, "'{s}' can reach its end, but it is 'noreturn'", .{function.name}));
         }
-        return .err(self.fail(span, "'{s}' can reach its end without returning {s}", .{ function.name, self.text_of(function.return_type) }));
+        return .err(self.fail(span, "'{s}' can reach its end without returning {s}", .{ function.name, try(.ok) self.text_of(function.return_type) }));
     }
     function.body = .some(body);
     pending.state = .done;
@@ -245,25 +246,25 @@ pub const call_function = fn(self: *Checker, span: Span, callee: *Node, receiver
         return call_generic(self, span, generic_of(self, function), receiver, args);
     }
     const .function(signature) = callee.type else {
-        return .err(self.fail(callee.span, "expected a function to call, found {s}", .{self.text_of(callee.type)}));
+        return .err(self.fail(callee.span, "expected a function to call, found {s}", .{try(.ok) self.text_of(callee.type)}));
     };
     var values: ArrayList(*Node) = .empty;
-    if const .some(first) = receiver { values.append(self.gpa, first); }
+    if const .some(first) = receiver { try(.ok) values.append(self.gpa, first); }
     if args.len + values.items.len != signature.params.len {
-        const name = if const .some(function) = known { std.fmt.alloc(self.gpa, "'{s}'", .{function.name}) } else { "this function" };
+        const name = if const .some(function) = known { try(.ok) std.fmt.alloc(self.gpa, "'{s}'", .{function.name}) } else { "this function" };
         const wanted = signature.params.len - values.items.len;
         return .err(self.fail(span, "{s} takes {d} argument(s), found {d}", .{ name, wanted, args.len }));
     }
-    for arg, param in args, signature.params[values.items.len..] { values.append(self.gpa, try(.ok) self.check_as(arg, param)); }
+    for arg, param in args, signature.params[values.items.len..] { try(.ok) values.append(self.gpa, try(.ok) self.check_as(arg, param)); }
     if const .some(function) = known { return call_node(self, span, function, values.items); }
-    if const .some(node) = self.unfinished(span, values.items) { return .ok(node); }
-    return .ok(self.node(span, signature.return_type, .call_value(.{ .callee = callee, .args = values.items })));
+    if const .some(node) = try(.ok) self.unfinished(span, values.items) { return .ok(node); }
+    return self.node(span, signature.return_type, .call_value(.{ .callee = callee, .args = values.items }));
 };
 
 // Calls that only make sense while compiling run right away, if they can.
 const call_node = fn(self: *Checker, span: Span, function: *typed.Function, args: []const *Node) Checked(*Node) {
-    if const .some(node) = self.unfinished(span, args) { return .ok(node); }
-    const call = self.node(span, function.return_type, .call(.{ .function = function, .args = args }));
+    if const .some(node) = try(.ok) self.unfinished(span, args) { return .ok(node); }
+    const call = try(.ok) self.node(span, function.return_type, .call(.{ .function = function, .args = args }));
     if !try(.ok) self.is_comptime_function(function) { return .ok(call); }
     if self.context.in_comptime {
         // This is part of something that runs as a whole later.
@@ -278,12 +279,12 @@ const call_node = fn(self: *Checker, span: Span, function: *typed.Function, args
 
 // Calls a function with constants and locals.
 pub const call_with = fn(self: *Checker, span: Span, function: *Node, values: []const *Node) Checked(*Node) {
-    self.push_scope();
+    try(.ok) self.push_scope();
     defer self.pop_scope();
-    const args = self.gpa.alloc(*ast.Expr, values.len);
+    const args = try(.ok) self.gpa.alloc(*ast.Expr, values.len);
     for value, *arg, i in values, args, 0.. {
         const name = try(.ok) declare_hidden(self, i, value);
-        arg.* = self.create(ast.Expr.{ .span = value.span, .kind = .identifier(name) });
+        arg.* = try(.ok) self.create(ast.Expr.{ .span = value.span, .kind = .identifier(name) });
     }
     return self.call_function(span, function, .none, args);
 };
@@ -295,7 +296,7 @@ pub const check_call_builtin = fn(self: *Checker, span: Span, callee_source: *co
     if const .literal(literal) = source.kind {
         // Each of these can still take its type from the parameter.
         if literal.type == .none && (literal.elements.len == 0 || literal.elements[0].name == .none) {
-            const args = self.gpa.alloc(*ast.Expr, literal.elements.len);
+            const args = try(.ok) self.gpa.alloc(*ast.Expr, literal.elements.len);
             for element, *arg in literal.elements, args { arg.* = element.value; }
             return self.call_function(span, callee, .none, args);
         }
@@ -310,27 +311,28 @@ pub const check_call_builtin = fn(self: *Checker, span: Span, callee_source: *co
     var statements: ArrayList(typed.Statement) = .empty;
     const function = try(.ok) self.hold(callee, &statements);
     const held = try(.ok) self.hold(value, &statements);
-    self.push_scope();
+    try(.ok) self.push_scope();
     defer self.pop_scope();
     const name = try(.ok) declare_hidden(self, 0, held);
-    const args = self.gpa.alloc(*ast.Expr, tuple.fields.len);
+    const args = try(.ok) self.gpa.alloc(*ast.Expr, tuple.fields.len);
     for field, *arg in tuple.fields, args {
-        const base = self.create(ast.Expr.{ .span = value.span, .kind = .identifier(name) });
-        arg.* = self.create(ast.Expr.{ .span = value.span, .kind = .field(.{ .base = base, .name = field.name }) });
+        const base = try(.ok) self.create(ast.Expr.{ .span = value.span, .kind = .identifier(name) });
+        arg.* = try(.ok) self.create(ast.Expr.{ .span = value.span, .kind = .field(.{ .base = base, .name = field.name }) });
     }
     const call = try(.ok) self.call_function(span, function, .none, args);
     if statements.items.len == 0 { return .ok(call); }
-    const block = self.create(typed.Block.{ .id = self.new_id(), .statements = statements.items, .value = .some(call) });
-    return .ok(self.node(span, call.type, .block(block)));
+    const block = try(.ok) self.create(typed.Block.{ .id = self.new_id(), .statements = statements.items, .value = .some(call) });
+    return self.node(span, call.type, .block(block));
 };
 
 const needs_tuple = fn(self: *Checker, value: *const Node) checker.Failed {
-    return self.fail(value.span, "'@call' takes the arguments in a tuple, as in '.{{ 1, 2 }}', found {s}", .{self.text_of(value.type)});
+    const .ok(text) = self.text_of(value.type) else { return .out_of_memory; };
+    return self.fail(value.span, "'@call' takes the arguments in a tuple, as in '.{{ 1, 2 }}', found {s}", .{text});
 };
 
 // Gives a constant or a local a name that no program can use, and returns it.
 const declare_hidden = fn(self: *Checker, index: usize, value: *const Node) Checked([]const u8) {
-    const name = std.fmt.alloc(self.gpa, "${d}", .{index});
+    const name = try(.ok) std.fmt.alloc(self.gpa, "${d}", .{index});
     try(.ok) self.declare(value.span, name, switch value.kind {
         .constant(known) => .constant(.{ .type = value.type, .value = known }),
         .local(local) => .local(local),
@@ -355,8 +357,8 @@ const call_generic = fn(self: *Checker, span: Span, generic: *Generic, receiver:
         return .err(self.fail(span, "'{s}' takes {d} argument(s), found {d}", .{ generic.name, wanted, args.len }));
     }
     const trace = try(.ok) self.push_trace(span);
-    const scope = self.create(Scope.{ .parent = .some(generic.scope), .is_lazy = true });
-    const function = self.create(typed.Function.{ .id = self.new_id(), .name = generic.name });
+    const scope = try(.ok) self.create(Scope.{ .parent = .some(generic.scope), .is_lazy = true });
+    const function = try(.ok) self.create(typed.Function.{ .id = self.new_id(), .name = generic.name });
 
     // What tells versions apart: the type of every argument, and the value of those
     // that are known.
@@ -375,27 +377,27 @@ const call_generic = fn(self: *Checker, span: Span, generic: *Generic, receiver:
         if value.type == .void { return .err(self.fail(value.span, "this has no value to pass", .{})); }
         if value.type == .noreturn {
             var result = value;
-            while const .some(earlier) = values.pop() { result = self.sequence(span, earlier, result); }
+            while const .some(earlier) = values.pop() { result = try(.ok) self.sequence(span, earlier, result); }
             return .ok(result);
         }
 
-        key.append(self.gpa, .type(value.type));
+        try(.ok) key.append(self.gpa, .type(value.type));
         // Knowing which function it is saves looking it up at every call.
         const is_known_function = is_any(param.type) && value.type == .function && value.constant() != .none;
         if param.is_comptime || is_known_function || try(.ok) is_comptime_inside(self, scope, trace, value.type) {
             const result = try(.ok) self.value_of(value);
-            key.append(self.gpa, result);
+            try(.ok) key.append(self.gpa, result);
             const .some(name) = param.name else { @panic("a function with a body has names for its parameters"); };
             const outer = self.context.scope;
             self.context.scope = scope;
             defer self.context.scope = outer;
             try(.ok) self.declare(param.name_span, name, .constant(.{ .type = value.type, .value = result }));
-            if param.is_comptime { known_args.append(self.gpa, describe(self, value.type, result)); }
+            if param.is_comptime { try(.ok) known_args.append(self.gpa, try(.ok) describe(self, value.type, result)); }
         } else {
             const saved = self.enter(scope, .some(trace));
             defer self.context = saved;
-            params.append(self.gpa, try(.ok) declare_param(self, function, param, value.type));
-            values.append(self.gpa, value);
+            try(.ok) params.append(self.gpa, try(.ok) declare_param(self, function, param, value.type));
+            try(.ok) values.append(self.gpa, value);
         }
     }
 
@@ -406,12 +408,12 @@ const call_generic = fn(self: *Checker, span: Span, generic: *Generic, receiver:
     }
 
     if known_args.items.len > 0 {
-        const list = std.string.join(self.gpa, known_args.items, ", ");
-        function.name = std.fmt.alloc(self.gpa, "{s}({s})", .{ generic.name, list });
+        const list = try(.ok) std.string.join(self.gpa, known_args.items, ", ");
+        function.name = try(.ok) std.fmt.alloc(self.gpa, "{s}({s})", .{ generic.name, list });
     }
     function.params = params.items;
     try(.ok) finish_instance(self, scope, trace, function, generic);
-    generic.instances.append(self.gpa, .{ .key = key.items, .function = function });
+    try(.ok) generic.instances.append(self.gpa, .{ .key = key.items, .function = function });
     return call_node(self, span, function, values.items);
 };
 
@@ -446,29 +448,29 @@ const finish_instance = fn(
     defer self.context = saved;
     self.context.function = .some(function);
     function.return_type = try(.ok) self.return_type(generic.return_type);
-    add_body(self, function, generic.body, scope);
+    try(.ok) add_body(self, function, generic.body, scope);
     return .ok;
 };
 
 // A short form of a known value, for the names of generic types.
-const describe = fn(self: *Checker, t: Type, value: Value) []const u8 {
-    return switch value {
-        .type(inner) => self.text_of(inner),
-        .int(int) => int.to_text(self.gpa),
-        .float(float) => std.fmt.alloc(self.gpa, "{d}", .{float.value}),
+const describe = fn(self: *Checker, t: Type, value: Value) Checked([]const u8) {
+    return .ok(switch value {
+        .type(inner) => try(.ok) self.text_of(inner),
+        .int(int) => try(.ok) int.to_text(self.gpa),
+        .float(float) => try(.ok) std.fmt.alloc(self.gpa, "{d}", .{float.value}),
         .bool(b) => if b { "true" } else { "false" },
         .function(function) => function.name,
         .variant(v) => {
             const .container(container) = t else { @panic("only these have variants"); };
-            std.fmt.alloc(self.gpa, ".{s}", .{container.fields[v.index].name})
+            try(.ok) std.fmt.alloc(self.gpa, ".{s}", .{container.fields[v.index].name})
         },
-        .slice(_) => if t.eql(self.string_type()) {
-            std.fmt.alloc(self.gpa, "\"{s}\"", .{self.string_bytes(value)})
+        .slice(_) => if t.eql(try(.ok) self.string_type()) {
+            try(.ok) std.fmt.alloc(self.gpa, "\"{s}\"", .{try(.ok) self.string_bytes(value)})
         } else {
             "..."
         },
         _ => "...",
-    };
+    });
 };
 
 // ---- Methods ----
@@ -478,7 +480,7 @@ pub const check_method = fn(self: *Checker, span: Span, base: *Node, name: []con
     const t = if const .pointer(p) = base.type { p.child } else { base.type };
     const name_span: Span = .{ .start = base.span.start, .end = span.end };
     const .container(container) = t else {
-        return .err(self.fail(name_span, "{s} has no functions, so there is no '{s}'", .{ self.text_of(t), name }));
+        return .err(self.fail(name_span, "{s} has no functions, so there is no '{s}'", .{ try(.ok) self.text_of(t), name }));
     };
     try(.ok) self.resolve_fields(container, span);
     if container.kind == .@"struct" {
@@ -497,7 +499,7 @@ pub const check_method = fn(self: *Checker, span: Span, base: *Node, name: []con
         if signature.params.len > 0 { first = signature.params[0]; }
     } else {
         const .constant(.function(function)) = callee.kind else {
-            return .err(self.fail(name_span, "'{s}' is {s}, not a function", .{ name, self.text_of(callee.type) }));
+            return .err(self.fail(name_span, "'{s}' is {s}, not a function", .{ name, try(.ok) self.text_of(callee.type) }));
         };
         const generic = generic_of(self, function);
         if is_any(generic.params[0].type) { return self.call_function(span, callee, .some(base), args); }
@@ -524,5 +526,5 @@ pub const check_method = fn(self: *Checker, span: Span, base: *Node, name: []con
             return self.call_function(span, callee, .some(try(.ok) self.coerce(receiver, first)), args);
         }
     }
-    return .err(self.fail(name_span, "'{s}' doesn't take a {s} first, so it can't be called on one", .{ name, self.text_of(t) }));
+    return .err(self.fail(name_span, "'{s}' doesn't take a {s} first, so it can't be called on one", .{ name, try(.ok) self.text_of(t) }));
 };

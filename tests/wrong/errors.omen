@@ -1,0 +1,19 @@
+// Errors that don't fit in a larger type.
+const std = @import("std");
+const Result = std.Result;
+
+const Small = union(enum) { empty, number: u32 };
+const Color = enum { red, green };
+const small = fn() Result(void, Small) { return .ok; };
+const color = fn() Result(void, Color) { return .ok; };
+const text = fn() Result(void, []const u8) { return .ok; };
+
+const f1 = fn() Result(void, union(enum) { empty }) { return try(.ok) small(); };
+const f2 = fn() Result(void, union(enum) { empty, number: u64 }) { return try(.ok) small(); };
+const f3 = fn() Result(void, enum { red }) { return try(.ok) color(); };
+const f4 = fn() Result(void, std.Errors(&.{ Small, Color })) { return try(.ok) text(); };
+const f5 = fn() Result(void, []const u8) { return try(.ok) small(); };
+
+const twice = std.Errors(&.{ Small, union(enum) { number: i32 } });
+const no_union = std.Errors(&.{ Small, u32 });
+const main = fn() void { _ = twice; };

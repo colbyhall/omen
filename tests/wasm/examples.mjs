@@ -9,7 +9,7 @@
 // guide and the reference print into their files.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { load_compiler, run } from '../../src/docs/omen.js';
 
 const omen = (...options) => {
@@ -38,6 +38,8 @@ const result_of = async (program) => {
     const code = await run(program, { print: (more) => { text += more; } });
     return { code, text };
 };
+// Every page is the `index.html` of a folder.
+const pages_in = (folder) => readdirSync(folder, { recursive: true }).filter((name) => name.endsWith('.html')).sort();
 const messages = (mistakes) => mistakes.map((mistake) => mistake.text).join('');
 
 for (const path of paths) {
@@ -45,7 +47,8 @@ for (const path of paths) {
     const sources = JSON.parse(readFileSync(`${folder}/sources.json`, 'utf8'));
     let count = 0;
     let others = 0;
-    for (const page of readdirSync(folder).filter((name) => name.endsWith('.html')).sort()) {
+    // There can be others from an older version.
+    for (const page of pages_in(folder).filter((name) => /(^|\/)index\.html$/.test(name))) {
         const html = readFileSync(`${folder}/${page}`, 'utf8');
         for (const [, data, code] of html.matchAll(/<div class="example"([^>]*)><span>Example<\/span><pre class="look">(.*?)<\/pre>/gs)) {
             if (!data) { others++; continue; }
@@ -76,7 +79,7 @@ const editor = readFileSync(`${site}/std/editor.js`, 'utf8');
 const { find_lines, pack, unpack } = await import('data:text/javascript,' + encodeURIComponent(editor));
 const pages = [['site/front.md', 'index.html']];
 const files_in = (folder) => readdirSync(folder).filter((name) => name.endsWith('.md'));
-for (const name of files_in('site/guide')) pages.push([`site/guide/${name}`, `guide/${name.replace('.md', '.html')}`]);
+for (const name of files_in('site/guide')) pages.push([`site/guide/${name}`, `guide/${name.replace('.md', '')}/index.html`]);
 // All of these are in one page.
 for (const name of files_in('site/reference')) pages.push([`site/reference/${name}`, 'reference/index.html', name.replace('.md', '')]);
 for (const [path, page, topic] of pages) {
@@ -113,16 +116,25 @@ for (const [path, page, topic] of pages) {
     check(!/\{\{\w+\}\}/.test(whole_page), page, 'something is missing in it');
     const ids = [...whole_page.matchAll(/ id="([^"]+)"/g)].map(([, id]) => id);
     for (const [i, id] of ids.entries()) check(ids.indexOf(id) === i, page, `two things in it are at '#${id}'`);
-    // Links to other pages of the website, and to headings.
-    for (const [, address] of whole_page.matchAll(/ (?:href|src)="([^"]+)"/g)) {
-        if (/^(https?|mailto):/.test(address)) continue;
-        const { pathname, hash } = new URL(address, `http://site/${page}`);
-        const file = `${site}${pathname}${pathname.endsWith('/') ? 'index.html' : ''}`;
-        const is_there = existsSync(file) && (!hash || readFileSync(file, 'utf8').includes(`id="${hash.slice(1)}"`));
-        check(is_there, page, `its link to '${address}' leads nowhere`);
-    }
     console.log(`${path}: ${examples.length} ran`);
 }
+
+// Links to other pages of the website and to headings, also those that the search finds. No
+// address has the name of a page's file in it.
+const contents = new Map(pages_in(site).map((page) => [page, readFileSync(`${site}/${page}`, 'utf8')]));
+const check_link = (page, address) => {
+    if (/^(https?|mailto):/.test(address)) return;
+    const { pathname, hash } = new URL(address, `http://site/${page.replace(/index\.html$/, '')}`);
+    const file = `${pathname.slice(1)}${pathname.endsWith('/') ? 'index.html' : ''}`;
+    const is_there = hash ? contents.get(file)?.includes(`id="${decodeURIComponent(hash.slice(1))}"`) : contents.has(file) || existsSync(`${site}/${file}`) && !statSync(`${site}/${file}`).isDirectory();
+    check(is_there, page, `its link to '${address}' leads nowhere`);
+    check(!pathname.endsWith('.html'), page, `its link to '${address}' names a file`);
+};
+for (const [page, html] of contents) {
+    check(/(^|\/)index\.html$/.test(page), page, 'it has to be in a folder of its own');
+    for (const [, address] of html.matchAll(/ (?:href|src)="([^"]+)"/g)) check_link(page, address);
+}
+for (const [, address] of readFileSync(`${site}/std/search.js`, 'utf8').matchAll(/,"([^"]*)"\],$/gm)) check_link('std/index.html', address);
 
 // The sandbox. Every program in its menu has to be there, and its files have to be parsed.
 const play = readFileSync(`${site}/play/index.html`, 'utf8');

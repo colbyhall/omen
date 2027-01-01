@@ -11,7 +11,7 @@ const report =
     "wren 7\n"
     "crow 30\n";
 
-const main = fn() void {
+const main = fn() std.mem.Result(void) {
     const gpa = std.heap.default;
     var seen: std.HashMap([]const u8, u32) = .empty;
     defer seen.deinit(gpa);
@@ -20,7 +20,8 @@ const main = fn() void {
     while const .some(line) = lines.next() {
         const .some(parts) = std.string.cut(line, " ") else { continue; };
         const .some(number) = std.fmt.parse_int(u32, parts.after) else { continue; };
-        seen.get_or_put(gpa, parts.before, 0).* += number;
+        const count = try(.ok) seen.get_or_put(gpa, parts.before, 0);
+        count.* += number;
     }
     for name in &.{ "crow", "wren", "owl" } {
         if const .some(count) = seen.get(name) {
@@ -29,6 +30,7 @@ const main = fn() void {
             print("no {s}\n", .{name});
         }
     }
+    return .ok;
 };
 ```
 
@@ -37,6 +39,8 @@ crow: 42
 wren: 7
 no owl
 ```
+
+Whatever may need memory can [fail](allocators.md#when-there-is-none-left), so there is a `try(.ok)` in front of it, and `main` returns a result.
 
 The rest of this chapter goes through the parts of it: the text, the list, and the map.
 
@@ -115,16 +119,17 @@ A new text needs memory, so these take an [allocator](allocators.md), and you fr
 ```omen
 const std = @import("std");
 
-const main = fn() void {
+const main = fn() std.mem.Result(void) {
     var arena: std.heap.Arena = .init(std.heap.default);
     defer arena.deinit();
     const gpa = arena.allocator();
 
-    const birds = std.string.join(gpa, &.{ "crow", "wren", "owl" }, ", ");
-    const loud = std.string.to_upper(gpa, birds);
-    const more = std.string.replace(gpa, loud, "WREN", "RAVEN");
-    const line = std.fmt.alloc(gpa, "{s} ({d} bytes)", .{ more, more.len });
+    const birds = try(.ok) std.string.join(gpa, &.{ "crow", "wren", "owl" }, ", ");
+    const loud = try(.ok) std.string.to_upper(gpa, birds);
+    const more = try(.ok) std.string.replace(gpa, loud, "WREN", "RAVEN");
+    const line = try(.ok) std.fmt.alloc(gpa, "{s} ({d} bytes)", .{ more, more.len });
     std.io.print("{s}\n", .{line});
+    return .ok;
 };
 ```
 
@@ -141,21 +146,22 @@ An array has a fixed length. A `std.ArrayList(T)` grows when you add to it. It s
 ```omen
 const std = @import("std");
 
-const main = fn() void {
+const main = fn() std.mem.Result(void) {
     const gpa = std.heap.default;
     var queue: std.ArrayList([]const u8) = .empty;
     defer queue.deinit(gpa);
 
-    queue.append(gpa, "crow");
-    queue.append(gpa, "owl");
-    queue.append_slice(gpa, &.{ "wren", "raven" });
-    queue.insert(gpa, 1, "robin");
+    try(.ok) queue.append(gpa, "crow");
+    try(.ok) queue.append(gpa, "owl");
+    try(.ok) queue.append_slice(gpa, &.{ "wren", "raven" });
+    try(.ok) queue.insert(gpa, 1, "robin");
 
     const first = queue.remove(0);
     const last = queue.pop();
     std.io.print("{s} and {any} are gone\n", .{ first, last });
 
     for name, i in queue.items, 1.. { std.io.print("{d}. {s}\n", .{ i, name }); }
+    return .ok;
 };
 ```
 
@@ -223,20 +229,21 @@ const std = @import("std");
 
 const Place = struct { x: i32, y: i32 };
 
-const main = fn() void {
+const main = fn() std.mem.Result(void) {
     const gpa = std.heap.default;
     var nests: std.HashMap(Place, []const u8) = .empty;
     defer nests.deinit(gpa);
 
-    nests.put(gpa, .{ .x = 2, .y = 5 }, "crow");
-    nests.put(gpa, .{ .x = 0, .y = -1 }, "owl");
-    nests.put(gpa, .{ .x = 2, .y = 5 }, "raven");
+    try(.ok) nests.put(gpa, .{ .x = 2, .y = 5 }, "crow");
+    try(.ok) nests.put(gpa, .{ .x = 0, .y = -1 }, "owl");
+    try(.ok) nests.put(gpa, .{ .x = 2, .y = 5 }, "raven");
 
     if const .some(bird) = nests.get(.{ .x = 2, .y = 5 }) {
         std.io.print("a {s} lives there\n", .{bird});
     }
     std.io.print("{any}\n", .{nests.remove(.{ .x = 9, .y = 9 })});
     std.io.print("{d} nests\n", .{nests.count});
+    return .ok;
 };
 ```
 
@@ -246,7 +253,7 @@ a raven lives there
 2 nests
 ```
 
-`put` replaces what was there, and `get` returns a `?V`, since the key may be missing. To change a value in its place, use `get_or_put`, as in the first example. It returns a pointer to the value, and puts in the one you give if there is none yet. That makes counting a single line.
+`put` replaces what was there, and `get` returns a `?V`, since the key may be missing. To change a value in its place, use `get_or_put`, as in the first example. It returns a pointer to the value, and puts in the one you give if there is none yet. So counting takes no second look.
 
 `iterator` goes through all of them. They come in no particular order, so sort them if that matters:
 
@@ -260,23 +267,27 @@ const more_often = fn(a: Count, b: Count) bool {
     return std.algo.is_less(a.word, b.word);
 };
 
-const main = fn() void {
+const main = fn() std.mem.Result(void) {
     const gpa = std.heap.default;
     var counts: std.HashMap([]const u8, u32) = .empty;
     defer counts.deinit(gpa);
 
     var words = std.string.words("the crow saw the owl and the owl saw the crow");
-    while const .some(word) = words.next() { counts.get_or_put(gpa, word, 0).* += 1; }
+    while const .some(word) = words.next() {
+        const count = try(.ok) counts.get_or_put(gpa, word, 0);
+        count.* += 1;
+    }
 
     var sorted: std.ArrayList(Count) = .empty;
     defer sorted.deinit(gpa);
     var each = counts.iterator();
     while const .some(entry) = each.next() {
-        sorted.append(gpa, .{ .word = entry.key, .times = entry.value.* });
+        try(.ok) sorted.append(gpa, .{ .word = entry.key, .times = entry.value.* });
     }
     std.algo.sort_by(sorted.items, more_often);
 
     for one in sorted.items { std.io.print("{d} {s}\n", .{ one.times, one.word }); }
+    return .ok;
 };
 ```
 
@@ -292,4 +303,4 @@ A map doesn't copy its keys. Here they're parts of a text that is always there. 
 
 ## Look it up
 
-There is more than this page shows. The library has every function, with what it does: [`std.string`](../std/std.string.html), [`std.ArrayList`](../std/std.ArrayList.html), [`std.HashMap`](../std/std.HashMapWith.html) and [`std.algo`](../std/std.algo.html).
+There is more than this page shows. The library has every function, with what it does: [`std.string`](../std/std.string/), [`std.ArrayList`](../std/std.ArrayList/), [`std.HashMap`](../std/std.HashMapWith/) and [`std.algo`](../std/std.algo/).

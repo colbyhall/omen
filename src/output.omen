@@ -1,0 +1,31 @@
+// Bytes that are put together from many pieces.
+//
+// The pieces don't say whether there was memory for them, since there are so many. Once
+// there was none, nothing is added any more, and `bytes` returns the error.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const ArrayList = std.ArrayList;
+const Result = std.mem.Result;
+
+pub const Output = struct {
+    gpa: Allocator,
+    list: ArrayList(u8) = .empty,
+    is_out_of_memory: bool = false,
+
+    pub const add = fn(self: *Output, more: []const u8) void {
+        if self.is_out_of_memory { return; }
+        if self.list.append_slice(self.gpa, more) == .err { self.is_out_of_memory = true; }
+    };
+
+    pub const byte = fn(self: *Output, one: u8) void {
+        if self.is_out_of_memory { return; }
+        if self.list.append(self.gpa, one) == .err { self.is_out_of_memory = true; }
+    };
+
+    pub const print = fn(self: *Output, comptime format: []const u8, args: any) void { std.fmt.write(self, format, args); };
+
+    pub const bytes = fn(self: Output) Result([]const u8) {
+        return if self.is_out_of_memory { .err(.out_of_memory) } else { .ok(self.list.items) };
+    };
+};

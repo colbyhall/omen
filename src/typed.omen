@@ -6,6 +6,7 @@ const ast = @import("ast.omen");
 const Number = @import("number.omen").Number;
 const Tag = @import("tokenizer.omen").Tag;
 const Allocator = std.mem.Allocator;
+const Result = std.mem.Result;
 
 // Two equal types are always the same value: the checker creates what they point to
 // only once.
@@ -40,8 +41,8 @@ pub const Type = union(enum) {
         is_const: bool,
         child: Type,
 
-        const to_text = fn(self: *const Pointer, gpa: Allocator, start: []const u8) []const u8 {
-            return std.fmt.alloc(gpa, "{s}{s}{s}", .{ start, if self.is_const { "const " } else { "" }, self.child.inner_text(gpa) });
+        const to_text = fn(self: *const Pointer, gpa: Allocator, start: []const u8) Result([]const u8) {
+            return .ok(try(.ok) std.fmt.alloc(gpa, "{s}{s}{s}", .{ start, if self.is_const { "const " } else { "" }, try(.ok) self.child.inner_text(gpa) }));
         };
     };
     pub const Array = struct { len: u64, child: Type };
@@ -124,13 +125,13 @@ pub const Type = union(enum) {
     };
 
     // What it is called in messages.
-    pub const to_text = fn(self: Type, gpa: Allocator) []const u8 {
-        return switch self {
+    pub const to_text = fn(self: Type, gpa: Allocator) Result([]const u8) {
+        return .ok(switch self {
             .int(int) => {
                 const letter = if int.is_signed { "i" } else { "u" };
-                if int.is_size { std.fmt.alloc(gpa, "{s}size", .{letter}) } else { std.fmt.alloc(gpa, "{s}{d}", .{ letter, int.bits }) }
+                if int.is_size { try(.ok) std.fmt.alloc(gpa, "{s}size", .{letter}) } else { try(.ok) std.fmt.alloc(gpa, "{s}{d}", .{ letter, int.bits }) }
             },
-            .float(bits) => std.fmt.alloc(gpa, "f{d}", .{bits}),
+            .float(bits) => try(.ok) std.fmt.alloc(gpa, "f{d}", .{bits}),
             .bool => "bool",
             .void => "void",
             .noreturn => "noreturn",
@@ -141,24 +142,25 @@ pub const Type = union(enum) {
             .generic_function => "a generic function",
             .function(signature) => {
                 var params: std.ArrayList([]const u8) = .empty;
-                for param in signature.params { params.append(gpa, param.inner_text(gpa)); }
-                std.fmt.alloc(gpa, "fn({s}) {s}", .{ std.string.join(gpa, params.items, ", "), signature.return_type.inner_text(gpa) })
+                for param in signature.params { try(.ok) params.append(gpa, try(.ok) param.inner_text(gpa)); }
+                const list = try(.ok) std.string.join(gpa, params.items, ", ");
+                try(.ok) std.fmt.alloc(gpa, "fn({s}) {s}", .{ list, try(.ok) signature.return_type.inner_text(gpa) })
             },
-            .pointer(p) => p.to_text(gpa, "*"),
-            .slice(p) => p.to_text(gpa, "[]"),
-            .many_pointer(p) => p.to_text(gpa, "[*]"),
-            .array(array) => std.fmt.alloc(gpa, "[{d}]{s}", .{ array.len, array.child.inner_text(gpa) }),
+            .pointer(p) => try(.ok) p.to_text(gpa, "*"),
+            .slice(p) => try(.ok) p.to_text(gpa, "[]"),
+            .many_pointer(p) => try(.ok) p.to_text(gpa, "[*]"),
+            .array(array) => try(.ok) std.fmt.alloc(gpa, "[{d}]{s}", .{ array.len, try(.ok) array.child.inner_text(gpa) }),
             .container(container) => if const .some(child) = container.optional_child {
-                std.fmt.alloc(gpa, "?{s}", .{child.inner_text(gpa)})
+                try(.ok) std.fmt.alloc(gpa, "?{s}", .{try(.ok) child.inner_text(gpa)})
             } else {
                 container.name
             },
-        };
+        });
     };
 
     // As a part of another type, where "a type" would read badly.
-    const inner_text = fn(self: Type, gpa: Allocator) []const u8 {
-        return if self == .type { "type" } else { self.to_text(gpa) };
+    const inner_text = fn(self: Type, gpa: Allocator) Result([]const u8) {
+        return .ok(if self == .type { "type" } else { try(.ok) self.to_text(gpa) });
     };
 };
 
@@ -341,20 +343,20 @@ pub const Value = union(enum) {
     };
 
     // A copy that can change without changing this one. What it points to is shared.
-    pub const clone = fn(self: Value, gpa: Allocator) Value {
+    pub const clone = fn(self: Value, gpa: Allocator) Result(Value) {
         switch self {
             .aggregate(items) => {
-                const copies = gpa.alloc(Value, items.len);
-                for item_, *slot in items, copies { slot.* = item_.clone(gpa); }
-                return .aggregate(copies);
+                const copies = try(.ok) gpa.alloc(Value, items.len);
+                for item_, *slot in items, copies { slot.* = try(.ok) item_.clone(gpa); }
+                return .ok(.aggregate(copies));
             },
             .variant(v) => {
-                const .some(payload) = v.payload else { return self; };
-                const copied = gpa.create(Value);
-                copied.* = payload.clone(gpa);
-                return .variant(.{ .index = v.index, .payload = .some(copied) });
+                const .some(payload) = v.payload else { return .ok(self); };
+                const copied = try(.ok) gpa.create(Value);
+                copied.* = try(.ok) payload.clone(gpa);
+                return .ok(.variant(.{ .index = v.index, .payload = .some(copied) }));
             },
-            _ => return self,
+            _ => return .ok(self),
         }
     };
 };

@@ -1,6 +1,7 @@
 //! Where memory comes from: the allocators to pass as a `std.mem.Allocator`.
 
 const builtin = @import("builtin");
+const math = @import("math.omen");
 const mem = @import("mem.omen");
 const os = @import("os.omen");
 const testing = @import("testing.omen");
@@ -16,16 +17,12 @@ pub const default: Allocator = .{
 const Source = if builtin.os == .web { web.Memory } else { System };
 
 const System = struct {
-    const alloc = fn(owner: ?*void, size: usize, alignment: usize) [*]u8 {
-        const .some(memory) = os.alloc(size, alignment) else { @panic("out of memory"); };
-        return memory;
-    };
+    const alloc = fn(owner: ?*void, size: usize, alignment: usize) ?[*]u8 { return os.alloc(size, alignment); };
 
     const remap = fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8 {
         // The system doesn't keep larger alignments.
         if alignment > os.usual_alignment { return if size <= bytes.len { .some(bytes.ptr) } else { .none }; }
-        const .some(memory) = os.realloc(bytes.ptr, size) else { @panic("out of memory"); };
-        return .some(memory);
+        return os.realloc(bytes.ptr, size);
     };
 
     const free = fn(owner: ?*void, bytes: []u8, alignment: usize) void { os.free(bytes.ptr); };
@@ -63,16 +60,18 @@ pub const Arena = struct {
         return .{ .owner = .some(self), .vtable = &.{ .alloc = alloc, .remap = remap, .free = free } };
     };
 
-    const alloc = fn(owner: ?*void, size: usize, alignment: usize) [*]u8 {
+    const alloc = fn(owner: ?*void, size: usize, alignment: usize) ?[*]u8 {
         const self = arena_of(owner);
         if const .some(block) = self.last {
             const start = align_up(block.used, alignment);
             if alignment <= block.alignment && start <= block.size && size <= block.size - start {
-                return take(block, start, size);
+                return .some(take(block, start, size));
             }
         }
+        // So large that nobody has it, and adding to it could go past the largest number.
+        if size > math.max_int(usize) / 2 { return .none; }
         const start = align_up(@sizeOf(Block), alignment);
-        return take(self.grow(start + size, alignment), start, size);
+        return .some(take(try(.some) self.grow(start + size, alignment), start, size));
     };
 
     // Only the memory that was handed out last can get bigger. Nothing moves.
@@ -104,15 +103,16 @@ pub const Arena = struct {
     };
 
     // Each block is twice as big as the one before.
-    const grow = fn(self: *Arena, needed: usize, alignment_: usize) *Block {
+    const grow = fn(self: *Arena, needed: usize, alignment_: usize) ?*Block {
         var size: usize = if const .some(block) = self.last { block.size * 2 } else { first_size };
         if size < needed { size = needed; }
         // Enough for every type.
         const alignment = if alignment_ < 16 { 16 } else { alignment_ };
-        const block = @ptrCast(*Block, self.child.alloc_bytes(size, alignment));
+        const .ok(bytes) = self.child.alloc_bytes(size, alignment) else { return .none; };
+        const block = @ptrCast(*Block, bytes);
         block.* = .{ .previous = self.last, .size = size, .used = @sizeOf(Block), .alignment = alignment };
         self.last = .some(block);
-        return block;
+        return .some(block);
     };
 
     const bytes_of = fn(block: *Block) []u8 { return @ptrCast([*]u8, block)[0..block.size]; };
@@ -130,9 +130,9 @@ test Arena {
     defer arena.deinit();
     const gpa = arena.allocator();
 
-    const numbers = gpa.alloc(u32, 100);
+    const numbers = try(.ok) gpa.alloc(u32, 100);
     numbers[0] = 5;
-    const one = gpa.create(u32);
+    const one = try(.ok) gpa.create(u32);
     one.* = numbers[0];
     @expectEqual(one.*, 5);
 }
@@ -147,7 +147,7 @@ const address_of = fn(pointer: [*]u8) usize {
 test "large alignments" {
     var alignment: usize = 1;
     while alignment <= 65536 {
-        const bytes = default.alloc_bytes(100, alignment)[0..100];
+        const bytes = (try(.ok) default.alloc_bytes(100, alignment))[0..100];
         @expect(address_of(bytes.ptr) % alignment == 0);
         bytes[99] = 1;
         const smaller = try(.some) default.remap_bytes(bytes, alignment, 50);
@@ -165,7 +165,7 @@ test "an arena keeps everything apart" {
     var parts: [200][]u8 = @splat(&.{});
     for *part, i in parts[0..], 0.. {
         const alignment = @cast(usize, 1) << @cast(u64, i % 8);
-        part.* = gpa.alloc_bytes(i * i + 1, alignment)[0..i * i + 1];
+        part.* = (try(.ok) gpa.alloc_bytes(i * i + 1, alignment))[0..i * i + 1];
         @expect(address_of(part.ptr) % alignment == 0);
         for *byte in part.* { byte.* = @cast(u8, i); }
     }
@@ -178,16 +178,16 @@ test "an arena only makes the last memory bigger" {
     var arena: Arena = .init(testing.gpa);
     defer arena.deinit();
     const gpa = arena.allocator();
-    const first = gpa.alloc(u8, 10);
-    const last = gpa.alloc(u8, 10);
+    const first = try(.ok) gpa.alloc(u8, 10);
+    const last = try(.ok) gpa.alloc(u8, 10);
     @expectEqual(gpa.remap(first, 11), .none);
     const more = try(.some) gpa.remap(last, 1000);
     @expect(&more[0] == &last[0]);
     // What it doesn't need anymore is used again.
     const fewer = try(.some) gpa.remap(more, 10);
-    @expect(&gpa.alloc(u8, 1)[0] == &more[10]);
+    @expect(&(try(.ok) gpa.alloc(u8, 1))[0] == &more[10]);
     // More than there is in a block.
-    @expectEqual(gpa.remap(gpa.alloc(u8, 10), 100000), .none);
+    @expectEqual(gpa.remap(try(.ok) gpa.alloc(u8, 10), 100000), .none);
 }
 
 test "an arena without any memory" {
@@ -204,7 +204,7 @@ test "an arena in an arena" {
     const Node = struct { value: usize, next: ?*@This() };
     var first: ?*Node = .none;
     for i in 0..5000 {
-        const node = inner.allocator().create(Node);
+        const node = try(.ok) inner.allocator().create(Node);
         node.* = .{ .value = i, .next = first };
         first = .some(node);
     }
@@ -214,4 +214,22 @@ test "an arena in an arena" {
         first = node.next;
     }
     @expect(total == 12497500);
+}
+
+test "an arena without more memory" {
+    var failing: testing.Failing = .{ .left = 2 };
+    var arena: Arena = .init(failing.allocator());
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const first = try(.ok) gpa.alloc(u8, 4000);
+    first[3999] = 1;
+    const second = try(.ok) gpa.alloc(u8, 5000);
+    @expectEqual(gpa.alloc(u8, 20000), .err(.out_of_memory));
+    @expectEqual(gpa.alloc(u8, math.max_int(usize)), .err(.out_of_memory));
+    @expectEqual(gpa.alloc(u8, math.max_int(usize) / 2), .err(.out_of_memory));
+    // What fits in the last block still does.
+    const third = try(.ok) gpa.alloc(u8, 100);
+    second[4999] = 2;
+    third[99] = 3;
+    @expect(first[3999] == 1 && second[4999] == 2);
 }

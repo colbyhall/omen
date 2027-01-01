@@ -1,0 +1,52 @@
+// Errors of several kinds in one function.
+const std = @import("std");
+const print = std.io.print;
+const Result = std.Result;
+
+const SmallError = union(enum) { empty };
+const Color = enum { red, green };
+const LineError = union(enum) { no_number: usize, green };
+const AllErrors = std.Errors(&.{ SmallError, Color, LineError, union(enum) { empty, other: []const u8 } });
+
+const small = fn(fails: bool) Result(i32, SmallError) { return if fails { .err(.empty) } else { .ok(1) }; };
+const color = fn(c: Color) Result(void, Color) { return if c == .red { .ok } else { .err(c) }; };
+const line = fn(n: usize) Result([]const u8, LineError) { return if n > 3 { .err(.no_number(n)) } else { .ok("line") }; };
+
+const all = fn(step: usize) Result(i32, AllErrors) {
+    defer(.err(.empty)) print("(empty) ", .{});
+    const one = try(.ok) small(step == 1);
+    try(.ok) color(if step == 2 { .green } else { .red });
+    const text = try(.ok) line(if step == 3 { 30 } else { 1 });
+    if step == 4 { return .err(.other(text)); }
+    return .ok(one + @cast(i32, text.len));
+};
+
+// It also works for other unions, and for a value that is known while compiling.
+const Answer = union(enum) { yes: i32, no: LineError, later };
+const Wider = union(enum) { later, no: AllErrors, done: i32 };
+const ask = fn(answer: Answer) Wider { return .done(try(.yes) answer); };
+const known = comptime ask(.no(.no_number(7)));
+const early = fn() Result(i32, AllErrors) {
+    const nothing: Result(i32, SmallError) = .err(.empty);
+    return .ok(try(.ok) nothing);
+};
+
+const main = fn() Result(void, AllErrors) {
+    for step in 0..5 { print("{any}\n", .{all(step)}); }
+    //== .ok(5)
+    //== (empty) .err(.empty)
+    //== .err(.green)
+    //== .err(.no_number(30))
+    //== .err(.other("line"))
+    print("{any} {any} {any} {any}\n", .{ ask(.yes(3)), ask(.no(.green)), ask(.later), known });
+    //== .done(3) .no(.green) .later .no(.no_number(7))
+    print("{any}\n", .{early()});
+    //== .err(.empty)
+    switch all(2) {
+        .ok(_) => {},
+        .err(.empty | .red | .other(_)) => print("no\n", .{}),
+        .err(.green | .no_number(_)) => print("green\n", .{}),
+    }
+    //== green
+    return .ok;
+};

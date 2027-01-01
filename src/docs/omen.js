@@ -20,6 +20,8 @@ const functions_for = (memory, print) => {
 };
 class Exit { constructor(code) { this.code = code; } }
 
+class NoMemory extends Error {}
+
 // `source` is what `fetch` returns, or the bytes.
 export const load_compiler = async source => {
   const given = await source;
@@ -38,20 +40,24 @@ export const load_compiler = async source => {
     }
     const put = text => {
       const bytes = encoder.encode(text), at = omen.room(bytes.length);
+      if (!at && bytes.length) throw new NoMemory();
       new Uint8Array(omen.memory.buffer, at, bytes.length).set(bytes);
       return [at, bytes.length];
     };
     try {
       omen.clear();
-      for (const [path, text] of Object.entries(files)) omen.add_file(...put(path), ...put(text));
+      for (const [path, text] of Object.entries(files)) if (!omen.add_file(...put(path), ...put(text))) throw new NoMemory();
       const outcome = ask(omen, put);
       const result = new Uint8Array(omen.memory.buffer, omen.result_at(), omen.result_len()).slice();
       if (outcome === 0) return { program: result };
       if (outcome === 1) return { mistakes: JSON.parse(new TextDecoder().decode(result)) };
-      return { is_missing: true };
+      if (outcome === 2) return { is_missing: true };
+      throw new NoMemory();
     } catch (problem) {
       omen = null;
-      const why = problem instanceof Exit ? said : problem instanceof RangeError ? 'the code is nested too deeply' : `${problem}`;
+      const why = problem instanceof Exit ? said
+        : problem instanceof NoMemory ? 'there is no memory left'
+        : problem instanceof RangeError ? 'the code is nested too deeply' : `${problem}`;
       throw new Error(`The compiler stopped: ${why}`);
     }
   };

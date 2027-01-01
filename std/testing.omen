@@ -23,12 +23,12 @@ var blocks_used: usize = 0;
 var bytes_used: usize = 0;
 
 const Counting = struct {
-    const alloc = fn(owner: ?*void, size: usize, alignment: usize) [*]u8 {
+    const alloc = fn(owner: ?*void, size: usize, alignment: usize) ?[*]u8 {
+        const .ok(memory) = heap.default.alloc_bytes(size, alignment) else { return .none; };
         blocks_used += 1;
         bytes_used += size;
-        const memory = heap.default.alloc_bytes(size, alignment);
         fill(memory[0..size]);
-        return memory;
+        return .some(memory);
     };
 
     const remap = fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8 {
@@ -52,6 +52,27 @@ const Counting = struct {
     const needs_used = fn(size: usize) void {
         if blocks_used == 0 || size > bytes_used { @panic("this memory was freed already, or has another size"); }
     };
+};
+
+/// Works like `gpa`, but only for the first `left` times. After that there is no more
+/// memory, to test what happens then.
+pub const Failing = struct {
+    left: usize,
+
+    pub const allocator = fn(self: *Failing) mem.Allocator {
+        return .{ .owner = .some(self), .vtable = &.{ .alloc = alloc, .remap = remap, .free = free } };
+    };
+
+    const alloc = fn(owner: ?*void, size: usize, alignment: usize) ?[*]u8 {
+        const .some(pointer) = owner else { @panic("it has an owner"); };
+        const self = @ptrCast(*Failing, pointer);
+        if self.left == 0 { return .none; }
+        self.left -= 1;
+        return gpa.vtable.alloc(.none, size, alignment);
+    };
+    // So that getting more room always needs `alloc`.
+    const remap = fn(owner: ?*void, bytes: []u8, alignment: usize, size: usize) ?[*]u8 { return .none; };
+    const free = fn(owner: ?*void, bytes: []u8, alignment: usize) void { gpa.free_bytes(bytes, alignment); };
 };
 
 // ---- What the compiler calls ----
@@ -124,11 +145,11 @@ pub const finish = fn() noreturn {
 // ---- Tests ----
 
 test "gpa counts what is used" {
-    const first = gpa.alloc(u32, 10);
+    const first = try(.ok) gpa.alloc(u32, 10);
     @expect(blocks_used == 1 && bytes_used == 40);
     // New memory doesn't happen to be zeros.
     @expect(first[9] == 0xaaaaaaaa);
-    const second = gpa.create(u8);
+    const second = try(.ok) gpa.create(u8);
     @expect(blocks_used == 2 && bytes_used == 41);
     const more = try(.some) gpa.remap(first, 20);
     @expect(blocks_used == 2 && bytes_used == 81);
@@ -144,4 +165,13 @@ test "is_equal" {
     const some: ?i32 = .some(1);
     @expect(is_equal(some, .some(1)));
     @expect(!is_equal(some, .none));
+}
+
+test Failing {
+    // There is memory for one list, and then for nothing else.
+    var failing: Failing = .{ .left = 1 };
+    const allocator = failing.allocator();
+    const numbers = try(.ok) allocator.alloc(u32, 10);
+    defer allocator.free(numbers);
+    @expectEqual(allocator.alloc(u32, 1), .err(.out_of_memory));
 }

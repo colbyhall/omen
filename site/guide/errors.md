@@ -154,7 +154,85 @@ The line with `try` means the same as this one:
 const .ok(port) = parse_port(parts.after) else .err(e) { return .err(e); };
 ```
 
-It works with every union, so `try(.some)` does this for a `?T`. The function has to be able to return what comes out: both of them have the error type `PortError` here. If yours is a different one, use `else` and say which of your errors it is.
+It works with every union, so `try(.some)` does this for a `?T`. The function has to be able to return what comes out. Here both of them have the error type `PortError`.
+
+## Errors from several places
+
+A function that calls others can fail in all of their ways, and maybe in one of its own. `std.Errors` makes one type out of several:
+
+```omen
+const std = @import("std");
+const print = std.io.print;
+
+const NumberError = union(enum) { not_a_number: []const u8 };
+const NameError = union(enum) { empty };
+const BirdError = std.Errors(&.{ NumberError, NameError, union(enum) { too_many: u32 } });
+
+const parse_number = fn(text: []const u8) std.Result(u32, NumberError) {
+    const .some(number) = std.fmt.parse_int(u32, text) else { return .err(.not_a_number(text)); };
+    return .ok(number);
+};
+
+const check_name = fn(name: []const u8) std.Result(void, NameError) {
+    return if name.len == 0 { .err(.empty) } else { .ok };
+};
+
+const count_birds = fn(name: []const u8, text: []const u8) std.Result(u32, BirdError) {
+    try(.ok) check_name(name);
+    const count = try(.ok) parse_number(text);
+    if count > 1000 { return .err(.too_many(count)); }
+    return .ok(count);
+};
+
+const main = fn() void {
+    print("{any}\n", .{count_birds("crow", "12")});
+    print("{any}\n", .{count_birds("", "12")});
+    print("{any}\n", .{count_birds("crow", "many")});
+    print("{any}\n", .{count_birds("crow", "4000")});
+};
+```
+
+```output
+.ok(12)
+.err(.empty)
+.err(.not_a_number("many"))
+.err(.too_many(4000))
+```
+
+`BirdError` is a union with `not_a_number`, `empty` and `too_many`, as if you had written all three. `try` passes on an error if the larger type has all the variants of the smaller one. Then nothing has to be changed by hand, and a `switch` can still tell all of them apart.
+
+If a name is in two of the types, it's only there once, and has to hold the same in both. If you want to say where an error came from, give it a variant of its own instead, like `lex: LexError`. Then use `else` to put it in there: `else .err(e) { return .err(.lex(e)); }`.
+
+## An error in main
+
+`main` can return a result too. If it's an error, the program prints it, and ends with the number 1, which tells the system that it didn't work. Every `defer` still runs before that.
+
+```omen broken
+const std = @import("std");
+
+const ShopError = union(enum) { no_money, no_room: u32 };
+
+const rent = fn(square_meters: u32) std.Result(void, ShopError) {
+    return if square_meters > 50 { .err(.no_room(square_meters)) } else { .ok };
+};
+
+const main = fn() std.Result(void, ShopError) {
+    defer std.io.print("lock the door\n", .{});
+    try(.ok) rent(20);
+    std.io.print("rented 20\n", .{});
+    try(.ok) rent(80);
+    std.io.print("rented 80\n", .{});
+    return .ok;
+};
+```
+
+```output
+rented 20
+lock the door
+error: .no_room(80)
+```
+
+That's good enough for a small program, or for errors that hardly ever happen. If somebody else will read the message, `switch` over the error in `main` and write a real sentence for each of them.
 
 ## Clean up after a failure
 

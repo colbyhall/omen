@@ -31,11 +31,11 @@ pub const Result = fn(comptime T: type) type {
 /// What the program was started with. The first one is its own name, as it was typed.
 ///
 /// Free the list with `gpa.free`. The strings in it last as long as the program.
-pub const args = fn(gpa: Allocator) [][]const u8 {
+pub const args = fn(gpa: Allocator) mem.Result([][]const u8) {
     const pointers = os.arguments();
-    const list = gpa.alloc([]const u8, pointers.len);
+    const list = try(.ok) gpa.alloc([]const u8, pointers.len);
     for *slot, pointer in list, pointers { slot.* = c.text(pointer); }
-    return list;
+    return .ok(list);
 };
 
 /// Ends the program right here. What was printed is still written, but no `defer`
@@ -86,6 +86,10 @@ pub const Output = struct {
 /// stdin is empty.
 pub const capture = fn(gpa: Allocator, arguments: []const []const u8, options: Options) Result(Output) {
     var child = try(.ok) spawn(arguments, .{ .stdin = .ignore, .stdout = .pipe, .stderr = .pipe }, options);
+    defer(.err) {
+        child.kill();
+        _ = child.wait();
+    }
     return child.collect(gpa);
 };
 
@@ -110,9 +114,9 @@ pub const spawn = fn(arguments: []const []const u8, streams: Streams, options: O
     const gpa = heap.default;
     var size: usize = 0;
     for argument in arguments { size += argument.len + 1; }
-    const bytes = gpa.alloc(u8, size);
+    const bytes = try(.ok) gpa.alloc(u8, size);
     defer gpa.free(bytes);
-    const pointers = gpa.alloc(?[*]const u8, arguments.len + 1);
+    const pointers = try(.ok) gpa.alloc(?[*]const u8, arguments.len + 1);
     defer gpa.free(pointers);
     var used: usize = 0;
     for argument, *pointer in arguments, pointers[0..arguments.len] {
@@ -196,7 +200,9 @@ pub const Child = struct {
             }
         }
         const ended = try(.ok) self.wait();
-        return .ok(.{ .ended = ended, .stdout = stdout.to_slice(gpa), .stderr = stderr.to_slice(gpa) });
+        const printed = try(.ok) stdout.to_slice(gpa);
+        defer(.err) gpa.free(printed);
+        return .ok(.{ .ended = ended, .stdout = printed, .stderr = try(.ok) stderr.to_slice(gpa) });
     };
 
     /// Stops the program right away. It can't do anything about that.
@@ -220,7 +226,7 @@ const pipe_size = 65536;
 
 const read_some = fn(gpa: Allocator, pipe: *?File, bytes: *array_list.ArrayList(u8)) Result(void) {
     const .some(file) = pipe.* else { return .ok; };
-    bytes.reserve(gpa, pipe_size);
+    try(.ok) bytes.reserve(gpa, pipe_size);
     const part = try(.ok) file.read(bytes.items.ptr[bytes.items.len..bytes.capacity]);
     if part.len == 0 { close_pipe(pipe); }
     bytes.items.len += part.len;
@@ -281,7 +287,7 @@ test spawn {
 // ---- Tests ----
 
 test "args" {
-    const list = args(testing.gpa);
+    const list = try(.ok) args(testing.gpa);
     defer testing.gpa.free(list);
     // Its own name, and the number of this test.
     @expect(list.len == 2);
@@ -417,4 +423,24 @@ test "two at once" {
     @expectEqual(try(.ok) first.wait(), .exited(0));
     second.kill();
     @expectEqual(try(.ok) second.wait(), .signal(9));
+}
+
+test "no memory" {
+    var steps: usize = 0;
+    while true {
+        var failing: testing.Failing = .{ .left = steps };
+        const gpa = failing.allocator();
+        const result = capture(gpa, &shell("echo out; echo more >&2"), .{});
+        if const .ok(output) = result {
+            defer output.deinit(gpa);
+            @expectEqual(output.stdout, "out\n");
+            @expectEqual(output.stderr, "more\n");
+            break;
+        }
+        @expectEqual(result, .err(.out_of_memory));
+        steps += 1;
+    }
+    @expect(steps > 2);
+    var failing: testing.Failing = .{ .left = 0 };
+    @expectEqual(args(failing.allocator()), .err(.out_of_memory));
 }

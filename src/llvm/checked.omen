@@ -8,54 +8,56 @@ const Int = @import("../typed.omen").Type.Int;
 const Number = @import("../number.omen").Number;
 const Ref = @import("module.omen").Ref;
 const Step = @import("../ir.omen").Step;
+const Result = std.mem.Result;
 
 // `is_wrong` says whether the value doesn't fit.
 pub const Checked = struct { value: Ref, is_wrong: Ref };
 
-pub const math = fn(g: *Generator, f: *Function, op: Step.Math, int: Int, left: Ref, right: Ref) Checked {
+pub const math = fn(g: *Generator, f: *Function, op: Step.Math, int: Int, left: Ref, right: Ref) Result(Checked) {
     if op == .mul && int.is_signed && int.bits == 128 { return multiply_wide(g, f, int, left, right); }
     const what = switch op { .add => "add", .sub => "sub", _ => "mul" };
-    const name = std.fmt.alloc(g.gpa, "llvm.{s}{s}.with.overflow.i{d}", .{ if int.is_signed { "s" } else { "u" }, what, int.bits });
-    const t = g.int_type(int);
-    const both = g.module.type_of(.fields(.{ .types = &.{ t, g.bit } }));
-    const known = g.intrinsic(name, both, &.{ t, t });
-    const result = f.call(known.type, known.ref, &.{ left, right }, .none);
-    return .{ .value = f.part(result, 0), .is_wrong = f.part(result, 1) };
+    const name = try(.ok) std.fmt.alloc(g.gpa, "llvm.{s}{s}.with.overflow.i{d}", .{ if int.is_signed { "s" } else { "u" }, what, int.bits });
+    const t = try(.ok) g.int_type(int);
+    const both = try(.ok) g.module.type_of(.fields(.{ .types = &.{ t, g.bit } }));
+    const known = try(.ok) g.intrinsic(name, both, &.{ t, t });
+    const result = try(.ok) f.call(known.type, known.ref, &.{ left, right }, .none);
+    return .ok(.{ .value = f.part(result, 0), .is_wrong = f.part(result, 1) });
 };
 
 // LLVM can call `__muloti4` for this, so it multiplies without the signs.
-const multiply_wide = fn(g: *Generator, f: *Function, int: Int, left: Ref, right: Ref) Checked {
-    const t = g.int_type(int);
-    const zero = g.module.int(t, 0);
+const multiply_wide = fn(g: *Generator, f: *Function, int: Int, left: Ref, right: Ref) Result(Checked) {
+    const t = try(.ok) g.int_type(int);
+    const zero = try(.ok) g.module.int(t, 0);
     const is_left_negative = f.compare(.less_signed, left, zero);
     const is_right_negative = f.compare(.less_signed, right, zero);
     const is_negative = f.binary(.one, is_left_negative, is_right_negative);
     const a = f.select(is_left_negative, f.binary(.sub, zero, left), left);
     const b = f.select(is_right_negative, f.binary(.sub, zero, right), right);
-    const size = math(g, f, .mul, .{ .is_signed = false, .bits = 128 }, a, b);
+    const size = try(.ok) math(g, f, .mul, .{ .is_signed = false, .bits = 128 }, a, b);
     // There is one more negative number than positive ones.
-    const limit = f.binary(.add, g.module.int(t, int.max().to_bits()), f.cast(.extend, is_negative, t));
-    return .{
+    const limit = f.binary(.add, try(.ok) g.module.int(t, int.max().to_bits()), f.cast(.extend, is_negative, t));
+    return .ok(.{
         .value = f.select(is_negative, f.binary(.sub, zero, size.value), size.value),
         .is_wrong = f.binary(.either, size.is_wrong, f.compare(.greater, size.value, limit)),
-    };
+    });
 };
 
 // Clang's library has `int128 __muloti4(int128 a, int128 b, int *is_wrong)`, but GCC's, which
 // Linux has, doesn't. Even so, LLVM 18 calls it on ARM, also when it finds out by itself that a
 // program looks for an overflow, as in `a *% b / b == a`. So the program gets its own.
-pub const write_muloti4 = fn(g: *Generator) void {
+pub const write_muloti4 = fn(g: *Generator) Result(void) {
     const int: Int = .{ .is_signed = true, .bits = 128 };
-    const t = g.int_type(int);
-    const f = g.module.body(g.module.function(.{
+    const t = try(.ok) g.int_type(int);
+    const f = try(.ok) g.module.body(try(.ok) g.module.function(.{
         .name = "__muloti4",
-        .type = g.module.type_of(.function(.{ .result = t, .params = &.{ t, t, g.pointer } })),
+        .type = try(.ok) g.module.type_of(.function(.{ .result = t, .params = &.{ t, t, g.pointer } })),
         // C code that is linked in can bring another one.
         .linkage = .weak,
-        .attributes = g.module.attributes(.{ .function = &.{.flag(.no_unwind)} }),
+        .attributes = try(.ok) g.module.attributes(.{ .function = &.{.flag(.no_unwind)} }),
     }));
-    f.start(f.block("start"));
-    const result = multiply_wide(g, f, int, .param(0), .param(1));
+    f.start(try(.ok) f.block("start"));
+    const result = try(.ok) multiply_wide(g, f, int, .param(0), .param(1));
     f.store(f.cast(.extend, result.is_wrong, g.int), .param(2), 4);
     f.return_(.some(result.value));
+    return .ok;
 };

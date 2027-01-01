@@ -1,10 +1,14 @@
 const heap = @import("heap.omen");
+const math = @import("math.omen");
 const mem = @import("mem.omen");
 const testing = @import("testing.omen");
 const Allocator = mem.Allocator;
+const Result = mem.Result;
 
 /// A list that grows, stored as one array. It starts out as
 /// `ArrayList(T).empty`, and every call that takes an allocator needs the same one.
+///
+/// If there is no memory for something, the list stays as it was.
 pub const ArrayList = fn(comptime T: type) type {
     return struct {
         const Self = @This();
@@ -24,24 +28,26 @@ pub const ArrayList = fn(comptime T: type) type {
         };
 
         /// Adds an item at the end.
-        pub const append = fn(self: *Self, gpa: Allocator, item: T) void {
-            self.reserve(gpa, 1);
+        pub const append = fn(self: *Self, gpa: Allocator, item: T) Result(void) {
+            try(.ok) self.reserve(gpa, 1);
             self.items.len += 1;
             self.items[self.items.len - 1] = item;
+            return .ok;
         };
 
         /// Adds all of these at the end. They can't be part of the list itself.
-        pub const append_slice = fn(self: *Self, gpa: Allocator, items: []const T) void {
-            self.reserve(gpa, items.len);
+        pub const append_slice = fn(self: *Self, gpa: Allocator, items: []const T) Result(void) {
+            try(.ok) self.reserve(gpa, items.len);
             const start = self.items.len;
             self.items.len += items.len;
             mem.copy(T, self.items[start..], items);
+            return .ok;
         };
 
         /// Puts an item at `index`, and moves the ones from there on up by one.
-        pub const insert = fn(self: *Self, gpa: Allocator, index: usize, item: T) void {
+        pub const insert = fn(self: *Self, gpa: Allocator, index: usize, item: T) Result(void) {
             if index > self.items.len { @panic("inserting after the end of a list"); }
-            self.reserve(gpa, 1);
+            try(.ok) self.reserve(gpa, 1);
             self.items.len += 1;
             var i = self.items.len - 1;
             while i > index {
@@ -49,6 +55,7 @@ pub const ArrayList = fn(comptime T: type) type {
                 i -= 1;
             }
             self.items[index] = item;
+            return .ok;
         };
 
         /// Takes out the last item and returns it, or `.none` if there are no items.
@@ -80,37 +87,38 @@ pub const ArrayList = fn(comptime T: type) type {
         pub const clear = fn(self: *Self) void { self.items.len = 0; };
 
         /// Makes room for `count` more items.
-        pub const reserve = fn(self: *Self, gpa: Allocator, count: usize) void {
-            const needed = self.items.len + count;
-            if needed <= self.capacity { return; }
+        pub const reserve = fn(self: *Self, gpa: Allocator, count: usize) Result(void) {
+            const .some(needed) = math.add(self.items.len, count) else { return .err(.out_of_memory); };
+            if needed <= self.capacity { return .ok; }
             var capacity = if self.capacity < 4 { 8 } else { self.capacity * 2 };
             if capacity < needed { capacity = needed; }
-            self.move(gpa, capacity);
+            return self.move(gpa, capacity);
         };
 
         /// Turns the list into a slice to free with `gpa.free`. The list is empty after
         /// this, and can be used again.
-        pub const to_slice = fn(self: *Self, gpa: Allocator) []T {
-            self.move(gpa, self.items.len);
+        pub const to_slice = fn(self: *Self, gpa: Allocator) Result([]T) {
+            try(.ok) self.move(gpa, self.items.len);
             const items = self.items;
             self.* = .empty;
-            return items;
+            return .ok(items);
         };
 
         // All the memory, including what isn't used yet.
         const memory = fn(self: Self) []T { return self.items.ptr[0..self.capacity]; };
 
         // Changes the capacity, which has to be enough for the items.
-        const move = fn(self: *Self, gpa: Allocator, capacity: usize) void {
+        const move = fn(self: *Self, gpa: Allocator, capacity: usize) Result(void) {
             const count = self.items.len;
             const moved = if const .some(moved) = gpa.remap(self.memory(), capacity) { moved } else {
-                const moved = gpa.alloc(T, capacity);
+                const moved = try(.ok) gpa.alloc(T, capacity);
                 mem.copy(T, moved[0..count], self.items);
                 gpa.free(self.memory());
                 moved
             };
             self.items = moved[0..count];
             self.capacity = capacity;
+            return .ok;
         };
     };
 };
@@ -122,9 +130,9 @@ test ArrayList {
     var birds: ArrayList([]const u8) = .empty;
     defer birds.deinit(gpa);
 
-    birds.append(gpa, "owl");
-    birds.append(gpa, "crow");
-    birds.append_slice(gpa, &.{ "heron", "wren" });
+    try(.ok) birds.append(gpa, "owl");
+    try(.ok) birds.append(gpa, "crow");
+    try(.ok) birds.append_slice(gpa, &.{ "heron", "wren" });
     @expectEqual(birds.items.len, 4);
     @expectEqual(birds.items[1], "crow");
 
@@ -137,8 +145,8 @@ test ArrayList.insert {
     var numbers: ArrayList(i32) = .empty;
     defer numbers.deinit(gpa);
 
-    numbers.append_slice(gpa, &.{ 1, 3 });
-    numbers.insert(gpa, 1, 2);
+    try(.ok) numbers.append_slice(gpa, &.{ 1, 3 });
+    try(.ok) numbers.insert(gpa, 1, 2);
     @expectEqual(numbers.items, &.{ 1, 2, 3 });
 }
 
@@ -147,7 +155,7 @@ test ArrayList.swap_remove {
     var numbers: ArrayList(i32) = .empty;
     defer numbers.deinit(gpa);
 
-    numbers.append_slice(gpa, &.{ 1, 2, 3, 4 });
+    try(.ok) numbers.append_slice(gpa, &.{ 1, 2, 3, 4 });
     @expectEqual(numbers.swap_remove(0), 1);
     // The last one is in its place now.
     @expectEqual(numbers.items, &.{ 4, 2, 3 });
@@ -156,10 +164,10 @@ test ArrayList.swap_remove {
 test ArrayList.to_slice {
     const gpa = testing.gpa;
     var squares: ArrayList(usize) = .empty;
-    for i in 0..4 { squares.append(gpa, i * i); }
+    for i in 0..4 { try(.ok) squares.append(gpa, i * i); }
 
     // This takes the place of `deinit`.
-    const slice = squares.to_slice(gpa);
+    const slice = try(.ok) squares.to_slice(gpa);
     defer gpa.free(slice);
     @expectEqual(slice, &.{ 0, 1, 4, 9 });
 }
@@ -170,12 +178,12 @@ test "append" {
     const gpa = testing.gpa;
     var list: ArrayList(usize) = .empty;
     defer list.deinit(gpa);
-    for i in 0..1000 { list.append(gpa, i * 3); }
+    for i in 0..1000 { try(.ok) list.append(gpa, i * 3); }
     @expect(list.items.len == 1000);
     @expect(list.capacity >= 1000);
     for item, i in list.items, 0.. { @expect(item == i * 3); }
-    list.append_slice(gpa, &.{ 7, 8 });
-    list.append_slice(gpa, &.{});
+    try(.ok) list.append_slice(gpa, &.{ 7, 8 });
+    try(.ok) list.append_slice(gpa, &.{});
     @expectEqual(list.items[999..], &.{ 2997, 7, 8 });
 }
 
@@ -183,10 +191,10 @@ test "insert and remove" {
     const gpa = testing.gpa;
     var list: ArrayList(u8) = .empty;
     defer list.deinit(gpa);
-    list.insert(gpa, 0, 'c');
-    list.insert(gpa, 0, 'a');
-    list.insert(gpa, 1, 'b');
-    list.insert(gpa, 3, 'd');
+    try(.ok) list.insert(gpa, 0, 'c');
+    try(.ok) list.insert(gpa, 0, 'a');
+    try(.ok) list.insert(gpa, 1, 'b');
+    try(.ok) list.insert(gpa, 3, 'd');
     @expectEqual(list.items, "abcd");
     @expect(list.remove(1) == 'b');
     @expectEqual(list.items, "acd");
@@ -202,7 +210,7 @@ test "pop" {
     var list: ArrayList(i32) = .empty;
     defer list.deinit(gpa);
     @expectEqual(list.pop(), .none);
-    list.append(gpa, 5);
+    try(.ok) list.append(gpa, 5);
     @expectEqual(list.pop(), .some(5));
     @expectEqual(list.pop(), .none);
 }
@@ -211,11 +219,11 @@ test "clear and reserve" {
     const gpa = testing.gpa;
     var list: ArrayList(i32) = .empty;
     defer list.deinit(gpa);
-    list.reserve(gpa, 100);
+    try(.ok) list.reserve(gpa, 100);
     const capacity = list.capacity;
     const memory = &list.items.ptr[0];
     @expect(capacity >= 100);
-    for i in 0..100 { list.append(gpa, @cast(i32, i)); }
+    for i in 0..100 { try(.ok) list.append(gpa, @cast(i32, i)); }
     list.clear();
     @expect(list.items.len == 0);
     // Nothing moved, and there is still as much room.
@@ -226,16 +234,16 @@ test "clear and reserve" {
 test "to_slice empties the list" {
     const gpa = testing.gpa;
     var list: ArrayList(i32) = .empty;
-    for i in 0..9 { list.append(gpa, @cast(i32, i)); }
-    const items = list.to_slice(gpa);
+    for i in 0..9 { try(.ok) list.append(gpa, @cast(i32, i)); }
+    const items = try(.ok) list.to_slice(gpa);
     defer gpa.free(items);
     @expectEqual(items, &.{ 0, 1, 2, 3, 4, 5, 6, 7, 8 });
 
     // The list can be used again.
     @expect(list.capacity == 0);
-    list.append(gpa, 1);
+    try(.ok) list.append(gpa, 1);
     list.clear();
-    const none = list.to_slice(gpa);
+    const none = try(.ok) list.to_slice(gpa);
     @expect(none.len == 0);
     gpa.free(none);
 }
@@ -247,8 +255,8 @@ test "in an arena, where a list has to be copied to grow" {
     var list: ArrayList(usize) = .empty;
     for i in 0..5000 {
         // Takes the place that the list would grow into.
-        gpa.create(u8).* = 1;
-        list.append(gpa, i);
+        _ = try(.ok) gpa.create(u8);
+        try(.ok) list.append(gpa, i);
     }
     for item, i in list.items, 0.. { @expect(item == i); }
 }
@@ -274,8 +282,33 @@ test "lists in lists" {
     var root: Node = .{ .value = 1 };
     defer root.deinit(gpa);
     for i in 0..20 {
-        root.children.append(gpa, .{ .value = i });
-        root.children.items[i].children.append(gpa, .{ .value = 100 });
+        try(.ok) root.children.append(gpa, .{ .value = i });
+        try(.ok) root.children.items[i].children.append(gpa, .{ .value = 100 });
     }
     @expect(root.sum() == 2191);
+}
+
+test "no memory" {
+    var failing: testing.Failing = .{ .left = 2 };
+    const gpa = failing.allocator();
+    var list: ArrayList(usize) = .empty;
+    defer list.deinit(gpa);
+    for i in 0..16 { try(.ok) list.append(gpa, i); }
+
+    // Nothing of this changes the list.
+    @expectEqual(list.append(gpa, 16), .err(.out_of_memory));
+    @expectEqual(list.append_slice(gpa, &.{ 1, 2 }), .err(.out_of_memory));
+    @expectEqual(list.insert(gpa, 0, 1), .err(.out_of_memory));
+    @expectEqual(list.reserve(gpa, 1), .err(.out_of_memory));
+    _ = list.pop();
+    @expectEqual(list.to_slice(gpa), .err(.out_of_memory));
+    @expect(list.items.len == 15 && list.capacity == 16);
+    for item, i in list.items, 0.. { @expect(item == i); }
+
+    // There is still room for one.
+    try(.ok) list.append(gpa, 15);
+
+    // More than there can be.
+    @expectEqual(list.reserve(testing.gpa, math.max_int(usize)), .err(.out_of_memory));
+    @expectEqual(list.reserve(testing.gpa, math.max_int(usize) / 4), .err(.out_of_memory));
 }

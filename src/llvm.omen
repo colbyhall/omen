@@ -21,6 +21,7 @@ const Module = module_.Module;
 const Number = @import("number.omen").Number;
 const Passing = passing_.Passing;
 const Ref = module_.Ref;
+const Result = std.mem.Result;
 const Rules = passing_.Rules;
 const Target = @import("target.omen").Target;
 const Type = typed.Type;
@@ -30,7 +31,7 @@ const checked = @import("llvm/checked.omen");
 const number_of = layout_.number_of;
 
 // Nothing is freed, so `gpa` should be an arena.
-pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files) []const u8 {
+pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files) Result([]const u8) {
     const program = source.source;
     const .some(host) = system_of(files.target) else { @panic("LLVM isn't used for this system"); };
     var g: Generator = .{
@@ -39,34 +40,34 @@ pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files)
         .module = .{ .gpa = gpa, .triple = host.triple, .layout = host.layout, .source = files.list.items[0].shown },
         .layouts = .{ .gpa = gpa, .pointer_size = files.target.pointer_size() },
     };
-    g.layouts.confirm(program.layouts);
-    g.add_basics();
+    try(.ok) g.layouts.confirm(program.layouts);
+    try(.ok) g.add_basics();
 
     // Constants can have the address of any of these.
     for global in program.globals {
-        g.globals.put(gpa, global, g.module.variable(.{
-            .name = g.name_of(global.name, global.id),
+        try(.ok) g.globals.put(gpa, global, try(.ok) g.module.variable(.{
+            .name = try(.ok) g.name_of(global.name, global.id),
             .type = g.byte,
             .value = .none,
-            .alignment = g.layouts.of(global.type).alignment,
+            .alignment = (try(.ok) g.layouts.of(global.type)).alignment,
         }));
     }
     // Those with code first, since another function can be the same one by its name in C.
-    for one in program.functions { if one.extern_name == .none { g.add_function(one); } }
-    for one in program.functions { if one.extern_name != .none { g.add_function(one); } }
+    for one in program.functions { if one.extern_name == .none { try(.ok) g.add_function(one); } }
+    for one in program.functions { if one.extern_name != .none { try(.ok) g.add_function(one); } }
     for global in program.globals {
         const .some(ref) = g.globals.get(global) else { @panic("each has one"); };
-        const value = g.stored_constant(global.type, global.value);
+        const value = try(.ok) g.stored_constant(global.type, global.value);
         g.module.set_value(ref, value.type, value.ref);
     }
 
-    g.write_stops(program.panics);
-    for *one in source.functions { Writer.write(&g, one); }
-    g.write_main(program);
-    g.fill_file_names();
+    try(.ok) g.write_stops(program.panics);
+    for *one in source.functions { try(.ok) Writer.write(&g, one); }
+    try(.ok) g.write_main(program);
+    try(.ok) g.fill_file_names();
     if files.target.os == .linux {
         g.module.assembly = if files.target.arch == .aarch64 { linux_start.aarch64 } else { linux_start.x86_64 };
-        if files.target.arch == .aarch64 && g.multiplies_wide && !g.symbols.contains("__muloti4") { checked.write_muloti4(&g); }
+        if files.target.arch == .aarch64 && g.multiplies_wide && !g.symbols.contains("__muloti4") { try(.ok) checked.write_muloti4(&g); }
     }
     return g.module.write();
 };
@@ -222,71 +223,75 @@ pub const Generator = struct {
     stops: Stops = undefined,
     file_names: Ref = undefined,
 
-    const add_basics = fn(self: *Generator) void {
+    const add_basics = fn(self: *Generator) Result(void) {
         const m = &self.module;
-        self.nothing = m.type_of(.void);
-        self.bit = m.int_type(1);
-        self.byte = m.int_type(8);
-        self.int = m.int_type(32);
-        self.size = m.int_type(64);
-        self.pointer = m.type_of(.pointer);
-        self.file_names = m.variable(.{ .name = "files", .type = self.pointer, .value = .none, .is_constant = true, .linkage = .private });
+        self.nothing = try(.ok) m.type_of(.void);
+        self.bit = try(.ok) m.int_type(1);
+        self.byte = try(.ok) m.int_type(8);
+        self.int = try(.ok) m.int_type(32);
+        self.size = try(.ok) m.int_type(64);
+        self.pointer = try(.ok) m.type_of(.pointer);
+        self.file_names = try(.ok) m.variable(.{ .name = "files", .type = self.pointer, .value = .none, .is_constant = true, .linkage = .private });
 
-        const attributes = m.attributes(.{ .function = &.{ .flag(.no_inline), .flag(.no_return), .flag(.no_unwind), .flag(.cold) } });
-        const stop = fn(g: *Generator, name: []const u8, params: []const module_.Type, list: module_.Attributes) Outside {
-            const t = g.module.type_of(.function(.{ .result = g.nothing, .params = params }));
-            return .{ .ref = g.module.function(.{ .name = name, .type = t, .attributes = list }), .type = t };
+        const attributes = try(.ok) m.attributes(.{ .function = &.{ .flag(.no_inline), .flag(.no_return), .flag(.no_unwind), .flag(.cold) } });
+        const stop = fn(g: *Generator, name: []const u8, params: []const module_.Type, list: module_.Attributes) Result(Outside) {
+            const t = try(.ok) g.module.type_of(.function(.{ .result = g.nothing, .params = params }));
+            return .ok(.{ .ref = try(.ok) g.module.function(.{ .name = name, .type = t, .attributes = list }), .type = t });
         };
         self.stops = .{
-            .text = stop(self, "stop.text", &.{ self.pointer, self.size, self.size }, attributes),
-            .index = stop(self, "stop.index", &.{ self.size, self.size, self.size }, attributes),
-            .part = stop(self, "stop.part", &.{ self.size, self.size, self.size, self.size }, attributes),
+            .text = try(.ok) stop(self, "stop.text", &.{ self.pointer, self.size, self.size }, attributes),
+            .index = try(.ok) stop(self, "stop.index", &.{ self.size, self.size, self.size }, attributes),
+            .part = try(.ok) stop(self, "stop.part", &.{ self.size, self.size, self.size, self.size }, attributes),
         };
+        return .ok;
     };
 
     // C has no '.' in names, so this can't be one of its functions.
-    const name_of = fn(self: *Generator, name: []const u8, id: u32) []const u8 { return std.fmt.alloc(self.gpa, "{s}.{d}", .{ name, id }); };
+    const name_of = fn(self: *Generator, name: []const u8, id: u32) Result([]const u8) {
+        return .ok(try(.ok) std.fmt.alloc(self.gpa, "{s}.{d}", .{ name, id }));
+    };
 
-    pub const number = fn(self: *Generator, value: u64) Ref { return self.module.int(self.size, value); };
+    pub const number = fn(self: *Generator, value: u64) Result(Ref) { return self.module.int(self.size, value); };
 
-    pub const int_type = fn(self: *Generator, int: Type.Int) module_.Type { return self.module.int_type(int.bits); };
+    pub const int_type = fn(self: *Generator, int: Type.Int) Result(module_.Type) { return self.module.int_type(int.bits); };
 
     // Of a value that isn't in memory, and only one.
-    pub const value_type = fn(self: *Generator, t: Type) module_.Type {
-        return switch stored(t) {
-            .int(int) => self.int_type(int),
-            .float(bits) => self.module.type_of(if bits == 32 { .float } else { .double }),
+    pub const value_type = fn(self: *Generator, t: Type) Result(module_.Type) {
+        return .ok(switch stored(t) {
+            .int(int) => try(.ok) self.int_type(int),
+            .float(bits) => try(.ok) self.module.type_of(if bits == 32 { .float } else { .double }),
             .bool => self.bit,
             .pointer => self.pointer,
             .nothing => self.nothing,
-            .slice => self.module.type_of(.fields(.{ .types = &.{ self.pointer, self.size } })),
+            .slice => try(.ok) self.module.type_of(.fields(.{ .types = &.{ self.pointer, self.size } })),
             .memory => @panic("this is always in memory"),
-        };
+        });
     };
 
     // Something of this size, whatever is in it.
-    pub const bytes_type = fn(self: *Generator, size: u64) module_.Type {
+    pub const bytes_type = fn(self: *Generator, size: u64) Result(module_.Type) {
         return self.module.type_of(.array(.{ .len = size, .item = self.byte }));
     };
 
     // ---- Functions ----
 
-    const add_function = fn(self: *Generator, one: *const typed.Function) void {
-        const params = self.gpa.alloc(Type, one.params.len);
+    const add_function = fn(self: *Generator, one: *const typed.Function) Result(void) {
+        const params = try(.ok) self.gpa.alloc(Type, one.params.len);
         for *param, from in params, one.params { param.* = from.type; }
-        const signature = self.lower_signature(params, one.return_type, one.extern_name != .none);
+        const signature = try(.ok) self.lower_signature(params, one.return_type, one.extern_name != .none);
         const symbol: ?[]const u8 = if one.extern_name == .some { one.extern_name } else { one.export_name };
-        const name = if const .some(name) = symbol { name } else { self.name_of(one.name, one.id) };
+        const name = if const .some(name) = symbol { name } else { try(.ok) self.name_of(one.name, one.id) };
         const ref = if const .some(known) = self.symbols.get(name) { known } else {
-            self.module.function(.{
+            try(.ok) self.module.function(.{
                 .name = name,
                 .type = signature.type,
                 .linkage = if symbol == .some { .external } else { .internal },
                 .attributes = signature.attributes,
             })
         };
-        if symbol == .some { self.symbols.put(self.gpa, name, ref); }
-        self.functions.put(self.gpa, one, .{ .ref = ref, .signature = signature });
+        if symbol == .some { try(.ok) self.symbols.put(self.gpa, name, ref); }
+        try(.ok) self.functions.put(self.gpa, one, .{ .ref = ref, .signature = signature });
+        return .ok;
     };
 
     pub const callee = fn(self: *const Generator, one: *const typed.Function) Callee {
@@ -295,151 +300,151 @@ pub const Generator = struct {
     };
 
     // Of a function that is only known when the program runs.
-    pub const signature_of = fn(self: *Generator, t: Type) Signature {
+    pub const signature_of = fn(self: *Generator, t: Type) Result(Signature) {
         const .function(source) = t else { @panic("expected the type of a function"); };
-        if const .some(known) = self.signatures.get(source) { return known; }
-        const signature = self.lower_signature(source.params, source.return_type, false);
-        self.signatures.put(self.gpa, source, signature);
-        return signature;
+        if const .some(known) = self.signatures.get(source) { return .ok(known); }
+        const signature = try(.ok) self.lower_signature(source.params, source.return_type, false);
+        try(.ok) self.signatures.put(self.gpa, source, signature);
+        return .ok(signature);
     };
 
-    const lower_signature = fn(self: *Generator, params: []const Type, result: Type, is_extern: bool) Signature {
+    const lower_signature = fn(self: *Generator, params: []const Type, result: Type, is_extern: bool) Result(Signature) {
         const gpa = self.gpa;
         const m = &self.module;
         var rules: Rules = .{ .arch = self.files.target.arch, .layouts = &self.layouts, .module = m };
         var types: ArrayList(module_.Type) = .empty;
         var lists: ArrayList([]const module_.Attribute) = .empty;
-        const how = rules.of_result(result);
+        const how = try(.ok) rules.of_result(result);
         if how == .address {
-            types.append(gpa, self.pointer);
-            lists.append(gpa, self.place_attributes(.result_place, result));
+            try(.ok) types.append(gpa, self.pointer);
+            try(.ok) lists.append(gpa, try(.ok) self.place_attributes(.result_place, result));
             if rules.ints > 0 { rules.ints -= 1; }
         }
-        const passings = gpa.alloc(Passing, params.len);
+        const passings = try(.ok) gpa.alloc(Passing, params.len);
         for param, *passing in params, passings {
-            passing.* = rules.of_param(param);
+            passing.* = try(.ok) rules.of_param(param);
             switch passing.* {
                 .nothing => {},
                 .direct => {
                     if stored(param) == .slice {
-                        types.append_slice(gpa, &.{ self.pointer, self.size });
-                        lists.append_slice(gpa, &.{ &.{}, &.{} });
+                        try(.ok) types.append_slice(gpa, &.{ self.pointer, self.size });
+                        try(.ok) lists.append_slice(gpa, &.{ &.{}, &.{} });
                     } else {
-                        types.append(gpa, self.value_type(param));
-                        lists.append(gpa, self.extension(param));
+                        try(.ok) types.append(gpa, try(.ok) self.value_type(param));
+                        try(.ok) lists.append(gpa, try(.ok) self.extension(param));
                     }
                 },
                 .pieces(pieces) => for piece in pieces {
-                    types.append(gpa, piece.type);
-                    lists.append(gpa, &.{});
+                    try(.ok) types.append(gpa, piece.type);
+                    try(.ok) lists.append(gpa, &.{});
                 },
                 .address => {
-                    types.append(gpa, self.pointer);
-                    lists.append(gpa, &.{});
+                    try(.ok) types.append(gpa, self.pointer);
+                    try(.ok) lists.append(gpa, &.{});
                 },
                 .stack_copy => {
-                    types.append(gpa, self.pointer);
-                    lists.append(gpa, self.place_attributes(.by_value, param));
+                    try(.ok) types.append(gpa, self.pointer);
+                    try(.ok) lists.append(gpa, try(.ok) self.place_attributes(.by_value, param));
                 },
             }
         }
         var of_function: ArrayList(module_.Attribute) = .empty;
-        of_function.append(gpa, .flag(.no_unwind));
-        if result == .noreturn { of_function.append(gpa, .flag(.no_return)); }
-        if is_extern { of_function.append(gpa, .flag(.not_builtin)); }
-        return .{
-            .type = m.type_of(.function(.{ .result = self.result_type(result, how), .params = types.items })),
-            .attributes = m.attributes(.{
+        try(.ok) of_function.append(gpa, .flag(.no_unwind));
+        if result == .noreturn { try(.ok) of_function.append(gpa, .flag(.no_return)); }
+        if is_extern { try(.ok) of_function.append(gpa, .flag(.not_builtin)); }
+        return .ok(.{
+            .type = try(.ok) m.type_of(.function(.{ .result = try(.ok) self.result_type(result, how), .params = types.items })),
+            .attributes = try(.ok) m.attributes(.{
                 .function = of_function.items,
                 .params = lists.items,
-                .result = if how == .direct { self.extension(result) } else { &.{} },
+                .result = if how == .direct { try(.ok) self.extension(result) } else { &.{} },
             }),
             .params = passings,
             .result = how,
-        };
+        });
     };
 
-    const result_type = fn(self: *Generator, t: Type, how: Passing) module_.Type {
-        return switch how {
+    const result_type = fn(self: *Generator, t: Type, how: Passing) Result(module_.Type) {
+        return .ok(switch how {
             .nothing | .address | .stack_copy => self.nothing,
-            .direct => self.value_type(t),
-            .pieces(pieces) => self.pieces_type(pieces),
-        };
+            .direct => try(.ok) self.value_type(t),
+            .pieces(pieces) => try(.ok) self.pieces_type(pieces),
+        });
     };
 
-    pub const pieces_type = fn(self: *Generator, pieces: []const passing_.Piece) module_.Type {
-        if pieces.len == 1 { return pieces[0].type; }
-        const types = self.gpa.alloc(module_.Type, pieces.len);
+    pub const pieces_type = fn(self: *Generator, pieces: []const passing_.Piece) Result(module_.Type) {
+        if pieces.len == 1 { return .ok(pieces[0].type); }
+        const types = try(.ok) self.gpa.alloc(module_.Type, pieces.len);
         for piece, *t in pieces, types { t.* = piece.type; }
         return self.module.type_of(.fields(.{ .types = types }));
     };
 
     // C counts on what is above a small number in its register.
-    const extension = fn(self: *Generator, t: Type) []const module_.Attribute {
+    const extension = fn(self: *Generator, t: Type) Result([]const module_.Attribute) {
         const flag: module_.Flag = switch stored(t) {
             .bool => .zero_extend,
             .int(int) => {
-                if int.bits >= 32 { return &.{}; }
+                if int.bits >= 32 { return .ok(&.{}); }
                 if int.is_signed { .sign_extend } else { .zero_extend }
             },
-            _ => return &.{},
+            _ => return .ok(&.{}),
         };
-        const list = self.gpa.alloc(module_.Attribute, 1);
+        const list = try(.ok) self.gpa.alloc(module_.Attribute, 1);
         list[0] = .flag(flag);
-        return list;
+        return .ok(list);
     };
 
-    const place_attributes = fn(self: *Generator, flag: module_.Flag, t: Type) []const module_.Attribute {
-        const layout = self.layouts.of(t);
-        const list = self.gpa.alloc(module_.Attribute, 2);
-        list[0] = .type(.{ .flag = flag, .type = self.bytes_type(layout.size) });
+    const place_attributes = fn(self: *Generator, flag: module_.Flag, t: Type) Result([]const module_.Attribute) {
+        const layout = try(.ok) self.layouts.of(t);
+        const list = try(.ok) self.gpa.alloc(module_.Attribute, 2);
+        list[0] = .type(.{ .flag = flag, .type = try(.ok) self.bytes_type(layout.size) });
         // Nothing on the stack has less than this.
         const least: u64 = if flag == .by_value { 8 } else { 1 };
         list[1] = .number(.{ .flag = .alignment, .value = std.algo.max(layout.alignment, least) });
-        return list;
+        return .ok(list);
     };
 
     // One of LLVM's own functions.
-    pub const intrinsic = fn(self: *Generator, name: []const u8, result: module_.Type, params: []const module_.Type) Outside {
-        if const .some(known) = self.intrinsics.get(name) { return known; }
-        const t = self.module.type_of(.function(.{ .result = result, .params = params }));
-        const ref = self.module.function(.{ .name = name, .type = t, .linkage = .external });
+    pub const intrinsic = fn(self: *Generator, name: []const u8, result: module_.Type, params: []const module_.Type) Result(Outside) {
+        if const .some(known) = self.intrinsics.get(name) { return .ok(known); }
+        const t = try(.ok) self.module.type_of(.function(.{ .result = result, .params = params }));
+        const ref = try(.ok) self.module.function(.{ .name = name, .type = t, .linkage = .external });
         const new: Outside = .{ .ref = ref, .type = t };
-        self.intrinsics.put(self.gpa, name, new);
-        return new;
+        try(.ok) self.intrinsics.put(self.gpa, name, new);
+        return .ok(new);
     };
 
     // ---- Constants ----
 
-    pub const constant = fn(self: *Generator, t: Type, value: Value) Held {
+    pub const constant = fn(self: *Generator, t: Type, value: Value) Result(Held) {
         switch stored(t) {
-            .nothing => return .nothing,
-            .memory => return .one(self.static(t, value)),
+            .nothing => return .ok(.nothing),
+            .memory => return .ok(.one(try(.ok) self.static(t, value))),
             .slice => {
-                const .slice(slice) = value else { return .slice(.{ .ptr = self.module.zero(self.pointer), .len = self.number(0) }); };
-                return .slice(.{ .ptr = self.slice_start(slice), .len = self.number(slice.len) });
+                const .slice(slice) = value else { return .ok(.slice(.{ .ptr = try(.ok) self.module.zero(self.pointer), .len = try(.ok) self.number(0) })); };
+                return .ok(.slice(.{ .ptr = try(.ok) self.slice_start(slice), .len = try(.ok) self.number(slice.len) }));
             },
-            _ => return .one(self.single(t, value)),
+            _ => return .ok(.one(try(.ok) self.single(t, value))),
         }
     };
 
     // A number or an address.
-    const single = fn(self: *Generator, t: Type, value: Value) Ref {
+    const single = fn(self: *Generator, t: Type, value: Value) Result(Ref) {
         const m = &self.module;
         switch stored(t) {
-            .int(int) => return m.int(self.int_type(int), number_of(t, value).to_bits()),
+            .int(int) => return m.int(try(.ok) self.int_type(int), number_of(t, value).to_bits()),
             .bool => return m.int(self.bit, number_of(t, value).to_bits()),
             .float(bits) => {
                 const float: Value.Float = if const .float(known) = value { known } else { .of(0) };
                 const pattern: u64 = if bits == 32 { @bitCast(u32, float.narrow) } else { @bitCast(u64, float.value) };
-                return m.float(self.value_type(t), pattern);
+                return m.float(try(.ok) self.value_type(t), pattern);
             },
             .pointer => return self.address(t, value),
             .nothing | .slice | .memory => @panic("this isn't a single value"),
         }
     };
 
-    const address = fn(self: *Generator, t: Type, value: Value) Ref {
+    const address = fn(self: *Generator, t: Type, value: Value) Result(Ref) {
         switch value {
             .pointer(target) => {
                 const .pointer(p) = t else { @panic("expected a pointer type"); };
@@ -447,9 +452,9 @@ pub const Generator = struct {
             },
             .global(global) => {
                 const .some(ref) = self.globals.get(global) else { @panic("this global isn't in the program"); };
-                return ref;
+                return .ok(ref);
             },
-            .function(one) => return self.callee(one).ref,
+            .function(one) => return .ok(self.callee(one).ref),
             .slice(slice) => return self.slice_start(slice),
             .variant(variant) => {
                 const .some(payload) = variant.payload else { return self.module.zero(self.pointer); };
@@ -461,21 +466,21 @@ pub const Generator = struct {
         }
     };
 
-    const slice_start = fn(self: *Generator, slice: Value.Slice) Ref {
+    const slice_start = fn(self: *Generator, slice: Value.Slice) Result(Ref) {
         const .array(array) = slice.array.type else { @panic("a slice is of an array"); };
         if array.len == 0 { return self.module.zero(self.pointer); }
-        return self.module.inside(self.static(slice.array.type, slice.array.value), slice.start * self.layouts.of(array.child).size);
+        return self.module.inside(try(.ok) self.static(slice.array.type, slice.array.value), slice.start * (try(.ok) self.layouts.of(array.child)).size);
     };
 
     // The address of this value, which never changes.
-    pub const static = fn(self: *Generator, t: Type, value: Value) Ref {
-        const one = self.stored_constant(t, value);
-        return self.static_of(one, self.layouts.of(t).alignment);
+    pub const static = fn(self: *Generator, t: Type, value: Value) Result(Ref) {
+        const one = try(.ok) self.stored_constant(t, value);
+        return self.static_of(one, (try(.ok) self.layouts.of(t)).alignment);
     };
 
-    const static_of = fn(self: *Generator, one: Constant, alignment: u64) Ref {
-        if const .some(known) = self.statics.get(.{ .value = one.ref, .alignment = alignment }) { return known; }
-        const ref = self.module.variable(.{
+    const static_of = fn(self: *Generator, one: Constant, alignment: u64) Result(Ref) {
+        if const .some(known) = self.statics.get(.{ .value = one.ref, .alignment = alignment }) { return .ok(known); }
+        const ref = try(.ok) self.module.variable(.{
             .name = "",
             .type = one.type,
             .value = .some(one.ref),
@@ -483,29 +488,29 @@ pub const Generator = struct {
             .linkage = .private,
             .alignment = alignment,
         });
-        self.statics.put(self.gpa, .{ .value = one.ref, .alignment = alignment }, ref);
-        return ref;
+        try(.ok) self.statics.put(self.gpa, .{ .value = one.ref, .alignment = alignment }, ref);
+        return .ok(ref);
     };
 
-    pub const static_text = fn(self: *Generator, text: []const u8) Ref {
-        return self.static_of(.{ .type = self.bytes_type(text.len), .ref = self.module.text(text) }, 1);
+    pub const static_text = fn(self: *Generator, text: []const u8) Result(Ref) {
+        return self.static_of(.{ .type = try(.ok) self.bytes_type(text.len), .ref = try(.ok) self.module.text(text) }, 1);
     };
 
     // A value as it is in memory.
-    const stored_constant = fn(self: *Generator, t: Type, value: Value) Constant {
-        const size = self.layouts.of(t).size;
+    const stored_constant = fn(self: *Generator, t: Type, value: Value) Result(Constant) {
+        const size = (try(.ok) self.layouts.of(t)).size;
         // Any value will do, and zeros take no room in the program.
         if value == .undefined_ { return self.zeros(size); }
         switch stored(t) {
             .nothing => return self.zeros(0),
-            .bool => return .{ .type = self.byte, .ref = self.module.int(self.byte, number_of(t, value).to_bits()) },
-            .int(_) | .float(_) | .pointer => return .{ .type = self.value_type(t), .ref = self.single(t, value) },
+            .bool => return .ok(.{ .type = self.byte, .ref = try(.ok) self.module.int(self.byte, number_of(t, value).to_bits()) }),
+            .int(_) | .float(_) | .pointer => return .ok(.{ .type = try(.ok) self.value_type(t), .ref = try(.ok) self.single(t, value) }),
             .slice => {
                 const .slice(slice) = value else { return self.zeros(size); };
                 if slice.len == 0 { return self.zeros(size); }
                 const parts: [_]Constant = .{
-                    .{ .type = self.pointer, .ref = self.slice_start(slice) },
-                    .{ .type = self.size, .ref = self.number(slice.len) },
+                    .{ .type = self.pointer, .ref = try(.ok) self.slice_start(slice) },
+                    .{ .type = self.size, .ref = try(.ok) self.number(slice.len) },
                 };
                 return self.join(&parts, size);
             },
@@ -517,13 +522,13 @@ pub const Generator = struct {
         switch value {
             .bytes(bytes) => {
                 if bytes.len == 0 { return self.zeros(size); }
-                return .{ .type = self.bytes_type(bytes.len), .ref = self.module.text(bytes) };
+                return .ok(.{ .type = try(.ok) self.bytes_type(bytes.len), .ref = try(.ok) self.module.text(bytes) });
             },
             .repeat(repeat) => {
                 const .array(array) = t else { @panic("expected an array type"); };
-                const one = self.stored_constant(array.child, repeat.item.*);
+                const one = try(.ok) self.stored_constant(array.child, repeat.item.*);
                 if repeat.count == 0 || self.module.is_zero(one.ref) { return self.zeros(size); }
-                for _ in 0..repeat.count { parts.append(self.gpa, one); }
+                for _ in 0..repeat.count { try(.ok) parts.append(self.gpa, one); }
             },
             .aggregate(items) => {
                 for item, i in items, 0.. {
@@ -533,41 +538,42 @@ pub const Generator = struct {
                         _ => @panic("only arrays and structs have parts"),
                     };
                     if child == .void { continue; }
-                    if t != .array { self.pad(&parts, &done, self.layouts.offset_of(t, @cast(u32, i))); }
-                    parts.append(self.gpa, self.stored_constant(child, item));
-                    done += self.layouts.of(child).size;
+                    if t != .array { try(.ok) self.pad(&parts, &done, try(.ok) self.layouts.offset_of(t, @cast(u32, i))); }
+                    try(.ok) parts.append(self.gpa, try(.ok) self.stored_constant(child, item));
+                    done += (try(.ok) self.layouts.of(child)).size;
                 }
-                self.pad(&parts, &done, size);
+                try(.ok) self.pad(&parts, &done, size);
             },
             .variant(variant) => {
                 const .container(container) = t else { @panic("expected a union"); };
-                const tag = self.int_type(container.tag);
-                parts.append(self.gpa, .{ .type = tag, .ref = self.module.int(tag, container.fields[variant.index].tag_value.to_bits()) });
+                const tag = try(.ok) self.int_type(container.tag);
+                try(.ok) parts.append(self.gpa, .{ .type = tag, .ref = try(.ok) self.module.int(tag, container.fields[variant.index].tag_value.to_bits()) });
                 done = container.tag.bits / 8;
                 if const .some(payload) = variant.payload {
                     const child = container.fields[variant.index].type;
-                    self.pad(&parts, &done, self.layouts.offset_of(t, variant.index));
-                    parts.append(self.gpa, self.stored_constant(child, payload.*));
-                    done += self.layouts.of(child).size;
+                    try(.ok) self.pad(&parts, &done, try(.ok) self.layouts.offset_of(t, variant.index));
+                    try(.ok) parts.append(self.gpa, try(.ok) self.stored_constant(child, payload.*));
+                    done += (try(.ok) self.layouts.of(child)).size;
                 }
-                self.pad(&parts, &done, size);
+                try(.ok) self.pad(&parts, &done, size);
             },
             _ => @panic("this value isn't in memory"),
         }
         return self.join(parts.items, size);
     };
 
-    const zeros = fn(self: *Generator, size: u64) Constant {
-        const t = self.bytes_type(size);
-        return .{ .type = t, .ref = self.module.zero(t) };
+    const zeros = fn(self: *Generator, size: u64) Result(Constant) {
+        const t = try(.ok) self.bytes_type(size);
+        return .ok(.{ .type = t, .ref = try(.ok) self.module.zero(t) });
     };
 
-    const pad = fn(self: *Generator, parts: *ArrayList(Constant), done: *u64, to: u64) void {
-        if done.* < to { parts.append(self.gpa, self.zeros(to - done.*)); }
+    const pad = fn(self: *Generator, parts: *ArrayList(Constant), done: *u64, to: u64) Result(void) {
+        if done.* < to { try(.ok) parts.append(self.gpa, try(.ok) self.zeros(to - done.*)); }
         done.* = to;
+        return .ok;
     };
 
-    const join = fn(self: *Generator, parts: []const Constant, size: u64) Constant {
+    const join = fn(self: *Generator, parts: []const Constant, size: u64) Result(Constant) {
         var is_zero = true;
         var is_same = true;
         for part in parts {
@@ -575,100 +581,103 @@ pub const Generator = struct {
             if part.type.index != parts[0].type.index { is_same = false; }
         }
         if is_zero { return self.zeros(size); }
-        const refs = self.gpa.alloc(Ref, parts.len);
-        const types = self.gpa.alloc(module_.Type, parts.len);
+        const refs = try(.ok) self.gpa.alloc(Ref, parts.len);
+        const types = try(.ok) self.gpa.alloc(module_.Type, parts.len);
         for part, *ref, *t in parts, refs, types {
             ref.* = part.ref;
             t.* = part.type;
         }
-        const whole = self.module.type_of(if is_same {
+        const whole = try(.ok) self.module.type_of(if is_same {
             .array(.{ .len = parts.len, .item = types[0] })
         } else {
             .fields(.{ .types = types, .is_packed = true })
         });
-        return .{ .type = whole, .ref = self.module.parts(whole, refs) };
+        return .ok(.{ .type = whole, .ref = try(.ok) self.module.parts(whole, refs) });
     };
 
     // ---- What every program has ----
 
     // Where some code is, in one number: the file, the line and the column.
-    pub const place = fn(self: *Generator, position: u32) Ref {
+    pub const place = fn(self: *Generator, position: u32) Result(Ref) {
         const at = self.files.locate(position);
         const column = std.algo.min(at.column, 0xfffff);
         return self.number(@cast(u64, at.index) << 48 | @cast(u64, at.line) << 20 | column);
     };
 
-    const fill_file_names = fn(self: *Generator) void {
-        const names = self.gpa.alloc(Ref, self.files.list.items.len);
-        for *name, file in names, self.files.list.items { name.* = self.static_text(std.fmt.alloc(self.gpa, "{s}\0", .{file.shown})); }
-        const t = self.module.type_of(.array(.{ .len = names.len, .item = self.pointer }));
-        self.module.set_value(self.file_names, t, self.module.parts(t, names));
+    const fill_file_names = fn(self: *Generator) Result(void) {
+        const names = try(.ok) self.gpa.alloc(Ref, self.files.list.items.len);
+        for *name, file in names, self.files.list.items { name.* = try(.ok) self.static_text(try(.ok) std.fmt.alloc(self.gpa, "{s}\0", .{file.shown})); }
+        const t = try(.ok) self.module.type_of(.array(.{ .len = names.len, .item = self.pointer }));
+        self.module.set_value(self.file_names, t, try(.ok) self.module.parts(t, names));
+        return .ok;
     };
 
-    const write_stops = fn(self: *Generator, panics: ?typed.Panics) void {
+    const write_stops = fn(self: *Generator, panics: ?typed.Panics) Result(void) {
         const .some(known) = panics else {
-            self.write_stop(self.stops.text, .none, 2);
-            self.write_stop(self.stops.index, .none, 2);
+            try(.ok) self.write_stop(self.stops.text, .none, 2);
+            try(.ok) self.write_stop(self.stops.index, .none, 2);
             return self.write_stop(self.stops.part, .none, 3);
         };
-        self.write_stop(self.stops.text, .some(known.message), 2);
-        self.write_stop(self.stops.index, .some(known.index), 2);
-        self.write_stop(self.stops.part, .some(known.part), 3);
+        try(.ok) self.write_stop(self.stops.text, .some(known.message), 2);
+        try(.ok) self.write_stop(self.stops.index, .some(known.index), 2);
+        return self.write_stop(self.stops.part, .some(known.part), 3);
     };
 
     // Passes on its first parameters, and what the place in the last one means.
-    const write_stop = fn(self: *Generator, stop: Outside, to: ?*const typed.Function, count: u32) void {
-        const f = self.module.body(stop.ref);
-        f.start(f.block("start"));
+    const write_stop = fn(self: *Generator, stop: Outside, to: ?*const typed.Function, count: u32) Result(void) {
+        const f = try(.ok) self.module.body(stop.ref);
+        f.start(try(.ok) f.block("start"));
         const at: Ref = .param(count);
         if const .some(one) = to {
             const known = self.callee(one);
-            const file = f.address_of(self.pointer, self.file_names, &.{f.binary(.shift_right, at, self.number(48))});
-            const line = f.binary(.both, f.binary(.shift_right, at, self.number(20)), self.number(0xfffffff));
-            const column = f.binary(.both, at, self.number(0xfffff));
+            const file = try(.ok) f.address_of(self.pointer, self.file_names, &.{f.binary(.shift_right, at, try(.ok) self.number(48))});
+            const line = f.binary(.both, f.binary(.shift_right, at, try(.ok) self.number(20)), try(.ok) self.number(0xfffffff));
+            const column = f.binary(.both, at, try(.ok) self.number(0xfffff));
             var args: ArrayList(Ref) = .empty;
-            for i in 0..count { args.append(self.gpa, .param(i)); }
-            args.append(self.gpa, f.load(self.pointer, file, 8));
-            args.append(self.gpa, f.cast(.truncate, line, self.int));
-            args.append(self.gpa, f.cast(.truncate, column, self.int));
-            f.call_nothing(known.signature.type, known.ref, args.items, known.signature.attributes);
+            for i in 0..count { try(.ok) args.append(self.gpa, .param(i)); }
+            try(.ok) args.append(self.gpa, f.load(self.pointer, file, 8));
+            try(.ok) args.append(self.gpa, f.cast(.truncate, line, self.int));
+            try(.ok) args.append(self.gpa, f.cast(.truncate, column, self.int));
+            try(.ok) f.call_nothing(known.signature.type, known.ref, args.items, known.signature.attributes);
         } else {
-            self.trap(f);
+            try(.ok) self.trap(f);
         }
         f.unreachable_();
+        return .ok;
     };
 
-    pub const trap = fn(self: *Generator, f: *function.Function) void {
-        const known = self.intrinsic("llvm.trap", self.nothing, &.{});
-        f.call_nothing(known.type, known.ref, &.{}, .none);
+    pub const trap = fn(self: *Generator, f: *function.Function) Result(void) {
+        const known = try(.ok) self.intrinsic("llvm.trap", self.nothing, &.{});
+        return f.call_nothing(known.type, known.ref, &.{}, .none);
     };
 
-    const write_main = fn(self: *Generator, program: typed.Program) void {
-        const t = self.module.type_of(.function(.{ .result = self.int, .params = &.{ self.int, self.pointer } }));
-        const attributes = self.module.attributes(.{ .function = &.{.flag(.no_unwind)} });
-        const f = self.module.body(self.module.function(.{ .name = "main", .type = t, .linkage = .external, .attributes = attributes }));
-        f.start(f.block("start"));
-        const run = fn(g: *Generator, to: *function.Function, one: *const typed.Function, args: []const Ref) void {
+    const write_main = fn(self: *Generator, program: typed.Program) Result(void) {
+        const t = try(.ok) self.module.type_of(.function(.{ .result = self.int, .params = &.{ self.int, self.pointer } }));
+        const attributes = try(.ok) self.module.attributes(.{ .function = &.{.flag(.no_unwind)} });
+        const f = try(.ok) self.module.body(try(.ok) self.module.function(.{ .name = "main", .type = t, .linkage = .external, .attributes = attributes }));
+        f.start(try(.ok) f.block("start"));
+        const run = fn(g: *Generator, to: *function.Function, one: *const typed.Function, args: []const Ref) Result(void) {
             const known = g.callee(one);
-            to.call_nothing(known.signature.type, known.ref, args, known.signature.attributes);
+            return to.call_nothing(known.signature.type, known.ref, args, known.signature.attributes);
         };
-        if const .some(start) = program.start { run(self, f, start, &.{ .param(0), .param(1) }); }
-        if const .some(main) = program.main { run(self, f, main, &.{}); }
+        if const .some(start) = program.start { try(.ok) run(self, f, start, &.{ .param(0), .param(1) }); }
+        if const .some(main) = program.main { try(.ok) run(self, f, main, &.{}); }
         if const .some(testing) = program.testing {
             const chosen = self.callee(testing.chosen);
-            const which = f.call(chosen.signature.type, chosen.ref, &.{}, chosen.signature.attributes);
-            const after = f.block("after");
+            const which = try(.ok) f.call(chosen.signature.type, chosen.ref, &.{}, chosen.signature.attributes);
+            const after = try(.ok) f.block("after");
             var cases: ArrayList(function.Case) = .empty;
-            for _, i in program.tests, 0.. { cases.append(self.gpa, .{ .value = self.number(i), .block = f.block("test") }); }
-            f.switch_(self.size, which, after, cases.items);
+            for _, i in program.tests, 0.. { try(.ok) cases.append(self.gpa, .{ .value = try(.ok) self.number(i), .block = try(.ok) f.block("test") }); }
+            try(.ok) f.switch_(self.size, which, after, cases.items);
             for one, case in program.tests, cases.items {
                 f.start(case.block);
-                run(self, f, one.function, &.{});
+                try(.ok) run(self, f, one.function, &.{});
                 f.jump(after);
             }
             f.start(after);
-            run(self, f, testing.finish, &.{});
+            try(.ok) run(self, f, testing.finish, &.{});
         }
-        f.return_(.some(self.module.int(self.int, 0)));
+        f.return_(.some(try(.ok) self.module.int(self.int, 0)));
+        return .ok;
     };
 };

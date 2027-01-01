@@ -32,10 +32,16 @@ close file:///zoo/my%20birds.omen
         0:14-0:38 can't read '/zoo/my birds.omen'
 change file:///zoo/main.omen
     file:///zoo/main.omen
-        0:0-0:36 'main' must be 'fn() void'
+        0:0-0:36 'main' must be 'fn() void', or return a 'std.Result(void, E)'
 change file:///zoo/main.omen
     file:///zoo/main.omen
         nothing is wrong
+
+-- a program that returns an error
+change file:///zoo/main.omen
+change file:///zoo/main.omen
+    file:///zoo/main.omen
+        1:0-1:56 'main' must be 'fn() void', or return a 'std.Result(void, E)'
 
 -- a mistake that std finds
 change file:///zoo/main.omen

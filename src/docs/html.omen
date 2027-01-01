@@ -2,19 +2,23 @@
 
 const std = @import("std");
 const markdown = @import("markdown.omen");
+const Output = @import("../output.omen").Output;
 const tokenizer = @import("../tokenizer.omen");
 const string = std.string;
 const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
+const Result = std.mem.Result;
 
 pub const Html = struct {
     gpa: Allocator,
-    bytes: ArrayList(u8) = .empty,
+    out: Output,
 
-    pub const done = fn(self: *const Html) []const u8 { return self.bytes.items; };
+    pub const init = fn(gpa: Allocator) Html { return .{ .gpa = gpa, .out = .{ .gpa = gpa } }; };
+
+    pub const done = fn(self: *const Html) Result([]const u8) { return self.out.bytes(); };
 
     // This has to be HTML already.
-    pub const raw = fn(self: *Html, html: []const u8) void { self.bytes.append_slice(self.gpa, html); };
+    pub const raw = fn(self: *Html, html: []const u8) void { self.out.add(html); };
 
     pub const text = fn(self: *Html, plain: []const u8) void {
         for c in plain {
@@ -23,7 +27,7 @@ pub const Html = struct {
                 '<' => self.raw("&lt;"),
                 '>' => self.raw("&gt;"),
                 '"' => self.raw("&quot;"),
-                _ => self.bytes.append(self.gpa, c),
+                _ => self.out.byte(c),
             }
         }
     };
@@ -50,21 +54,23 @@ pub const Html = struct {
 
     // ---- Markdown ----
 
-    // `names.look_up(name)` returns the address of a name in the text, if it has one.
-    pub const blocks = fn(self: *Html, names: any, list: []const markdown.Block) void {
-        for block in list { self.block_of(names, block); }
+    // `names.look_up(name)` returns the address of a name in the text, if it has one, and
+    // `names.link_address(address)` is for the links in it, which are as in the file.
+    pub const blocks = fn(self: *Html, names: any, list: []const markdown.Block) Result(void) {
+        for block in list { try(.ok) self.block_of(names, block); }
+        return .ok;
     };
 
-    pub const block_of = fn(self: *Html, names: any, block: markdown.Block) void {
+    pub const block_of = fn(self: *Html, names: any, block: markdown.Block) Result(void) {
         switch block {
             .heading(h) => {
                 self.raw("<p><b>");
-                self.pieces(names, h.text);
+                try(.ok) self.pieces(names, h.text);
                 self.raw("</b></p>");
             },
             .paragraph(plain) => {
                 self.raw("<p>");
-                self.pieces(names, plain);
+                try(.ok) self.pieces(names, plain);
                 self.raw("</p>");
             },
             .code(c) => {
@@ -76,7 +82,7 @@ pub const Html = struct {
                 self.raw(if l.is_numbered { "<ol>" } else { "<ul>" });
                 for item in l.items {
                     self.raw("<li>");
-                    self.pieces(names, item);
+                    try(.ok) self.pieces(names, item);
                     self.raw("</li>");
                 }
                 self.raw(if l.is_numbered { "</ol>" } else { "</ul>" });
@@ -88,7 +94,7 @@ pub const Html = struct {
                     self.raw("<tr>");
                     for cell in row {
                         self.raw(if i == 0 { "<th>" } else { "<td>" });
-                        self.pieces(names, cell);
+                        try(.ok) self.pieces(names, cell);
                         self.raw(if i == 0 { "</th>" } else { "</td>" });
                     }
                     self.raw("</tr>");
@@ -96,37 +102,38 @@ pub const Html = struct {
                 self.raw("</table></div>");
             },
         }
+        return .ok;
     };
 
-    pub const pieces = fn(self: *Html, names: any, plain: []const u8) void {
-        for piece in markdown.pieces(self.gpa, plain) {
+    pub const pieces = fn(self: *Html, names: any, plain: []const u8) Result(void) {
+        for piece in try(.ok) markdown.pieces(self.gpa, plain) {
             switch piece {
                 .text(part) => self.text(part),
                 .code(part) => {
                     self.raw("<code>");
-                    if const .some(address) = names.look_up(part) { self.anchor(address, part); } else { self.text(part); }
+                    if const .some(address) = try(.ok) names.look_up(part) { self.anchor(address, part); } else { self.text(part); }
                     self.raw("</code>");
                 },
                 .link(l) => {
                     self.raw("<a href=\"");
-                    // Another chapter is another page here.
-                    self.text(string.replace(self.gpa, l.address, ".md", ".html"));
+                    self.text(try(.ok) names.link_address(l.address));
                     self.raw("\">");
-                    self.pieces(names, l.text);
+                    try(.ok) self.pieces(names, l.text);
                     self.raw("</a>");
                 },
                 .bold(part) => {
                     self.raw("<b>");
-                    self.pieces(names, part);
+                    try(.ok) self.pieces(names, part);
                     self.raw("</b>");
                 },
                 .italic(part) => {
                     self.raw("<i>");
-                    self.pieces(names, part);
+                    try(.ok) self.pieces(names, part);
                     self.raw("</i>");
                 },
             }
         }
+        return .ok;
     };
 
     // ---- Code ----
@@ -211,34 +218,40 @@ const is_omen = fn(language: []const u8, code: []const u8) bool {
     return string.contains(code, ";") || string.contains(code, "fn(");
 };
 
-pub const escape = fn(gpa: Allocator, plain: []const u8) []const u8 {
-    var html: Html = .{ .gpa = gpa };
+pub const escape = fn(gpa: Allocator, plain: []const u8) Result([]const u8) {
+    var html: Html = .init(gpa);
     html.text(plain);
     return html.done();
 };
 
 // A string in JavaScript or JSON.
-pub const quoted = fn(gpa: Allocator, plain: []const u8) []const u8 {
+pub const quoted = fn(gpa: Allocator, plain: []const u8) Result([]const u8) {
     var result: ArrayList(u8) = .empty;
-    result.append(gpa, '"');
+    try(.ok) result.append(gpa, '"');
     for c in plain {
         if c < ' ' {
-            result.append_slice(gpa, std.fmt.alloc(gpa, "\\u00{x:0>2}", .{c}));
+            try(.ok) result.append_slice(gpa, try(.ok) std.fmt.alloc(gpa, "\\u00{x:0>2}", .{c}));
             continue;
         }
-        if c == '"' || c == '\\' { result.append(gpa, '\\'); }
-        result.append(gpa, c);
+        if c == '"' || c == '\\' { try(.ok) result.append(gpa, '\\'); }
+        try(.ok) result.append(gpa, c);
     }
-    result.append(gpa, '"');
-    return result.items;
+    try(.ok) result.append(gpa, '"');
+    return .ok(result.items);
+};
+
+// Whether an address depends on which page it is on.
+pub const is_relative = fn(address: []const u8) bool {
+    for start in &.{ "#", "/", "https:", "http:", "mailto:" } { if string.starts_with(address, start) { return false; } }
+    return true;
 };
 
 // For a file or a place in a page, which only needs to be readable.
-pub const slug = fn(gpa: Allocator, name: []const u8) []const u8 {
-    const result = gpa.alloc(u8, name.len);
+pub const slug = fn(gpa: Allocator, name: []const u8) Result([]const u8) {
+    const result = try(.ok) gpa.alloc(u8, name.len);
     for *slot, c in result, name {
         const is_plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.';
         slot.* = if is_plain { c } else { '-' };
     }
-    return result;
+    return .ok(result);
 };

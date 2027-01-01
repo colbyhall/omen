@@ -1,14 +1,18 @@
 const hash = @import("hash.omen");
+const math = @import("math.omen");
 const mem = @import("mem.omen");
 const string = @import("string.omen");
 const testing = @import("testing.omen");
 const Allocator = mem.Allocator;
+const Result = mem.Result;
 
 /// Finds values by key, in no particular order. It works for every key that
 /// `std.hash` does: strings go by their text, and pointers by their address.
 ///
 /// It starts out as `.empty`, and every call that takes an allocator needs the same
 /// one. Keys aren't copied, so what a string points to has to stay there.
+///
+/// If there is no memory for something, the map stays as it was.
 pub const HashMap = fn(comptime K: type, comptime V: type) type {
     return HashMapWith(K, V, struct {
         pub const hash = fn(key: K) u64 { return of(key); };
@@ -77,20 +81,22 @@ pub const HashMapWith = fn(comptime K: type, comptime V: type, comptime Context:
         };
 
         /// Sets the value of `key`, and replaces the one it had.
-        pub const put = fn(self: *Self, gpa: Allocator, key: K, value: V) void {
-            self.get_or_put(gpa, key, value).* = value;
+        pub const put = fn(self: *Self, gpa: Allocator, key: K, value: V) Result(void) {
+            const place = try(.ok) self.get_or_put(gpa, key, value);
+            place.* = value;
+            return .ok;
         };
 
         /// The value of `key`, which becomes `value` if it isn't there yet. The pointer
         /// lasts until something is added or removed.
-        pub const get_or_put = fn(self: *Self, gpa: Allocator, key: K, value: V) *V {
+        pub const get_or_put = fn(self: *Self, gpa: Allocator, key: K, value: V) Result(*V) {
             const key_hash = hash_of(key);
-            if const .some(i) = self.find(key, key_hash) { return &self.first[i].value; }
-            self.reserve(gpa, 1);
+            if const .some(i) = self.find(key, key_hash) { return .ok(&self.first[i].value); }
+            try(.ok) self.reserve(gpa, 1);
             const i = self.find_unused(key_hash);
             self.first[i] = .{ .hash = key_hash, .key = key, .value = value };
             self.count += 1;
-            return &self.first[i].value;
+            return .ok(&self.first[i].value);
         };
 
         /// Takes out a key and returns its value, or `.none` if it isn't there.
@@ -122,21 +128,25 @@ pub const HashMapWith = fn(comptime K: type, comptime V: type, comptime Context:
         };
 
         /// Makes room for `count` more keys.
-        pub const reserve = fn(self: *Self, gpa: Allocator, count: usize) void {
-            const needed = self.count + count;
+        pub const reserve = fn(self: *Self, gpa: Allocator, count: usize) Result(void) {
+            const .some(needed) = math.add(self.count, count) else { return .err(.out_of_memory); };
             var capacity = if self.capacity == 0 { 8 } else { self.capacity };
             // A quarter always stays unused, which keeps the ways short.
-            while needed > capacity / 4 * 3 { capacity *= 2; }
-            if capacity == self.capacity { return; }
+            while needed > capacity / 4 * 3 {
+                const .some(larger) = math.mul(capacity, 2) else { return .err(.out_of_memory); };
+                capacity = larger;
+            }
+            if capacity == self.capacity { return .ok; }
 
             const old = self.slots();
-            self.first = gpa.alloc(Slot, capacity).ptr;
+            self.first = (try(.ok) gpa.alloc(Slot, capacity)).ptr;
             self.capacity = capacity;
             for *slot in self.slots() { slot.hash = 0; }
             for *slot in old {
                 if slot.hash != 0 { self.first[self.find_unused(slot.hash)] = slot.*; }
             }
             gpa.free(old);
+            return .ok;
         };
 
         /// Goes through all keys. Nothing can be added or removed until it is done.
@@ -192,10 +202,10 @@ test HashMap {
     var ages: HashMap([]const u8, u32) = .empty;
     defer ages.deinit(gpa);
 
-    ages.put(gpa, "ada", 36);
-    ages.put(gpa, "bob", 5);
+    try(.ok) ages.put(gpa, "ada", 36);
+    try(.ok) ages.put(gpa, "bob", 5);
     // This replaces the 5.
-    ages.put(gpa, "bob", 6);
+    try(.ok) ages.put(gpa, "bob", 6);
     @expectEqual(ages.count, 2);
     @expectEqual(ages.get("bob"), .some(6));
     @expectEqual(ages.get("cy"), .none);
@@ -214,7 +224,7 @@ test HashMapWith {
     var headers: HashMapWith([]const u8, []const u8, IgnoreCase) = .empty;
     defer headers.deinit(gpa);
 
-    headers.put(gpa, "Content-Type", "text/html");
+    try(.ok) headers.put(gpa, "Content-Type", "text/html");
     @expectEqual(headers.get("content-type"), .some("text/html"));
 }
 
@@ -224,7 +234,7 @@ test HashMapWith.get_or_put {
     defer counts.deinit(gpa);
 
     // How often each letter is in a word.
-    for letter in "banana" { counts.get_or_put(gpa, letter, 0).* += 1; }
+    for letter in "banana" { (try(.ok) counts.get_or_put(gpa, letter, 0)).* += 1; }
     @expectEqual(counts.get('a'), .some(3));
     @expectEqual(counts.get('b'), .some(1));
 }
@@ -233,8 +243,8 @@ test HashMapWith.iterator {
     const gpa = testing.gpa;
     var stock: HashMap([]const u8, u32) = .empty;
     defer stock.deinit(gpa);
-    stock.put(gpa, "apples", 3);
-    stock.put(gpa, "pears", 4);
+    try(.ok) stock.put(gpa, "apples", 3);
+    try(.ok) stock.put(gpa, "pears", 4);
 
     var total: u32 = 0;
     var entries = stock.iterator();
@@ -255,9 +265,9 @@ test "put, get and remove" {
     defer ages.deinit(gpa);
     @expectEqual(ages.get("ada"), .none);
     @expectEqual(ages.remove("ada"), .none);
-    ages.put(gpa, "ada", 36);
-    ages.put(gpa, "bob", 5);
-    ages.put(gpa, "ada", 37);
+    try(.ok) ages.put(gpa, "ada", 36);
+    try(.ok) ages.put(gpa, "bob", 5);
+    try(.ok) ages.put(gpa, "ada", 37);
     @expect(ages.count == 2);
     @expectEqual(ages.get("ada"), .some(37));
     @expect(ages.contains("bob"));
@@ -271,7 +281,7 @@ test "changing a value in place" {
     const gpa = testing.gpa;
     var counts: HashMap(u8, u32) = .empty;
     defer counts.deinit(gpa);
-    for char in "hello" { counts.get_or_put(gpa, char, 0).* += 1; }
+    for char in "hello" { (try(.ok) counts.get_or_put(gpa, char, 0)).* += 1; }
     @expectEqual(counts.get('l'), .some(2));
     @expectEqual(counts.get('h'), .some(1));
     const pointer = try(.some) counts.get_pointer('h');
@@ -286,7 +296,7 @@ test "iterator" {
     defer map.deinit(gpa);
     var nothing = map.iterator();
     @expectEqual(nothing.next(), .none);
-    for i in 0..100 { map.put(gpa, i, i * 2); }
+    for i in 0..100 { try(.ok) map.put(gpa, i, i * 2); }
     var seen: [100]bool = @splat(false);
     var entries = map.iterator();
     while const .some(entry) = entries.next() {
@@ -301,9 +311,9 @@ test "clear and reserve keep the memory" {
     const gpa = testing.gpa;
     var map: HashMap(usize, bool) = .empty;
     defer map.deinit(gpa);
-    map.reserve(gpa, 100);
+    try(.ok) map.reserve(gpa, 100);
     const capacity = map.capacity;
-    for i in 0..100 { map.put(gpa, i, true); }
+    for i in 0..100 { try(.ok) map.put(gpa, i, true); }
     @expect(map.capacity == capacity);
     map.clear();
     @expect(map.count == 0);
@@ -312,7 +322,7 @@ test "clear and reserve keep the memory" {
 }
 
 // Does the same things to a map and to an array with a place for every key.
-const compare = fn(comptime Map: type, comptime keys: usize) void {
+const compare = fn(comptime Map: type, comptime keys: usize) Result(void) {
     const gpa = testing.gpa;
     var map: Map = .empty;
     defer map.deinit(gpa);
@@ -326,7 +336,7 @@ const compare = fn(comptime Map: type, comptime keys: usize) void {
         if (random >> 24) % 10 < (if round % 4000 < 2000 { 7 } else { 3 }) {
             if simple[key] == .none { count += 1; }
             simple[key] = .some(random);
-            map.put(gpa, key, random);
+            try(.ok) map.put(gpa, key, random);
         } else {
             if simple[key] != .none { count -= 1; }
             @expectEqual(map.remove(key), simple[key]);
@@ -343,14 +353,15 @@ const compare = fn(comptime Map: type, comptime keys: usize) void {
         }
         @expect(found == count);
     }
+    return .ok;
 };
 
 test "the same as a simple list" {
-    compare(HashMap(usize, u32), 300);
+    try(.ok) compare(HashMap(usize, u32), 300);
 }
 
 test "even if most hashes are equal" {
-    compare(HashMapWith(usize, u32, struct {
+    try(.ok) compare(HashMapWith(usize, u32, struct {
         pub const hash = fn(key: usize) u64 { return key % 3; };
         pub const eql = fn(a: usize, b: usize) bool { return a == b; };
     }), 40);
@@ -363,8 +374,8 @@ test "keys with your own idea of equal" {
         pub const eql = fn(a: []const u8, b: []const u8) bool { return string.eql_ignore_case(a, b); };
     }) = .empty;
     defer map.deinit(gpa);
-    map.put(gpa, "Content-Type", 1);
-    map.put(gpa, "CONTENT-TYPE", 2);
+    try(.ok) map.put(gpa, "Content-Type", 1);
+    try(.ok) map.put(gpa, "CONTENT-TYPE", 2);
     @expect(map.count == 1);
     @expectEqual(map.get("content-type"), .some(2));
     @expectEqual(map.get("content_type"), .none);
@@ -375,7 +386,26 @@ test "many keys that differ in only a few bits" {
     var map: HashMap(usize, usize) = .empty;
     defer map.deinit(gpa);
     // Like addresses. This takes forever if they end up in the same places.
-    for i in 0..100000 { map.put(gpa, i * 4096, i); }
+    for i in 0..100000 { try(.ok) map.put(gpa, i * 4096, i); }
     for i in 0..100000 { @expectEqual(map.remove(i * 4096), .some(i)); }
     @expect(map.count == 0);
+}
+
+test "no memory" {
+    var failing: testing.Failing = .{ .left = 1 };
+    const gpa = failing.allocator();
+    var map: HashMap(usize, usize) = .empty;
+    defer map.deinit(gpa);
+    for i in 0..6 { try(.ok) map.put(gpa, i, i); }
+
+    @expectEqual(map.put(gpa, 6, 6), .err(.out_of_memory));
+    @expect(map.get_or_put(gpa, 6, 6) == .err);
+    @expectEqual(map.reserve(gpa, math.max_int(usize)), .err(.out_of_memory));
+    @expectEqual(map.reserve(gpa, math.max_int(usize) - 100), .err(.out_of_memory));
+    @expect(map.count == 6);
+    for i in 0..6 { @expectEqual(map.get(i), .some(i)); }
+
+    // What is there can still be changed.
+    try(.ok) map.put(gpa, 3, 30);
+    @expectEqual(map.get(3), .some(30));
 }

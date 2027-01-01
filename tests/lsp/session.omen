@@ -7,6 +7,7 @@ const mem = std.mem;
 const string = std.string;
 const process = std.process;
 const print = std.io.print;
+const Result = mem.Result;
 const Value = json.Value;
 
 const Editor = struct {
@@ -14,7 +15,10 @@ const Editor = struct {
     child: process.Child,
     received: std.ArrayList(u8) = .empty,
 
-    const send = fn(self: *Editor, message: any) void { self.send_text(json.alloc(self.arena.allocator(), message)); };
+    const send = fn(self: *Editor, message: any) Result(void) {
+        self.send_text(try(.ok) json.alloc(self.arena.allocator(), message));
+        return .ok;
+    };
 
     const send_text = fn(self: *Editor, text: []const u8) void {
         const .some(stdin) = self.child.stdin else { @panic("it is a pipe"); };
@@ -23,7 +27,7 @@ const Editor = struct {
         if const .err(_) = writer.flush() { @panic("it ended"); }
     };
 
-    const receive = fn(self: *Editor) Value {
+    const receive = fn(self: *Editor) Result(Value) {
         const gpa = self.arena.allocator();
         const .some(stdout) = self.child.stdout else { @panic("it is a pipe"); };
         while true {
@@ -32,51 +36,52 @@ const Editor = struct {
                 if parts.after.len >= size {
                     const .ok(message) = json.parse(self.arena, parts.after[0..size]) else { @panic("it is JSON"); };
                     var rest: std.ArrayList(u8) = .empty;
-                    rest.append_slice(gpa, parts.after[size..]);
+                    try(.ok) rest.append_slice(gpa, parts.after[size..]);
                     self.received = rest;
-                    return message;
+                    return .ok(message);
                 }
             }
             var buffer: [4096]u8 = undefined;
             const .ok(part) = stdout.read(&buffer) else { @panic("it can be read"); };
             if part.len == 0 { @panic("it ended"); }
-            self.received.append_slice(gpa, part);
+            try(.ok) self.received.append_slice(gpa, part);
         }
     };
 
     // Everything until the answer to a request that it doesn't know.
-    const wait = fn(self: *Editor) void {
-        self.send(.{ .jsonrpc = "2.0", .id = "wait", .method = "omen/wait" });
+    const wait = fn(self: *Editor) Result(void) {
+        try(.ok) self.send(.{ .jsonrpc = "2.0", .id = "wait", .method = "omen/wait" });
         while true {
-            const message = self.receive();
+            const message = try(.ok) self.receive();
             if message.get("id") != .none { break; }
             print_mistakes(message);
         }
+        return .ok;
     };
 
-    const open = fn(self: *Editor, uri: []const u8, text: []const u8) void {
+    const open = fn(self: *Editor, uri: []const u8, text: []const u8) Result(void) {
         print("open {s}\n", .{uri});
-        self.send(.{ .method = "textDocument/didOpen", .params = .{ .textDocument = .{ .uri = uri, .text = text } } });
-        self.wait_for_check();
+        try(.ok) self.send(.{ .method = "textDocument/didOpen", .params = .{ .textDocument = .{ .uri = uri, .text = text } } });
+        return self.wait_for_check();
     };
 
-    const change = fn(self: *Editor, uri: []const u8, text: []const u8) void {
+    const change = fn(self: *Editor, uri: []const u8, text: []const u8) Result(void) {
         print("change {s}\n", .{uri});
-        self.send(.{ .method = "textDocument/didChange", .params = .{ .textDocument = .{ .uri = uri }, .contentChanges = .{.{ .text = text }} } });
-        self.wait_for_check();
+        try(.ok) self.send(.{ .method = "textDocument/didChange", .params = .{ .textDocument = .{ .uri = uri }, .contentChanges = .{.{ .text = text }} } });
+        return self.wait_for_check();
     };
 
-    const close = fn(self: *Editor, uri: []const u8) void {
+    const close = fn(self: *Editor, uri: []const u8) Result(void) {
         print("close {s}\n", .{uri});
-        self.send(.{ .method = "textDocument/didClose", .params = .{ .textDocument = .{ .uri = uri } } });
-        self.wait_for_check();
+        try(.ok) self.send(.{ .method = "textDocument/didClose", .params = .{ .textDocument = .{ .uri = uri } } });
+        return self.wait_for_check();
     };
 
     // It checks once it has nothing else to do. So the answer to the first request can come
     // before that, but the one to the second can't if it was sent after that.
-    const wait_for_check = fn(self: *Editor) void {
-        self.wait();
-        self.wait();
+    const wait_for_check = fn(self: *Editor) Result(void) {
+        try(.ok) self.wait();
+        return self.wait();
     };
 };
 
@@ -114,52 +119,57 @@ const number_of = fn(value: Value, name: []const u8) f64 {
     return if const .some(.number(number)) = value.get(name) { number } else { -1 };
 };
 
-const main = fn() void {
+pub const main = fn() Result(void) {
     var arena: std.heap.Arena = .init(std.heap.default);
     const streams: process.Streams = .{ .stdin = .pipe, .stdout = .pipe };
     const .ok(child) = process.spawn(&.{ "omen-out/omen", "lsp" }, streams, .{}) else { @panic("there is no compiler"); };
     var editor: Editor = .{ .arena = &arena, .child = child };
 
-    editor.send(.{ .jsonrpc = "2.0", .id = 1, .method = "initialize", .params = .{ .capabilities = .{} } });
-    print("{s}\n", .{json.alloc(arena.allocator(), editor.receive())});
-    editor.send(.{ .jsonrpc = "2.0", .method = "initialized", .params = .{} });
+    try(.ok) editor.send(.{ .jsonrpc = "2.0", .id = 1, .method = "initialize", .params = .{ .capabilities = .{} } });
+    print("{s}\n", .{try(.ok) json.alloc(arena.allocator(), try(.ok) editor.receive())});
+    try(.ok) editor.send(.{ .jsonrpc = "2.0", .method = "initialized", .params = .{} });
 
     print("\n-- one file\n", .{});
     const birds = "file:///zoo/my%20birds.omen";
-    editor.open(birds, "pub const legs: u8 = 2;\n");
+    try(.ok) editor.open(birds, "pub const legs: u8 = 2;\n");
     // The mistake comes after characters that aren't one byte.
-    editor.change(birds, "pub const legs: u8 = 2;\nconst name: []const u8 = \"é🐦\" ++ 3;\n");
-    editor.change(birds, "pub const legs: u8 = ;\n");
-    editor.change(birds, "pub const legs: u8 = 2;\nconst legs = 3;\n");
-    editor.change(birds, "pub const legs: u8 = 2;\n");
+    try(.ok) editor.change(birds, "pub const legs: u8 = 2;\nconst name: []const u8 = \"é🐦\" ++ 3;\n");
+    try(.ok) editor.change(birds, "pub const legs: u8 = ;\n");
+    try(.ok) editor.change(birds, "pub const legs: u8 = 2;\nconst legs = 3;\n");
+    try(.ok) editor.change(birds, "pub const legs: u8 = 2;\n");
 
     print("\n-- a file that uses it\n", .{});
     const zoo = "file:///zoo/main.omen";
-    editor.open(zoo,
+    try(.ok) editor.open(zoo,
         "const birds = @import(\"my birds.omen\");\n"
         "const twice = fn(x: any) u8 { return x + birds.legs; };\n"
         "const main = fn() void { _ = twice(birds.wings); };\n");
-    editor.change(birds, "pub const legs: u8 = 2;\npub const wings = \"two\";\n");
-    editor.change(birds, "pub const legs: u8 = 2;\npub const wings = 2;\n");
-    editor.close(birds);
-    editor.change(zoo, "const main = fn() i32 { return 0; };\n");
-    editor.change(zoo, "const twice = fn(x: i32) i32 { return x * 2; };\n");
+    try(.ok) editor.change(birds, "pub const legs: u8 = 2;\npub const wings = \"two\";\n");
+    try(.ok) editor.change(birds, "pub const legs: u8 = 2;\npub const wings = 2;\n");
+    try(.ok) editor.close(birds);
+    try(.ok) editor.change(zoo, "const main = fn() i32 { return 0; };\n");
+    try(.ok) editor.change(zoo, "const twice = fn(x: i32) i32 { return x * 2; };\n");
+
+    print("\n-- a program that returns an error\n", .{});
+    try(.ok) editor.change(zoo, "const std = @import(\"std\");\nconst main = fn() std.mem.Result(void) { return .ok; };\n");
+    try(.ok) editor.change(zoo, "const std = @import(\"std\");\nconst main = fn() std.mem.Result(u8) { return .ok(1); };\n");
 
     print("\n-- a mistake that std finds\n", .{});
-    editor.change(zoo, "const std = @import(\"std\");\nconst main = fn() void {\n    std.debug.print(\"{d}\\n\", .{\"one\"});\n};\n");
-    editor.close(zoo);
+    try(.ok) editor.change(zoo, "const std = @import(\"std\");\nconst main = fn() void {\n    std.debug.print(\"{d}\\n\", .{\"one\"});\n};\n");
+    try(.ok) editor.close(zoo);
 
     print("\n-- one that was never saved\n", .{});
-    editor.open("untitled:Untitled-1", "const main = fn() void { missing(); };\n");
-    editor.close("untitled:Untitled-1");
+    try(.ok) editor.open("untitled:Untitled-1", "const main = fn() void { missing(); };\n");
+    try(.ok) editor.close("untitled:Untitled-1");
 
     print("\n-- what it can't do\n", .{});
     editor.send_text("{");
-    print("{s}\n", .{json.alloc(arena.allocator(), editor.receive())});
-    editor.send(.{ .jsonrpc = "2.0", .id = 2, .method = "textDocument/hover" });
-    print("{s}\n", .{json.alloc(arena.allocator(), editor.receive())});
-    editor.send(.{ .jsonrpc = "2.0", .id = 3, .method = "shutdown" });
-    print("{s}\n", .{json.alloc(arena.allocator(), editor.receive())});
-    editor.send(.{ .jsonrpc = "2.0", .method = "exit" });
+    print("{s}\n", .{try(.ok) json.alloc(arena.allocator(), try(.ok) editor.receive())});
+    try(.ok) editor.send(.{ .jsonrpc = "2.0", .id = 2, .method = "textDocument/hover" });
+    print("{s}\n", .{try(.ok) json.alloc(arena.allocator(), try(.ok) editor.receive())});
+    try(.ok) editor.send(.{ .jsonrpc = "2.0", .id = 3, .method = "shutdown" });
+    print("{s}\n", .{try(.ok) json.alloc(arena.allocator(), try(.ok) editor.receive())});
+    try(.ok) editor.send(.{ .jsonrpc = "2.0", .method = "exit" });
     print("{any}\n", .{editor.child.wait()});
+    return .ok;
 };

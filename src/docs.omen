@@ -13,6 +13,7 @@ const Allocator = std.mem.Allocator;
 const ArrayList = std.ArrayList;
 const Files = files_.Files;
 const File = files_.File;
+const Result = std.mem.Result;
 const Span = ast.Span;
 
 pub const Docs = struct {
@@ -77,13 +78,13 @@ pub const Code = struct {
 
 // The first file has to be in `files` already. What this returns is never freed, so its
 // allocator should be an arena.
-pub const collect = fn(files: *Files) Docs {
+pub const collect = fn(files: *Files) Result(Docs) {
     const file = files.list.items[0];
     var self: Collector = .{ .gpa = files.gpa, .files = files, .is_std = file.is_std() };
-    const root = self.source_of(file, files.resolve(file, files_.base_name(file.path)));
-    self.names.put(self.gpa, file.base, file.name());
-    self.module(root, file.name());
-    return .{ .modules = self.modules.items, .names = self.names, .mistakes = self.mistakes.items };
+    const root = try(.ok) self.source_of(file, try(.ok) files.resolve(file, files_.base_name(file.path)));
+    try(.ok) self.names.put(self.gpa, file.base, file.name());
+    try(.ok) self.module(root, file.name());
+    return .ok(.{ .modules = self.modules.items, .names = self.names, .mistakes = self.mistakes.items });
 };
 
 // Where names are looked up: a file, or a type in it.
@@ -113,58 +114,60 @@ const Collector = struct {
 
     const Example = struct { body: *const ast.Block, scope: *const Scope };
 
-    const source_of = fn(self: *Collector, file: *const File, path: []const u8) *const Source {
-        const tree = parser.parse(self.gpa, file.source, file.base);
-        self.mistakes.append_slice(self.gpa, tree.mistakes);
-        const source = self.gpa.create(Source);
+    const source_of = fn(self: *Collector, file: *const File, path: []const u8) Result(*const Source) {
+        const tree = try(.ok) parser.parse(self.gpa, file.source, file.base);
+        try(.ok) self.mistakes.append_slice(self.gpa, tree.mistakes);
+        const source = try(.ok) self.gpa.create(Source);
         source.* = .{ .file = file, .doc = tree.doc, .scope = .{ .parent = .none, .members = tree.file.members, .source = source } };
-        self.sources.put(self.gpa, path, .some(source));
-        if tree.mistakes.len > 0 { return source; }
+        try(.ok) self.sources.put(self.gpa, path, .some(source));
+        if tree.mistakes.len > 0 { return .ok(source); }
         for member in tree.file.members {
             const .test_(t) = member else { continue; };
             if t.name.kind == .string { continue; }
             // `omen test` says what is wrong with a name that doesn't exist.
             const .of(d) = ast.example_of(tree.file.members, t.name) else { continue; };
-            self.examples.put(self.gpa, d.span.start, .{ .body = t.body, .scope = &source.scope });
+            try(.ok) self.examples.put(self.gpa, d.span.start, .{ .body = t.body, .scope = &source.scope });
         }
-        return source;
+        return .ok(source);
     };
 
     // ---- What there is ----
 
     // The files in it come after it, in the order of the code.
-    const module = fn(self: *Collector, source: *const Source, name: []const u8) void {
+    const module = fn(self: *Collector, source: *const Source, name: []const u8) Result(void) {
         const Inner = struct { source: *const Source, name: []const u8 };
         var inner: ArrayList(Inner) = .empty;
         var items: ArrayList(Item) = .empty;
         for member in source.scope.members {
             const .declaration(d) = member else { continue; };
             if !d.is_pub { continue; }
-            const found = self.follow(.{ .source = d.declaration, .is_pub = d.is_pub, .doc = d.doc, .scope = &source.scope });
+            const own: Declaration = .{ .source = d.declaration, .is_pub = d.is_pub, .doc = d.doc, .scope = &source.scope };
+            const found = try(.ok) self.follow(own);
             if const .file(file) = found {
                 if !self.names.contains(file.file.base) {
-                    const inner_name = std.fmt.alloc(self.gpa, "{s}.{s}", .{ name, name_of(d.declaration) });
-                    self.names.put(self.gpa, file.file.base, inner_name);
-                    inner.append(self.gpa, .{ .source = file, .name = inner_name });
+                    const inner_name = try(.ok) std.fmt.alloc(self.gpa, "{s}.{s}", .{ name, name_of(d.declaration) });
+                    try(.ok) self.names.put(self.gpa, file.file.base, inner_name);
+                    try(.ok) inner.append(self.gpa, .{ .source = file, .name = inner_name });
                     continue;
                 }
             }
-            items.append(self.gpa, self.item(.{ .source = d.declaration, .is_pub = d.is_pub, .doc = d.doc, .scope = &source.scope }, name, ""));
+            try(.ok) items.append(self.gpa, try(.ok) self.item(own, name, ""));
         }
-        self.modules.append(self.gpa, .{ .name = name, .doc = source.doc, .file = source.file, .items = items.items });
-        for one in inner.items { self.module(one.source, one.name); }
+        try(.ok) self.modules.append(self.gpa, .{ .name = name, .doc = source.doc, .file = source.file, .items = items.items });
+        for one in inner.items { try(.ok) self.module(one.source, one.name); }
+        return .ok;
     };
 
     // `around` is the type that this is in, with a `.` after it.
-    const item = fn(self: *Collector, declaration: Declaration, module_name: []const u8, around: []const u8) Item {
+    const item = fn(self: *Collector, declaration: Declaration, module_name: []const u8, around: []const u8) Result(Item) {
         const own = declaration.source;
-        const name = std.fmt.alloc(self.gpa, "{s}{s}", .{ around, name_of(own) });
+        const name = try(.ok) std.fmt.alloc(self.gpa, "{s}{s}", .{ around, name_of(own) });
         var result: Item = .{ .name = name, .kind = .constant, .doc = declaration.doc, .span = own.span };
-        const target = switch self.follow(declaration) {
+        const target = switch try(.ok) self.follow(declaration) {
             .file(file) => {
-                result.code = self.whole(declaration);
+                result.code = try(.ok) self.whole(declaration);
                 result.link = .same_as(file.file.base);
-                return result;
+                return .ok(result);
             },
             .declaration(target) => target,
         };
@@ -173,26 +176,26 @@ const Collector = struct {
         if position != own.span.start {
             // It is only described once.
             if self.names.contains(position) {
-                result.code = self.whole(declaration);
+                result.code = try(.ok) self.whole(declaration);
                 result.link = .same_as(position);
-                return result;
+                return .ok(result);
             }
             if result.doc.len == 0 { result.doc = target.doc; }
         }
         result.span = target.source.span;
-        self.names.put(self.gpa, position, std.fmt.alloc(self.gpa, "{s}.{s}", .{ module_name, name }));
-        self.fill(&result, target, name_of(own), module_name);
+        try(.ok) self.names.put(self.gpa, position, try(.ok) std.fmt.alloc(self.gpa, "{s}.{s}", .{ module_name, name }));
+        try(.ok) self.fill(&result, target, name_of(own), module_name);
         // One of its own comes first.
         const own_example = self.examples.get(own.span.start);
         const example = if own_example == .none { self.examples.get(position) } else { own_example };
         if const .some(one) = example {
-            result.example = self.example_code(one);
+            result.example = try(.ok) self.example_code(one);
             result.example_at = one.body.span;
         }
-        return result;
+        return .ok(result);
     };
 
-    const fill = fn(self: *Collector, result: *Item, d: Declaration, name: []const u8, module_name: []const u8) void {
+    const fill = fn(self: *Collector, result: *Item, d: Declaration, name: []const u8, module_name: []const u8) Result(void) {
         const value = d.source.value;
         switch value.kind {
             .container(container) => {
@@ -201,205 +204,210 @@ const Collector = struct {
                 const file = d.scope.source.file;
                 const .some(brace) = std.string.find(file.source[end - file.base..], "{") else { @panic("a type has a '{'"); };
                 const head = std.string.trim_end(file.source[value.span.start - file.base..end - file.base + brace]);
-                var code = self.start_code(d, name);
+                var code = try(.ok) self.start_code(d, name);
                 code.value_at = code.text.items.len;
-                code.add_source(.{ .start = value.span.start, .end = value.span.start + @cast(u32, head.len) }, container.tag_type);
+                try(.ok) code.add_source(.{ .start = value.span.start, .end = value.span.start + @cast(u32, head.len) }, container.tag_type);
                 result.code = code.done();
-                result.members = self.members(container, d.scope, module_name, result.name);
+                result.members = try(.ok) self.members(container, d.scope, module_name, result.name);
             },
             .function(function) => {
                 if function.body == .none {
-                    result.code = self.whole(d);
-                    return;
+                    result.code = try(.ok) self.whole(d);
+                    return .ok;
                 }
-                var code = self.start_code(d, name);
+                var code = try(.ok) self.start_code(d, name);
                 code.value_at = code.text.items.len;
-                code.add_source(.{ .start = value.span.start, .end = function.return_type.span.end }, .some(value));
+                try(.ok) code.add_source(.{ .start = value.span.start, .end = function.return_type.span.end }, .some(value));
                 result.code = code.done();
                 // One that makes a type is described like that type.
-                if !ast.makes_type(value) { return; }
+                if !ast.makes_type(value) { return .ok; }
                 if const .some(container) = ast.type_in(value) {
-                    result.members = self.members(container, d.scope, module_name, result.name);
+                    result.members = try(.ok) self.members(container, d.scope, module_name, result.name);
                 }
-                if const .some(maker) = self.maker_of(d) { result.link = .made_by(maker.source.span.start); }
+                if const .some(maker) = try(.ok) self.maker_of(d) { result.link = .made_by(maker.source.span.start); }
             },
             .export_(x) => {
                 const .function(function) = x.function.kind else { @panic("only functions are exported"); };
-                var code = self.start_code(d, name);
+                var code = try(.ok) self.start_code(d, name);
                 code.value_at = code.text.items.len;
-                code.add_source(.{ .start = value.span.start, .end = function.return_type.span.end }, .some(value));
+                try(.ok) code.add_source(.{ .start = value.span.start, .end = function.return_type.span.end }, .some(value));
                 result.code = code.done();
             },
-            _ => result.code = self.renamed(d, name),
+            _ => result.code = try(.ok) self.renamed(d, name),
         }
+        return .ok;
     };
 
     // The function that is called in `fn(comptime T: type) type { return Other(T); }`.
-    const maker_of = fn(self: *Collector, d: Declaration) ?Declaration {
-        const .function(function) = d.source.value.kind else { return .none; };
-        const body = try(.some) function.body;
-        if !ast.makes_type(d.source.value) { return .none; }
+    const maker_of = fn(self: *Collector, d: Declaration) Result(?Declaration) {
+        const .function(function) = d.source.value.kind else { return .ok(.none); };
+        const .some(body) = function.body else { return .ok(.none); };
+        if !ast.makes_type(d.source.value) { return .ok(.none); }
         for statement in body.statements {
             const .return_(.some(made)) = statement.kind else { continue; };
             const .call(call) = made.kind else { continue; };
-            const .declaration(maker) = try(.some) self.find(call.callee, d.scope) else { return .none; };
-            const .declaration(last) = self.follow(maker) else { return .none; };
-            return .some(last);
+            const .some(.declaration(maker)) = try(.ok) self.find(call.callee, d.scope) else { return .ok(.none); };
+            const .declaration(last) = try(.ok) self.follow(maker) else { return .ok(.none); };
+            return .ok(.some(last));
         }
-        return .none;
+        return .ok(.none);
     };
 
-    const members = fn(self: *Collector, container: ast.Container, around: *const Scope, module_name: []const u8, name: []const u8) []const Item {
-        const scope = self.gpa.create(Scope);
+    const members = fn(self: *Collector, container: ast.Container, around: *const Scope, module_name: []const u8, name: []const u8) Result([]const Item) {
+        const scope = try(.ok) self.gpa.create(Scope);
         scope.* = .{ .parent = .some(around), .members = container.members, .source = around.source };
-        const prefix = std.fmt.alloc(self.gpa, "{s}.", .{name});
+        const prefix = try(.ok) std.fmt.alloc(self.gpa, "{s}.", .{name});
         var items: ArrayList(Item) = .empty;
         for member in container.members {
             switch member {
-                .field(f) => items.append(self.gpa, .{
-                    .name = std.fmt.alloc(self.gpa, "{s}{s}", .{ prefix, f.name }),
+                .field(f) => try(.ok) items.append(self.gpa, .{
+                    .name = try(.ok) std.fmt.alloc(self.gpa, "{s}{s}", .{ prefix, f.name }),
                     .kind = if container.kind == .@"struct" { .field } else { .variant },
                     .doc = f.doc,
-                    .code = self.field_code(scope, f.span, f.type, f.default),
+                    .code = try(.ok) self.field_code(scope, f.span, f.type, f.default),
                     .span = f.span,
                 }),
                 .declaration(d) => if d.is_pub {
-                    items.append(self.gpa, self.item(.{ .source = d.declaration, .is_pub = d.is_pub, .doc = d.doc, .scope = scope }, module_name, prefix));
+                    const found: Declaration = .{ .source = d.declaration, .is_pub = d.is_pub, .doc = d.doc, .scope = scope };
+                    try(.ok) items.append(self.gpa, try(.ok) self.item(found, module_name, prefix));
                 },
                 _ => {},
             }
         }
-        return items.items;
+        return .ok(items.items);
     };
 
     // ---- Code ----
 
-    const start_code = fn(self: *Collector, d: Declaration, name: []const u8) CodeWriter {
+    const start_code = fn(self: *Collector, d: Declaration, name: []const u8) Result(CodeWriter) {
         var code: CodeWriter = .{ .collector = self, .scope = d.scope };
-        code.add(if d.source.is_var { "var " } else { "const " });
+        try(.ok) code.add(if d.source.is_var { "var " } else { "const " });
         code.name_at = code.text.items.len;
         code.value_at = code.name_at;
-        code.add(name);
+        try(.ok) code.add(name);
         // The value of these comes after it.
-        if d.source.type == .none { code.add(" = "); }
-        return code;
+        if d.source.type == .none { try(.ok) code.add(" = "); }
+        return .ok(code);
     };
 
-    const whole = fn(self: *Collector, d: Declaration) Code { return self.renamed(d, name_of(d.source)); };
+    const whole = fn(self: *Collector, d: Declaration) Result(Code) { return self.renamed(d, name_of(d.source)); };
 
     // A constant or variable. The value is left out if it doesn't fit on the line.
-    const renamed = fn(self: *Collector, d: Declaration, name: []const u8) Code {
-        var code = self.start_code(d, name);
+    const renamed = fn(self: *Collector, d: Declaration, name: []const u8) Result(Code) {
+        var code = try(.ok) self.start_code(d, name);
         const file = d.scope.source.file;
         const value = d.source.value;
         const is_long = std.string.contains(file.source[value.span.start - file.base..value.span.end - file.base], "\n");
         if const .some(t) = d.source.type {
-            code.add(": ");
-            code.add_source(t.span, .some(t));
-            code.add(" = ");
+            try(.ok) code.add(": ");
+            try(.ok) code.add_source(t.span, .some(t));
+            try(.ok) code.add(" = ");
         } else if !is_long { code.value_at = code.text.items.len; }
-        if is_long { code.add("..."); } else { code.add_source(value.span, .some(value)); }
-        return code.done();
+        if is_long { try(.ok) code.add("..."); } else { try(.ok) code.add_source(value.span, .some(value)); }
+        return .ok(code.done());
     };
 
-    const field_code = fn(self: *Collector, scope: *const Scope, span: Span, type_: ?*ast.Expr, default: ?*ast.Expr) Code {
+    const field_code = fn(self: *Collector, scope: *const Scope, span: Span, type_: ?*ast.Expr, default: ?*ast.Expr) Result(Code) {
         var code: CodeWriter = .{ .collector = self, .scope = scope };
-        if const .some(t) = type_ { code.look_up(t); }
-        if const .some(value) = default { code.look_up(value); }
-        code.add_source(span, .none);
-        return code.done();
+        if const .some(t) = type_ { try(.ok) code.look_up(t); }
+        if const .some(value) = default { try(.ok) code.look_up(value); }
+        try(.ok) code.add_source(span, .none);
+        return .ok(code.done());
     };
 
     // Everything between the braces, if there is something.
-    const example_code = fn(self: *Collector, example: Example) ?Code {
+    const example_code = fn(self: *Collector, example: Example) Result(?Code) {
         const file = example.scope.source.file;
         var start: usize = example.body.span.start - file.base + 1;
         const inside = file.source[start..example.body.span.end - file.base - 1];
         start += inside.len - std.string.trim_start(inside).len;
         const len = std.string.trim(inside).len;
-        if len == 0 { return .none; }
+        if len == 0 { return .ok(.none); }
         const span: Span = .{ .start = file.base + @cast(u32, start), .end = file.base + @cast(u32, start + len) };
         var code: CodeWriter = .{ .collector = self, .scope = example.scope };
-        code.look_up_all(span);
-        code.add_source(span, .none);
-        return .some(code.done());
+        try(.ok) code.look_up_all(span);
+        try(.ok) code.add_source(span, .none);
+        return .ok(.some(code.done()));
     };
 
     // Where a name in a signature leads to.
-    const position_of = fn(self: *Collector, expr: *const ast.Expr, scope: *const Scope) ?u32 {
-        const .declaration(first) = try(.some) self.find(expr, scope) else .file(source) { return .some(source.file.base); };
-        const .declaration(last) = self.follow(first) else .file(source) { return .some(source.file.base); };
+    const position_of = fn(self: *Collector, expr: *const ast.Expr, scope: *const Scope) Result(?u32) {
+        const .some(found) = try(.ok) self.find(expr, scope) else { return .ok(.none); };
+        const .declaration(first) = found else .file(source) { return .ok(.some(source.file.base)); };
+        const .declaration(last) = try(.ok) self.follow(first) else .file(source) { return .ok(.some(source.file.base)); };
         // A private one that only makes something else is no help.
-        if !last.is_pub { if const .some(maker) = self.maker_of(last) { return .some(maker.source.span.start); } }
-        return .some(last.source.span.start);
+        if !last.is_pub { if const .some(maker) = try(.ok) self.maker_of(last) { return .ok(.some(maker.source.span.start)); } }
+        return .ok(.some(last.source.span.start));
     };
 
     // ---- Names ----
 
     // What `const Error = os.Error;` is another name for, or else the same again.
-    const follow = fn(self: *Collector, declaration: Declaration) Found {
+    const follow = fn(self: *Collector, declaration: Declaration) Result(Found) {
         var last = declaration;
         // Code with a mistake can go in circles.
         for _ in 0..100 {
             if last.source.is_var { break; }
-            const .some(next) = self.find(last.source.value, last.scope) else { break; };
-            const .declaration(d) = next else { return next; };
+            const .some(next) = try(.ok) self.find(last.source.value, last.scope) else { break; };
+            const .declaration(d) = next else { return .ok(next); };
             last = d;
         }
-        return .declaration(last);
+        return .ok(.declaration(last));
     };
 
     // Only for names, and for what is in files and types.
-    const find = fn(self: *Collector, expr: *const ast.Expr, scope: *const Scope) ?Found {
+    const find = fn(self: *Collector, expr: *const ast.Expr, scope: *const Scope) Result(?Found) {
         switch expr.kind {
             .identifier(name) => {
                 var next: ?*const Scope = .some(scope);
                 while const .some(one) = next {
-                    if const .some(d) = declared(one, name) { return .some(.declaration(d)); }
+                    if const .some(d) = declared(one, name) { return .ok(.some(.declaration(d))); }
                     next = one.parent;
                 }
-                return .none;
+                return .ok(.none);
             },
             .field(f) => {
-                const base = switch try(.some) self.find(f.base, scope) {
-                    .file(source) => Found.file(source),
-                    .declaration(d) => self.follow(d),
+                const .some(found) = try(.ok) self.find(f.base, scope) else { return .ok(.none); };
+                const base: Found = switch found {
+                    .file(source) => .file(source),
+                    .declaration(d) => try(.ok) self.follow(d),
                 };
                 switch base {
-                    .file(source) => return .some(.declaration(try(.some) declared(&source.scope, f.name))),
+                    .file(source) => return .ok(found_in(&source.scope, f.name)),
                     .declaration(d) => {
-                        const .container(container) = d.source.value.kind else { return .none; };
-                        const inside = self.gpa.create(Scope);
+                        const .container(container) = d.source.value.kind else { return .ok(.none); };
+                        const inside = try(.ok) self.gpa.create(Scope);
                         inside.* = .{ .parent = .some(d.scope), .members = container.members, .source = d.scope.source };
-                        return .some(.declaration(try(.some) declared(inside, f.name)));
+                        return .ok(found_in(inside, f.name));
                     },
                 }
             },
             .call(call) => {
-                const .builtin(builtin) = call.callee.kind else { return .none; };
-                if !string_is(builtin, "import") || call.args.len != 1 { return .none; }
-                const .string(pieces) = call.args[0].kind else { return .none; };
-                if pieces.len != 1 { return .none; }
+                const .builtin(builtin) = call.callee.kind else { return .ok(.none); };
+                if !string_is(builtin, "import") || call.args.len != 1 { return .ok(.none); }
+                const .string(pieces) = call.args[0].kind else { return .ok(.none); };
+                if pieces.len != 1 { return .ok(.none); }
                 const quoted = pieces[0].text;
-                return .some(.file(try(.some) self.import(expr.span, quoted[1..quoted.len - 1], scope.source.file)));
+                const .some(source) = try(.ok) self.import(expr.span, quoted[1..quoted.len - 1], scope.source.file) else { return .ok(.none); };
+                return .ok(.some(.file(source)));
             },
             // A file that only some systems have, which comes first.
-            .if_(i) => return self.find(try(.some) i.then.value, scope),
-            _ => return .none,
+            .if_(i) => return if const .some(value) = i.then.value { self.find(value, scope) } else { .ok(.none) },
+            _ => return .ok(.none),
         }
     };
 
     // None if the file isn't part of what is described, or can't be read.
-    const import = fn(self: *Collector, span: Span, name: []const u8, from: *const File) ?*const Source {
-        const path = self.files.resolve(from, name);
-        if const .some(known) = self.sources.get(path) { return known; }
+    const import = fn(self: *Collector, span: Span, name: []const u8, from: *const File) Result(?*const Source) {
+        const path = try(.ok) self.files.resolve(from, name);
+        if const .some(known) = self.sources.get(path) { return .ok(known); }
         const has_own_docs = !self.is_std && string_is(name, "std");
-        if has_own_docs || string_is(name, "builtin") { return .none; }
-        if const .some(file) = self.files.load(path) { return .some(self.source_of(file, path)); }
-        self.sources.put(self.gpa, path, .none);
-        const message = std.fmt.alloc(self.gpa, "can't read '{s}'", .{self.files.shown(path)});
-        self.mistakes.append(self.gpa, .{ .span = span, .message = message });
-        return .none;
+        if has_own_docs || string_is(name, "builtin") { return .ok(.none); }
+        if const .some(file) = try(.ok) self.files.load(path) { return .ok(.some(try(.ok) self.source_of(file, path))); }
+        try(.ok) self.sources.put(self.gpa, path, .none);
+        const message = try(.ok) std.fmt.alloc(self.gpa, "can't read '{s}'", .{try(.ok) self.files.shown(path)});
+        try(.ok) self.mistakes.append(self.gpa, .{ .span = span, .message = message });
+        return .ok(.none);
     };
 };
 
@@ -419,12 +427,12 @@ const CodeWriter = struct {
         return .{ .text = self.text.items, .links = self.links.items, .name_at = self.name_at, .value_at = self.value_at };
     };
 
-    const add = fn(self: *CodeWriter, bytes: []const u8) void { self.text.append_slice(self.collector.gpa, bytes); };
+    const add = fn(self: *CodeWriter, bytes: []const u8) Result(void) { try(.ok) self.text.append_slice(self.collector.gpa, bytes); return .ok; };
 
     // The names in `expr` get links. The lines after the first one are as far to the right
     // as they are in the source, compared with the line that it starts on.
-    const add_source = fn(self: *CodeWriter, span: Span, expr: ?*ast.Expr) void {
-        if const .some(e) = expr { self.look_up(e); }
+    const add_source = fn(self: *CodeWriter, span: Span, expr: ?*ast.Expr) Result(void) {
+        if const .some(e) = expr { try(.ok) self.look_up(e); }
         const file = self.scope.source.file;
         const source = file.source;
         const from: usize = span.start - file.base;
@@ -440,14 +448,14 @@ const CodeWriter = struct {
                 const name = self.names.items[next];
                 if i == name.span.start - file.base { start = self.text.items.len; }
                 if i == name.span.end - file.base {
-                    self.links.append(self.collector.gpa, .{ .start = start, .end = self.text.items.len, .position = name.position });
+                    try(.ok) self.links.append(self.collector.gpa, .{ .start = start, .end = self.text.items.len, .position = name.position });
                     next += 1;
                     // Another one can start right here.
                     continue;
                 }
             }
             if i == span.end - file.base { break; }
-            self.text.append(self.collector.gpa, source[i]);
+            try(.ok) self.text.append(self.collector.gpa, source[i]);
             i += 1;
             if source[i - 1] == '\n' {
                 const end = std.algo.min(i + spaces, span.end - file.base);
@@ -455,11 +463,12 @@ const CodeWriter = struct {
             }
         }
         self.names.clear();
+        return .ok;
     };
 
     // Finds the names of the file in any code. Nothing else can be called the same, except
     // for what comes after a dot.
-    const look_up_all = fn(self: *CodeWriter, span: Span) void {
+    const look_up_all = fn(self: *CodeWriter, span: Span) Result(void) {
         const file = self.scope.source.file;
         const gpa = self.collector.gpa;
         const source = file.source[0..span.end - file.base];
@@ -473,19 +482,19 @@ const CodeWriter = struct {
                 continue;
             }
             after_dot = false;
-            var expr = gpa.create(ast.Expr);
+            var expr = try(.ok) gpa.create(ast.Expr);
             const start = token.start + file.base;
             expr.* = .{ .span = .{ .start = start, .end = token.end + file.base }, .kind = .identifier(token.text(source)) };
             token = tokens.next();
-            const .some(first) = self.collector.position_of(expr, self.scope) else { continue; };
+            const .some(first) = try(.ok) self.collector.position_of(expr, self.scope) else { continue; };
             var name: Name = .{ .span = expr.span, .position = first };
             // As much of `mem.Allocator.alloc` as leads somewhere.
             while token.tag == .dot {
                 const dot = tokens;
                 const part = tokens.next();
-                const longer = gpa.create(ast.Expr);
+                const longer = try(.ok) gpa.create(ast.Expr);
                 longer.* = .{ .span = .{ .start = start, .end = part.end + file.base }, .kind = .field(.{ .base = expr, .name = part.text(source) }) };
-                const position: ?u32 = if part.tag == .identifier { self.collector.position_of(longer, self.scope) } else { .none };
+                const position: ?u32 = if part.tag == .identifier { try(.ok) self.collector.position_of(longer, self.scope) } else { .none };
                 const .some(found) = position else {
                     tokens = dot;
                     break;
@@ -494,44 +503,46 @@ const CodeWriter = struct {
                 expr = longer;
                 token = tokens.next();
             }
-            self.names.append(gpa, name);
+            try(.ok) self.names.append(gpa, name);
         }
+        return .ok;
     };
 
     // Finds the names in a signature, in the order that they are in.
-    const look_up = fn(self: *CodeWriter, expr: *const ast.Expr) void {
+    const look_up = fn(self: *CodeWriter, expr: *const ast.Expr) Result(void) {
         switch expr.kind {
             .identifier(_) | .field(_) => {
-                if const .some(position) = self.collector.position_of(expr, self.scope) {
-                    self.names.append(self.collector.gpa, .{ .span = expr.span, .position = position });
-                } else if const .field(f) = expr.kind { self.look_up(f.base); }
+                if const .some(position) = try(.ok) self.collector.position_of(expr, self.scope) {
+                    try(.ok) self.names.append(self.collector.gpa, .{ .span = expr.span, .position = position });
+                } else if const .field(f) = expr.kind { try(.ok) self.look_up(f.base); }
             },
             .call(c) => {
-                self.look_up(c.callee);
-                for arg in c.args { self.look_up(arg); }
+                try(.ok) self.look_up(c.callee);
+                for arg in c.args { try(.ok) self.look_up(arg); }
             },
-            .pointer_type(t) | .slice_type(t) | .many_type(t) => self.look_up(t.child),
+            .pointer_type(t) | .slice_type(t) | .many_type(t) => try(.ok) self.look_up(t.child),
             .array_type(t) => {
-                if const .some(len) = t.len { self.look_up(len); }
-                self.look_up(t.child);
+                if const .some(len) = t.len { try(.ok) self.look_up(len); }
+                try(.ok) self.look_up(t.child);
             },
-            .optional_type(child) => self.look_up(child),
+            .optional_type(child) => try(.ok) self.look_up(child),
             .function(f) => {
-                for param in f.params { self.look_up(param.type); }
-                self.look_up(f.return_type);
+                for param in f.params { try(.ok) self.look_up(param.type); }
+                try(.ok) self.look_up(f.return_type);
             },
-            .extern_(x) | .export_(x) => self.look_up(x.function),
+            .extern_(x) | .export_(x) => try(.ok) self.look_up(x.function),
             .literal(l) => {
-                if const .some(t) = l.type { self.look_up(t); }
-                for element in l.elements { self.look_up(element.value); }
+                if const .some(t) = l.type { try(.ok) self.look_up(t); }
+                for element in l.elements { try(.ok) self.look_up(element.value); }
             },
-            .unary(u) => self.look_up(u.operand),
+            .unary(u) => try(.ok) self.look_up(u.operand),
             .binary(b) => {
-                self.look_up(b.left);
-                self.look_up(b.right);
+                try(.ok) self.look_up(b.left);
+                try(.ok) self.look_up(b.right);
             },
             _ => {},
         }
+        return .ok;
     };
 };
 
@@ -552,6 +563,10 @@ const declared = fn(scope: *const Scope, name: []const u8) ?Declaration {
         if string_is(name_of(d.declaration), name) { return .some(.{ .source = d.declaration, .is_pub = d.is_pub, .doc = d.doc, .scope = scope }); }
     }
     return .none;
+};
+
+const found_in = fn(scope: *const Scope, name: []const u8) ?Found {
+    return if const .some(d) = declared(scope, name) { .some(.declaration(d)) } else { .none };
 };
 
 const name_of = fn(declaration: ast.Declaration) []const u8 {

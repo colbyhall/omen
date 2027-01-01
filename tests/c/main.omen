@@ -123,7 +123,7 @@ const File = struct {
     const fclose = extern fn(file: *void) i32;
 
     const open = fn(path: []const u8) ?File {
-        const c_path = std.c.string(std.heap.default, path);
+        const .ok(c_path) = std.c.string(std.heap.default, path) else { return .none; };
         defer std.heap.default.free(c_path);
         const .some(handle) = fopen(c_path.ptr, "rb\0".ptr) else { return .none; };
         return .some(.{ .handle = handle });

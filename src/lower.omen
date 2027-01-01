@@ -20,27 +20,28 @@ const Node = typed.Node;
 const Part = ir.Part;
 const Pattern = typed.Pattern;
 const Ref = ir.Ref;
+const Result = std.mem.Result;
 const Type = typed.Type;
 const Value = typed.Value;
 
 // Nothing is freed by any of these, so `gpa` should be an arena.
-pub const program = fn(gpa: Allocator, source: typed.Program) ir.Program {
+pub const program = fn(gpa: Allocator, source: typed.Program) Result(ir.Program) {
     var functions: ArrayList(ir.Function) = .empty;
     var next_id = source.next_id;
     for function in source.functions {
-        if function.extern_name == .none { functions.append(gpa, lower(gpa, function, .program, source.usize_type, &next_id)); }
+        if function.extern_name == .none { try(.ok) functions.append(gpa, try(.ok) lower(gpa, function, .program, source.usize_type, &next_id)); }
     }
-    return .{ .source = source, .functions = functions.items };
+    return .ok(.{ .source = source, .functions = functions.items });
 };
 
 // For running a function while compiling. `next_id` is the first id that nothing has yet.
-pub const known_function = fn(gpa: Allocator, source: *const typed.Function, usize_type: Type, next_id: *u32) ir.Function {
+pub const known_function = fn(gpa: Allocator, source: *const typed.Function, usize_type: Type, next_id: *u32) Result(ir.Function) {
     return lower(gpa, source, .function, usize_type, next_id);
 };
 
 // A function that returns the value of `node`.
-pub const expression = fn(gpa: Allocator, node: *typed.Node, usize_type: Type, next_id: *u32) ir.Function {
-    const source = gpa.create(typed.Function);
+pub const expression = fn(gpa: Allocator, node: *typed.Node, usize_type: Type, next_id: *u32) Result(ir.Function) {
+    const source = try(.ok) gpa.create(typed.Function);
     source.* = .{ .id = 0, .name = "", .return_type = node.type, .body = .some(node) };
     return lower(gpa, source, .expression, usize_type, next_id);
 };
@@ -48,7 +49,7 @@ pub const expression = fn(gpa: Allocator, node: *typed.Node, usize_type: Type, n
 // What the steps are for: the program, or running something while compiling.
 const Purpose = enum { program, function, expression };
 
-const lower = fn(gpa: Allocator, function: *const typed.Function, purpose: Purpose, usize_type: Type, next_id: *u32) ir.Function {
+const lower = fn(gpa: Allocator, function: *const typed.Function, purpose: Purpose, usize_type: Type, next_id: *u32) Result(ir.Function) {
     var addressed: HashMap(*Local, bool) = .empty;
     while true {
         const known = addressed.count;
@@ -60,12 +61,12 @@ const lower = fn(gpa: Allocator, function: *const typed.Function, purpose: Purpo
             .addressed = addressed,
             .next_id = next_id,
         };
-        lowering.run();
+        try(.ok) lowering.run();
         addressed = lowering.addressed;
         // This found a constant that needs an address, so it has to be in a `var` from
         // the start.
         if addressed.count > known { continue; }
-        return .{
+        return .ok(.{
             .source = function,
             .steps = lowering.steps.items,
             .constants = lowering.constants.items,
@@ -73,7 +74,7 @@ const lower = fn(gpa: Allocator, function: *const typed.Function, purpose: Purpo
             .refs = lowering.refs.items,
             .arms = lowering.arms.items,
             .cases = lowering.cases.items,
-        };
+        });
     }
 };
 
@@ -143,82 +144,82 @@ const Lowering = struct {
     tags: HashMap(*typed.Container, Type) = .empty,
     next_id: *u32,
 
-    const run = fn(self: *Lowering) void {
+    const run = fn(self: *Lowering) Result(void) {
         const .some(body) = self.function.body else { @panic("this function wasn't checked"); };
         const start = body.span;
         for local, i in self.function.params, 0.. {
-            const param = self.emit(.param(@cast(u32, i)), local.type, start);
-            self.values.put(self.gpa, local, param);
+            const param = try(.ok) self.emit(.param(@cast(u32, i)), local.type, start);
+            try(.ok) self.values.put(self.gpa, local, param);
         }
         // They can be from C.
         if self.function.export_name != .none && self.purpose == .program {
             for local in self.function.params {
                 const .some(param) = self.values.get(local) else { @panic("it was just added"); };
-                _ = self.from_c(param, local.type, start);
+                _ = try(.ok) self.from_c(param, local.type, start);
             }
         }
         for local in self.function.params {
             const .some(param) = self.values.get(local) else { @panic("it was just added"); };
-            if self.needs_address(local) { self.bind(local, param, start); }
+            if self.needs_address(local) { try(.ok) self.bind(local, param, start); }
         }
-        const result = self.eval(body);
-        if self.function.return_type == .noreturn { self.stop_here(body.span); }
+        const result = try(.ok) self.eval(body);
+        if self.function.return_type == .noreturn { try(.ok) self.stop_here(body.span); }
         // Only `return` gives a function its value.
-        self.finish(.return_(if self.purpose == .expression { result } else { .none }), body.span);
+        return self.finish(.return_(if self.purpose == .expression { result } else { .none }), body.span);
     };
 
     // ---- Steps ----
 
-    const emit = fn(self: *Lowering, kind: Kind, t: Type, span: ast.Span) Ref {
-        if self.has_ended { return .none; }
-        self.steps.append(self.gpa, .{ .kind = kind, .type = t, .span = span });
+    const emit = fn(self: *Lowering, kind: Kind, t: Type, span: ast.Span) Result(Ref) {
+        if self.has_ended { return .ok(.none); }
+        try(.ok) self.steps.append(self.gpa, .{ .kind = kind, .type = t, .span = span });
         if t == .noreturn { self.has_ended = true; }
-        return if t == .void || t == .noreturn { .none } else { .of_step(self.steps.items.len - 1) };
+        return .ok(if t == .void || t == .noreturn { .none } else { .of_step(self.steps.items.len - 1) });
     };
 
     // For a step without a value.
-    const add = fn(self: *Lowering, kind: Kind, span: ast.Span) void { _ = self.emit(kind, .void, span); };
+    const add = fn(self: *Lowering, kind: Kind, span: ast.Span) Result(void) { _ = try(.ok) self.emit(kind, .void, span); return .ok; };
 
     // For one that nothing comes after.
-    const finish = fn(self: *Lowering, kind: Kind, span: ast.Span) void { _ = self.emit(kind, .noreturn, span); };
+    const finish = fn(self: *Lowering, kind: Kind, span: ast.Span) Result(void) { _ = try(.ok) self.emit(kind, .noreturn, span); return .ok; };
 
     // After something that never comes back, in case the step doesn't know.
-    const stop_here = fn(self: *Lowering, span: ast.Span) void { self.finish(.unreachable, span); };
+    const stop_here = fn(self: *Lowering, span: ast.Span) Result(void) { return self.finish(.unreachable, span); };
 
-    const constant = fn(self: *Lowering, t: Type, found: Value) Ref {
-        if self.has_ended { return .none; }
-        self.constants.append(self.gpa, .{ .type = t, .value = found });
-        self.constant_spans.append(self.gpa, self.at);
-        return .of_constant(self.constants.items.len - 1);
+    const constant = fn(self: *Lowering, t: Type, found: Value) Result(Ref) {
+        if self.has_ended { return .ok(.none); }
+        try(.ok) self.constants.append(self.gpa, .{ .type = t, .value = found });
+        try(.ok) self.constant_spans.append(self.gpa, self.at);
+        return .ok(.of_constant(self.constants.items.len - 1));
     };
 
-    const size = fn(self: *Lowering, number: u64) Ref { return self.constant(self.usize_type, .int(.of(number))); };
+    const size = fn(self: *Lowering, number: u64) Result(Ref) { return self.constant(self.usize_type, .int(.of(number))); };
 
     const known = fn(self: *const Lowering, ref: Ref) ?Value {
         return if const .some(i) = ref.constant_index() { .some(self.constants.items[i].value) } else { .none };
     };
 
-    const list = fn(self: *Lowering, refs: []const Ref) Part {
+    const list = fn(self: *Lowering, refs: []const Ref) Result(Part) {
         const start = @cast(u32, self.refs.items.len);
-        self.refs.append_slice(self.gpa, refs);
-        return .{ .start = start, .end = start + @cast(u32, refs.len) };
+        try(.ok) self.refs.append_slice(self.gpa, refs);
+        return .ok(.{ .start = start, .end = start + @cast(u32, refs.len) });
     };
 
     const type_of = fn(self: *const Lowering, ref: Ref) Type {
         return if const .some(i) = ref.constant_index() { self.constants.items[i].type } else { self.steps.items[ref.number].type };
     };
 
-    const pointer_to = fn(self: *Lowering, child: Type, is_const: bool) Type {
+    const pointer_to = fn(self: *Lowering, child: Type, is_const: bool) Result(Type) {
         const key: Type.Pointer = .{ .is_const = is_const, .child = child };
-        if const .some(found) = self.pointers.get(key) { return found; }
-        const made = self.gpa.create(Type.Pointer);
+        if const .some(found) = self.pointers.get(key) { return .ok(found); }
+        const made = try(.ok) self.gpa.create(Type.Pointer);
         made.* = key;
-        self.pointers.put(self.gpa, key, .pointer(made));
-        return .pointer(made);
+        try(.ok) self.pointers.put(self.gpa, key, .pointer(made));
+        return .ok(.pointer(made));
     };
 
     // The address of something inside of what `outer` points to.
-    const pointer_into = fn(self: *Lowering, outer: Ref, child: Type) Type {
+    const pointer_into = fn(self: *Lowering, outer: Ref, child: Type) Result(Type) {
         return self.pointer_to(child, switch self.type_of(outer) {
             .pointer(p) | .slice(p) | .many_pointer(p) => p.is_const,
             _ => @panic("expected an address"),
@@ -228,21 +229,21 @@ const Lowering = struct {
     const next = fn(self: *const Lowering) u32 { return @cast(u32, self.steps.items.len); };
 
     // A place for a value, which has nothing in it yet.
-    const new_var = fn(self: *Lowering, name: []const u8, t: Type, span: ast.Span) Ref {
-        return self.emit(.var_(name), self.pointer_to(t, false), span);
+    const new_var = fn(self: *Lowering, name: []const u8, t: Type, span: ast.Span) Result(Ref) {
+        return self.emit(.var_(name), try(.ok) self.pointer_to(t, false), span);
     };
 
-    const store = fn(self: *Lowering, to: Ref, stored: Ref, span: ast.Span) void {
-        self.add(.store(.{ .to = to, .value = stored }), span);
+    const store = fn(self: *Lowering, to: Ref, stored: Ref, span: ast.Span) Result(void) {
+        return self.add(.store(.{ .to = to, .value = stored }), span);
     };
 
     // ---- Bodies ----
 
     // Starts a block or a loop. Everything up to `close` is in it.
-    const open = fn(self: *Lowering, kind: Kind, span: ast.Span) u32 {
+    const open = fn(self: *Lowering, kind: Kind, span: ast.Span) Result(u32) {
         const step = self.next();
-        self.add(kind, span);
-        return step;
+        try(.ok) self.add(kind, span);
+        return .ok(step);
     };
 
     const nothing: Part = .{ .start = 0, .end = 0 };
@@ -255,28 +256,28 @@ const Lowering = struct {
         if self.has_ended { opened.type = .noreturn; }
     };
 
-    const leave = fn(self: *Lowering, step: u32, span: ast.Span) void {
-        if self.has_ended { return; }
-        self.left.put(self.gpa, step, true);
-        self.finish(.leave(step), span);
+    const leave = fn(self: *Lowering, step: u32, span: ast.Span) Result(void) {
+        if self.has_ended { return .ok; }
+        try(.ok) self.left.put(self.gpa, step, true);
+        return self.finish(.leave(step), span);
     };
 
     // Starts the first side of a condition.
-    const begin_if = fn(self: *Lowering, condition: Ref, span: ast.Span) Branches {
+    const begin_if = fn(self: *Lowering, condition: Ref, span: ast.Span) Result(Branches) {
         if const .some(.bool(is_true)) = self.known(condition) {
-            if is_true { return .{ .kind = .always }; }
+            if is_true { return .ok(.{ .kind = .always }); }
             var branches: Branches = .{ .kind = .never, .has_ended = self.has_ended };
             self.has_ended = true;
-            return branches;
+            return .ok(branches);
         }
         // Nothing comes after a condition that never gets a value.
-        if self.has_ended { return .{ .kind = .always }; }
-        const step = self.open(.if_(.{ .condition = condition, .then = Lowering.nothing, .else_ = Lowering.nothing }), span);
-        return .{ .kind = .if_(step) };
+        if self.has_ended { return .ok(.{ .kind = .always }); }
+        const step = try(.ok) self.open(.if_(.{ .condition = condition, .then = Lowering.nothing, .else_ = Lowering.nothing }), span);
+        return .ok(.{ .kind = .if_(step) });
     };
 
     // Goes on with the other side.
-    const begin_else = fn(self: *Lowering, branches: *Branches, span: ast.Span) void {
+    const begin_else = fn(self: *Lowering, branches: *Branches, span: ast.Span) Result(void) {
         switch branches.kind {
             .always => {
                 branches.has_ended = self.has_ended;
@@ -289,10 +290,11 @@ const Lowering = struct {
                 self.has_ended = false;
             },
             .blocks(blocks) => {
-                self.leave(blocks.outer, span);
+                try(.ok) self.leave(blocks.outer, span);
                 self.close(blocks.inner);
             },
         }
+        return .ok;
     };
 
     const end_if = fn(self: *Lowering, branches: Branches) void {
@@ -315,9 +317,9 @@ const Lowering = struct {
     };
 
     // The same for an `if` or `while`, whose condition can be a pattern.
-    const begin_condition = fn(self: *Lowering, node: *const Node) Branches {
-        const .matches(matches) = node.kind else { return self.begin_if(self.eval(node), node.span); };
-        const place = self.find_for(matches.operand, matches.pattern.*);
+    const begin_condition = fn(self: *Lowering, node: *const Node) Result(Branches) {
+        const .matches(matches) = node.kind else { return self.begin_if(try(.ok) self.eval(node), node.span); };
+        const place = try(.ok) self.find_for(matches.operand, matches.pattern.*);
         return self.begin_match(matches.pattern.*, place, matches.operand.type, matches.operand.span);
     };
 
@@ -329,85 +331,85 @@ const Lowering = struct {
     };
 
     // Gives a new local its value.
-    const bind = fn(self: *Lowering, local: *Local, given: Ref, span: ast.Span) void {
-        if self.has_ended { return; }
+    const bind = fn(self: *Lowering, local: *Local, given: Ref, span: ast.Span) Result(void) {
+        if self.has_ended { return .ok; }
         if self.prepared.contains(local) {
             const .some(ready) = self.addresses.get(local) else { @panic("it has a place"); };
             return self.store(ready, given, span);
         }
         if !self.needs_address(local) {
-            self.values.put(self.gpa, local, given);
-            return;
+            try(.ok) self.values.put(self.gpa, local, given);
+            return .ok;
         }
-        const at = self.new_var(local.name, local.type, span);
-        self.addresses.put(self.gpa, local, at);
-        self.store(at, given, span);
+        const at = try(.ok) self.new_var(local.name, local.type, span);
+        try(.ok) self.addresses.put(self.gpa, local, at);
+        return self.store(at, given, span);
     };
 
     // ---- Places ----
 
     // Where `node` is, or only its value if it isn't in memory.
-    const find = fn(self: *Lowering, node: *const Node) Place {
-        if self.has_ended { return .value(.none); }
+    const find = fn(self: *Lowering, node: *const Node) Result(Place) {
+        if self.has_ended { return .ok(.value(.none)); }
         const span = node.span;
         switch node.kind {
             .local(local) => {
-                if const .some(at) = self.addresses.get(local) { return .at(at); }
-                if const .some(found) = self.values.get(local) { return .value(found); }
+                if const .some(at) = self.addresses.get(local) { return .ok(.at(at)); }
+                if const .some(found) = self.values.get(local) { return .ok(.value(found)); }
                 // It is from the function around code that runs while compiling.
-                self.finish(.mistake(std.fmt.alloc(self.gpa, "'{s}' isn't known while compiling", .{local.name})), span);
-                return .value(.none);
+                try(.ok) self.finish(.mistake(try(.ok) std.fmt.alloc(self.gpa, "'{s}' isn't known while compiling", .{local.name})), span);
+                return .ok(.value(.none));
             },
-            .global(global) => return .at(self.constant(self.pointer_to(global.type, false), .global(global))),
-            .field(f) => switch self.find(f.base) {
-                .at(base) => return .at(self.inside(.field_at(.{ .base = base, .index = f.index }), base, node.type, span)),
-                .value(base) => return .value(self.emit(.field(.{ .base = base, .index = f.index }), node.type, span)),
+            .global(global) => return .ok(.at(try(.ok) self.constant(try(.ok) self.pointer_to(global.type, false), .global(global)))),
+            .field(f) => switch try(.ok) self.find(f.base) {
+                .at(base) => return .ok(.at(try(.ok) self.inside(.field_at(.{ .base = base, .index = f.index }), base, node.type, span))),
+                .value(base) => return .ok(.value(try(.ok) self.emit(.field(.{ .base = base, .index = f.index }), node.type, span))),
             },
-            .len(operand) => switch self.find(operand) {
-                .at(base) => return .at(self.inside(.len_at(base), base, node.type, span)),
-                .value(base) => return .value(self.emit(.len(base), node.type, span)),
+            .len(operand) => switch try(.ok) self.find(operand) {
+                .at(base) => return .ok(.at(try(.ok) self.inside(.len_at(base), base, node.type, span))),
+                .value(base) => return .ok(.value(try(.ok) self.emit(.len(base), node.type, span))),
             },
-            .deref(pointer) => return .at(self.eval(pointer)),
+            .deref(pointer) => return .ok(.at(try(.ok) self.eval(pointer))),
             .index(i) => {
-                const base = self.items_of(i.base);
-                const index = self.eval(i.index);
-                self.check_index(base, i.base.type, index, i.index.span);
-                return .at(self.inside(.item_at(.{ .base = base, .index = index }), base, node.type, span));
+                const base = try(.ok) self.items_of(i.base);
+                const index = try(.ok) self.eval(i.index);
+                try(.ok) self.check_index(base, i.base.type, index, i.index.span);
+                return .ok(.at(try(.ok) self.inside(.item_at(.{ .base = base, .index = index }), base, node.type, span)));
             },
-            _ => return .value(self.eval(node)),
+            _ => return .ok(.value(try(.ok) self.eval(node))),
         }
     };
 
     // Something to match with a pattern, which can ask for a pointer into it.
-    const find_for = fn(self: *Lowering, node: *const Node, pattern: Pattern) Place {
-        if const .some(b) = pattern.name() { if b.by_pointer { return .at(self.address_of(node)); } }
+    const find_for = fn(self: *Lowering, node: *const Node, pattern: Pattern) Result(Place) {
+        if const .some(b) = pattern.name() { if b.by_pointer { return .ok(.at(try(.ok) self.address_of(node))); } }
         return self.find(node);
     };
 
-    const inside = fn(self: *Lowering, kind: Kind, base: Ref, child: Type, span: ast.Span) Ref {
-        if self.has_ended { return .none; }
-        return self.emit(kind, self.pointer_into(base, child), span);
+    const inside = fn(self: *Lowering, kind: Kind, base: Ref, child: Type, span: ast.Span) Result(Ref) {
+        if self.has_ended { return .ok(.none); }
+        return self.emit(kind, try(.ok) self.pointer_into(base, child), span);
     };
 
     // What items are taken from: a slice, a `[*]T` or the address of an array.
-    const items_of = fn(self: *Lowering, node: *const Node) Ref {
-        return if node.type == .array { self.address_of(node) } else { self.eval(node) };
+    const items_of = fn(self: *Lowering, node: *const Node) Result(Ref) {
+        return .ok(if node.type == .array { try(.ok) self.address_of(node) } else { try(.ok) self.eval(node) });
     };
 
-    const check_index = fn(self: *Lowering, base: Ref, t: Type, index: Ref, span: ast.Span) void {
-        if self.has_ended || t == .many_pointer { return; }
+    const check_index = fn(self: *Lowering, base: Ref, t: Type, index: Ref, span: ast.Span) Result(void) {
+        if self.has_ended || t == .many_pointer { return .ok; }
         if const .array(array) = t {
             // The checker has already looked at this one.
-            if const .some(.int(number)) = self.known(index) { if number.compare(.of(array.len)) == .less { return; } }
+            if const .some(.int(number)) = self.known(index) { if number.compare(.of(array.len)) == .less { return .ok; } }
         }
-        const count = if const .array(array) = t { self.size(array.len) } else { self.emit(.len(base), self.usize_type, span) };
-        self.add(.check_index(.{ .index = index, .len = count }), span);
+        const count = if const .array(array) = t { try(.ok) self.size(array.len) } else { try(.ok) self.emit(.len(base), self.usize_type, span) };
+        return self.add(.check_index(.{ .index = index, .len = count }), span);
     };
 
     // Of a place, or of a copy that lasts until the function returns.
-    const address_of = fn(self: *Lowering, node: *const Node) Ref {
-        const found = switch self.find(node) { .at(at) => return at, .value(found) => found };
-        if self.has_ended { return .none; }
+    const address_of = fn(self: *Lowering, node: *const Node) Result(Ref) {
+        const found = switch try(.ok) self.find(node) { .at(at) => return .ok(at), .value(found) => found };
+        if self.has_ended { return .ok(.none); }
         // The local gets a place in the next try.
         var root = node;
         while true {
@@ -415,69 +417,69 @@ const Lowering = struct {
                 .field(f) => f.base,
                 .len(base) => base,
                 .local(local) => {
-                    self.addressed.put(self.gpa, local, true);
+                    try(.ok) self.addressed.put(self.gpa, local, true);
                     break;
                 },
                 _ => break,
             };
         }
         if const .some(whole) = self.known(found) {
-            const target = self.gpa.create(Value);
+            const target = try(.ok) self.gpa.create(Value);
             target.* = whole;
-            return self.constant(self.pointer_to(node.type, true), .pointer(target));
+            return self.constant(try(.ok) self.pointer_to(node.type, true), .pointer(target));
         }
-        const at = self.new_var("", node.type, node.span);
-        self.store(at, found, node.span);
-        return at;
+        const at = try(.ok) self.new_var("", node.type, node.span);
+        try(.ok) self.store(at, found, node.span);
+        return .ok(at);
     };
 
-    const load_from = fn(self: *Lowering, place: Place, t: Type, span: ast.Span) Ref {
-        return switch place { .at(at) => self.emit(.load(at), t, span), .value(found) => found };
+    const load_from = fn(self: *Lowering, place: Place, t: Type, span: ast.Span) Result(Ref) {
+        return .ok(switch place { .at(at) => try(.ok) self.emit(.load(at), t, span), .value(found) => found });
     };
 
     // ---- Patterns ----
 
     // Starts what happens if the pattern matches, with its name declared.
-    const begin_match = fn(self: *Lowering, pattern: Pattern, place: Place, t: Type, span: ast.Span) Branches {
+    const begin_match = fn(self: *Lowering, pattern: Pattern, place: Place, t: Type, span: ast.Span) Result(Branches) {
         if self.has_ended || always_matches(pattern) {
-            self.bind_names(pattern, place, t, span);
-            return .{ .kind = .always };
+            try(.ok) self.bind_names(pattern, place, t, span);
+            return .ok(.{ .kind = .always });
         }
         if is_flat(pattern) && !(pattern == .any_of && pattern.name() != .none) {
-            const branches = self.begin_if(self.flat_test(pattern, self.tested(place, t, span), span), span);
-            self.bind_names(pattern, place, t, span);
-            return branches;
+            const branches = try(.ok) self.begin_if(try(.ok) self.flat_test(pattern, try(.ok) self.tested(place, t, span), span), span);
+            try(.ok) self.bind_names(pattern, place, t, span);
+            return .ok(branches);
         }
-        self.prepare(pattern, span);
-        const outer = self.open(.block(Lowering.nothing), span);
-        const inner = self.open(.block(Lowering.nothing), span);
-        self.test_pattern(pattern, place, t, inner, span);
-        self.bind_names(pattern, place, t, span);
-        return .{ .kind = .blocks(.{ .outer = outer, .inner = inner }) };
+        try(.ok) self.prepare(pattern, span);
+        const outer = try(.ok) self.open(.block(Lowering.nothing), span);
+        const inner = try(.ok) self.open(.block(Lowering.nothing), span);
+        try(.ok) self.test_pattern(pattern, place, t, inner, span);
+        try(.ok) self.bind_names(pattern, place, t, span);
+        return .ok(.{ .kind = .blocks(.{ .outer = outer, .inner = inner }) });
     };
 
     // The number or the variant that a flat pattern looks at.
-    const tested = fn(self: *Lowering, place: Place, t: Type, span: ast.Span) Ref {
+    const tested = fn(self: *Lowering, place: Place, t: Type, span: ast.Span) Result(Ref) {
         if !t.is_union() { return self.load_from(place, t, span); }
-        return switch place {
-            .at(at) => self.emit(.load_tag(at), self.tag_type(t), span),
-            .value(whole) => self.emit(.tag(whole), self.tag_type(t), span),
-        };
+        return .ok(switch place {
+            .at(at) => try(.ok) self.emit(.load_tag(at), try(.ok) self.tag_type(t), span),
+            .value(whole) => try(.ok) self.emit(.tag(whole), try(.ok) self.tag_type(t), span),
+        });
     };
 
     // The enum with the variants of a union.
-    const tag_type = fn(self: *Lowering, t: Type) Type {
+    const tag_type = fn(self: *Lowering, t: Type) Result(Type) {
         const .container(container) = t else { @panic("only unions have a tag"); };
-        if const .some(found) = container.tag_enum { return found; }
-        if const .some(found) = self.tags.get(container) { return found; }
-        const fields = self.gpa.alloc(typed.Container.Field, container.fields.len);
+        if const .some(found) = container.tag_enum { return .ok(found); }
+        if const .some(found) = self.tags.get(container) { return .ok(found); }
+        const fields = try(.ok) self.gpa.alloc(typed.Container.Field, container.fields.len);
         for *field, from in fields, container.fields {
             field.* = .{ .name = from.name, .type = .void, .tag_value = from.tag_value };
         }
-        const made = self.gpa.create(typed.Container);
+        const made = try(.ok) self.gpa.create(typed.Container);
         made.* = .{
             .id = self.next_id.*,
-            .name = std.fmt.alloc(self.gpa, "Tag({s})", .{t.to_text(self.gpa)}),
+            .name = try(.ok) std.fmt.alloc(self.gpa, "Tag({s})", .{try(.ok) t.to_text(self.gpa)}),
             .kind = .@"enum",
             .fields = fields,
             .tag = container.tag,
@@ -485,375 +487,378 @@ const Lowering = struct {
         self.next_id.* += 1;
         // While compiling, `@tag` can still ask for one with everything that a type has.
         if self.purpose == .program { container.tag_enum = .some(.container(made)); }
-        self.tags.put(self.gpa, container, .container(made));
-        return .container(made);
+        try(.ok) self.tags.put(self.gpa, container, .container(made));
+        return .ok(.container(made));
     };
 
-    const variant_of = fn(self: *Lowering, t: Type, index: u32) Ref { return self.constant(t, .variant(.{ .index = index, .payload = .none })); };
+    const variant_of = fn(self: *Lowering, t: Type, index: u32) Result(Ref) { return self.constant(t, .variant(.{ .index = index, .payload = .none })); };
 
-    const compare = fn(self: *Lowering, op: ir.Step.Compare, left: Ref, right: Ref, span: ast.Span) Ref {
+    const compare = fn(self: *Lowering, op: ir.Step.Compare, left: Ref, right: Ref, span: ast.Span) Result(Ref) {
         return self.emit(.compare(.{ .op = op, .left = left, .right = right }), .bool, span);
     };
 
-    const math = fn(self: *Lowering, op: ir.Step.Math, left: Ref, right: Ref, t: Type, span: ast.Span) Ref {
+    const math = fn(self: *Lowering, op: ir.Step.Math, left: Ref, right: Ref, t: Type, span: ast.Span) Result(Ref) {
         return self.emit(.math(.{ .op = op, .left = left, .right = right }), t, span);
     };
 
     // Whether a flat pattern matches what `tested` returned.
-    const flat_test = fn(self: *Lowering, pattern: Pattern, subject: Ref, span: ast.Span) Ref {
-        if self.has_ended { return .none; }
+    const flat_test = fn(self: *Lowering, pattern: Pattern, subject: Ref, span: ast.Span) Result(Ref) {
+        if self.has_ended { return .ok(.none); }
         const t = self.type_of(subject);
         switch pattern {
-            .bool(wanted) => return if wanted { subject } else { self.emit(.not(subject), .bool, span) },
+            .bool(wanted) => return .ok(if wanted { subject } else { try(.ok) self.emit(.not(subject), .bool, span) }),
             .range(range) => {
-                const first = self.constant(t, .int(range.first));
+                const first = try(.ok) self.constant(t, .int(range.first));
                 if range.first.eql(range.last) { return self.compare(.equal, subject, first, span); }
-                const from = self.compare(.greater_equal, subject, first, span);
-                const to = self.compare(.less_equal, subject, self.constant(t, .int(range.last)), span);
+                const from = try(.ok) self.compare(.greater_equal, subject, first, span);
+                const to = try(.ok) self.compare(.less_equal, subject, try(.ok) self.constant(t, .int(range.last)), span);
                 return self.math(.both, from, to, .bool, span);
             },
-            .variant(v) => return self.compare(.equal, subject, self.variant_of(t, v.index), span),
+            .variant(v) => return self.compare(.equal, subject, try(.ok) self.variant_of(t, v.index), span),
             .any_of(patterns) => {
-                var result = self.flat_test(patterns[0], subject, span);
-                for one in patterns[1..] { result = self.math(.either, result, self.flat_test(one, subject, span), .bool, span); }
-                return result;
+                var result = try(.ok) self.flat_test(patterns[0], subject, span);
+                for one in patterns[1..] { result = try(.ok) self.math(.either, result, try(.ok) self.flat_test(one, subject, span), .bool, span); }
+                return .ok(result);
             },
-            .type(wanted) => return self.compare(.equal, subject, self.constant(t, .type(wanted)), span),
+            .type(wanted) => return self.compare(.equal, subject, try(.ok) self.constant(t, .type(wanted)), span),
             .any | .bind(_) => @panic("this always matches"),
         }
     };
 
     // Goes on if the pattern matches, and leaves the block `otherwise` if not. The payload
     // is only looked at once the variant is known.
-    const test_pattern = fn(self: *Lowering, pattern: Pattern, place: Place, t: Type, otherwise: u32, span: ast.Span) void {
-        if self.has_ended || always_matches(pattern) { return; }
+    const test_pattern = fn(self: *Lowering, pattern: Pattern, place: Place, t: Type, otherwise: u32, span: ast.Span) Result(void) {
+        if self.has_ended || always_matches(pattern) { return .ok; }
         if const .any_of(patterns) = pattern {
             if pattern.name() != .none || !is_flat(pattern) {
-                const matched = self.open(.block(Lowering.nothing), span);
+                const matched = try(.ok) self.open(.block(Lowering.nothing), span);
                 for one, i in patterns, 0.. {
                     if i + 1 == patterns.len {
-                        self.test_pattern(one, place, t, otherwise, span);
-                        self.bind_names(one, place, t, span);
+                        try(.ok) self.test_pattern(one, place, t, otherwise, span);
+                        try(.ok) self.bind_names(one, place, t, span);
                         break;
                     }
-                    const failed = self.open(.block(Lowering.nothing), span);
-                    self.test_pattern(one, place, t, failed, span);
-                    self.bind_names(one, place, t, span);
-                    self.leave(matched, span);
+                    const failed = try(.ok) self.open(.block(Lowering.nothing), span);
+                    try(.ok) self.test_pattern(one, place, t, failed, span);
+                    try(.ok) self.bind_names(one, place, t, span);
+                    try(.ok) self.leave(matched, span);
                     self.close(failed);
                 }
                 self.close(matched);
-                return;
+                return .ok;
             }
         }
         const outside: Pattern = if const .variant(v) = pattern { .variant(.{ .index = v.index, .payload = .none }) } else { pattern };
-        const is_right = self.flat_test(outside, self.tested(place, t, span), span);
-        var branches = self.begin_if(self.emit(.not(is_right), .bool, span), span);
-        self.leave(otherwise, span);
-        self.begin_else(&branches, span);
+        const is_right = try(.ok) self.flat_test(outside, try(.ok) self.tested(place, t, span), span);
+        var branches = try(.ok) self.begin_if(try(.ok) self.emit(.not(is_right), .bool, span), span);
+        try(.ok) self.leave(otherwise, span);
+        try(.ok) self.begin_else(&branches, span);
         self.end_if(branches);
-        const .variant(v) = pattern else { return; };
-        const .some(payload) = v.payload else { return; };
-        if always_matches(payload.*) { return; }
+        const .variant(v) = pattern else { return .ok; };
+        const .some(payload) = v.payload else { return .ok; };
+        if always_matches(payload.*) { return .ok; }
         const inner = payload_type(t, v.index);
-        self.test_pattern(payload.*, self.payload_of(place, t, v.index, span), inner, otherwise, span);
+        return self.test_pattern(payload.*, try(.ok) self.payload_of(place, t, v.index, span), inner, otherwise, span);
     };
 
-    const payload_of = fn(self: *Lowering, place: Place, t: Type, index: u32, span: ast.Span) Place {
+    const payload_of = fn(self: *Lowering, place: Place, t: Type, index: u32, span: ast.Span) Result(Place) {
         const child = payload_type(t, index);
-        return switch place {
-            .at(at) => .at(self.inside(.payload_at(.{ .base = at, .index = index }), at, child, span)),
-            .value(whole) => .value(self.emit(.payload(.{ .base = whole, .index = index }), child, span)),
-        };
+        return .ok(switch place {
+            .at(at) => .at(try(.ok) self.inside(.payload_at(.{ .base = at, .index = index }), at, child, span)),
+            .value(whole) => .value(try(.ok) self.emit(.payload(.{ .base = whole, .index = index }), child, span)),
+        });
     };
 
     // Gives the name in a pattern that has matched its value. If it is inside `a | b`, that
     // already happened.
-    const bind_names = fn(self: *Lowering, pattern: Pattern, place: Place, t: Type, span: ast.Span) void {
-        if self.has_ended { return; }
+    const bind_names = fn(self: *Lowering, pattern: Pattern, place: Place, t: Type, span: ast.Span) Result(void) {
+        if self.has_ended { return .ok; }
         switch pattern {
             .bind(b) => {
-                if !b.by_pointer { return self.bind(b.local, self.load_from(place, t, span), span); }
+                if !b.by_pointer { return self.bind(b.local, try(.ok) self.load_from(place, t, span), span); }
                 const .at(at) = place else { @panic("a pointer needs a place"); };
-                self.bind(b.local, at, span);
+                try(.ok) self.bind(b.local, at, span);
             },
             .variant(v) => {
-                const .some(payload) = v.payload else { return; };
-                if payload.name() == .none || payload.* == .any_of { return; }
-                self.bind_names(payload.*, self.payload_of(place, t, v.index, span), payload_type(t, v.index), span);
+                const .some(payload) = v.payload else { return .ok; };
+                if payload.name() == .none || payload.* == .any_of { return .ok; }
+                try(.ok) self.bind_names(payload.*, try(.ok) self.payload_of(place, t, v.index, span), payload_type(t, v.index), span);
             },
             .any | .bool(_) | .range(_) | .type(_) | .any_of(_) => {},
         }
+        return .ok;
     };
 
     // Makes room for the name in the pattern, so that several parts can give it a value.
-    const prepare = fn(self: *Lowering, pattern: Pattern, span: ast.Span) void {
-        const .some(b) = pattern.name() else { return; };
-        self.addresses.put(self.gpa, b.local, self.new_var(b.local.name, b.local.type, span));
-        self.prepared.put(self.gpa, b.local, true);
+    const prepare = fn(self: *Lowering, pattern: Pattern, span: ast.Span) Result(void) {
+        const .some(b) = pattern.name() else { return .ok; };
+        try(.ok) self.addresses.put(self.gpa, b.local, try(.ok) self.new_var(b.local.name, b.local.type, span));
+        try(.ok) self.prepared.put(self.gpa, b.local, true);
+        return .ok;
     };
 
     // ---- Expressions ----
 
     // Adds the steps for `node`, and returns its value.
-    const eval = fn(self: *Lowering, node: *const Node) Ref {
-        if self.has_ended { return .none; }
+    const eval = fn(self: *Lowering, node: *const Node) Result(Ref) {
+        if self.has_ended { return .ok(.none); }
         self.at = node.span;
-        const result = self.eval_inner(node);
-        if node.type == .noreturn { self.stop_here(node.span); }
-        return result;
+        const result = try(.ok) self.eval_inner(node);
+        if node.type == .noreturn { try(.ok) self.stop_here(node.span); }
+        return .ok(result);
     };
 
-    const eval_all = fn(self: *Lowering, nodes: []const *Node) []const Ref {
-        const refs = self.gpa.alloc(Ref, nodes.len);
-        for *ref, node in refs, nodes { ref.* = self.eval(node); }
-        return refs;
+    const eval_all = fn(self: *Lowering, nodes: []const *Node) Result([]const Ref) {
+        const refs = try(.ok) self.gpa.alloc(Ref, nodes.len);
+        for *ref, node in refs, nodes { ref.* = try(.ok) self.eval(node); }
+        return .ok(refs);
     };
 
-    const eval_inner = fn(self: *Lowering, node: *const Node) Ref {
+    const eval_inner = fn(self: *Lowering, node: *const Node) Result(Ref) {
         const span = node.span;
         const t = node.type;
         switch node.kind {
             .undefined_ => return self.emit(.undefined_, t, span),
-            .constant(found) => return switch found {
-                .undefined_ => self.emit(.undefined_, t, span),
+            .constant(found) => return .ok(switch found {
+                .undefined_ => try(.ok) self.emit(.undefined_, t, span),
                 .void => .none,
-                _ => self.constant(t, found),
-            },
+                _ => try(.ok) self.constant(t, found),
+            }),
             .index(i) => {
-                if i.base.type == .array { return self.load_from(self.find(node), t, span); }
-                const base = self.eval(i.base);
-                const index = self.eval(i.index);
-                self.check_index(base, i.base.type, index, i.index.span);
+                if i.base.type == .array { return self.load_from(try(.ok) self.find(node), t, span); }
+                const base = try(.ok) self.eval(i.base);
+                const index = try(.ok) self.eval(i.index);
+                try(.ok) self.check_index(base, i.base.type, index, i.index.span);
                 return self.emit(.item(.{ .base = base, .index = index }), t, span);
             },
-            .len(base) => return self.emit(.len(self.eval(base)), t, span),
-            .local(_) | .global(_) | .field(_) | .deref(_) => return self.load_from(self.find(node), t, span),
+            .len(base) => return self.emit(.len(try(.ok) self.eval(base)), t, span),
+            .local(_) | .global(_) | .field(_) | .deref(_) => return self.load_from(try(.ok) self.find(node), t, span),
             .address(operand) => return self.address_of(operand),
             // The type is the only difference.
             .to_const(operand) => return self.eval(operand),
-            .ptr(base) => return self.emit(.ptr(self.eval(base)), t, span),
+            .ptr(base) => return self.emit(.ptr(try(.ok) self.eval(base)), t, span),
             .ptr_cast(c) => {
-                const pointer = self.eval(c.operand);
-                if c.alignment != 1 { self.add(.check_aligned(.{ .pointer = pointer, .alignment = c.alignment }), span); }
+                const pointer = try(.ok) self.eval(c.operand);
+                if c.alignment != 1 { try(.ok) self.add(.check_aligned(.{ .pointer = pointer, .alignment = c.alignment }), span); }
                 return self.emit(.ptr_cast(pointer), t, span);
             },
             .array_to_slice(operand) => {
-                const base = self.eval(operand);
+                const base = try(.ok) self.eval(operand);
                 const .pointer(p) = operand.type else { @panic("expected a pointer to an array"); };
                 const .array(array) = p.child else { @panic("expected a pointer to an array"); };
-                return self.emit(.slice(.{ .base = base, .start = self.size(0), .end = self.size(array.len) }), t, span);
+                return self.emit(.slice(.{ .base = base, .start = try(.ok) self.size(0), .end = try(.ok) self.size(array.len) }), t, span);
             },
             .slice(s) => {
-                const base = self.eval(s.base);
-                const start = self.eval(s.start);
-                const end = if const .some(last) = s.end { self.eval(last) } else { self.emit(.len(base), self.usize_type, span) };
-                const len = if s.end == .none || s.base.type == .many_pointer { end } else { self.emit(.len(base), self.usize_type, span) };
-                self.add(.check_slice(.{ .start = start, .end = end, .len = len }), span);
+                const base = try(.ok) self.eval(s.base);
+                const start = try(.ok) self.eval(s.start);
+                const end = if const .some(last) = s.end { try(.ok) self.eval(last) } else { try(.ok) self.emit(.len(base), self.usize_type, span) };
+                const len = if s.end == .none || s.base.type == .many_pointer { end } else { try(.ok) self.emit(.len(base), self.usize_type, span) };
+                try(.ok) self.add(.check_slice(.{ .start = start, .end = end, .len = len }), span);
                 return self.emit(.slice(.{ .base = base, .start = start, .end = end }), t, span);
             },
             .aggregate(elements) => return self.make(node, elements),
             .variant(v) => {
-                const payload = self.eval(v.payload);
+                const payload = try(.ok) self.eval(v.payload);
                 return self.emit(.variant(.{ .index = v.index, .payload = payload }), t, span);
             },
-            .splat(operand) => return self.emit(.splat(self.eval(operand)), t, span),
-            .bits(b) => return self.take_bits(self.eval(b.base), b.base.type, b.index, span),
+            .splat(operand) => return self.emit(.splat(try(.ok) self.eval(operand)), t, span),
+            .bits(b) => return self.take_bits(try(.ok) self.eval(b.base), b.base.type, b.index, span),
             .with_bits(b) => {
                 const field = field_of(t, b.index);
                 const int = backing_of(t);
                 const .int(whole) = int else { @panic("it is stored as an integer"); };
-                const old = self.emit(.bit_cast(self.eval(b.base)), int, span);
-                const added = self.move_bits(self.eval(b.value), t, b.index, span);
-                const others = self.constant(int, .int(whole.wrap(~conversions.field_mask(field))));
-                const rest = self.math(.both, old, others, int, span);
-                return self.emit(.bit_cast(self.math(.either, rest, added, int, span)), t, span);
+                const old = try(.ok) self.emit(.bit_cast(try(.ok) self.eval(b.base)), int, span);
+                const added = try(.ok) self.move_bits(try(.ok) self.eval(b.value), t, b.index, span);
+                const others = try(.ok) self.constant(int, .int(whole.wrap(~conversions.field_mask(field))));
+                const rest = try(.ok) self.math(.both, old, others, int, span);
+                return self.emit(.bit_cast(try(.ok) self.math(.either, rest, added, int, span)), t, span);
             },
-            .tag(operand) => return switch self.find(operand) {
-                .at(at) => self.emit(.load_tag(at), t, span),
-                .value(whole) => self.emit(.tag(whole), t, span),
-            },
-            .widen(operand) => return self.emit(.widen(self.eval(operand)), t, span),
-            .cast(operand) => return self.emit(.cast(self.eval(operand)), t, span),
-            .truncate(operand) => return self.emit(.truncate(self.eval(operand)), t, span),
-            .bit_cast(operand) => return self.emit(.bit_cast(self.eval(operand)), t, span),
+            .tag(operand) => return .ok(switch try(.ok) self.find(operand) {
+                .at(at) => try(.ok) self.emit(.load_tag(at), t, span),
+                .value(whole) => try(.ok) self.emit(.tag(whole), t, span),
+            }),
+            .widen(operand) => return self.emit(.widen(try(.ok) self.eval(operand)), t, span),
+            .cast(operand) => return self.emit(.cast(try(.ok) self.eval(operand)), t, span),
+            .truncate(operand) => return self.emit(.truncate(try(.ok) self.eval(operand)), t, span),
+            .bit_cast(operand) => return self.emit(.bit_cast(try(.ok) self.eval(operand)), t, span),
             .negate(operand) => {
-                const positive = self.eval(operand);
+                const positive = try(.ok) self.eval(operand);
                 if t == .float { return self.emit(.negate(positive), t, span); }
-                return self.math(.sub, self.constant(t, .int(.zero)), positive, t, span);
+                return self.math(.sub, try(.ok) self.constant(t, .int(.zero)), positive, t, span);
             },
-            .not(operand) => return self.emit(.not(self.eval(operand)), t, span),
-            .bit_not(operand) => return self.emit(.bit_not(self.eval(operand)), t, span),
+            .not(operand) => return self.emit(.not(try(.ok) self.eval(operand)), t, span),
+            .bit_not(operand) => return self.emit(.bit_not(try(.ok) self.eval(operand)), t, span),
             .arithmetic(binary) => {
-                const left = self.eval(binary.left);
-                return self.math(math_of(binary.op), left, self.eval(binary.right), t, span);
+                const left = try(.ok) self.eval(binary.left);
+                return self.math(math_of(binary.op), left, try(.ok) self.eval(binary.right), t, span);
             },
             .compare(binary) => {
-                const left = self.eval(binary.left);
-                return self.compare(compare_of(binary.op), left, self.eval(binary.right), span);
+                const left = try(.ok) self.eval(binary.left);
+                return self.compare(compare_of(binary.op), left, try(.ok) self.eval(binary.right), span);
             },
             .logical(binary) => return self.logical(binary, span),
             .call(call) => {
-                const args = self.list(self.eval_all(call.args));
-                const result = self.emit(.call(.{ .function = call.function, .args = args }), t, span);
-                return if call.function.extern_name == .none { result } else { self.from_c(result, t, span) };
+                const args = try(.ok) self.list(try(.ok) self.eval_all(call.args));
+                const result = try(.ok) self.emit(.call(.{ .function = call.function, .args = args }), t, span);
+                return .ok(if call.function.extern_name == .none { result } else { try(.ok) self.from_c(result, t, span) });
             },
             .call_value(call) => {
-                const callee = self.eval(call.callee);
-                const args = self.list(self.eval_all(call.args));
+                const callee = try(.ok) self.eval(call.callee);
+                const args = try(.ok) self.list(try(.ok) self.eval_all(call.args));
                 // It could be a function in C.
-                return self.from_c(self.emit(.call_value(.{ .callee = callee, .args = args }), t, span), t, span);
+                return self.from_c(try(.ok) self.emit(.call_value(.{ .callee = callee, .args = args }), t, span), t, span);
             },
             .panic(operand) => {
-                self.finish(.panic(self.eval(operand)), span);
-                return .none;
+                try(.ok) self.finish(.panic(try(.ok) self.eval(operand)), span);
+                return .ok(.none);
             },
             .unexpected(call) => {
-                self.add(.unexpected, span);
+                try(.ok) self.add(.unexpected, span);
                 return self.eval(call);
             },
             .if_(branches) => return self.eval_if(node, branches),
             .block(block) => return self.eval_block(node, block),
             .switch_(switch_) => return self.eval_switch(node, switch_),
             .loop(loop) => {
-                self.run_loop(loop, span);
-                return .none;
+                try(.ok) self.run_loop(loop, span);
+                return .ok(.none);
             },
             .matches(_) => @panic("a pattern is only used as a condition"),
             .concat(sides) => {
-                const left = self.eval(sides.left);
-                return self.emit(.concat(.{ .left = left, .right = self.eval(sides.right) }), t, span);
+                const left = try(.ok) self.eval(sides.left);
+                return self.emit(.concat(.{ .left = left, .right = try(.ok) self.eval(sides.right) }), t, span);
             },
-            .box(operand) => return self.emit(.box(self.eval(operand)), t, span),
+            .box(operand) => return self.emit(.box(try(.ok) self.eval(operand)), t, span),
             .make_type(source) => {
-                return self.emit(.make_type(.{ .kind = source.kind, .tag = source.tag, .fields = self.eval(source.fields) }), t, span);
+                return self.emit(.make_type(.{ .kind = source.kind, .tag = source.tag, .fields = try(.ok) self.eval(source.fields) }), t, span);
             },
             .compile_error(operand) => {
-                self.finish(.compile_error(self.eval(operand)), span);
-                return .none;
+                try(.ok) self.finish(.compile_error(try(.ok) self.eval(operand)), span);
+                return .ok(.none);
             },
         }
     };
 
     // The same bits as another type.
-    const bit_cast = fn(self: *Lowering, given: Ref, to: Type, span: ast.Span) Ref {
-        if self.has_ended || self.type_of(given).eql(to) { return given; }
+    const bit_cast = fn(self: *Lowering, given: Ref, to: Type, span: ast.Span) Result(Ref) {
+        if self.has_ended || self.type_of(given).eql(to) { return .ok(given); }
         return self.emit(.bit_cast(given), to, span);
     };
 
     // The parts run in the order they are written, but are kept in the order of the type.
-    const make = fn(self: *Lowering, node: *const Node, elements: []const Node.Element) Ref {
-        const parts = self.gpa.alloc(Ref, elements.len);
+    const make = fn(self: *Lowering, node: *const Node, elements: []const Node.Element) Result(Ref) {
+        const parts = try(.ok) self.gpa.alloc(Ref, elements.len);
         for element in elements {
-            const part = self.eval(element.value);
+            const part = try(.ok) self.eval(element.value);
             // From here on, some could be missing.
-            if self.has_ended { return .none; }
+            if self.has_ended { return .ok(.none); }
             parts[element.index] = part;
         }
-        const .some(int) = node.type.backing() else { return self.emit(.make(self.list(parts)), node.type, node.span); };
-        var whole = self.constant(int, .int(.zero));
+        const .some(int) = node.type.backing() else { return self.emit(.make(try(.ok) self.list(parts)), node.type, node.span); };
+        var whole = try(.ok) self.constant(int, .int(.zero));
         for part, i in parts, 0.. {
-            const moved = self.move_bits(part, node.type, @cast(u32, i), node.span);
-            whole = if i == 0 { moved } else { self.math(.either, whole, moved, int, node.span) };
+            const moved = try(.ok) self.move_bits(part, node.type, @cast(u32, i), node.span);
+            whole = if i == 0 { moved } else { try(.ok) self.math(.either, whole, moved, int, node.span) };
         }
         return self.bit_cast(whole, node.type, node.span);
     };
 
     // The field of a packed struct, which is some of the bits of a number.
-    const take_bits = fn(self: *Lowering, whole: Ref, t: Type, index: u32, span: ast.Span) Ref {
+    const take_bits = fn(self: *Lowering, whole: Ref, t: Type, index: u32, span: ast.Span) Result(Ref) {
         const field = field_of(t, index);
         const int = backing_of(t);
-        var bits = self.bit_cast(whole, int, span);
-        if field.bit > 0 { bits = self.math(.shift_right, bits, self.constant(Type.u32_, .int(.of(field.bit))), int, span); }
+        var bits = try(.ok) self.bit_cast(whole, int, span);
+        if field.bit > 0 { bits = try(.ok) self.math(.shift_right, bits, try(.ok) self.constant(Type.u32_, .int(.of(field.bit))), int, span); }
         if field.type == .bool {
-            const lowest = self.math(.both, bits, self.constant(int, .int(.of(1))), int, span);
-            return self.compare(.not_equal, lowest, self.constant(int, .int(.zero)), span);
+            const lowest = try(.ok) self.math(.both, bits, try(.ok) self.constant(int, .int(.of(1))), int, span);
+            return self.compare(.not_equal, lowest, try(.ok) self.constant(int, .int(.zero)), span);
         }
         const own = unsigned(bit_count(field.type));
-        if bit_count(field.type) < bit_count(int) { bits = self.emit(.truncate(bits), own, span); }
+        if bit_count(field.type) < bit_count(int) { bits = try(.ok) self.emit(.truncate(bits), own, span); }
         if const .some(container) = field.type.enum_container() {
             // The bits may be of no variant.
-            return self.emit(.cast(self.bit_cast(bits, .int(container.tag), span)), field.type, span);
+            return self.emit(.cast(try(.ok) self.bit_cast(bits, .int(container.tag), span)), field.type, span);
         }
         return self.bit_cast(bits, field.type, span);
     };
 
     // The value of such a field, moved to where it belongs.
-    const move_bits = fn(self: *Lowering, given: Ref, t: Type, index: u32, span: ast.Span) Ref {
+    const move_bits = fn(self: *Lowering, given: Ref, t: Type, index: u32, span: ast.Span) Result(Ref) {
         const field = field_of(t, index);
         const int = backing_of(t);
         const count = bit_count(field.type);
         var bits = given;
         if field.type != .bool {
-            if const .some(container) = field.type.enum_container() { bits = self.emit(.cast(bits), .int(container.tag), span); }
+            if const .some(container) = field.type.enum_container() { bits = try(.ok) self.emit(.cast(bits), .int(container.tag), span); }
             // Without a sign first, since that would fill the rest.
-            bits = self.bit_cast(bits, unsigned(count), span);
+            bits = try(.ok) self.bit_cast(bits, unsigned(count), span);
         }
-        bits = if count < bit_count(int) { self.emit(.widen(bits), int, span) } else { self.bit_cast(bits, int, span) };
-        if field.bit == 0 { return bits; }
-        return self.math(.shift_left, bits, self.constant(Type.u32_, .int(.of(field.bit))), int, span);
+        bits = if count < bit_count(int) { try(.ok) self.emit(.widen(bits), int, span) } else { try(.ok) self.bit_cast(bits, int, span) };
+        if field.bit == 0 { return .ok(bits); }
+        return self.math(.shift_left, bits, try(.ok) self.constant(Type.u32_, .int(.of(field.bit))), int, span);
     };
 
-    const from_c = fn(self: *Lowering, result: Ref, t: Type, span: ast.Span) Ref {
-        if has_enum(t) { self.add(.check_enum(result), span); }
-        return result;
+    const from_c = fn(self: *Lowering, result: Ref, t: Type, span: ast.Span) Result(Ref) {
+        if has_enum(t) { try(.ok) self.add(.check_enum(result), span); }
+        return .ok(result);
     };
 
-    const logical = fn(self: *Lowering, binary: Node.Binary, span: ast.Span) Ref {
+    const logical = fn(self: *Lowering, binary: Node.Binary, span: ast.Span) Result(Ref) {
         const is_or = binary.op == .pipe_pipe;
-        const left = self.eval(binary.left);
-        const result = self.new_var("", .bool, span);
-        var branches = self.begin_if(left, span);
+        const left = try(.ok) self.eval(binary.left);
+        const result = try(.ok) self.new_var("", .bool, span);
+        var branches = try(.ok) self.begin_if(left, span);
         // A constant for the side without `right`, instead of `left`, so that `cc -O1` sees
         // which way the program goes after this.
-        self.store(result, if is_or { self.constant(.bool, .bool(true)) } else { self.eval(binary.right) }, span);
-        self.begin_else(&branches, span);
-        self.store(result, if is_or { self.eval(binary.right) } else { self.constant(.bool, .bool(false)) }, span);
+        try(.ok) self.store(result, if is_or { try(.ok) self.constant(.bool, .bool(true)) } else { try(.ok) self.eval(binary.right) }, span);
+        try(.ok) self.begin_else(&branches, span);
+        try(.ok) self.store(result, if is_or { try(.ok) self.eval(binary.right) } else { try(.ok) self.constant(.bool, .bool(false)) }, span);
         self.end_if(branches);
         return self.emit(.load(result), .bool, span);
     };
 
     // Where the value of something with several ends goes, if it has one.
-    const new_result = fn(self: *Lowering, node: *const Node) ?Ref {
-        return if node.type == .void || node.type == .noreturn { .none } else { .some(self.new_var("", node.type, node.span)) };
+    const new_result = fn(self: *Lowering, node: *const Node) Result(?Ref) {
+        return .ok(if node.type == .void || node.type == .noreturn { .none } else { .some(try(.ok) self.new_var("", node.type, node.span)) });
     };
 
-    const store_result = fn(self: *Lowering, result: ?Ref, node: *const Node) void {
-        const found = self.eval(node);
-        if const .some(at) = result { self.store(at, found, node.span); }
+    const store_result = fn(self: *Lowering, result: ?Ref, node: *const Node) Result(void) {
+        const found = try(.ok) self.eval(node);
+        if const .some(at) = result { try(.ok) self.store(at, found, node.span); }
+        return .ok;
     };
 
-    const load_result = fn(self: *Lowering, result: ?Ref, node: *const Node) Ref {
-        return if const .some(at) = result { self.emit(.load(at), node.type, node.span) } else { .none };
+    const load_result = fn(self: *Lowering, result: ?Ref, node: *const Node) Result(Ref) {
+        return .ok(if const .some(at) = result { try(.ok) self.emit(.load(at), node.type, node.span) } else { .none });
     };
 
-    const eval_if = fn(self: *Lowering, node: *const Node, source: Node.If) Ref {
-        const result = self.new_result(node);
-        var branches = self.begin_condition(source.condition);
-        self.store_result(result, source.then);
-        self.begin_else(&branches, node.span);
-        if const .some(else_) = source.else_ { self.store_result(result, else_); }
+    const eval_if = fn(self: *Lowering, node: *const Node, source: Node.If) Result(Ref) {
+        const result = try(.ok) self.new_result(node);
+        var branches = try(.ok) self.begin_condition(source.condition);
+        try(.ok) self.store_result(result, source.then);
+        try(.ok) self.begin_else(&branches, node.span);
+        if const .some(else_) = source.else_ { try(.ok) self.store_result(result, else_); }
         self.end_if(branches);
         return self.load_result(result, node);
     };
 
     // ---- Blocks and `defer` ----
 
-    const eval_block = fn(self: *Lowering, node: *const Node, block: *const typed.Block) Ref {
+    const eval_block = fn(self: *Lowering, node: *const Node, block: *const typed.Block) Result(Ref) {
         const first = self.defers.items.len;
         defer self.defers.items.len = first;
         if !block.has_break {
-            for s in block.statements { self.run_statement(s); }
-            const last: Ref = if const .some(found) = block.value { self.eval(found) } else { .none };
-            self.run_defers(first, .none, node.span);
-            return last;
+            for s in block.statements { try(.ok) self.run_statement(s); }
+            const last: Ref = if const .some(found) = block.value { try(.ok) self.eval(found) } else { .none };
+            try(.ok) self.run_defers(first, .none, node.span);
+            return .ok(last);
         }
-        const result = self.new_result(node);
-        const step = self.open(.block(Lowering.nothing), node.span);
-        self.targets.put(self.gpa, block.id, .{ .step = step, .first_defer = first, .result = result });
-        for s in block.statements { self.run_statement(s); }
-        if const .some(found) = block.value { self.store_result(result, found); }
-        self.run_defers(first, .none, node.span);
+        const result = try(.ok) self.new_result(node);
+        const step = try(.ok) self.open(.block(Lowering.nothing), node.span);
+        try(.ok) self.targets.put(self.gpa, block.id, .{ .step = step, .first_defer = first, .result = result });
+        for s in block.statements { try(.ok) self.run_statement(s); }
+        if const .some(found) = block.value { try(.ok) self.store_result(result, found); }
+        try(.ok) self.run_defers(first, .none, node.span);
         self.close(step);
         return self.load_result(result, node);
     };
@@ -862,21 +867,22 @@ const Lowering = struct {
 
     // Adds the code of every `defer` from `first` on, the last one first. `returned` is what
     // the function returns, if that is why.
-    const run_defers = fn(self: *Lowering, first: usize, returned: ?Returned, span: ast.Span) void {
+    const run_defers = fn(self: *Lowering, first: usize, returned: ?Returned, span: ast.Span) Result(void) {
         var i = self.defers.items.len;
         while i > first {
             i -= 1;
             const deferred = self.defers.items[i];
             const .some(pattern) = deferred.pattern else {
-                _ = self.eval(deferred.body);
+                _ = try(.ok) self.eval(deferred.body);
                 continue;
             };
             const .some(found) = returned else { continue; };
-            var branches = self.begin_match(pattern, .value(found.value), found.type, span);
-            _ = self.eval(deferred.body);
-            self.begin_else(&branches, span);
+            var branches = try(.ok) self.begin_match(pattern, .value(found.value), found.type, span);
+            _ = try(.ok) self.eval(deferred.body);
+            try(.ok) self.begin_else(&branches, span);
             self.end_if(branches);
         }
+        return .ok;
     };
 
     // None if that is outside of the code that runs while compiling.
@@ -885,200 +891,206 @@ const Lowering = struct {
         return self.targets.get(id);
     };
 
-    const leave_expression = fn(self: *Lowering) void {
+    const leave_expression = fn(self: *Lowering) Result(void) {
         const .some(body) = self.function.body else { @panic("this is what runs"); };
-        self.finish(.mistake("this runs while compiling, so it can't leave the code around it"), body.span);
+        return self.finish(.mistake("this runs while compiling, so it can't leave the code around it"), body.span);
     };
 
     // ---- `switch` ----
 
-    const eval_switch = fn(self: *Lowering, node: *const Node, source: *const typed.Switch) Ref {
+    const eval_switch = fn(self: *Lowering, node: *const Node, source: *const typed.Switch) Result(Ref) {
         const span = node.span;
         const t = source.operand.type;
         var place: Place = .value(.none);
         if source.has_continue {
-            const at = self.new_var("", t, span);
-            self.store(at, self.eval(source.operand), span);
+            const at = try(.ok) self.new_var("", t, span);
+            try(.ok) self.store(at, try(.ok) self.eval(source.operand), span);
             place = .at(at);
         } else {
             var pattern: Pattern = .any;
             for arm in source.arms {
                 if const .some(b) = arm.pattern.name() { if b.by_pointer { pattern = arm.pattern; } }
             }
-            place = self.find_for(source.operand, pattern);
+            place = try(.ok) self.find_for(source.operand, pattern);
         }
-        if self.has_ended { return .none; }
+        if self.has_ended { return .ok(.none); }
 
-        const result = self.new_result(node);
-        const is_flat_one = self.can_switch(source.arms, t);
+        const result = try(.ok) self.new_result(node);
+        const is_flat_one = try(.ok) self.can_switch(source.arms, t);
         if is_flat_one && !source.has_continue && !source.has_break {
-            self.flat_switch(source, place, result, span);
+            try(.ok) self.flat_switch(source, place, result, span);
             return self.load_result(result, node);
         }
         // `continue` runs a loop again, and `break` leaves whichever of these it is.
-        const step = self.open(if source.has_continue { .loop(Lowering.nothing) } else { .block(Lowering.nothing) }, span);
+        const step = try(.ok) self.open(if source.has_continue { .loop(Lowering.nothing) } else { .block(Lowering.nothing) }, span);
         const operand: ?Ref = if const .at(at) = place { .some(at) } else { .none };
         const target: Target = .{ .step = step, .first_defer = self.defers.items.len, .result = result, .operand = operand };
-        self.targets.put(self.gpa, source.id, target);
+        try(.ok) self.targets.put(self.gpa, source.id, target);
         if is_flat_one {
-            self.flat_switch(source, place, result, span);
+            try(.ok) self.flat_switch(source, place, result, span);
         } else {
             for arm in source.arms {
-                var branches = self.begin_match(arm.pattern, place, t, source.operand.span);
-                self.store_result(result, arm.body);
-                self.leave(step, arm.body.span);
-                self.begin_else(&branches, span);
+                var branches = try(.ok) self.begin_match(arm.pattern, place, t, source.operand.span);
+                try(.ok) self.store_result(result, arm.body);
+                try(.ok) self.leave(step, arm.body.span);
+                try(.ok) self.begin_else(&branches, span);
                 self.end_if(branches);
             }
             // One of them always matches.
-            self.stop_here(span);
+            try(.ok) self.stop_here(span);
         }
         self.close(step);
         return self.load_result(result, node);
     };
 
     // Whether the arms only look at one number or variant, and never at the same one.
-    const can_switch = fn(self: *Lowering, arms: []const typed.Switch.Arm, t: Type) bool {
+    const can_switch = fn(self: *Lowering, arms: []const typed.Switch.Arm, t: Type) Result(bool) {
         var seen: ArrayList(Pattern) = .empty;
         for arm in arms {
             if always_matches(arm.pattern) { break; }
-            if !is_flat(arm.pattern) || arm.pattern == .any_of && arm.pattern.name() != .none { return false; }
+            if !is_flat(arm.pattern) || arm.pattern == .any_of && arm.pattern.name() != .none { return .ok(false); }
             const parts: []const Pattern = if const .any_of(patterns) = arm.pattern { patterns } else { &.{arm.pattern} };
             for part in parts {
-                for other in seen.items { if overlap(part, other) { return false; } }
-                seen.append(self.gpa, part);
+                for other in seen.items { if overlap(part, other) { return .ok(false); } }
+                try(.ok) seen.append(self.gpa, part);
             }
         }
-        return seen.items.len > 0;
+        return .ok(seen.items.len > 0);
     };
 
-    const flat_switch = fn(self: *Lowering, source: *const typed.Switch, place: Place, result: ?Ref, span: ast.Span) void {
+    const flat_switch = fn(self: *Lowering, source: *const typed.Switch, place: Place, result: ?Ref, span: ast.Span) Result(void) {
         const t = source.operand.type;
-        const subject = self.tested(place, t, source.operand.span);
-        const step = self.open(.switch_(.{ .value = subject, .arms = Lowering.nothing }), span);
+        const subject = try(.ok) self.tested(place, t, source.operand.span);
+        const step = try(.ok) self.open(.switch_(.{ .value = subject, .arms = Lowering.nothing }), span);
         var arms: ArrayList(ir.Arm) = .empty;
         var goes_on = false;
         for arm in source.arms {
             const first_case = @cast(u32, self.cases.items.len);
-            if !always_matches(arm.pattern) { self.add_cases(arm.pattern, self.type_of(subject)); }
+            if !always_matches(arm.pattern) { try(.ok) self.add_cases(arm.pattern, self.type_of(subject)); }
             const cases: Part = .{ .start = first_case, .end = @cast(u32, self.cases.items.len) };
             const start = self.next();
-            self.bind_names(arm.pattern, place, t, arm.body.span);
-            self.store_result(result, arm.body);
+            try(.ok) self.bind_names(arm.pattern, place, t, arm.body.span);
+            try(.ok) self.store_result(result, arm.body);
             if !self.has_ended { goes_on = true; }
             self.has_ended = false;
-            arms.append(self.gpa, .{ .cases = cases, .body = .{ .start = start, .end = self.next() } });
+            try(.ok) arms.append(self.gpa, .{ .cases = cases, .body = .{ .start = start, .end = self.next() } });
             if cases.start == cases.end { break; }
         }
         const first_arm = @cast(u32, self.arms.items.len);
-        self.arms.append_slice(self.gpa, arms.items);
+        try(.ok) self.arms.append_slice(self.gpa, arms.items);
         const opened = &self.steps.items[step];
         opened.kind = .switch_(.{ .value = subject, .arms = .{ .start = first_arm, .end = @cast(u32, self.arms.items.len) } });
         self.has_ended = !goes_on;
         if self.has_ended { opened.type = .noreturn; }
+        return .ok;
     };
 
-    const add_cases = fn(self: *Lowering, pattern: Pattern, t: Type) void {
+    const add_cases = fn(self: *Lowering, pattern: Pattern, t: Type) Result(void) {
         const range: ir.Case = switch pattern {
             .any_of(patterns) => {
-                for one in patterns { self.add_cases(one, t); }
-                return;
+                for one in patterns { try(.ok) self.add_cases(one, t); }
+                return .ok;
             },
-            .range(range) => .{ .first = self.constant(t, .int(range.first)), .last = self.constant(t, .int(range.last)) },
+            .range(range) => .{ .first = try(.ok) self.constant(t, .int(range.first)), .last = try(.ok) self.constant(t, .int(range.last)) },
             .variant(v) => {
-                const one = self.variant_of(t, v.index);
+                const one = try(.ok) self.variant_of(t, v.index);
                 .{ .first = one, .last = one }
             },
             .bool(b) => {
-                const one = self.constant(t, .bool(b));
+                const one = try(.ok) self.constant(t, .bool(b));
                 .{ .first = one, .last = one }
             },
             .type(wanted) => {
-                const one = self.constant(t, .type(wanted));
+                const one = try(.ok) self.constant(t, .type(wanted));
                 .{ .first = one, .last = one }
             },
             .any | .bind(_) => @panic("this isn't a case"),
         };
-        self.cases.append(self.gpa, range);
+        try(.ok) self.cases.append(self.gpa, range);
+        return .ok;
     };
 
     // ---- Loops ----
 
-    const run_loop = fn(self: *Lowering, loop: *const typed.Loop, span: ast.Span) void {
+    const run_loop = fn(self: *Lowering, loop: *const typed.Loop, span: ast.Span) Result(void) {
         const .some(body) = loop.body else { @panic("this loop wasn't checked"); };
         switch loop.kind {
             .while_(condition) => {
-                const step = self.open(.loop(Lowering.nothing), span);
-                self.targets.put(self.gpa, loop.id, .{ .step = step, .first_defer = self.defers.items.len });
-                var branches = self.begin_condition(condition);
-                _ = self.eval(body);
-                self.finish(.repeat(step), span);
-                self.begin_else(&branches, span);
+                const step = try(.ok) self.open(.loop(Lowering.nothing), span);
+                try(.ok) self.targets.put(self.gpa, loop.id, .{ .step = step, .first_defer = self.defers.items.len });
+                var branches = try(.ok) self.begin_condition(condition);
+                _ = try(.ok) self.eval(body);
+                try(.ok) self.finish(.repeat(step), span);
+                try(.ok) self.begin_else(&branches, span);
                 self.end_if(branches);
                 self.close(step);
             },
-            .for_(inputs) => self.run_for(loop.id, inputs, body, span),
+            .for_(inputs) => try(.ok) self.run_for(loop.id, inputs, body, span),
         }
+        return .ok;
     };
 
-    const run_for = fn(self: *Lowering, id: u32, inputs: []const typed.Loop.Input, body: *const Node, span: ast.Span) void {
+    const run_for = fn(self: *Lowering, id: u32, inputs: []const typed.Loop.Input, body: *const Node, span: ast.Span) Result(void) {
         // The slice, or the first number.
-        const starts = self.gpa.alloc(Ref, inputs.len);
+        const starts = try(.ok) self.gpa.alloc(Ref, inputs.len);
         var length: ?Ref = .none;
         for input, *start in inputs, starts {
             const this_length = switch input.items {
                 .slice(items) => {
-                    start.* = self.eval(items.slice);
-                    self.emit(.len(start.*), self.usize_type, span)
+                    start.* = try(.ok) self.eval(items.slice);
+                    try(.ok) self.emit(.len(start.*), self.usize_type, span)
                 },
                 .range(range) => {
-                    start.* = self.eval(range.start);
+                    start.* = try(.ok) self.eval(range.start);
                     const .some(end_node) = range.end else { continue; };
-                    const end = self.eval(end_node);
-                    if range.is_inclusive { self.inclusive_length(start.*, end, range.start.span) } else { self.range_length(start.*, end, range.start.type, range.start.span) }
+                    const end = try(.ok) self.eval(end_node);
+                    try(.ok) if range.is_inclusive { self.inclusive_length(start.*, end, range.start.span) } else {
+                        self.range_length(start.*, end, range.start.type, range.start.span)
+                    }
                 },
             };
             const .some(wanted) = length else {
                 length = .some(this_length);
                 continue;
             };
-            const differ = self.compare(.not_equal, wanted, this_length, body.span);
-            self.panic_if(differ, "the inputs of this loop have different lengths", body.span);
+            const differ = try(.ok) self.compare(.not_equal, wanted, this_length, body.span);
+            try(.ok) self.panic_if(differ, "the inputs of this loop have different lengths", body.span);
         }
         const .some(count) = length else { @panic("one of the inputs has an end"); };
         for input, start in inputs, starts {
             const .range(range) = input.items else { continue; };
-            if range.end == .none { self.check_open_range(start, count, range.start.span); }
+            if range.end == .none { try(.ok) self.check_open_range(start, count, range.start.span); }
         }
 
-        const counter = self.new_var("", self.usize_type, span);
-        self.store(counter, self.size(0), span);
-        const step = self.open(.loop(Lowering.nothing), span);
-        self.targets.put(self.gpa, id, .{ .step = step, .first_defer = self.defers.items.len });
-        const index = self.emit(.load(counter), self.usize_type, span);
-        var branches = self.begin_if(self.compare(.less, index, count, span), span);
+        const counter = try(.ok) self.new_var("", self.usize_type, span);
+        try(.ok) self.store(counter, try(.ok) self.size(0), span);
+        const step = try(.ok) self.open(.loop(Lowering.nothing), span);
+        try(.ok) self.targets.put(self.gpa, id, .{ .step = step, .first_defer = self.defers.items.len });
+        const index = try(.ok) self.emit(.load(counter), self.usize_type, span);
+        var branches = try(.ok) self.begin_if(try(.ok) self.compare(.less, index, count, span), span);
         // This comes first, so that `continue` only has to go back to the start.
-        self.store(counter, self.math(.add_wrap, index, self.size(1), self.usize_type, span), span);
+        try(.ok) self.store(counter, try(.ok) self.math(.add_wrap, index, try(.ok) self.size(1), self.usize_type, span), span);
         for input, start in inputs, starts {
             const t = input.local.type;
             const item = switch input.items {
                 .slice(items) => if items.by_pointer {
-                    self.emit(.item_at(.{ .base = start, .index = index }), t, span)
+                    try(.ok) self.emit(.item_at(.{ .base = start, .index = index }), t, span)
                 } else {
-                    self.emit(.item(.{ .base = start, .index = index }), t, span)
+                    try(.ok) self.emit(.item(.{ .base = start, .index = index }), t, span)
                 },
                 .range(_) => {
-                    const offset = self.resize(index, t, span);
-                    if self.is_zero(start) { offset } else { self.math(.add_wrap, start, offset, t, span) }
+                    const offset = try(.ok) self.resize(index, t, span);
+                    if self.is_zero(start) { offset } else { try(.ok) self.math(.add_wrap, start, offset, t, span) }
                 },
             };
-            self.bind(input.local, item, span);
+            try(.ok) self.bind(input.local, item, span);
         }
-        _ = self.eval(body);
-        self.finish(.repeat(step), span);
-        self.begin_else(&branches, span);
+        _ = try(.ok) self.eval(body);
+        try(.ok) self.finish(.repeat(step), span);
+        try(.ok) self.begin_else(&branches, span);
         self.end_if(branches);
         self.close(step);
+        return .ok;
     };
 
     const is_zero = fn(self: *const Lowering, ref: Ref) bool {
@@ -1086,166 +1098,169 @@ const Lowering = struct {
     };
 
     // Stops the program if there are fewer than `count` numbers from `start` on.
-    const check_open_range = fn(self: *Lowering, start: Ref, count: Ref, span: ast.Span) void {
-        if self.has_ended { return; }
+    const check_open_range = fn(self: *Lowering, start: Ref, count: Ref, span: ast.Span) Result(void) {
+        if self.has_ended { return .ok; }
         const t = self.type_of(start);
         const .int(int) = t else { @panic("a range has whole numbers"); };
         const has_size = bit_count(t) >= bit_count(self.usize_type) && !int.is_signed;
-        if has_size && self.is_zero(start) { return; }
+        if has_size && self.is_zero(start) { return .ok; }
         const own = unsigned(bit_count(t));
-        const distance = self.math(.sub_wrap, self.constant(t, .int(int.max())), start, t, span);
+        const distance = try(.ok) self.math(.sub_wrap, try(.ok) self.constant(t, .int(int.max())), start, t, span);
         // Without the first one.
-        const others = self.emit(.bit_cast(distance), own, span);
+        const others = try(.ok) self.emit(.bit_cast(distance), own, span);
         const larger = if bit_count(own) > bit_count(self.usize_type) { own } else { self.usize_type };
-        const most = self.resize(others, larger, span);
-        const wanted = self.resize(count, larger, span);
-        var branches = self.begin_if(self.compare(.greater, wanted, most, span), span);
-        const last = self.math(.sub_wrap, wanted, self.constant(larger, .int(.of(1))), larger, span);
-        self.panic_if(self.compare(.not_equal, last, most, span), "the numbers of this range get too large for their type", span);
-        self.begin_else(&branches, span);
+        const most = try(.ok) self.resize(others, larger, span);
+        const wanted = try(.ok) self.resize(count, larger, span);
+        var branches = try(.ok) self.begin_if(try(.ok) self.compare(.greater, wanted, most, span), span);
+        const last = try(.ok) self.math(.sub_wrap, wanted, try(.ok) self.constant(larger, .int(.of(1))), larger, span);
+        try(.ok) self.panic_if(try(.ok) self.compare(.not_equal, last, most, span), "the numbers of this range get too large for their type", span);
+        try(.ok) self.begin_else(&branches, span);
         self.end_if(branches);
+        return .ok;
     };
 
     // How many numbers there are from `start` up to `end`.
-    const range_length = fn(self: *Lowering, start: Ref, end: Ref, t: Type, span: ast.Span) Ref {
-        self.panic_if(self.compare(.greater, start, end, span), "this range ends before it starts", span);
+    const range_length = fn(self: *Lowering, start: Ref, end: Ref, t: Type, span: ast.Span) Result(Ref) {
+        try(.ok) self.panic_if(try(.ok) self.compare(.greater, start, end, span), "this range ends before it starts", span);
         const own = unsigned(bit_count(t));
         // Of numbers with a sign, this can be too large for their type.
-        const first = self.emit(.bit_cast(start), own, span);
-        const distance = self.math(.sub_wrap, self.emit(.bit_cast(end), own, span), first, own, span);
+        const first = try(.ok) self.emit(.bit_cast(start), own, span);
+        const distance = try(.ok) self.math(.sub_wrap, try(.ok) self.emit(.bit_cast(end), own, span), first, own, span);
         const .int(index) = self.usize_type else { @panic("a size is a whole number"); };
         if bit_count(t) > index.bits {
-            const most = self.constant(own, .int(index.max()));
-            self.panic_if(self.compare(.greater, distance, most, span), "this range is too long", span);
+            const most = try(.ok) self.constant(own, .int(index.max()));
+            try(.ok) self.panic_if(try(.ok) self.compare(.greater, distance, most, span), "this range is too long", span);
         }
         return self.resize(distance, self.usize_type, span);
     };
 
     // The same for `start..=last`. It has none if `last` is right before `start`, as in
     // `1..=count` where the count is 0.
-    const inclusive_length = fn(self: *Lowering, start: Ref, last: Ref, span: ast.Span) Ref {
+    const inclusive_length = fn(self: *Lowering, start: Ref, last: Ref, span: ast.Span) Result(Ref) {
         const t = self.type_of(start);
-        const length = self.new_var("", self.usize_type, span);
-        self.store(length, self.size(0), span);
-        var branches = self.begin_if(self.compare(.greater, start, last, span), span);
-        const one = self.constant(t, .int(.of(1)));
-        const before = self.math(.sub_wrap, start, one, t, span);
-        self.panic_if(self.compare(.not_equal, before, last, span), "this range ends before it starts", span);
-        self.begin_else(&branches, span);
-        const all_but_one = self.range_length(start, last, t, span);
+        const length = try(.ok) self.new_var("", self.usize_type, span);
+        try(.ok) self.store(length, try(.ok) self.size(0), span);
+        var branches = try(.ok) self.begin_if(try(.ok) self.compare(.greater, start, last, span), span);
+        const one = try(.ok) self.constant(t, .int(.of(1)));
+        const before = try(.ok) self.math(.sub_wrap, start, one, t, span);
+        try(.ok) self.panic_if(try(.ok) self.compare(.not_equal, before, last, span), "this range ends before it starts", span);
+        try(.ok) self.begin_else(&branches, span);
+        const all_but_one = try(.ok) self.range_length(start, last, t, span);
         // All the numbers of a 64-bit type are one too many to count.
         const .int(index) = self.usize_type else { @panic("a size is a whole number"); };
         if bit_count(t) >= index.bits {
-            const most = self.constant(self.usize_type, .int(index.max()));
-            self.panic_if(self.compare(.equal, all_but_one, most, span), "this range is too long", span);
+            const most = try(.ok) self.constant(self.usize_type, .int(index.max()));
+            try(.ok) self.panic_if(try(.ok) self.compare(.equal, all_but_one, most, span), "this range is too long", span);
         }
-        self.store(length, self.math(.add_wrap, all_but_one, self.size(1), self.usize_type, span), span);
+        try(.ok) self.store(length, try(.ok) self.math(.add_wrap, all_but_one, try(.ok) self.size(1), self.usize_type, span), span);
         self.end_if(branches);
         return self.emit(.load(length), self.usize_type, span);
     };
 
     // The same number as another integer type, or its lowest bits.
-    const resize = fn(self: *Lowering, number: Ref, to: Type, span: ast.Span) Ref {
-        if self.has_ended { return .none; }
+    const resize = fn(self: *Lowering, number: Ref, to: Type, span: ast.Span) Result(Ref) {
+        if self.has_ended { return .ok(.none); }
         const from = self.type_of(number);
-        if from.eql(to) { return number; }
+        if from.eql(to) { return .ok(number); }
         if bit_count(from) > bit_count(to) { return self.emit(.truncate(number), to, span); }
-        return if bit_count(from) == bit_count(to) { self.emit(.bit_cast(number), to, span) } else { self.emit(.widen(number), to, span) };
+        return self.emit(if bit_count(from) == bit_count(to) { .bit_cast(number) } else { .widen(number) }, to, span);
     };
 
-    const panic_if = fn(self: *Lowering, condition: Ref, text: []const u8, span: ast.Span) void {
-        var branches = self.begin_if(condition, span);
-        const array = self.gpa.create(Type.Array);
+    const panic_if = fn(self: *Lowering, condition: Ref, text: []const u8, span: ast.Span) Result(void) {
+        var branches = try(.ok) self.begin_if(condition, span);
+        const array = try(.ok) self.gpa.create(Type.Array);
         array.* = .{ .len = text.len, .child = Type.byte };
-        const bytes = self.gpa.create(typed.Constant);
+        const bytes = try(.ok) self.gpa.create(typed.Constant);
         bytes.* = .{ .type = .array(array), .value = .bytes(text) };
-        const slice = self.gpa.create(Type.Pointer);
+        const slice = try(.ok) self.gpa.create(Type.Pointer);
         slice.* = .{ .is_const = true, .child = Type.byte };
-        self.finish(.panic(self.constant(.slice(slice), .slice(.{ .array = bytes, .start = 0, .len = text.len }))), span);
-        self.begin_else(&branches, span);
+        try(.ok) self.finish(.panic(try(.ok) self.constant(.slice(slice), .slice(.{ .array = bytes, .start = 0, .len = text.len }))), span);
+        try(.ok) self.begin_else(&branches, span);
         self.end_if(branches);
+        return .ok;
     };
 
     // ---- Statements ----
 
-    const run_statement = fn(self: *Lowering, statement: typed.Statement) void {
-        if self.has_ended { return; }
+    const run_statement = fn(self: *Lowering, statement: typed.Statement) Result(void) {
+        if self.has_ended { return .ok; }
         switch statement {
             .declare(d) => {
                 const span = d.value.span;
                 if d.value.kind == .undefined_ {
-                    const at = self.new_var(d.local.name, d.local.type, span);
-                    self.addresses.put(self.gpa, d.local, at);
+                    const at = try(.ok) self.new_var(d.local.name, d.local.type, span);
+                    try(.ok) self.addresses.put(self.gpa, d.local, at);
                     return self.add(.undefine(at), span);
                 }
-                self.bind(d.local, self.eval(d.value), span);
+                try(.ok) self.bind(d.local, try(.ok) self.eval(d.value), span);
             },
             .unwrap(u) => {
                 const span = u.operand.span;
                 const t = u.operand.type;
                 const by_pointer = if const .some(b) = u.else_pattern.name() { b.by_pointer } else { false };
-                const place = self.find_for(u.operand, if by_pointer { u.else_pattern } else { u.pattern });
-                if self.has_ended { return; }
+                const place = try(.ok) self.find_for(u.operand, if by_pointer { u.else_pattern } else { u.pattern });
+                if self.has_ended { return .ok; }
                 if is_flat(u.pattern) && (u.pattern != .any_of || u.pattern.name() == .none) {
-                    const matched = self.flat_test(u.pattern, self.tested(place, t, span), span);
-                    var branches = self.begin_if(self.emit(.not(matched), .bool, span), span);
-                    self.bind_names(u.else_pattern, place, t, span);
-                    _ = self.eval(u.else_);
-                    self.stop_here(span);
-                    self.begin_else(&branches, span);
+                    const matched = try(.ok) self.flat_test(u.pattern, try(.ok) self.tested(place, t, span), span);
+                    var branches = try(.ok) self.begin_if(try(.ok) self.emit(.not(matched), .bool, span), span);
+                    try(.ok) self.bind_names(u.else_pattern, place, t, span);
+                    _ = try(.ok) self.eval(u.else_);
+                    try(.ok) self.stop_here(span);
+                    try(.ok) self.begin_else(&branches, span);
                     self.end_if(branches);
                     return self.bind_names(u.pattern, place, t, span);
                 }
                 // The name is used after this, so it can't get its value inside a body.
-                self.prepare(u.pattern, span);
-                const outer = self.open(.block(Lowering.nothing), span);
-                const inner = self.open(.block(Lowering.nothing), span);
-                self.test_pattern(u.pattern, place, t, inner, span);
-                self.bind_names(u.pattern, place, t, span);
-                self.leave(outer, span);
+                try(.ok) self.prepare(u.pattern, span);
+                const outer = try(.ok) self.open(.block(Lowering.nothing), span);
+                const inner = try(.ok) self.open(.block(Lowering.nothing), span);
+                try(.ok) self.test_pattern(u.pattern, place, t, inner, span);
+                try(.ok) self.bind_names(u.pattern, place, t, span);
+                try(.ok) self.leave(outer, span);
                 self.close(inner);
-                self.bind_names(u.else_pattern, place, t, span);
-                _ = self.eval(u.else_);
-                self.stop_here(span);
+                try(.ok) self.bind_names(u.else_pattern, place, t, span);
+                _ = try(.ok) self.eval(u.else_);
+                try(.ok) self.stop_here(span);
                 self.close(outer);
             },
-            .defer_(d) => self.defers.append(self.gpa, d),
+            .defer_(d) => try(.ok) self.defers.append(self.gpa, d),
             .assign(a) => {
                 const span = a.target.span;
                 // The target is worked out first, like the left side of any operator.
-                const target = self.find(a.target);
-                if self.has_ended { return; }
+                const target = try(.ok) self.find(a.target);
+                if self.has_ended { return .ok; }
                 const .at(at) = target else { @panic("only something in memory can change"); };
                 if a.value.kind == .undefined_ { return self.add(.undefine(at), span); }
-                self.store(at, self.eval(a.value), span);
+                try(.ok) self.store(at, try(.ok) self.eval(a.value), span);
             },
-            .expression(node) => _ = self.eval(node),
+            .expression(node) => _ = try(.ok) self.eval(node),
             .return_(node) => {
                 if self.purpose == .expression { return self.leave_expression(); }
                 const nowhere = self.last_span();
                 const .some(found) = node else {
-                    self.run_defers(0, .none, nowhere);
+                    try(.ok) self.run_defers(0, .none, nowhere);
                     return self.finish(.return_(.none), nowhere);
                 };
-                const result = self.eval(found);
-                self.run_defers(0, .some(.{ .type = found.type, .value = result }), found.span);
-                self.finish(.return_(result), found.span);
+                const result = try(.ok) self.eval(found);
+                try(.ok) self.run_defers(0, .some(.{ .type = found.type, .value = result }), found.span);
+                try(.ok) self.finish(.return_(result), found.span);
             },
             .break_(b) => {
                 const .some(target) = self.target_of(b.target) else { return self.leave_expression(); };
                 const span = self.last_span();
-                if const .some(node) = b.value { self.store_result(target.result, node); }
-                self.run_defers(target.first_defer, .none, span);
-                self.leave(target.step, span);
+                if const .some(node) = b.value { try(.ok) self.store_result(target.result, node); }
+                try(.ok) self.run_defers(target.first_defer, .none, span);
+                try(.ok) self.leave(target.step, span);
             },
             .continue_(c) => {
                 const .some(target) = self.target_of(c.target) else { return self.leave_expression(); };
                 const span = self.last_span();
-                if const .some(node) = c.value { self.store_result(target.operand, node); }
-                self.run_defers(target.first_defer, .none, span);
-                self.finish(.repeat(target.step), span);
+                if const .some(node) = c.value { try(.ok) self.store_result(target.operand, node); }
+                try(.ok) self.run_defers(target.first_defer, .none, span);
+                try(.ok) self.finish(.repeat(target.step), span);
             },
         }
+        return .ok;
     };
 
     // These statements don't say where they are.

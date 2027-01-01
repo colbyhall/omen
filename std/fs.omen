@@ -38,17 +38,17 @@ pub const read = fn(gpa: Allocator, path: []const u8) Result([]u8) {
     defer file.close();
     const about = try(.ok) file.info();
     var bytes: array_list.ArrayList(u8) = .empty;
-    defer(.err(_)) bytes.deinit(gpa);
+    defer(.err) bytes.deinit(gpa);
     // The size is only a hint: the file can change, and some don't have one. With
     // one more byte the end is found without getting more memory.
-    bytes.reserve(gpa, @cast(usize, about.size) + 1);
+    try(.ok) bytes.reserve(gpa, @cast(usize, about.size) + 1);
     while true {
-        bytes.reserve(gpa, 1);
+        try(.ok) bytes.reserve(gpa, 1);
         const part = try(.ok) file.read(bytes.items.ptr[bytes.items.len..bytes.capacity]);
         if part.len == 0 { break; }
         bytes.items.len += part.len;
     }
-    return .ok(bytes.to_slice(gpa));
+    return .ok(try(.ok) bytes.to_slice(gpa));
 };
 
 /// Creates the file, or replaces what is in it.
@@ -82,14 +82,18 @@ pub const list = fn(gpa: Allocator, path: []const u8) Result([]Entry) {
     const directory = try(.ok) os.Directory.open(path);
     defer directory.close();
     var entries: array_list.ArrayList(Entry) = .empty;
-    defer(.err(_)) free_list(gpa, entries.to_slice(gpa));
+    defer(.err) {
+        for entry in entries.items { gpa.free(entry.name); }
+        entries.deinit(gpa);
+    }
     while const .some(entry) = try(.ok) directory.next() {
-        const name = gpa.alloc(u8, entry.name.len);
+        const name = try(.ok) gpa.alloc(u8, entry.name.len);
+        defer(.err) gpa.free(name);
         mem.copy(u8, name, entry.name);
-        entries.append(gpa, .{ .name = name, .kind = entry.kind });
+        try(.ok) entries.append(gpa, .{ .name = name, .kind = entry.kind });
     }
     algo.sort_by_field(entries.items, "name");
-    return .ok(entries.to_slice(gpa));
+    return .ok(try(.ok) entries.to_slice(gpa));
 };
 
 /// Frees what `list` returned, with the same allocator.
@@ -308,14 +312,18 @@ const TestFolder = struct {
 
     // Nothing here is freed, so this needs an arena.
     const make = fn(gpa: Allocator) TestFolder {
-        const .some(root) = mkdtemp(c.string(gpa, "/tmp/omen-test-XXXXXX").ptr) else {
-            @panic("can't make a folder for this test");
-        };
+        const .ok(template) = c.string(gpa, "/tmp/omen-test-XXXXXX") else { @panic("there is no memory for it"); };
+        const .some(root) = mkdtemp(template.ptr) else { @panic("can't make a folder for this test"); };
         return .{ .gpa = gpa, .root = c.text(root) };
     };
 
     const at = fn(self: TestFolder, name: []const u8) []const u8 {
-        return fmt.alloc(self.gpa, "{s}/{s}", .{ self.root, name });
+        return self.join(self.root, name);
+    };
+
+    const join = fn(self: TestFolder, folder: []const u8, name: []const u8) []const u8 {
+        const .ok(path) = fmt.alloc(self.gpa, "{s}/{s}", .{ folder, name }) else { @panic("there is no memory for it"); };
+        return path;
     };
 
     const delete = fn(self: TestFolder) void { self.delete_all(self.root); };
@@ -323,7 +331,7 @@ const TestFolder = struct {
     const delete_all = fn(self: TestFolder, path: []const u8) void {
         if const .ok(entries) = list(self.gpa, path) {
             for entry in entries {
-                const inner = fmt.alloc(self.gpa, "{s}/{s}", .{ path, entry.name });
+                const inner = self.join(path, entry.name);
                 if entry.kind == .directory { self.delete_all(inner); } else { _ = remove(inner); }
             }
         }
@@ -342,7 +350,7 @@ test "write and read" {
     // The last ones are larger than any buffer, and `write` replaces what was there.
     const sizes: [_]usize = .{ 3, 0, 4096, 300000, 1 };
     for size in sizes {
-        const bytes = arena.allocator().alloc(u8, size);
+        const bytes = try(.ok) arena.allocator().alloc(u8, size);
         for *byte, i in bytes, 0.. { byte.* = @truncate(u8, i * 7 + i / 256); }
         try(.ok) write(path, bytes);
         const copy = try(.ok) read(testing.gpa, path);
@@ -457,10 +465,10 @@ test "a writer collects small pieces" {
     const large: [5000]u8 = @splat('x');
     for i in 0..3000 {
         out.print("{d},", .{i});
-        wanted.append_slice(gpa, fmt.alloc(gpa, "{d},", .{i}));
+        try(.ok) wanted.append_slice(gpa, try(.ok) fmt.alloc(gpa, "{d},", .{i}));
         if i % 1000 == 0 {
             out.add(&large);
-            wanted.append_slice(gpa, &large);
+            try(.ok) wanted.append_slice(gpa, &large);
         }
     }
     try(.ok) out.flush();
@@ -496,7 +504,7 @@ test "links" {
     defer folder.delete();
     // More than one byte in a name is fine.
     try(.ok) write(folder.at("caf\xc3\xa9"), "abc");
-    @expect(symlink("caf\xc3\xa9\0".ptr, c.string(gpa, folder.at("link")).ptr) == 0);
+    @expect(symlink("caf\xc3\xa9\0".ptr, (try(.ok) c.string(gpa, folder.at("link"))).ptr) == 0);
     const entries = try(.ok) list(gpa, folder.root);
     @expect(entries.len == 2);
     @expectEqual(entries[0].name, "caf\xc3\xa9");
@@ -517,7 +525,7 @@ test "without permission" {
     defer folder.delete();
     const path = folder.at("closed");
     try(.ok) write(path, "x");
-    @expect(chmod(c.string(gpa, path).ptr, 0) == 0);
+    @expect(chmod((try(.ok) c.string(gpa, path)).ptr, 0) == 0);
     @expectEqual(read(testing.gpa, path), .err(.no_permission));
 }
 
@@ -557,4 +565,44 @@ test "reading in parts" {
     @expect(about.size == 10);
     // Later than 2020.
     @expect(about.modified > 1577836800000000000);
+}
+
+test "no memory" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const folder = TestFolder.make(arena.allocator());
+    defer folder.delete();
+    const path = folder.at("one");
+    try(.ok) write(path, "abc");
+    for name in &.{ "two", "three", "four" } { try(.ok) write(folder.at(name), ""); }
+
+    // Each time it gets one step further. What it had is freed again.
+    var steps: usize = 0;
+    while true {
+        var failing: testing.Failing = .{ .left = steps };
+        const text = read(failing.allocator(), path);
+        if const .ok(bytes) = text {
+            defer testing.gpa.free(bytes);
+            @expectEqual(bytes, "abc");
+            break;
+        }
+        @expectEqual(text, .err(.out_of_memory));
+        steps += 1;
+    }
+    @expect(steps > 0);
+
+    steps = 0;
+    while true {
+        var failing: testing.Failing = .{ .left = steps };
+        const gpa = failing.allocator();
+        const entries = list(gpa, folder.root);
+        if const .ok(found) = entries {
+            defer free_list(gpa, found);
+            @expect(found.len == 4);
+            break;
+        }
+        @expectEqual(entries, .err(.out_of_memory));
+        steps += 1;
+    }
+    @expect(steps > 4);
 }

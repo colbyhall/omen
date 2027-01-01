@@ -34,7 +34,7 @@ const factorial = fn(n: u64) u64 {
 5 120
 ```
 
-- A program starts at `main`, which is always a `fn() void`. `std.process.args(gpa)` has the arguments it was started with, and `std.process.exit(1)` ends it with a number for the system.
+- A program starts at `main`. It's a `fn() void`, or returns a `std.Result(void, E)`. Then an error is printed to stderr, as in `error: .out_of_memory`, and the program ends with the number 1. `std.process.args(gpa)` has the arguments it was started with, and `std.process.exit(1)` ends it with a number for the system.
 - Every name can only be used once, so there can't be two functions with the same name and other parameters.
 - A parameter that isn't used is fine, but `_` can't be one.
 

@@ -20,6 +20,7 @@ const Kind = code_.Kind;
 const Op = code_.Op;
 const Part = ir.Part;
 const Ref = ir.Ref;
+const Result = std.mem.Result;
 const Step = ir.Step;
 const Stored = wasm.Stored;
 const Type = typed.Type;
@@ -94,22 +95,22 @@ pub const Writer = struct {
     used: u32 = 0,
     needed: u32 = 0,
 
-    pub const write = fn(g: *Generator, function: *const ir.Function) []const u8 {
-        var self: Writer = .{ .g = g, .function = function, .code = .{ .gpa = g.gpa } };
-        self.prepare();
+    pub const write = fn(g: *Generator, function: *const ir.Function) Result([]const u8) {
+        var self: Writer = .{ .g = g, .function = function, .code = .init(g.gpa) };
+        try(.ok) self.prepare();
         const params = @cast(u32, function.source.params.len);
-        self.body(.{ .start = params, .end = @cast(u32, function.steps.len) });
+        try(.ok) self.body(.{ .start = params, .end = @cast(u32, function.steps.len) });
         return self.finish();
     };
 
-    const prepare = fn(self: *Writer) void {
+    const prepare = fn(self: *Writer) Result(void) {
         const gpa = self.g.gpa;
         const steps = self.function.steps;
-        self.held = gpa.alloc(Held, steps.len);
-        self.uses = gpa.alloc(u32, steps.len);
-        self.frame_offsets = gpa.alloc(?u32, steps.len);
-        self.is_left = gpa.alloc(bool, steps.len);
-        self.is_repeated = gpa.alloc(bool, steps.len);
+        self.held = try(.ok) gpa.alloc(Held, steps.len);
+        self.uses = try(.ok) gpa.alloc(u32, steps.len);
+        self.frame_offsets = try(.ok) gpa.alloc(?u32, steps.len);
+        self.is_left = try(.ok) gpa.alloc(bool, steps.len);
+        self.is_repeated = try(.ok) gpa.alloc(bool, steps.len);
         for i in 0..steps.len {
             self.held[i] = .nothing;
             self.uses[i] = 0;
@@ -118,7 +119,7 @@ pub const Writer = struct {
             self.is_repeated[i] = false;
         }
 
-        const has_place = gpa.alloc(bool, steps.len);
+        const has_place = try(.ok) gpa.alloc(bool, steps.len);
         for *one in has_place { one.* = false; }
         for step in steps {
             switch step.kind {
@@ -126,7 +127,7 @@ pub const Writer = struct {
                 .repeat(to) => self.is_repeated[to] = true,
                 _ => {},
             }
-            for ref in self.operands(step.kind) { if const .some(i) = index_of(ref) { self.uses[i] += 1; } }
+            for ref in try(.ok) self.operands(step.kind) { if const .some(i) = index_of(ref) { self.uses[i] += 1; } }
             // Everything else that is done with a `var` needs its address.
             const only_uses: Ref = switch step.kind {
                 .load(at) | .undefine(at) => at,
@@ -138,7 +139,7 @@ pub const Writer = struct {
                 _ => .none,
             };
             if !only_uses.is_none() { continue; }
-            for ref in self.operands(step.kind) { if const .some(i) = index_of(ref) { has_place[i] = true; } }
+            for ref in try(.ok) self.operands(step.kind) { if const .some(i) = index_of(ref) { has_place[i] = true; } }
         }
 
         const return_type = self.function.source.return_type;
@@ -162,28 +163,29 @@ pub const Writer = struct {
             if step.kind == .var_ {
                 const child = pointee(step.type);
                 if !has_place[i] && stored(child) != .memory { continue; }
-                self.frame_offsets[i] = .some(self.take_room(child));
+                self.frame_offsets[i] = .some(try(.ok) self.take_room(child));
                 needs_frame = true;
             } else if stored(step.type) == .memory {
                 needs_frame = true;
             }
         }
         if needs_frame {
-            self.frame = .some(self.new_local(.i32));
-            self.old_end = self.new_local(.i32);
+            self.frame = .some(try(.ok) self.new_local(.i32));
+            self.old_end = try(.ok) self.new_local(.i32);
         }
+        return .ok;
     };
 
     // Puts what goes before the body in front of it.
-    const finish = fn(self: *Writer) []const u8 {
+    const finish = fn(self: *Writer) Result([]const u8) {
         // The body never gets here, but that isn't clear to everyone.
         self.op(.unreachable_);
         self.op(.end);
-        const inside = self.code.bytes();
-        self.code = .{ .gpa = self.g.gpa };
+        const inside = try(.ok) self.code.bytes();
+        self.code = .init(self.g.gpa);
         self.pending = .none;
         // The variables, by how many of the same kind there are in a row.
-        var groups: Code = .{ .gpa = self.g.gpa };
+        var groups: Code = .init(self.g.gpa);
         var count: u64 = 0;
         var i: usize = 0;
         while i < self.kinds.items.len {
@@ -194,7 +196,7 @@ pub const Writer = struct {
             count += 1;
         }
         self.code.number(count);
-        self.code.add(groups.bytes());
+        self.code.add(try(.ok) groups.bytes());
         if const .some(frame) = self.frame {
             self.op(.global_get);
             self.code.number(0);
@@ -207,7 +209,7 @@ pub const Writer = struct {
             self.get(frame);
             self.constant(stack_limit);
             self.op(.i32_lt_s);
-            self.begin_if();
+            try(.ok) self.begin_if();
             self.op(.unreachable_);
             self.end();
         }
@@ -216,41 +218,41 @@ pub const Writer = struct {
     };
 
     // The values that a step uses.
-    const operands = fn(self: *Writer, kind: Step.Kind) []const Ref {
+    const operands = fn(self: *Writer, kind: Step.Kind) Result([]const Ref) {
         const gpa = self.g.gpa;
-        const some = fn(one_gpa: std.mem.Allocator, refs: []const Ref) []const Ref {
-            const list = one_gpa.alloc(Ref, refs.len);
+        const some = fn(one_gpa: std.mem.Allocator, refs: []const Ref) Result([]const Ref) {
+            const list = try(.ok) one_gpa.alloc(Ref, refs.len);
             std.mem.copy(Ref, list, refs);
-            return list;
+            return .ok(list);
         };
-        return switch kind {
+        return .ok(switch kind {
             .param(_) | .var_(_) | .undefined_ | .block(_) | .loop(_) | .leave(_) | .repeat(_) | .unreachable | .unexpected => &.{},
             .load(one) | .undefine(one) | .len_at(one) | .tag(one) | .load_tag(one) | .len(one) | .ptr(one) | .splat(one)
                 | .not(one) | .bit_not(one) | .negate(one) | .widen(one) | .cast(one) | .truncate(one) | .bit_cast(one)
-                | .ptr_cast(one) | .check_enum(one) | .panic(one) | .return_(one) => some(gpa, &.{one}),
-            .store(s) => some(gpa, &.{ s.to, s.value }),
-            .field_at(m) | .payload_at(m) | .field(m) | .payload(m) => some(gpa, &.{m.base}),
-            .item_at(i) | .item(i) => some(gpa, &.{ i.base, i.index }),
+                | .ptr_cast(one) | .check_enum(one) | .panic(one) | .return_(one) => try(.ok) some(gpa, &.{one}),
+            .store(s) => try(.ok) some(gpa, &.{ s.to, s.value }),
+            .field_at(m) | .payload_at(m) | .field(m) | .payload(m) => try(.ok) some(gpa, &.{m.base}),
+            .item_at(i) | .item(i) => try(.ok) some(gpa, &.{ i.base, i.index }),
             .make(parts) => self.function.list(parts),
-            .variant(v) => some(gpa, &.{v.payload}),
-            .slice(s) => some(gpa, &.{ s.base, s.start, s.end }),
-            .math(m) => some(gpa, &.{ m.left, m.right }),
-            .compare(c) => some(gpa, &.{ c.left, c.right }),
-            .check_index(c) => some(gpa, &.{ c.index, c.len }),
-            .check_slice(c) => some(gpa, &.{ c.start, c.end, c.len }),
-            .check_aligned(c) => some(gpa, &.{c.pointer}),
-            .if_(i) => some(gpa, &.{i.condition}),
-            .switch_(s) => some(gpa, &.{s.value}),
+            .variant(v) => try(.ok) some(gpa, &.{v.payload}),
+            .slice(s) => try(.ok) some(gpa, &.{ s.base, s.start, s.end }),
+            .math(m) => try(.ok) some(gpa, &.{ m.left, m.right }),
+            .compare(c) => try(.ok) some(gpa, &.{ c.left, c.right }),
+            .check_index(c) => try(.ok) some(gpa, &.{ c.index, c.len }),
+            .check_slice(c) => try(.ok) some(gpa, &.{ c.start, c.end, c.len }),
+            .check_aligned(c) => try(.ok) some(gpa, &.{c.pointer}),
+            .if_(i) => try(.ok) some(gpa, &.{i.condition}),
+            .switch_(s) => try(.ok) some(gpa, &.{s.value}),
             .call(c) => self.function.list(c.args),
             .call_value(c) => {
                 const args = self.function.list(c.args);
-                const all = gpa.alloc(Ref, args.len + 1);
+                const all = try(.ok) gpa.alloc(Ref, args.len + 1);
                 all[0] = c.callee;
                 std.mem.copy(Ref, all[1..], args);
                 all
             },
             .concat(_) | .box(_) | .make_type(_) | .compile_error(_) | .mistake(_) => @panic("this only works while compiling"),
-        };
+        });
     };
 
     const type_of = fn(self: *const Writer, ref: Ref) Type { return self.function.type_of(ref); };
@@ -278,9 +280,9 @@ pub const Writer = struct {
 
     const get = fn(self: *Writer, local: u32) void {
         if const .some(last) = self.pending {
-            if last.local == local && last.end == self.code.list.items.len {
+            if last.local == local && last.end == self.code.len() {
                 // It is still on the stack without this.
-                self.code.list.items.len = last.start;
+                self.code.shorten(last.start);
                 self.pending = .none;
                 return;
             }
@@ -302,30 +304,31 @@ pub const Writer = struct {
     // Before something that is used more than once by the same step.
     const keep = fn(self: *Writer) void { self.pending = .none; };
 
-    const new_local = fn(self: *Writer, kind: Kind) u32 {
+    const new_local = fn(self: *Writer, kind: Kind) Result(u32) {
         const free_ones = &self.unused[@cast(u8, kind) - @cast(u8, Kind.f64)];
         const local = if const .some(old) = free_ones.pop() { old } else {
-            self.kinds.append(self.g.gpa, kind);
+            try(.ok) self.kinds.append(self.g.gpa, kind);
             self.param_count + @cast(u32, self.kinds.items.len) - 1
         };
-        self.taken.append(self.g.gpa, local);
-        return local;
+        try(.ok) self.taken.append(self.g.gpa, local);
+        return .ok(local);
     };
 
-    const new_locals = fn(self: *Writer, what: Stored) [2]u32 {
+    const new_locals = fn(self: *Writer, what: Stored) Result([2]u32) {
         var locals: [2]u32 = .{ 0, 0 };
-        for kind, i in what.kinds(), 0.. { locals[i] = self.new_local(kind); }
-        return locals;
+        for kind, i in what.kinds(), 0.. { locals[i] = try(.ok) self.new_local(kind); }
+        return .ok(locals);
     };
 
-    const open = fn(self: *Writer, one: Op, label: Label) void {
+    const open = fn(self: *Writer, one: Op, label: Label) Result(void) {
         self.op(one);
         // It has no value.
         self.code.byte(0x40);
-        self.labels.append(self.g.gpa, label);
+        try(.ok) self.labels.append(self.g.gpa, label);
+        return .ok;
     };
 
-    const begin_if = fn(self: *Writer) void { self.open(.if_, .{ .kind = .other, .step = 0 }); };
+    const begin_if = fn(self: *Writer) Result(void) { return self.open(.if_, .{ .kind = .other, .step = 0 }); };
 
     const end = fn(self: *Writer) void {
         self.op(.end);
@@ -342,9 +345,10 @@ pub const Writer = struct {
         @panic("a jump goes to something around it");
     };
 
-    const call = fn(self: *Writer, function: *const typed.Function) void {
+    const call = fn(self: *Writer, function: *const typed.Function) Result(void) {
         self.op(.call);
-        self.code.number(self.g.index_of(.source(function)));
+        self.code.number(try(.ok) self.g.index_of(.source(function)));
+        return .ok;
     };
 
     const helpers = fn(self: *const Writer) typed.Wide {
@@ -353,38 +357,40 @@ pub const Writer = struct {
     };
 
     // Ends the program with a message.
-    const stop = fn(self: *Writer, message: []const u8, span: Span) void {
-        self.constant(self.g.static_bytes(message, 1));
+    const stop = fn(self: *Writer, message: []const u8, span: Span) Result(void) {
+        self.constant(try(.ok) self.g.static_bytes(message, 1));
         self.constant(@cast(u32, message.len));
-        self.constant(self.g.place(span.start));
-        self.stop_with(.stop_text);
+        self.constant(try(.ok) self.g.place(span.start));
+        return self.stop_with(.stop_text);
     };
 
-    const stop_with = fn(self: *Writer, what: wasm.What) void {
+    const stop_with = fn(self: *Writer, what: wasm.What) Result(void) {
         self.op(.call);
-        self.code.number(self.g.index_of(what));
+        self.code.number(try(.ok) self.g.index_of(what));
         self.op(.unreachable_);
+        return .ok;
     };
 
     // The same, if there is a 1 on the stack.
-    const stop_if = fn(self: *Writer, message: []const u8, span: Span) void {
-        self.begin_if();
-        self.stop(message, span);
+    const stop_if = fn(self: *Writer, message: []const u8, span: Span) Result(void) {
+        try(.ok) self.begin_if();
+        try(.ok) self.stop(message, span);
         self.end();
+        return .ok;
     };
 
     // ---- Memory ----
 
     // Some of the frame, until the end of this body.
-    const take_room = fn(self: *Writer, t: Type) u32 {
-        const layout = self.g.layout(t);
+    const take_room = fn(self: *Writer, t: Type) Result(u32) {
+        const layout = try(.ok) self.g.layout(t);
         const offset = wasm.align(self.used, layout.alignment);
         self.used = offset + layout.size;
         self.needed = std.algo.max(self.needed, self.used);
-        return offset;
+        return .ok(offset);
     };
 
-    const new_place = fn(self: *Writer, t: Type) Place { return .{ .base = self.frame, .offset = self.take_room(t) }; };
+    const new_place = fn(self: *Writer, t: Type) Result(Place) { return .ok(.{ .base = self.frame, .offset = try(.ok) self.take_room(t) }); };
 
     // Goes before an instruction that adds the offset itself.
     const push_base = fn(self: *Writer, place: Place) void {
@@ -446,22 +452,23 @@ pub const Writer = struct {
         self.memory_arguments(size, offset);
     };
 
-    const store = fn(self: *Writer, place: Place, ref: Ref) void {
+    const store = fn(self: *Writer, place: Place, ref: Ref) Result(void) {
         const t = self.type_of(ref);
         const what = stored(t);
         const size: u32 = switch what {
-            .nothing => return,
+            .nothing => return .ok,
             .int(int) => int.bits / 8,
             .float(bits) => bits / 8,
             .wide(_) => 8,
             .slice => 4,
-            .memory => return self.copy(place, self.value_place(ref), self.g.layout(t).size),
+            .memory => { self.copy(place, try(.ok) self.value_place(ref), (try(.ok) self.g.layout(t)).size); return .ok; },
         };
         for i in 0..@cast(u32, what.kinds().len) {
             self.push_base(place);
-            self.push_part(ref, i);
+            try(.ok) self.push_part(ref, i);
             self.store_kind(size, what == .float, place.offset + i * size);
         }
+        return .ok;
     };
 
     const copy = fn(self: *Writer, to: Place, from: Place, size: u32) void {
@@ -488,13 +495,14 @@ pub const Writer = struct {
     // So that using it by mistake is easier to notice.
     const undefined_byte = 0xaa;
 
-    const undefine = fn(self: *Writer, t: Type, place: Place) void {
+    const undefine = fn(self: *Writer, t: Type, place: Place) Result(void) {
         self.push_address(place);
         // Nothing else can be in a `bool`, so any value has to be one of these.
         self.constant(if t == .bool { 1 } else { undefined_byte });
-        self.constant(self.g.layout(t).size);
+        self.constant((try(.ok) self.g.layout(t)).size);
         self.op(.memory);
         self.code.add(&.{ 11, 0 });
+        return .ok;
     };
 
     const push_undefined = fn(self: *Writer, t: Type) void {
@@ -521,24 +529,25 @@ pub const Writer = struct {
         if int.bits == 128 { self.constant_64(@truncate(u64, bits >> 64)); }
     };
 
-    const push_constant_part = fn(self: *Writer, t: Type, value: Value, part: u32) void {
+    const push_constant_part = fn(self: *Writer, t: Type, value: Value, part: u32) Result(void) {
         switch stored(t) {
             .nothing => @panic("this has no value"),
             .int(int) => {
-                const bits = self.g.bits_of(t, value);
+                const bits = try(.ok) self.g.bits_of(t, value);
                 if int.bits <= 32 { self.constant(@truncate(u32, bits)); } else { self.constant_64(@truncate(u64, bits)); }
             },
             .float(bits) => {
-                const .float(float) = value else { return self.push_float(bits, 0); };
+                const .float(float) = value else { self.push_float(bits, 0); return .ok; };
                 self.push_float(bits, if bits == 32 { @bitCast(u32, float.narrow) } else { @bitCast(u64, float.value) });
             },
-            .wide(_) => self.constant_64(@truncate(u64, self.g.bits_of(t, value) >> part * 64)),
-            .slice => self.constant(self.g.slice_parts(value)[part]),
-            .memory => self.constant(self.g.static(t, value)),
+            .wide(_) => self.constant_64(@truncate(u64, try(.ok) self.g.bits_of(t, value) >> part * 64)),
+            .slice => self.constant((try(.ok) self.g.slice_parts(value))[part]),
+            .memory => self.constant(try(.ok) self.g.static(t, value)),
         }
+        return .ok;
     };
 
-    const push_part = fn(self: *Writer, ref: Ref, part: u32) void {
+    const push_part = fn(self: *Writer, ref: Ref, part: u32) Result(void) {
         if const .some(i) = ref.constant_index() {
             const one = self.function.constants[i];
             return self.push_constant_part(one.type, one.value, part);
@@ -548,33 +557,35 @@ pub const Writer = struct {
             .place(place) => self.push_address(place),
             .variable(_) | .nothing => @panic("this step has no value"),
         }
+        return .ok;
     };
 
-    const push = fn(self: *Writer, ref: Ref) void {
-        for i in 0..@cast(u32, stored(self.type_of(ref)).kinds().len) { self.push_part(ref, i); }
+    const push = fn(self: *Writer, ref: Ref) Result(void) {
+        for i in 0..@cast(u32, stored(self.type_of(ref)).kinds().len) { try(.ok) self.push_part(ref, i); }
+        return .ok;
     };
 
     // Where a value in memory is.
-    const value_place = fn(self: *Writer, ref: Ref) Place {
+    const value_place = fn(self: *Writer, ref: Ref) Result(Place) {
         if const .some(i) = ref.constant_index() {
             const one = self.function.constants[i];
-            return .{ .base = .none, .offset = self.g.static(one.type, one.value) };
+            return .ok(.{ .base = .none, .offset = try(.ok) self.g.static(one.type, one.value) });
         }
         const .place(place) = self.held[ref.number] else { @panic("this isn't in memory"); };
-        return place;
+        return .ok(place);
     };
 
     // What a pointer points to.
-    const target = fn(self: *Writer, ref: Ref) Place {
+    const target = fn(self: *Writer, ref: Ref) Result(Place) {
         if const .some(i) = ref.constant_index() {
             const one = self.function.constants[i];
-            return .{ .base = .none, .offset = @truncate(u32, self.g.bits_of(one.type, one.value)) };
+            return .ok(.{ .base = .none, .offset = @truncate(u32, try(.ok) self.g.bits_of(one.type, one.value)) });
         }
-        return switch self.held[ref.number] {
+        return .ok(switch self.held[ref.number] {
             .place(place) => place,
             .locals(locals) => .{ .base = .some(locals[0]), .offset = 0 },
             .variable(_) | .nothing => @panic("this step has no address"),
-        };
+        });
     };
 
     // The variables of a `var` that isn't in memory.
@@ -584,20 +595,21 @@ pub const Writer = struct {
     };
 
     // Keeps what is on the stack as the value of step `n`.
-    const set_value = fn(self: *Writer, n: u32) void {
+    const set_value = fn(self: *Writer, n: u32) Result(void) {
         const what = stored(self.function.steps[n].type);
         const count = @cast(u32, what.kinds().len);
         if self.uses[n] == 0 {
             for _ in 0..count { self.op(.drop); }
-            return;
+            return .ok;
         }
-        const locals = self.new_locals(what);
+        const locals = try(.ok) self.new_locals(what);
         self.held[n] = .locals(locals);
-        const start = self.code.list.items.len;
+        const start = self.code.len();
         self.set_locals(locals, count);
         if count == 1 && self.uses[n] == 1 {
-            self.pending = .some(.{ .local = locals[0], .start = start, .end = self.code.list.items.len });
+            self.pending = .some(.{ .local = locals[0], .start = start, .end = self.code.len() });
         }
+        return .ok;
     };
 
     const set_locals = fn(self: *Writer, locals: [2]u32, count: u32) void {
@@ -612,33 +624,34 @@ pub const Writer = struct {
     };
 
     // The value of `ref`, or only one part of it.
-    const share_part = fn(self: *Writer, n: u32, ref: Ref, part: u32) void {
+    const share_part = fn(self: *Writer, n: u32, ref: Ref, part: u32) Result(void) {
         if const .some(i) = index_of(ref) {
-            if const .locals(locals) = self.held[i] { return self.share(n, .locals(.{ locals[part], locals[1] })); }
-            if const .place(place) = self.held[i] { return self.share(n, .place(place)); }
+            if const .locals(locals) = self.held[i] { self.share(n, .locals(.{ locals[part], locals[1] })); return .ok; }
+            if const .place(place) = self.held[i] { self.share(n, .place(place)); return .ok; }
         }
-        self.push_part(ref, part);
-        self.set_value(n);
+        try(.ok) self.push_part(ref, part);
+        return self.set_value(n);
     };
 
     // ---- Steps ----
 
-    const body = fn(self: *Writer, inside: Part) void {
+    const body = fn(self: *Writer, inside: Part) Result(void) {
         const first = self.taken.items.len;
         const used = self.used;
         var i = inside.start;
-        while i < inside.end { i = self.write_step(i); }
+        while i < inside.end { i = try(.ok) self.write_step(i); }
         // Others can use these now.
         for local in self.taken.items[first..] {
             const kind = self.kinds.items[local - self.param_count];
-            self.unused[@cast(u8, kind) - @cast(u8, Kind.f64)].append(self.g.gpa, local);
+            try(.ok) self.unused[@cast(u8, kind) - @cast(u8, Kind.f64)].append(self.g.gpa, local);
         }
         self.taken.items.len = first;
         self.used = used;
+        return .ok;
     };
 
     // Writes a step and everything inside of it. Returns the number of the next one.
-    const write_step = fn(self: *Writer, n: u32) u32 {
+    const write_step = fn(self: *Writer, n: u32) Result(u32) {
         const step = self.function.steps[n];
         const t = step.type;
         switch step.kind {
@@ -647,32 +660,32 @@ pub const Writer = struct {
                 self.held[n] = if const .some(offset) = self.frame_offsets[n] {
                     .place(.{ .base = self.frame, .offset = offset })
                 } else {
-                    .variable(self.new_locals(stored(pointee(t))))
+                    .variable(try(.ok) self.new_locals(stored(pointee(t))))
                 };
             },
             .load(at) => {
                 if const .some(locals) = self.variable(at) {
                     for i in 0..stored(t).kinds().len { self.get(locals[i]); }
-                    self.set_value(n);
+                    try(.ok) self.set_value(n);
                 } else if stored(t) != .memory {
-                    self.load(t, self.target(at));
-                    self.set_value(n);
-                } else if self.can_share(n) {
-                    self.share(n, .place(self.target(at)));
+                    self.load(t, try(.ok) self.target(at));
+                    try(.ok) self.set_value(n);
+                } else if try(.ok) self.can_share(n) {
+                    self.share(n, .place(try(.ok) self.target(at)));
                 } else {
-                    const place = self.new_place(t);
-                    self.copy(place, self.target(at), self.g.layout(t).size);
+                    const place = try(.ok) self.new_place(t);
+                    self.copy(place, try(.ok) self.target(at), (try(.ok) self.g.layout(t)).size);
                     self.held[n] = .place(place);
                 }
             },
             .store(s) => {
                 if const .some(locals) = self.variable(s.to) {
-                    self.push(s.value);
+                    try(.ok) self.push(s.value);
                     self.set_locals(locals, @cast(u32, stored(self.type_of(s.value)).kinds().len));
                 } else {
                     // The address can be on the stack still, but has to be there twice.
                     if stored(self.type_of(s.value)).kinds().len > 1 || stored(self.type_of(s.value)) == .memory { self.keep(); }
-                    self.store(self.target(s.to), s.value);
+                    try(.ok) self.store(try(.ok) self.target(s.to), s.value);
                 }
             },
             .undefine(at) => {
@@ -681,59 +694,61 @@ pub const Writer = struct {
                     self.push_undefined(child);
                     self.set_locals(locals, @cast(u32, stored(child).kinds().len));
                 } else {
-                    self.undefine(child, self.target(at));
+                    try(.ok) self.undefine(child, try(.ok) self.target(at));
                 }
             },
             .undefined_ => {
                 if stored(t) == .memory {
-                    const place = self.new_place(t);
-                    self.undefine(t, place);
+                    const place = try(.ok) self.new_place(t);
+                    try(.ok) self.undefine(t, place);
                     self.held[n] = .place(place);
                 } else {
                     self.push_undefined(t);
-                    self.set_value(n);
+                    try(.ok) self.set_value(n);
                 }
             },
 
-            .field_at(m) => self.share(n, .place(moved(self.target(m.base), self.g.offset_of(self.child_of(m.base), m.index)))),
+            .field_at(m) => self.share(n, .place(moved(try(.ok) self.target(m.base), try(.ok) self.g.offset_of(self.child_of(m.base), m.index)))),
             .payload_at(m) => {
                 const whole = self.child_of(m.base);
                 // The pointer is all there is.
-                const offset = if whole.is_nullable() { 0 } else { self.g.offset_of(whole, m.index) };
-                self.share(n, .place(moved(self.target(m.base), offset)));
+                const offset = if whole.is_nullable() { 0 } else { try(.ok) self.g.offset_of(whole, m.index) };
+                self.share(n, .place(moved(try(.ok) self.target(m.base), offset)));
             },
-            .len_at(at) => self.share(n, .place(moved(self.target(at), 4))),
+            .len_at(at) => self.share(n, .place(moved(try(.ok) self.target(at), 4))),
             .item_at(i) => {
-                const place = self.item_place(i, pointee(t));
+                const place = try(.ok) self.item_place(i, pointee(t));
                 self.held[n] = .place(place);
             },
 
-            .field(m) => self.take_part(n, m.base, self.g.offset_of(self.type_of(m.base), m.index)),
+            .field(m) => try(.ok) self.take_part(n, m.base, try(.ok) self.g.offset_of(self.type_of(m.base), m.index)),
             .payload(m) => {
                 const whole = self.type_of(m.base);
-                if whole.is_nullable() { self.share_part(n, m.base, 0); } else { self.take_part(n, m.base, self.g.offset_of(whole, m.index)); }
+                if whole.is_nullable() { try(.ok) self.share_part(n, m.base, 0); } else {
+                    try(.ok) self.take_part(n, m.base, try(.ok) self.g.offset_of(whole, m.index));
+                }
             },
             .item(i) => {
-                const from = self.item_place(i, t);
+                const from = try(.ok) self.item_place(i, t);
                 if stored(t) != .memory {
                     self.load(t, from);
-                    self.set_value(n);
-                } else if self.can_share(n) {
+                    try(.ok) self.set_value(n);
+                } else if try(.ok) self.can_share(n) {
                     self.held[n] = .place(from);
                 } else {
-                    const place = self.new_place(t);
-                    self.copy(place, from, self.g.layout(t).size);
+                    const place = try(.ok) self.new_place(t);
+                    self.copy(place, from, (try(.ok) self.g.layout(t)).size);
                     self.held[n] = .place(place);
                 }
             },
             .tag(whole) => {
                 if self.type_of(whole).is_nullable() {
-                    self.push(whole);
+                    try(.ok) self.push(whole);
                     self.op(.i32_eqz);
                 } else {
-                    self.load(t, self.value_place(whole));
+                    self.load(t, try(.ok) self.value_place(whole));
                 }
-                self.set_value(n);
+                try(.ok) self.set_value(n);
             },
             .load_tag(at) => {
                 const whole = self.child_of(at);
@@ -741,222 +756,222 @@ pub const Writer = struct {
                     self.get(locals[0]);
                     self.op(.i32_eqz);
                 } else {
-                    self.load(if whole.is_nullable() { whole } else { t }, self.target(at));
+                    self.load(if whole.is_nullable() { whole } else { t }, try(.ok) self.target(at));
                     if whole.is_nullable() { self.op(.i32_eqz); }
                 }
-                self.set_value(n);
+                try(.ok) self.set_value(n);
             },
-            .len(whole) => self.share_part(n, whole, 1),
-            .ptr(whole) => self.share_part(n, whole, 0),
+            .len(whole) => try(.ok) self.share_part(n, whole, 1),
+            .ptr(whole) => try(.ok) self.share_part(n, whole, 0),
 
             .make(parts) => {
-                const place = self.new_place(t);
+                const place = try(.ok) self.new_place(t);
                 for ref, i in self.function.list(parts), 0.. {
                     const index = @cast(u32, i);
-                    const offset = if t == .array { index * self.g.layout(self.type_of(ref)).size } else { self.g.offset_of(t, index) };
-                    self.store(moved(place, offset), ref);
+                    const offset = if t == .array { index * (try(.ok) self.g.layout(self.type_of(ref))).size } else { try(.ok) self.g.offset_of(t, index) };
+                    try(.ok) self.store(moved(place, offset), ref);
                 }
                 self.share(n, .place(place));
             },
             .variant(v) => {
-                if t.is_nullable() { self.share_part(n, v.payload, 0); } else {
+                if t.is_nullable() { try(.ok) self.share_part(n, v.payload, 0); } else {
                     const .container(container) = t else { @panic("only a union has payloads"); };
-                    const place = self.new_place(t);
+                    const place = try(.ok) self.new_place(t);
                     self.push_base(place);
                     const tag = container.tag;
                     self.push_number(tag, container.fields[v.index].tag_value);
                     self.store_kind(tag.bits / 8, false, place.offset);
-                    self.store(moved(place, self.g.offset_of(t, v.index)), v.payload);
+                    try(.ok) self.store(moved(place, try(.ok) self.g.offset_of(t, v.index)), v.payload);
                     self.held[n] = .place(place);
                 }
             },
-            .splat(one) => self.splat(n, t, one),
+            .splat(one) => try(.ok) self.splat(n, t, one),
             .slice(s) => {
                 const index: Step.Item = .{ .base = s.base, .index = s.start };
                 self.keep();
-                self.push_address(self.item_place(index, pointee(t)));
-                self.push(s.end);
-                self.push(s.start);
+                self.push_address(try(.ok) self.item_place(index, pointee(t)));
+                try(.ok) self.push(s.end);
+                try(.ok) self.push(s.start);
                 self.op(.i32_sub);
-                self.set_value(n);
+                try(.ok) self.set_value(n);
             },
 
-            .math(m) => self.math(n, m.op, m.left, m.right),
+            .math(m) => try(.ok) self.math(n, m.op, m.left, m.right),
             .compare(c) => {
-                self.compare(c.op, stored(self.type_of(c.left)), .ref(c.left), .ref(c.right));
-                self.set_value(n);
+                try(.ok) self.compare(c.op, stored(self.type_of(c.left)), .ref(c.left), .ref(c.right));
+                try(.ok) self.set_value(n);
             },
             .not(operand) => {
-                self.push(operand);
+                try(.ok) self.push(operand);
                 self.op(.i32_eqz);
-                self.set_value(n);
+                try(.ok) self.set_value(n);
             },
             .bit_not(operand) => {
                 const what = stored(t);
                 if what == .wide {
                     self.keep();
                     for i in halves {
-                        self.push_part(operand, i);
+                        try(.ok) self.push_part(operand, i);
                         self.constant_64(~@cast(u64, 0));
                         self.op(.i64_xor);
                     }
                 } else {
                     const .int(int) = what else { @panic("only whole numbers have bits"); };
-                    self.push(operand);
+                    try(.ok) self.push(operand);
                     // All of the bits it has, which is -1 if it has a sign.
                     self.push_number(int, int.wrap(~@cast(u128, 0)));
                     self.op(if int.bits > 32 { .i64_xor } else { .i32_xor });
                 }
-                self.set_value(n);
+                try(.ok) self.set_value(n);
             },
             .negate(operand) => {
-                self.push(operand);
+                try(.ok) self.push(operand);
                 self.op(if t.eql(.float(32)) { .f32_neg } else { .f64_neg });
-                self.set_value(n);
+                try(.ok) self.set_value(n);
             },
 
-            .widen(operand) | .truncate(operand) | .bit_cast(operand) | .ptr_cast(operand) => self.convert(n, operand),
-            .cast(operand) => self.cast(n, operand),
+            .widen(operand) | .truncate(operand) | .bit_cast(operand) | .ptr_cast(operand) => try(.ok) self.convert(n, operand),
+            .cast(operand) => try(.ok) self.cast(n, operand),
 
             .check_index(c) => {
                 self.keep();
-                self.push(c.index);
-                self.push(c.len);
+                try(.ok) self.push(c.index);
+                try(.ok) self.push(c.len);
                 self.op(.i32_ge_u);
-                self.begin_if();
-                self.push(c.index);
-                self.push(c.len);
-                self.constant(self.g.place(step.span.start));
-                self.stop_with(.stop_index);
+                try(.ok) self.begin_if();
+                try(.ok) self.push(c.index);
+                try(.ok) self.push(c.len);
+                self.constant(try(.ok) self.g.place(step.span.start));
+                try(.ok) self.stop_with(.stop_index);
                 self.end();
             },
             .check_slice(c) => {
                 self.keep();
-                self.push(c.start);
-                self.push(c.end);
+                try(.ok) self.push(c.start);
+                try(.ok) self.push(c.end);
                 self.op(.i32_gt_u);
-                self.push(c.end);
-                self.push(c.len);
+                try(.ok) self.push(c.end);
+                try(.ok) self.push(c.len);
                 self.op(.i32_gt_u);
                 self.op(.i32_or);
-                self.begin_if();
-                self.push(c.start);
-                self.push(c.end);
-                self.push(c.len);
-                self.constant(self.g.place(step.span.start));
-                self.stop_with(.stop_part);
+                try(.ok) self.begin_if();
+                try(.ok) self.push(c.start);
+                try(.ok) self.push(c.end);
+                try(.ok) self.push(c.len);
+                self.constant(try(.ok) self.g.place(step.span.start));
+                try(.ok) self.stop_with(.stop_part);
                 self.end();
             },
             .check_aligned(c) => {
-                self.push(c.pointer);
+                try(.ok) self.push(c.pointer);
                 self.constant(@cast(u32, c.alignment) - 1);
                 self.op(.i32_and);
-                self.stop_if("this pointer isn't aligned for its new type", step.span);
+                try(.ok) self.stop_if("this pointer isn't aligned for its new type", step.span);
             },
-            .check_enum(one) => self.check_enums(self.type_of(one), one, .none, step.span),
+            .check_enum(one) => try(.ok) self.check_enums(self.type_of(one), one, .none, step.span),
             .panic(message) => {
                 self.keep();
-                self.push(message);
-                self.constant(self.g.place(step.span.start));
-                self.stop_with(.stop_text);
+                try(.ok) self.push(message);
+                self.constant(try(.ok) self.g.place(step.span.start));
+                try(.ok) self.stop_with(.stop_text);
             },
 
             .block(inside) => {
-                if self.is_left[n] { self.open(.block, .{ .kind = .leave, .step = n }); }
-                self.body(inside);
+                if self.is_left[n] { try(.ok) self.open(.block, .{ .kind = .leave, .step = n }); }
+                try(.ok) self.body(inside);
                 if self.is_left[n] { self.end(); }
-                return inside.end;
+                return .ok(inside.end);
             },
             .loop(inside) => {
-                if self.is_left[n] { self.open(.block, .{ .kind = .leave, .step = n }); }
-                if self.is_repeated[n] { self.open(.loop, .{ .kind = .repeat, .step = n }); }
-                self.body(inside);
+                if self.is_left[n] { try(.ok) self.open(.block, .{ .kind = .leave, .step = n }); }
+                if self.is_repeated[n] { try(.ok) self.open(.loop, .{ .kind = .repeat, .step = n }); }
+                try(.ok) self.body(inside);
                 if self.is_repeated[n] { self.end(); }
                 if self.is_left[n] { self.end(); }
-                return inside.end;
+                return .ok(inside.end);
             },
             .if_(i) => {
-                self.push(i.condition);
-                self.begin_if();
-                self.body(i.then);
+                try(.ok) self.push(i.condition);
+                try(.ok) self.begin_if();
+                try(.ok) self.body(i.then);
                 if i.else_.start < i.else_.end {
                     self.op(.else_);
-                    self.body(i.else_);
+                    try(.ok) self.body(i.else_);
                 }
                 self.end();
-                return i.else_.end;
+                return .ok(i.else_.end);
             },
             .switch_(s) => return self.write_switch(n, s.value, s.arms),
             .leave(to) => self.go_to(.{ .kind = .leave, .step = to }),
             .repeat(to) => self.go_to(.{ .kind = .repeat, .step = to }),
-            .return_(value) => self.return_value(value),
+            .return_(value) => try(.ok) self.return_value(value),
             .unreachable => self.op(.unreachable_),
-            .call(_) | .call_value(_) => self.write_call(n, step),
+            .call(_) | .call_value(_) => try(.ok) self.write_call(n, step),
             .unexpected => {},
             .concat(_) | .box(_) | .make_type(_) | .compile_error(_) | .mistake(_) => @panic("this only works while compiling"),
         }
-        return n + 1;
+        return .ok(n + 1);
     };
 
     // Whether what step `n` reads stays the same for as long as it is needed, so that no copy
     // is necessary. This only finds the simple cases.
-    const can_share = fn(self: *Writer, n: u32) bool {
+    const can_share = fn(self: *Writer, n: u32) Result(bool) {
         var left = self.uses[n];
         var i = n + 1;
         while i < self.function.steps.len {
             const step = self.function.steps[i];
-            for ref in self.operands(step.kind) {
+            for ref in try(.ok) self.operands(step.kind) {
                 if ref.is_none() || ref.number != n { continue; }
                 left -= 1;
                 // Then this is needed for even longer.
-                if stored(step.type) == .memory && (step.kind == .field || step.kind == .payload) { return false; }
+                if stored(step.type) == .memory && (step.kind == .field || step.kind == .payload) { return .ok(false); }
             }
             switch step.kind {
                 // It is read before anything is written.
-                .store(_) => return left == 0,
+                .store(_) => return .ok(left == 0),
                 .undefine(_) | .call(_) | .call_value(_) | .block(_) | .loop(_) | .if_(_) | .switch_(_)
-                    | .leave(_) | .repeat(_) => return false,
+                    | .leave(_) | .repeat(_) => return .ok(false),
                 // The result could go where this is.
-                .return_(_) => return false,
+                .return_(_) => return .ok(false),
                 _ => {},
             }
-            if left == 0 { return true; }
+            if left == 0 { return .ok(true); }
             i += 1;
         }
-        return false;
+        return .ok(false);
     };
 
     // Step `n` is part of a value in memory.
-    const take_part = fn(self: *Writer, n: u32, whole: Ref, offset: u32) void {
+    const take_part = fn(self: *Writer, n: u32, whole: Ref, offset: u32) Result(void) {
         const t = self.function.steps[n].type;
-        const place = moved(self.value_place(whole), offset);
-        if stored(t) == .memory { return self.share(n, .place(place)); }
+        const place = moved(try(.ok) self.value_place(whole), offset);
+        if stored(t) == .memory { self.share(n, .place(place)); return .ok; }
         self.load(t, place);
-        self.set_value(n);
+        return self.set_value(n);
     };
 
     // Where an item is. The base is a slice, a `[*]T` or the address of an array.
-    const item_place = fn(self: *Writer, i: Step.Item, child: Type) Place {
+    const item_place = fn(self: *Writer, i: Step.Item, child: Type) Result(Place) {
         const start: Place = switch self.type_of(i.base) {
             .slice(_) => {
                 if const .some(value) = self.known(i.base) {
-                    .{ .base = .none, .offset = self.g.slice_parts(value)[0] }
+                    .{ .base = .none, .offset = (try(.ok) self.g.slice_parts(value))[0] }
                 } else {
                     const .locals(locals) = self.held[i.base.number] else { @panic("a slice is in variables"); };
                     .{ .base = .some(locals[0]), .offset = 0 }
                 }
             },
-            _ => self.target(i.base),
+            _ => try(.ok) self.target(i.base),
         };
-        const size = self.g.layout(child).size;
+        const size = (try(.ok) self.g.layout(child)).size;
         if const .some(value) = self.known(i.index) {
             const index = @truncate(u32, number_of(self.type_of(i.index), value).to_bits());
             // An address has to stay below what is added to it, which is known to be right
             // only for small numbers.
-            if index < 1 << 16 && size < 1 << 12 { return moved(start, index * size); }
+            if index < 1 << 16 && size < 1 << 12 { return .ok(moved(start, index * size)); }
         }
         self.keep();
-        self.push(i.index);
+        try(.ok) self.push(i.index);
         if size != 1 {
             self.constant(size);
             self.op(.i32_mul);
@@ -965,35 +980,35 @@ pub const Writer = struct {
             self.get(base);
             self.op(.i32_add);
         }
-        const local = self.new_local(.i32);
+        const local = try(.ok) self.new_local(.i32);
         self.set(local);
-        return .{ .base = .some(local), .offset = start.offset };
+        return .ok(.{ .base = .some(local), .offset = start.offset });
     };
 
-    const splat = fn(self: *Writer, n: u32, t: Type, one: Ref) void {
+    const splat = fn(self: *Writer, n: u32, t: Type, one: Ref) Result(void) {
         const .array(array) = t else { @panic("only arrays are filled"); };
         self.keep();
-        const place = self.new_place(t);
+        const place = try(.ok) self.new_place(t);
         self.held[n] = .place(place);
-        if array.len == 0 { return; }
-        const size = self.g.layout(array.child).size;
+        if array.len == 0 { return .ok; }
+        const size = (try(.ok) self.g.layout(array.child)).size;
         if const .int(int) = stored(array.child) {
             if int.bits == 8 {
                 self.push_address(place);
-                self.push(one);
+                try(.ok) self.push(one);
                 self.constant(@cast(u32, array.len));
                 self.op(.memory);
                 self.code.add(&.{ 11, 0 });
-                return;
+                return .ok;
             }
         }
         // From the last one to the first.
         const label: Label = .{ .kind = .repeat, .step = n };
-        const at = self.new_local(.i32);
+        const at = try(.ok) self.new_local(.i32);
         self.constant(size * @cast(u32, array.len));
         self.set(at);
-        const item = self.new_local(.i32);
-        self.open(.loop, label);
+        const item = try(.ok) self.new_local(.i32);
+        try(.ok) self.open(.loop, label);
         self.get(at);
         self.constant(size);
         self.op(.i32_sub);
@@ -1001,21 +1016,22 @@ pub const Writer = struct {
         self.push_address(place);
         self.op(.i32_add);
         self.set(item);
-        self.store(.{ .base = .some(item), .offset = 0 }, one);
+        try(.ok) self.store(.{ .base = .some(item), .offset = 0 }, one);
         self.get(at);
-        self.begin_if();
+        try(.ok) self.begin_if();
         self.go_to(label);
         self.end();
         self.end();
+        return .ok;
     };
 
-    const return_value = fn(self: *Writer, value: Ref) void {
+    const return_value = fn(self: *Writer, value: Ref) Result(void) {
         const what = if value.is_none() { Stored.nothing } else { stored(self.type_of(value)) };
         if what == .memory {
             self.keep();
-            self.copy(.{ .base = self.result, .offset = 0 }, self.value_place(value), self.g.layout(self.type_of(value)).size);
+            self.copy(.{ .base = self.result, .offset = 0 }, try(.ok) self.value_place(value), (try(.ok) self.g.layout(self.type_of(value))).size);
         } else if what != .nothing {
-            self.push(value);
+            try(.ok) self.push(value);
         }
         if self.frame != .none {
             self.get(self.old_end);
@@ -1023,9 +1039,10 @@ pub const Writer = struct {
             self.code.number(0);
         }
         self.op(.return_);
+        return .ok;
     };
 
-    const write_call = fn(self: *Writer, n: u32, step: Step) void {
+    const write_call = fn(self: *Writer, n: u32, step: Step) Result(void) {
         const t = step.type;
         const args = switch step.kind {
             .call(c) => c.args,
@@ -1034,11 +1051,11 @@ pub const Writer = struct {
         };
         const is_whole = stored(t) == .memory;
         if is_whole {
-            const place = self.new_place(t);
+            const place = try(.ok) self.new_place(t);
             self.push_address(place);
             self.held[n] = .place(place);
         }
-        for ref in self.function.list(args) { self.push(ref); }
+        for ref in self.function.list(args) { try(.ok) self.push(ref); }
         switch step.kind {
             .call(c) => {
                 const built_in: ?wasm.Instruction = if const .some(name) = c.function.extern_name { wasm.instruction(name) } else { .none };
@@ -1046,38 +1063,39 @@ pub const Writer = struct {
                     self.op(switch one { .memory_size => .memory_size, .memory_grow => .memory_grow });
                     self.code.byte(0);
                 } else {
-                    self.call(c.function);
+                    try(.ok) self.call(c.function);
                     if c.function.extern_name == .some { wasm.make_right(&self.code, t); }
                 }
             },
             .call_value(c) => {
                 const .function(f) = self.type_of(c.callee) else { @panic("only functions are called"); };
-                self.push(c.callee);
+                try(.ok) self.push(c.callee);
                 self.op(.call_indirect);
-                self.code.number(self.g.signature(f.params, f.return_type));
+                self.code.number(try(.ok) self.g.signature(f.params, f.return_type));
                 self.code.byte(0);
             },
             _ => {},
         }
         // A function in JavaScript could still come back.
         if t == .noreturn { self.op(.unreachable_); }
-        if !is_whole { self.set_value(n); }
+        if !is_whole { try(.ok) self.set_value(n); }
+        return .ok;
     };
 
     // ---- Switches ----
 
-    const write_switch = fn(self: *Writer, n: u32, ref: Ref, arms: Part) u32 {
+    const write_switch = fn(self: *Writer, n: u32, ref: Ref, arms: Part) Result(u32) {
         const t = self.type_of(ref);
         const all = self.function.arms[arms.start..arms.end];
         const label: Label = .{ .kind = .other, .step = n };
         self.keep();
         // One block for each arm, which starts where that block ends.
-        self.open(.block, label);
-        for _ in all { self.open(.block, label); }
-        self.choose(t, ref, all);
+        try(.ok) self.open(.block, label);
+        for _ in all { try(.ok) self.open(.block, label); }
+        try(.ok) self.choose(t, ref, all);
         for arm, i in all, 0.. {
             self.end();
-            self.body(arm.body);
+            try(.ok) self.body(arm.body);
             // Past the ones that are left.
             if i + 1 < all.len {
                 self.op(.br);
@@ -1085,11 +1103,11 @@ pub const Writer = struct {
             }
         }
         self.end();
-        return all[all.len - 1].body.end;
+        return .ok(all[all.len - 1].body.end);
     };
 
     // Goes to the arm for this value. The first one is the innermost block.
-    const choose = fn(self: *Writer, t: Type, ref: Ref, arms: []const ir.Arm) void {
+    const choose = fn(self: *Writer, t: Type, ref: Ref, arms: []const ir.Arm) Result(void) {
         const what = stored(t);
         const int = switch what { .int(int) | .wide(int) => int, _ => @panic("only whole numbers have cases") };
         // There is always an arm, so the last one is right for whatever is left.
@@ -1110,7 +1128,7 @@ pub const Writer = struct {
         // With all of the numbers next to each other, a list says where each one goes.
         const span = highest.to_bits() -% lowest.to_bits();
         if count >= 4 && int.bits <= 64 && span < 1024 && span <= count * 8 {
-            const choices = self.g.gpa.alloc(usize, @cast(usize, span) + 1);
+            const choices = try(.ok) self.g.gpa.alloc(usize, @cast(usize, span) + 1);
             for *one in choices { one.* = default; }
             for arm, i in arms, 0.. {
                 for case in self.function.cases[arm.cases.start..arm.cases.end] {
@@ -1120,7 +1138,7 @@ pub const Writer = struct {
                 }
             }
             if int.bits > 32 {
-                self.push(ref);
+                try(.ok) self.push(ref);
                 self.push_number(int, lowest);
                 self.op(.i64_sub);
                 self.constant_64(@cast(u64, span));
@@ -1128,7 +1146,7 @@ pub const Writer = struct {
                 self.op(.br_if);
                 self.code.number(default);
             }
-            self.push(ref);
+            try(.ok) self.push(ref);
             if int.bits > 32 { self.op(.i32_wrap_i64); }
             self.constant(@truncate(u32, lowest.to_bits()));
             self.op(.i32_sub);
@@ -1136,18 +1154,19 @@ pub const Writer = struct {
             self.code.number(choices.len);
             for one in choices { self.code.number(one); }
             self.code.number(default);
-            return;
+            return .ok;
         }
         for arm, i in arms, 0.. {
             if i == default { continue; }
             for case in self.function.cases[arm.cases.start..arm.cases.end] {
-                self.in_range(what, .ref(ref), self.case_number(case.first), self.case_number(case.last));
+                try(.ok) self.in_range(what, .ref(ref), self.case_number(case.first), self.case_number(case.last));
                 self.op(.br_if);
                 self.code.number(i);
             }
         }
         self.op(.br);
         self.code.number(default);
+        return .ok;
     };
 
     const case_number = fn(self: *Writer, ref: Ref) Number {
@@ -1156,38 +1175,40 @@ pub const Writer = struct {
     };
 
     // Whether a number is one of these, including both ends.
-    const in_range = fn(self: *Writer, what: Stored, value: Operand, first: Number, last: Number) void {
+    const in_range = fn(self: *Writer, what: Stored, value: Operand, first: Number, last: Number) Result(void) {
         if first.eql(last) { return self.compare(.equal, what, value, .number(first)); }
-        self.compare(.greater_equal, what, value, .number(first));
-        self.compare(.less_equal, what, value, .number(last));
+        try(.ok) self.compare(.greater_equal, what, value, .number(first));
+        try(.ok) self.compare(.less_equal, what, value, .number(last));
         self.op(.i32_and);
+        return .ok;
     };
 
     // ---- Numbers ----
 
-    const push_operand = fn(self: *Writer, int: Int, operand: Operand, part: u32) void {
+    const push_operand = fn(self: *Writer, int: Int, operand: Operand, part: u32) Result(void) {
         switch operand {
-            .ref(ref) => self.push_part(ref, part),
+            .ref(ref) => try(.ok) self.push_part(ref, part),
             .locals(locals) => self.get(locals[part]),
             .number(number) => {
                 const bits = number.to_bits() >> part * 64;
                 if int.bits <= 32 { self.constant(@truncate(u32, bits)); } else { self.constant_64(@truncate(u64, bits)); }
             },
         }
+        return .ok;
     };
 
     // Leaves a 1 or a 0 on the stack.
-    const compare = fn(self: *Writer, how: Step.Compare, what: Stored, left: Operand, right: Operand) void {
+    const compare = fn(self: *Writer, how: Step.Compare, what: Stored, left: Operand, right: Operand) Result(void) {
         switch what {
             .int(int) => {
-                self.push_operand(int, left, 0);
-                self.push_operand(int, right, 0);
+                try(.ok) self.push_operand(int, left, 0);
+                try(.ok) self.push_operand(int, right, 0);
                 self.op(compare_op(how, int));
             },
             .float(bits) => {
                 // Both are always steps or constants.
-                self.push_operand(u32_int, left, 0);
-                self.push_operand(u32_int, right, 0);
+                try(.ok) self.push_operand(u32_int, left, 0);
+                try(.ok) self.push_operand(u32_int, right, 0);
                 const first = if bits == 32 { @cast(u8, Op.f32_eq) } else { @cast(u8, Op.f64_eq) };
                 self.code.byte(first + switch how {
                     .equal => 0,
@@ -1203,49 +1224,52 @@ pub const Writer = struct {
                 switch how {
                     .equal | .not_equal => {
                         for i in halves {
-                            self.push_operand(int, left, i);
-                            self.push_operand(int, right, i);
+                            try(.ok) self.push_operand(int, left, i);
+                            try(.ok) self.push_operand(int, right, i);
                             self.op(.i64_xor);
                         }
                         self.op(.i64_or);
                         self.op(.i64_eqz);
                         if how == .not_equal { self.op(.i32_eqz); }
                     },
-                    .less => self.is_less(int, left, right),
-                    .greater => self.is_less(int, right, left),
+                    .less => try(.ok) self.is_less(int, left, right),
+                    .greater => try(.ok) self.is_less(int, right, left),
                     .less_equal => {
-                        self.is_less(int, right, left);
+                        try(.ok) self.is_less(int, right, left);
                         self.op(.i32_eqz);
                     },
                     .greater_equal => {
-                        self.is_less(int, left, right);
+                        try(.ok) self.is_less(int, left, right);
                         self.op(.i32_eqz);
                     },
                 }
             },
             .slice | .memory | .nothing => @panic("these can't be compared at once"),
         }
+        return .ok;
     };
 
-    const is_less = fn(self: *Writer, int: Int, left: Operand, right: Operand) void {
-        self.push_operand(int, left, 1);
-        self.push_operand(int, right, 1);
+    const is_less = fn(self: *Writer, int: Int, left: Operand, right: Operand) Result(void) {
+        try(.ok) self.push_operand(int, left, 1);
+        try(.ok) self.push_operand(int, right, 1);
         self.op(if int.is_signed { .i64_lt_s } else { .i64_lt_u });
-        self.push_operand(int, left, 1);
-        self.push_operand(int, right, 1);
+        try(.ok) self.push_operand(int, left, 1);
+        try(.ok) self.push_operand(int, right, 1);
         self.op(.i64_eq);
-        self.push_operand(int, left, 0);
-        self.push_operand(int, right, 0);
+        try(.ok) self.push_operand(int, left, 0);
+        try(.ok) self.push_operand(int, right, 0);
         self.op(.i64_lt_u);
         self.op(.i32_and);
         self.op(.i32_or);
+        return .ok;
     };
 
     // Whether it is less than 0.
-    const is_negative = fn(self: *Writer, int: Int, operand: Operand) void {
-        self.push_operand(int, operand, if int.bits == 128 { 1 } else { 0 });
+    const is_negative = fn(self: *Writer, int: Int, operand: Operand) Result(void) {
+        try(.ok) self.push_operand(int, operand, if int.bits == 128 { 1 } else { 0 });
         if int.bits > 32 { self.constant_64(0); } else { self.constant(0); }
         self.op(if int.bits > 32 { .i64_lt_s } else { .i32_lt_s });
+        return .ok;
     };
 
     // Makes an `i32` right for a type with fewer bits.
@@ -1254,10 +1278,10 @@ pub const Writer = struct {
     };
 
     // The number on the stack as another type, or its lowest bits.
-    const convert_int = fn(self: *Writer, given: Int, to: Int) void {
+    const convert_int = fn(self: *Writer, given: Int, to: Int) Result(void) {
         var from = given;
         if from.bits == 128 {
-            if to.bits == 128 { return; }
+            if to.bits == 128 { return .ok; }
             self.op(.drop);
             from = u64_int;
         }
@@ -1265,19 +1289,20 @@ pub const Writer = struct {
             if from.bits > 32 { self.op(.i32_wrap_i64); }
             const fits = to.fits(from.min()) && to.fits(from.max());
             if !fits { self.narrow(to); }
-            return;
+            return .ok;
         }
         if from.bits <= 32 { self.op(if from.is_signed { .i64_extend_i32_s } else { .i64_extend_i32_u }); }
-        if to.bits <= 64 { return; }
-        if !from.is_signed { return self.constant_64(0); }
-        const low = self.new_local(.i64);
+        if to.bits <= 64 { return .ok; }
+        if !from.is_signed { self.constant_64(0); return .ok; }
+        const low = try(.ok) self.new_local(.i64);
         self.tee(low);
         self.get(low);
         self.constant_64(63);
         self.op(.i64_shr_s);
+        return .ok;
     };
 
-    const math = fn(self: *Writer, n: u32, how: Step.Math, left: Ref, right: Ref) void {
+    const math = fn(self: *Writer, n: u32, how: Step.Math, left: Ref, right: Ref) Result(void) {
         const step = self.function.steps[n];
         const int = switch stored(step.type) {
             .int(int) | .wide(int) => int,
@@ -1285,14 +1310,14 @@ pub const Writer = struct {
                 if how == .rem {
                     const both: [2]Ref = .{ left, right };
                     for ref in both {
-                        self.push(ref);
+                        try(.ok) self.push(ref);
                         if bits == 32 { self.op(.f64_promote_f32); }
                     }
-                    self.call(self.helpers().rem_float);
+                    try(.ok) self.call(self.helpers().rem_float);
                     if bits == 32 { self.op(.f32_demote_f64); }
                 } else {
-                    self.push(left);
-                    self.push(right);
+                    try(.ok) self.push(left);
+                    try(.ok) self.push(right);
                     self.op(switch how {
                         .add => if bits == 32 { .f32_add } else { .f64_add },
                         .sub => if bits == 32 { .f32_sub } else { .f64_sub },
@@ -1307,18 +1332,18 @@ pub const Writer = struct {
         };
         switch how {
             .add | .sub | .mul => {
-                const result = self.calculate(how, int, left, right, true);
-                self.stop_if("integer overflow", step.span);
+                const result = try(.ok) self.calculate(how, int, left, right, true);
+                try(.ok) self.stop_if("integer overflow", step.span);
                 self.push_locals(int, result);
             },
-            .add_wrap => self.push_locals(int, self.calculate(.add, int, left, right, false)),
-            .sub_wrap => self.push_locals(int, self.calculate(.sub, int, left, right, false)),
-            .mul_wrap => self.push_locals(int, self.calculate(.mul, int, left, right, false)),
-            .add_saturate => self.saturate(.add, int, left, right),
-            .sub_saturate => self.saturate(.sub, int, left, right),
-            .mul_saturate => self.saturate(.mul, int, left, right),
-            .div | .rem => self.divide(how, int, left, right, step.span),
-            .shift_left | .shift_right => self.shift(how == .shift_left, int, left, right, step.span),
+            .add_wrap => self.push_locals(int, try(.ok) self.calculate(.add, int, left, right, false)),
+            .sub_wrap => self.push_locals(int, try(.ok) self.calculate(.sub, int, left, right, false)),
+            .mul_wrap => self.push_locals(int, try(.ok) self.calculate(.mul, int, left, right, false)),
+            .add_saturate => try(.ok) self.saturate(.add, int, left, right),
+            .sub_saturate => try(.ok) self.saturate(.sub, int, left, right),
+            .mul_saturate => try(.ok) self.saturate(.mul, int, left, right),
+            .div | .rem => try(.ok) self.divide(how, int, left, right, step.span),
+            .shift_left | .shift_right => try(.ok) self.shift(how == .shift_left, int, left, right, step.span),
             .both | .either | .one => {
                 const code: Op = switch how {
                     .both => if int.bits > 32 { .i64_and } else { .i32_and },
@@ -1327,13 +1352,13 @@ pub const Writer = struct {
                 };
                 if int.bits == 128 { self.keep(); }
                 for i in 0..@cast(u32, if int.bits == 128 { 2 } else { 1 }) {
-                    self.push_part(left, i);
-                    self.push_part(right, i);
+                    try(.ok) self.push_part(left, i);
+                    try(.ok) self.push_part(right, i);
                     self.op(code);
                 }
             },
         }
-        self.set_value(n);
+        return self.set_value(n);
     };
 
     const push_locals = fn(self: *Writer, int: Int, locals: [2]u32) void {
@@ -1341,41 +1366,41 @@ pub const Writer = struct {
         if int.bits == 128 { self.get(locals[1]); }
     };
 
-    const int_locals = fn(self: *Writer, int: Int) [2]u32 { return self.new_locals(stored(.int(int))); };
+    const int_locals = fn(self: *Writer, int: Int) Result([2]u32) { return self.new_locals(stored(.int(int))); };
 
     // Puts the lowest bits of the result in new variables. With `is_checked`, there is also a
     // 1 on the stack if that isn't all of it, and a 0 otherwise.
-    const calculate = fn(self: *Writer, how: Step.Math, int: Int, left: Ref, right: Ref, is_checked: bool) [2]u32 {
-        const result = self.int_locals(int);
+    const calculate = fn(self: *Writer, how: Step.Math, int: Int, left: Ref, right: Ref, is_checked: bool) Result([2]u32) {
+        const result = try(.ok) self.int_locals(int);
         if int.bits == 128 {
-            self.calculate_wide(how, int, left, right, is_checked, result);
+            try(.ok) self.calculate_wide(how, int, left, right, is_checked, result);
         } else if int.bits == 64 {
             self.keep();
-            self.push(left);
-            self.push(right);
+            try(.ok) self.push(left);
+            try(.ok) self.push(right);
             self.op(switch how { .add => .i64_add, .sub => .i64_sub, _ => .i64_mul });
             self.set(result[0]);
-            if is_checked { self.did_overflow(how, int, .ref(left), .ref(right), result); }
+            if is_checked { try(.ok) self.did_overflow(how, int, .ref(left), .ref(right), result); }
         } else if int.bits == 32 && is_checked {
             // It always has room in twice as many bits.
-            const all = self.new_local(.i64);
-            self.push(left);
-            self.convert_int(int, u64_int);
-            self.push(right);
-            self.convert_int(int, u64_int);
+            const all = try(.ok) self.new_local(.i64);
+            try(.ok) self.push(left);
+            try(.ok) self.convert_int(int, u64_int);
+            try(.ok) self.push(right);
+            try(.ok) self.convert_int(int, u64_int);
             self.op(switch how { .add => .i64_add, .sub => .i64_sub, _ => .i64_mul });
             self.tee(all);
             self.op(.i32_wrap_i64);
             self.tee(result[0]);
-            self.convert_int(int, u64_int);
+            try(.ok) self.convert_int(int, u64_int);
             self.get(all);
             self.op(.i64_ne);
         } else {
-            self.push(left);
-            self.push(right);
+            try(.ok) self.push(left);
+            try(.ok) self.push(right);
             self.op(switch how { .add => .i32_add, .sub => .i32_sub, _ => .i32_mul });
             if is_checked {
-                const all = self.new_local(.i32);
+                const all = try(.ok) self.new_local(.i32);
                 self.tee(all);
                 self.narrow(int);
                 self.tee(result[0]);
@@ -1386,84 +1411,86 @@ pub const Writer = struct {
                 self.set(result[0]);
             }
         }
-        return result;
+        return .ok(result);
     };
 
-    const calculate_wide = fn(self: *Writer, how: Step.Math, int: Int, left: Ref, right: Ref, is_checked: bool, result: [2]u32) void {
+    const calculate_wide = fn(self: *Writer, how: Step.Math, int: Int, left: Ref, right: Ref, is_checked: bool, result: [2]u32) Result(void) {
         self.keep();
         if how == .mul {
-            self.push(left);
-            self.push(right);
-            self.call(self.helpers().mul);
+            try(.ok) self.push(left);
+            try(.ok) self.push(right);
+            try(.ok) self.call(self.helpers().mul);
             self.set_locals(result, 2);
         } else {
             const code: Op = if how == .add { .i64_add } else { .i64_sub };
             // First without what is carried over.
-            const high = self.new_local(.i64);
-            self.push_part(left, 0);
-            self.push_part(right, 0);
+            const high = try(.ok) self.new_local(.i64);
+            try(.ok) self.push_part(left, 0);
+            try(.ok) self.push_part(right, 0);
             self.op(code);
             self.set(result[0]);
-            self.push_part(left, 1);
-            self.push_part(right, 1);
+            try(.ok) self.push_part(left, 1);
+            try(.ok) self.push_part(right, 1);
             self.op(code);
             self.tee(high);
             if how == .add { self.get(result[0]); }
-            self.push_part(left, 0);
-            if how == .sub { self.push_part(right, 0); }
+            try(.ok) self.push_part(left, 0);
+            if how == .sub { try(.ok) self.push_part(right, 0); }
             self.op(.i64_lt_u);
             self.op(.i64_extend_i32_u);
             self.op(code);
             self.set(result[1]);
         }
-        if is_checked { self.did_overflow(how, int, .ref(left), .ref(right), result); }
+        if is_checked { try(.ok) self.did_overflow(how, int, .ref(left), .ref(right), result); }
+        return .ok;
     };
 
     // For 64 and 128 bits.
-    const did_overflow = fn(self: *Writer, how: Step.Math, int: Int, left: Operand, right: Operand, result: [2]u32) void {
+    const did_overflow = fn(self: *Writer, how: Step.Math, int: Int, left: Operand, right: Operand, result: [2]u32) Result(void) {
         const what = stored(.int(int));
         const last: u32 = if int.bits == 128 { 1 } else { 0 };
         if how == .mul {
             const both: [2]Operand = .{ left, right };
             for operand in both {
-                for i in 0..last + 1 { self.push_operand(int, operand, i); }
+                for i in 0..last + 1 { try(.ok) self.push_operand(int, operand, i); }
             }
             const all = self.helpers();
-            self.call(if int.bits == 128 {
+            try(.ok) self.call(if int.bits == 128 {
                 if int.is_signed { all.mul_overflows_signed } else { all.mul_overflows }
             } else if int.is_signed { all.mul_overflows_signed_64 } else { all.mul_overflows_64 });
         } else if !int.is_signed {
-            if how == .add { self.compare(.less, what, .locals(result), left); } else { self.compare(.less, what, left, right); }
+            if how == .add { try(.ok) self.compare(.less, what, .locals(result), left); } else { try(.ok) self.compare(.less, what, left, right); }
         } else {
             // Adding two with the same sign gives that sign, and taking away one with the
             // other sign keeps the sign of the left.
-            self.push_operand(int, left, last);
-            if how == .add { self.get(result[last]); } else { self.push_operand(int, right, last); }
+            try(.ok) self.push_operand(int, left, last);
+            if how == .add { self.get(result[last]); } else { try(.ok) self.push_operand(int, right, last); }
             self.op(.i64_xor);
-            if how == .add { self.push_operand(int, right, last); } else { self.push_operand(int, left, last); }
+            if how == .add { try(.ok) self.push_operand(int, right, last); } else { try(.ok) self.push_operand(int, left, last); }
             self.get(result[last]);
             self.op(.i64_xor);
             self.op(.i64_and);
             self.constant_64(0);
             self.op(.i64_lt_s);
         }
+        return .ok;
     };
 
-    const saturate = fn(self: *Writer, how: Step.Math, int: Int, left: Ref, right: Ref) void {
+    const saturate = fn(self: *Writer, how: Step.Math, int: Int, left: Ref, right: Ref) Result(void) {
         self.keep();
-        const result = self.calculate(how, int, left, right, true);
+        const result = try(.ok) self.calculate(how, int, left, right, true);
         const count = @cast(u32, stored(.int(int)).kinds().len);
-        self.begin_if();
+        try(.ok) self.begin_if();
         if !int.is_signed {
             self.push_number(int, if how == .sub { int.min() } else { int.max() });
             self.set_locals(result, count);
         } else {
-            self.is_negative(int, .ref(right));
+            try(.ok) self.is_negative(int, .ref(right));
             if how == .mul {
-                self.is_negative(int, .ref(left));
+                try(.ok) self.is_negative(int, .ref(left));
                 self.op(.i32_ne);
             }
-            self.begin_if();
+            try(.ok) self.begin_if();
             self.push_number(int, if how == .sub { int.max() } else { int.min() });
             self.set_locals(result, count);
             self.op(.else_);
@@ -1473,33 +1500,34 @@ pub const Writer = struct {
         }
         self.end();
         self.push_locals(int, result);
+        return .ok;
     };
 
-    const divide = fn(self: *Writer, how: Step.Math, int: Int, left: Ref, right: Ref, span: Span) void {
+    const divide = fn(self: *Writer, how: Step.Math, int: Int, left: Ref, right: Ref, span: Span) Result(void) {
         const what = stored(.int(int));
         const minus_one: Number = .{ .is_negative = true, .size = 1 };
         const by: ?Number = if const .some(value) = self.known(right) { .some(number_of(.int(int), value)) } else { .none };
         self.keep();
         const can_be_zero = if const .some(number) = by { number.eql(.zero) } else { true };
         if can_be_zero {
-            self.compare(.equal, what, .ref(right), .number(.zero));
-            self.stop_if("division by zero", span);
+            try(.ok) self.compare(.equal, what, .ref(right), .number(.zero));
+            try(.ok) self.stop_if("division by zero", span);
         }
         const can_be_minus_one = if const .some(number) = by { number.eql(minus_one) } else { true };
         if how == .div && int.is_signed && can_be_minus_one {
-            self.compare(.equal, what, .ref(left), .number(int.min()));
-            self.compare(.equal, what, .ref(right), .number(minus_one));
+            try(.ok) self.compare(.equal, what, .ref(left), .number(int.min()));
+            try(.ok) self.compare(.equal, what, .ref(right), .number(minus_one));
             self.op(.i32_and);
-            self.stop_if("integer overflow", span);
+            try(.ok) self.stop_if("integer overflow", span);
         }
-        self.push(left);
-        self.push(right);
+        try(.ok) self.push(left);
+        try(.ok) self.push(right);
         if int.bits == 128 {
             const all = self.helpers();
-            self.call(if how == .div {
+            try(.ok) self.call(if how == .div {
                 if int.is_signed { all.div_signed } else { all.div }
             } else if int.is_signed { all.rem_signed } else { all.rem });
-            return;
+            return .ok;
         }
         const is_long = int.bits > 32;
         self.op(if how == .div {
@@ -1507,9 +1535,10 @@ pub const Writer = struct {
         } else if int.is_signed {
             if is_long { .i64_rem_s } else { .i32_rem_s }
         } else if is_long { .i64_rem_u } else { .i32_rem_u });
+        return .ok;
     };
 
-    const shift = fn(self: *Writer, is_left: bool, int: Int, left: Ref, right: Ref, span: Span) void {
+    const shift = fn(self: *Writer, is_left: bool, int: Int, left: Ref, right: Ref, span: Span) Result(void) {
         const count_type = switch stored(self.type_of(right)) {
             .int(from) | .wide(from) => from,
             _ => @panic("only whole numbers say how far"),
@@ -1518,28 +1547,28 @@ pub const Writer = struct {
         const by: ?u128 = if const .some(value) = self.known(right) { .some(number_of(.int(count_type), value).to_bits()) } else { .none };
         if const .some(count) = by {
             if count >= int.bits {
-                self.stop("shift by too many bits", span);
+                try(.ok) self.stop("shift by too many bits", span);
                 self.push_number(int, .zero);
-                return;
+                return .ok;
             }
         } else {
             // A negative number looks like a very large one.
             const as_unsigned: Int = .{ .is_signed = false, .bits = count_type.bits };
-            self.compare(.greater_equal, stored(.int(as_unsigned)), .ref(right), .number(.of(int.bits)));
-            self.stop_if("shift by too many bits", span);
+            try(.ok) self.compare(.greater_equal, stored(.int(as_unsigned)), .ref(right), .number(.of(int.bits)));
+            try(.ok) self.stop_if("shift by too many bits", span);
         }
         if int.bits == 128 {
             if const .some(count) = by { return self.shift_wide(is_left, int, left, @truncate(u32, count)); }
-            self.push(left);
-            self.push(right);
-            self.convert_int(count_type, u32_int);
+            try(.ok) self.push(left);
+            try(.ok) self.push(right);
+            try(.ok) self.convert_int(count_type, u32_int);
             const all = self.helpers();
-            self.call(if is_left { all.shift_left } else if int.is_signed { all.shift_right_signed } else { all.shift_right });
-            return;
+            try(.ok) self.call(if is_left { all.shift_left } else if int.is_signed { all.shift_right_signed } else { all.shift_right });
+            return .ok;
         }
-        self.push(left);
-        self.push(right);
-        self.convert_int(count_type, if int.bits > 32 { u64_int } else { u32_int });
+        try(.ok) self.push(left);
+        try(.ok) self.push(right);
+        try(.ok) self.convert_int(count_type, if int.bits > 32 { u64_int } else { u32_int });
         const is_long = int.bits > 32;
         self.op(if is_left {
             if is_long { .i64_shl } else { .i32_shl }
@@ -1547,50 +1576,54 @@ pub const Writer = struct {
             if is_long { .i64_shr_s } else { .i32_shr_s }
         } else if is_long { .i64_shr_u } else { .i32_shr_u });
         if is_left { self.narrow(int); }
+        return .ok;
     };
 
     // By a known number of bits.
-    const shift_wide = fn(self: *Writer, is_left: bool, int: Int, left: Ref, count: u32) void {
+    const shift_wide = fn(self: *Writer, is_left: bool, int: Int, left: Ref, count: u32) Result(void) {
         if count == 0 { return self.push(left); }
         const right: Op = if int.is_signed { .i64_shr_s } else { .i64_shr_u };
-        const by = fn(one: *Writer, ref: Ref, part: u32, how: Op, bits: u32) void {
-            one.push_part(ref, part);
-            if bits == 0 { return; }
+        const by = fn(one: *Writer, ref: Ref, part: u32, how: Op, bits: u32) Result(void) {
+            try(.ok) one.push_part(ref, part);
+            if bits == 0 { return .ok; }
             one.constant_64(bits);
             one.op(how);
+            return .ok;
         };
         // The two halves with some of the other one in between.
-        const across = fn(one: *Writer, ref: Ref, bits: u32) void {
-            by(one, ref, 0, .i64_shr_u, bits);
-            by(one, ref, 1, .i64_shl, 64 - bits);
+        const across = fn(one: *Writer, ref: Ref, bits: u32) Result(void) {
+            try(.ok) by(one, ref, 0, .i64_shr_u, bits);
+            try(.ok) by(one, ref, 1, .i64_shl, 64 - bits);
             one.op(.i64_or);
+            return .ok;
         };
         if is_left {
             if count >= 64 {
                 self.constant_64(0);
-                by(self, left, 0, .i64_shl, count - 64);
+                try(.ok) by(self, left, 0, .i64_shl, count - 64);
             } else {
-                by(self, left, 0, .i64_shl, count);
-                across(self, left, 64 - count);
+                try(.ok) by(self, left, 0, .i64_shl, count);
+                try(.ok) across(self, left, 64 - count);
             }
         } else if count >= 64 {
-            by(self, left, 1, right, count - 64);
-            if int.is_signed { by(self, left, 1, right, 63); } else { self.constant_64(0); }
+            try(.ok) by(self, left, 1, right, count - 64);
+            if int.is_signed { try(.ok) by(self, left, 1, right, 63); } else { self.constant_64(0); }
         } else {
-            across(self, left, count);
-            by(self, left, 1, right, count);
+            try(.ok) across(self, left, count);
+            try(.ok) by(self, left, 1, right, count);
         }
+        return .ok;
     };
 
     // ---- Other types ----
 
     // To a type that has every value, or without looking at what is lost.
-    const convert = fn(self: *Writer, n: u32, operand: Ref) void {
+    const convert = fn(self: *Writer, n: u32, operand: Ref) Result(void) {
         const from = stored(self.type_of(operand));
         const to = stored(self.function.steps[n].type);
         switch from {
             .float(bits) => {
-                self.push(operand);
+                try(.ok) self.push(operand);
                 switch to {
                     .float(more) => if more > bits { self.op(.f64_promote_f32); },
                     _ => self.op(if bits == 32 { .i32_reinterpret_f32 } else { .i64_reinterpret_f64 }),
@@ -1598,35 +1631,35 @@ pub const Writer = struct {
             },
             .int(int) | .wide(int) => {
                 if const .float(bits) = to {
-                    self.push(operand);
+                    try(.ok) self.push(operand);
                     // As a number, or only its bits.
                     if self.function.steps[n].kind == .bit_cast {
                         self.op(if bits == 32 { .f32_reinterpret_i32 } else { .f64_reinterpret_i64 });
                     } else {
-                        self.to_float(int, bits);
+                        try(.ok) self.to_float(int, bits);
                     }
                 } else {
                     const .int(wanted) | .wide(wanted) = to else { @panic("a whole number can't become this"); };
                     if int.bits == wanted.bits && (int.is_signed == wanted.is_signed || int.bits >= 32) { return self.share_whole(n, operand); }
-                    self.push(operand);
-                    self.convert_int(int, wanted);
+                    try(.ok) self.push(operand);
+                    try(.ok) self.convert_int(int, wanted);
                 }
             },
             // Only the type is another one.
             .slice | .memory => return self.share_whole(n, operand),
-            .nothing => return,
+            .nothing => return .ok,
         }
-        self.set_value(n);
+        return self.set_value(n);
     };
 
-    const share_whole = fn(self: *Writer, n: u32, ref: Ref) void {
-        if const .some(i) = index_of(ref) { return self.share(n, self.held[i]); }
-        self.push(ref);
-        self.set_value(n);
+    const share_whole = fn(self: *Writer, n: u32, ref: Ref) Result(void) {
+        if const .some(i) = index_of(ref) { self.share(n, self.held[i]); return .ok; }
+        try(.ok) self.push(ref);
+        return self.set_value(n);
     };
 
     // The whole number on the stack.
-    const to_float = fn(self: *Writer, int: Int, bits: u16) void {
+    const to_float = fn(self: *Writer, int: Int, bits: u16) Result(void) {
         const is_short = bits == 32;
         if int.bits == 128 {
             const all = self.helpers();
@@ -1640,52 +1673,53 @@ pub const Writer = struct {
         } else {
             if is_short { if is_long { .f32_convert_i64_u } else { .f32_convert_i32_u } } else if is_long { .f64_convert_i64_u } else { .f64_convert_i32_u }
         });
+        return .ok;
     };
 
     // To a type that may not have this value.
-    const cast = fn(self: *Writer, n: u32, operand: Ref) void {
+    const cast = fn(self: *Writer, n: u32, operand: Ref) Result(void) {
         const step = self.function.steps[n];
-        const message = std.fmt.alloc(self.g.gpa, "the number doesn't fit in {s}", .{step.type.to_text(self.g.gpa)});
+        const message = try(.ok) std.fmt.alloc(self.g.gpa, "the number doesn't fit in {s}", .{try(.ok) step.type.to_text(self.g.gpa)});
         const from = stored(self.type_of(operand));
         switch stored(step.type) {
             .float(bits) => {
-                self.push(operand);
+                try(.ok) self.push(operand);
                 switch from {
                     .float(given) => if given != bits { self.op(if bits == 32 { .f32_demote_f64 } else { .f64_promote_f32 }); },
-                    .int(int) | .wide(int) => self.to_float(int, bits),
+                    .int(int) | .wide(int) => try(.ok) self.to_float(int, bits),
                     _ => @panic("only numbers can become a float"),
                 }
             },
             .int(to) | .wide(to) => {
                 if const .float(bits) = from {
-                    self.push(operand);
+                    try(.ok) self.push(operand);
                     if bits == 32 { self.op(.f64_promote_f32); }
-                    self.from_float(to, message, step.span);
+                    try(.ok) self.from_float(to, message, step.span);
                 } else {
                     const .int(int) | .wide(int) = from else { @panic("only numbers can become a whole number"); };
                     self.keep();
                     if step.type.enum_container() != .none {
-                        self.check_variant(step.type, int, .ref(operand), step.span);
+                        try(.ok) self.check_variant(step.type, int, .ref(operand), step.span);
                     } else {
                         const too_low = int.min().compare(to.min()) == .less;
                         const too_high = int.max().compare(to.max()) == .greater;
-                        if too_low { self.compare(.less, from, .ref(operand), .number(to.min())); }
-                        if too_high { self.compare(.greater, from, .ref(operand), .number(to.max())); }
+                        if too_low { try(.ok) self.compare(.less, from, .ref(operand), .number(to.min())); }
+                        if too_high { try(.ok) self.compare(.greater, from, .ref(operand), .number(to.max())); }
                         if too_low && too_high { self.op(.i32_or); }
-                        if too_low || too_high { self.stop_if(message, step.span); }
+                        if too_low || too_high { try(.ok) self.stop_if(message, step.span); }
                     }
-                    self.push(operand);
-                    self.convert_int(int, to);
+                    try(.ok) self.push(operand);
+                    try(.ok) self.convert_int(int, to);
                 }
             },
             _ => @panic("only numbers are cast"),
         }
-        self.set_value(n);
+        return self.set_value(n);
     };
 
     // The `f64` on the stack.
-    const from_float = fn(self: *Writer, to: Int, message: []const u8, span: Span) void {
-        const whole = self.new_local(.f64);
+    const from_float = fn(self: *Writer, to: Int, message: []const u8, span: Span) Result(void) {
+        const whole = try(.ok) self.new_local(.f64);
         self.op(.f64_trunc);
         self.set(whole);
         // One more than the largest number is a power of two, so it is exact. This is also
@@ -1699,7 +1733,7 @@ pub const Writer = struct {
         self.op(.f64_lt);
         self.op(.i32_and);
         self.op(.i32_eqz);
-        self.stop_if(message, span);
+        try(.ok) self.stop_if(message, span);
         self.get(whole);
         if to.bits == 128 {
             const all = self.helpers();
@@ -1708,10 +1742,11 @@ pub const Writer = struct {
         self.op(if to.bits > 32 {
             if to.is_signed { .i64_trunc_f64_s } else { .i64_trunc_f64_u }
         } else if to.is_signed { .i32_trunc_f64_s } else { .i32_trunc_f64_u });
+        return .ok;
     };
 
     // Stops if no variant of the enum has this number.
-    const check_variant = fn(self: *Writer, t: Type, from: Int, value: Operand, span: Span) void {
+    const check_variant = fn(self: *Writer, t: Type, from: Int, value: Operand, span: Span) Result(void) {
         const .some(container) = t.enum_container() else { @panic("expected an enum"); };
         const fields = container.fields;
         var has_any = false;
@@ -1727,41 +1762,42 @@ pub const Writer = struct {
             }
             if !from.fits(first) && !from.fits(last) { continue; }
             const lowest = if from.fits(first) { first } else { from.min() };
-            self.in_range(stored(.int(from)), value, lowest, if from.fits(last) { last } else { from.max() });
+            try(.ok) self.in_range(stored(.int(from)), value, lowest, if from.fits(last) { last } else { from.max() });
             if has_any { self.op(.i32_or); }
             has_any = true;
         }
         if has_any { self.op(.i32_eqz); } else { self.constant(1); }
-        self.stop_if(std.fmt.alloc(self.g.gpa, "no variant of {s} has this number", .{t.to_text(self.g.gpa)}), span);
+        return self.stop_if(try(.ok) std.fmt.alloc(self.g.gpa, "no variant of {s} has this number", .{try(.ok) t.to_text(self.g.gpa)}), span);
     };
 
     // Looks at every enum in a value from outside, which is a step or at a place.
-    const check_enums = fn(self: *Writer, t: Type, ref: Ref, at: ?Place, span: Span) void {
-        const place: Place = if const .some(known_place) = at { known_place } else if stored(t) == .memory { self.value_place(ref) } else {
+    const check_enums = fn(self: *Writer, t: Type, ref: Ref, at: ?Place, span: Span) Result(void) {
+        const place: Place = if const .some(known_place) = at { known_place } else if stored(t) == .memory { try(.ok) self.value_place(ref) } else {
             .{ .base = .none, .offset = 0 }
         };
         switch t {
             .array(array) => {
-                const size = self.g.layout(array.child).size;
-                for i in 0..@cast(u32, array.len) { self.check_enums(array.child, ref, .some(moved(place, i * size)), span); }
+                const size = (try(.ok) self.g.layout(array.child)).size;
+                for i in 0..@cast(u32, array.len) { try(.ok) self.check_enums(array.child, ref, .some(moved(place, i * size)), span); }
             },
             .container(container) => {
                 if container.kind == .@"enum" {
                     self.keep();
                     if at == .none { return self.check_variant(t, container.tag, .ref(ref), span); }
-                    const locals = self.int_locals(container.tag);
+                    const locals = try(.ok) self.int_locals(container.tag);
                     self.load(t, place);
                     self.set_locals(locals, @cast(u32, stored(t).kinds().len));
                     return self.check_variant(t, container.tag, .locals(locals), span);
                 }
-                if container.kind != .@"struct" || container.backing != .none { return; }
+                if container.kind != .@"struct" || container.backing != .none { return .ok; }
                 for field, i in container.fields, 0.. {
                     if field.type == .void { continue; }
-                    self.check_enums(field.type, ref, .some(moved(place, self.g.offset_of(t, @cast(u32, i)))), span);
+                    try(.ok) self.check_enums(field.type, ref, .some(moved(place, try(.ok) self.g.offset_of(t, @cast(u32, i)))), span);
                 }
             },
             _ => {},
         }
+        return .ok;
     };
 };
 

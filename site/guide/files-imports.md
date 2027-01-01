@@ -85,7 +85,7 @@ const main = fn() void {
 - To write less, give things a shorter name, as with `Sighting`. Each name in a file is declared there, so you can always see where it's from.
 - Files can import each other, also in a circle. A file that's imported twice is still there only once, and importing it doesn't run anything.
 
-A comment with `///` says what the next thing is for, and one with `//!` is about the whole file. `omen docs sightings.omen` makes pages like the [library](../std/index.html) out of them.
+A comment with `///` says what the next thing is for, and one with `//!` is about the whole file. `omen docs sightings.omen` makes pages like the [library](../std/) out of them.
 
 ## Put a file into the program
 
@@ -112,12 +112,12 @@ This is `total.omen`. It gets the name of a file, and adds up the birds in it:
 const std = @import("std");
 const sightings = @import("sightings.omen");
 
-const main = fn() void {
+const main = fn() std.mem.Result(void) {
     var arena: std.heap.Arena = .init(std.heap.default);
     defer arena.deinit();
     const gpa = arena.allocator();
 
-    const args = std.process.args(gpa);
+    const args = try(.ok) std.process.args(gpa);
     if args.len != 2 {
         std.debug.print("usage: {s} <file>\n", .{args[0]});
         std.process.exit(2);
@@ -138,6 +138,7 @@ const main = fn() void {
         total += found.count;
     }
     std.io.print("{d} birds\n", .{total});
+    return .ok;
 };
 ```
 
@@ -153,7 +154,7 @@ skipped: it rained
 ```
 
 - `fs.read` returns everything in the file. It needs memory for that, and here an [arena](allocators.md) frees all of it at the end.
-- Much can go wrong with files, even in a program that is right. So it returns a [result](errors.md), and the error says what happened. Without the file, the program prints `can't read march.txt: .not_found`.
+- Much can go wrong with files, even in a program that is right. So it returns a [result](errors.md), and the error says what happened. Without the file, the program prints `can't read march.txt: .not_found`. That there is no memory for it is one of these errors too.
 - `args[0]` is the name of the program itself. What you gave it comes after that.
 - `std.debug.print` is for messages to whoever runs it. They go to another place than the result, so they aren't mixed if you send the result to a file.
 
@@ -189,4 +190,4 @@ const main = fn() void {
 
 It prints `24 bytes`. Don't forget the `flush` at the end, which writes what is still waiting. It also returns the first error there was, so you don't need to check each `print`.
 
-There is more in [`std.fs`](../std/std.fs.html), for example to list a folder, or to move and remove files. None of it works on a web page, which has no files, so most programs in this chapter can't be run here.
+There is more in [`std.fs`](../std/std.fs/), for example to list a folder, or to move and remove files. None of it works on a web page, which has no files, so most programs in this chapter can't be run here.

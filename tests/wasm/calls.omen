@@ -27,9 +27,12 @@ const move = export fn(p: *Point, by: Point) Point {
 };
 
 // Room for something from the page.
-const room = export fn(size: usize) [*]u8 { return std.heap.default.alloc(u8, size).ptr; };
+const room = export fn(size: usize) ?[*]u8 {
+    const .ok(bytes) = std.heap.default.alloc(u8, size) else { return .none; };
+    return .some(bytes.ptr);
+};
 const add_word = export fn(text: [*]const u8, len: usize) usize {
-    words.append(std.heap.default, text[0..len]);
+    const .ok = words.append(std.heap.default, text[0..len]) else { return 0; };
     print("{any}\n", .{words.items});
     return words.items.len;
 };
