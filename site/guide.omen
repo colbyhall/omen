@@ -40,7 +40,7 @@ pub const parts: [_]Part = .{
 pub const Part = struct { name: []const u8, chapters: []const []const u8 };
 
 // What the reference is about, in the order of the page. The others are still to come.
-pub const topics: [_][]const u8 = .{ "types", "operators", "statements", "at-functions" };
+pub const topics: [_][]const u8 = .{ "types", "operators", "statements", "functions", "at-functions" };
 
 pub const Chapter = struct {
     // The name of its file, without `.md`.
@@ -481,6 +481,24 @@ const check_found = fn(names: []const []const u8, name: []const u8) void {
     std.debug.print("the reference doesn't have '{s}'\n", .{name});
     @panic("it has to be complete");
 };
+
+test "the reference has every way to write a function" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var found: ArrayList([]const u8) = .empty;
+    for code in code_in(gpa, @embedFile("reference/functions.md"), "| Written |") {
+        const .declaration(d) = statement_in(gpa, std.fmt.alloc(gpa, "const x = {s};", .{code})) else { @panic("it's a declaration"); };
+        found.append(gpa, @tagName(@tag(d.value.kind)));
+        const .function(f) = d.value.kind else { continue; };
+        found.append(gpa, if f.body == .none { "type" } else { "body" });
+        for param in f.params {
+            if param.is_comptime { found.append(gpa, "comptime"); }
+            if const .identifier(name) = param.type.kind { found.append(gpa, name); }
+        }
+    }
+    for name in &.{ "body", "type", "comptime", "any", "extern_", "export_" } { check_found(found.items, name); }
+}
 
 test "the reference has every type with a name" {
     var arena: std.heap.Arena = .init(std.testing.gpa);
