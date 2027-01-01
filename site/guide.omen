@@ -20,6 +20,7 @@ const Builtin = @import("../src/checker/conversions.omen").Builtin;
 const ast = @import("../src/ast.omen");
 const checker = @import("../src/checker.omen");
 const statements_ = @import("../src/checker/statements.omen");
+const expressions = @import("../src/checker/expressions.omen");
 const html_ = @import("../src/docs/html.omen");
 const interpreter = @import("../src/interpreter.omen");
 const markdown = @import("../src/docs/markdown.omen");
@@ -42,7 +43,7 @@ pub const parts: [_]Part = .{
 pub const Part = struct { name: []const u8, chapters: []const []const u8 };
 
 // What the reference is about, in the order of the page. The others are still to come.
-pub const topics: [_][]const u8 = .{ "types", "operators", "statements", "functions", "comptime", "at-functions" };
+pub const topics: [_][]const u8 = .{ "names", "types", "operators", "statements", "functions", "comptime", "at-functions" };
 
 pub const Chapter = struct {
     // The name of its file, without `.md`.
@@ -387,6 +388,66 @@ const check_has = fn(page: []const u8, text: []const u8) void {
     std.debug.print("the reference doesn't have '{s}'\n", .{string.trim(text)});
     @panic("it has to be complete");
 };
+
+test "the reference has every reserved word" {
+    const .some(rest) = string.cut(@embedFile("reference/names.md"), "## Reserved words") else { @panic("it has them"); };
+    const .some(words) = string.cut(rest.after, "\n\n- ") else { @panic("the list has an end"); };
+    const .some(list) = string.cut(words.before, ":\n\n") else { @panic("it has a list"); };
+    var count: usize = 0;
+    const .@"enum"(info) = @typeInfo(tokenizer.Tag) else { @compileError("it's an enum"); };
+    comptime for field in info.fields {
+        if comptime string.starts_with(field.name, "kw_") {
+            check_has(list.after, "`" ++ field.name[3..] ++ "`");
+            count += 1;
+        }
+    }
+    @expectEqual(count_of(list.after, "`"), count * 2);
+}
+
+// How often `part` is in `text`.
+const count_of = fn(text: []const u8, part: []const u8) usize {
+    var count: usize = 0;
+    var rest = text;
+    while const .some(found) = string.cut(rest, part) {
+        count += 1;
+        rest = found.after;
+    }
+    return count;
+};
+
+test "the reference has every escape" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const page = @embedFile("reference/names.md");
+    var count: usize = 0;
+    for c in 0..256 {
+        // `\x` also needs two digits.
+        const text: [4]u8 = .{ '\\', @cast(u8, c), '1', 'b' };
+        if expressions.decode_escape(&text) == .none { continue; }
+        const digits = if c == 'x' { "1b" } else { "" };
+        check_has(page, string.join(arena.allocator(), &.{ "\n| `", text[0..2], digits, "` | " }, ""));
+        count += 1;
+    }
+    @expectEqual(count_of(page, "\n| `\\"), count);
+}
+
+test "the reference has every kind of literal" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const page = @embedFile("reference/names.md");
+    var found: ArrayList([]const u8) = .empty;
+    for before in &.{ "| Written | What it is |", "## Writing numbers" } {
+        for code in code_in(gpa, page, before) {
+            const file = tokenizer.all(gpa, code);
+            found.append(gpa, @tagName(file.tokens[0].tag));
+            if string.starts_with(before, "##") { @expectEqual(file.tokens.len, 2); }
+        }
+    }
+    for name in &.{ "identifier", "quoted_identifier", "builtin", "number", "char", "string", "kw_true", "kw_undefined", "dot" } {
+        check_found(found.items, name);
+    }
+}
 
 test "the reference has every operator, in the right order" {
     var arena: std.heap.Arena = .init(std.testing.gpa);

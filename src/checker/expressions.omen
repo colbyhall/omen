@@ -334,7 +334,7 @@ const decode_string = fn(self: *Checker, text: []const u8, bytes: *ArrayList(u8)
 const Escape = struct { value: u8, len: usize };
 
 // Reads the escape at the start of `text`, which starts with a backslash.
-const decode_escape = fn(text: []const u8) ?Escape {
+pub const decode_escape = fn(text: []const u8) ?Escape {
     if text.len < 2 { return .none; }
     const value: u8 = switch text[1] {
         'n' => '\n',
