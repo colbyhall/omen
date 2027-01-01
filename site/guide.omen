@@ -17,6 +17,7 @@
 
 const std = @import("std");
 const Builtin = @import("../src/checker/conversions.omen").Builtin;
+const ast = @import("../src/ast.omen");
 const checker = @import("../src/checker.omen");
 const html_ = @import("../src/docs/html.omen");
 const markdown = @import("../src/docs/markdown.omen");
@@ -39,7 +40,7 @@ pub const parts: [_]Part = .{
 pub const Part = struct { name: []const u8, chapters: []const []const u8 };
 
 // What the reference is about, in the order of the page. The others are still to come.
-pub const topics: [_][]const u8 = .{ "types", "operators", "at-functions" };
+pub const topics: [_][]const u8 = .{ "types", "operators", "statements", "at-functions" };
 
 pub const Chapter = struct {
     // The name of its file, without `.md`.
@@ -413,6 +414,73 @@ test "the reference has every operator, in the right order" {
         }
     }
 }
+
+// The first column of the table that starts after `before`, as code. `…` stands for
+// anything, so it's left out.
+const code_in = fn(gpa: Allocator, page: []const u8, before: []const u8) []const []const u8 {
+    const .some(rest) = string.cut(page, before) else { @panic("it has this table"); };
+    const .some(start) = string.cut(rest.after, "|---|---|\n") else { @panic("it has a table"); };
+    const .some(table) = string.cut(start.after, "\n\n") else { @panic("the table has an end"); };
+    var all: ArrayList([]const u8) = .empty;
+    var lines = string.lines(table.before);
+    while const .some(line) = lines.next() {
+        const .some(cell) = string.cut(line, "` | ") else { continue; };
+        // `a` `b` is two of them.
+        var parts_ = string.split(cell.before, "` `");
+        while const .some(part) = parts_.next() {
+            const code = if string.starts_with(part, "| `") { part[3..] } else { part };
+            all.append(gpa, string.replace(gpa, code, "…", ""));
+        }
+    }
+    return all.items;
+};
+
+const statement_in = fn(gpa: Allocator, code: []const u8) ast.Statement.Kind {
+    const tree = parser.parse(gpa, std.fmt.alloc(gpa, "const f = fn() void {{ {s} }};", .{code}), 0);
+    if tree.mistakes.len > 0 { std.debug.print("'{s}': {s}\n", .{ code, tree.mistakes[0].message }); }
+    @expectEqual(tree.mistakes.len, 0);
+    const .declaration(d) = tree.file.members[0] else { @panic("it's a declaration"); };
+    const .function(f) = d.declaration.value.kind else { @panic("it's a function"); };
+    const .some(body) = f.body else { @panic("it has a body"); };
+    return body.statements[0].kind;
+};
+
+test "the reference has every statement and pattern" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const page = @embedFile("reference/statements.md");
+    var found: ArrayList([]const u8) = .empty;
+    for code in code_in(gpa, page, "| Statement |") {
+        const statement = statement_in(gpa, code);
+        found.append(gpa, @tagName(@tag(statement)));
+        if const .expression(e) = statement { found.append(gpa, @tagName(@tag(e.kind))); }
+    }
+    const .@"union"(statements) = @typeInfo(ast.Statement.Kind) else { @compileError("needs a union"); };
+    comptime for field in statements.fields { check_found(found.items, field.name); }
+    for name in &.{ "block", "if_", "while_", "for_", "switch_" } { check_found(found.items, name); }
+
+    var kinds: ArrayList([]const u8) = .empty;
+    for code in code_in(gpa, page, "| Pattern |") {
+        const statement = statement_in(gpa, std.fmt.alloc(gpa, "switch x {{ {s} => {{}} }}", .{code}));
+        const .expression(e) = statement else { @panic("it's a 'switch'"); };
+        const .switch_(s) = e.kind else { @panic("it's a 'switch'"); };
+        const kind = s.arms[0].pattern.kind;
+        kinds.append(gpa, @tagName(@tag(kind)));
+        // A name only works in a variant. The others need a row of their own.
+        if const .variant(v) = kind {
+            if const .some(inner) = v.payload { if inner.kind == .name { kinds.append(gpa, "name"); } }
+        }
+    }
+    const .@"union"(patterns) = @typeInfo(ast.Pattern.Kind) else { @compileError("needs a union"); };
+    comptime for field in patterns.fields { check_found(kinds.items, field.name); }
+}
+
+const check_found = fn(names: []const []const u8, name: []const u8) void {
+    for one in names { if std.mem.eql(u8, one, name) { return; } }
+    std.debug.print("the reference doesn't have '{s}'\n", .{name});
+    @panic("it has to be complete");
+};
 
 test "the reference has every type with a name" {
     var arena: std.heap.Arena = .init(std.testing.gpa);
