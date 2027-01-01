@@ -85,7 +85,7 @@ const main = fn() void {
 - To write less, give things a shorter name, as with `Sighting`. Each name in a file is declared there, so you can always see where it's from.
 - Files can import each other, also in a circle. A file that's imported twice is still there only once, and importing it doesn't run anything.
 
-A comment with `///` says what the next thing is for, and one with `//!` is about the whole file. `omen docs sightings.omen` makes pages like the [library](../std/index.html) out of them.
+A comment with `///` says what the next thing is for, and one with `//!` is about the whole file. `omen docs sightings.omen` makes pages like the [library](../std/) out of them.
 
 ## Put a file into the program
 
@@ -190,4 +190,4 @@ const main = fn() void {
 
 It prints `24 bytes`. Don't forget the `flush` at the end, which writes what is still waiting. It also returns the first error there was, so you don't need to check each `print`.
 
-There is more in [`std.fs`](../std/std.fs.html), for example to list a folder, or to move and remove files. None of it works on a web page, which has no files, so most programs in this chapter can't be run here.
+There is more in [`std.fs`](../std/std.fs/), for example to list a folder, or to move and remove files. None of it works on a web page, which has no files, so most programs in this chapter can't be run here.

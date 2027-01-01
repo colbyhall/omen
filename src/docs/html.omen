@@ -54,7 +54,8 @@ pub const Html = struct {
 
     // ---- Markdown ----
 
-    // `names.look_up(name)` returns the address of a name in the text, if it has one.
+    // `names.look_up(name)` returns the address of a name in the text, if it has one, and
+    // `names.link_address(address)` is for the links in it, which are as in the file.
     pub const blocks = fn(self: *Html, names: any, list: []const markdown.Block) Result(void) {
         for block in list { try(.ok) self.block_of(names, block); }
         return .ok;
@@ -115,8 +116,7 @@ pub const Html = struct {
                 },
                 .link(l) => {
                     self.raw("<a href=\"");
-                    // Another chapter is another page here.
-                    self.text(try(.ok) string.replace(self.gpa, l.address, ".md", ".html"));
+                    self.text(try(.ok) names.link_address(l.address));
                     self.raw("\">");
                     try(.ok) self.pieces(names, l.text);
                     self.raw("</a>");
@@ -238,6 +238,12 @@ pub const quoted = fn(gpa: Allocator, plain: []const u8) Result([]const u8) {
     }
     try(.ok) result.append(gpa, '"');
     return .ok(result.items);
+};
+
+// Whether an address depends on which page it is on.
+pub const is_relative = fn(address: []const u8) bool {
+    for start in &.{ "#", "/", "https:", "http:", "mailto:" } { if string.starts_with(address, start) { return false; } }
+    return true;
 };
 
 // For a file or a place in a page, which only needs to be readable.

@@ -117,7 +117,7 @@ test average {
 }
 ```
 
-`omen docs` shows the example under the description, as on the pages of the [library](../std/index.html). Since it's also a test, it can't be out of date. There can be one for each name, and as many other tests as you like.
+`omen docs` shows the example under the description, as on the pages of the [library](../std/). Since it's also a test, it can't be out of date. There can be one for each name, and as many other tests as you like.
 
 ## More than one file
 

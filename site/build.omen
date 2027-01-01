@@ -5,6 +5,8 @@
 // `guide/` has the chapters in site/guide/, `reference/` is one page with everything in
 // site/reference/, `std/` has the pages of `omen docs`, and `play/` is the sandbox. They all
 // use the compiler, the editor and the style from `std/`.
+//
+// Every page is the `index.html` of a folder, and links only name the folder.
 
 const std = @import("std");
 const guide = @import("guide.omen");
@@ -23,11 +25,13 @@ const main = fn() Result(void) {
     var arena: std.heap.Arena = .init(std.heap.default);
     defer arena.deinit();
     const gpa = arena.allocator();
+    // Nothing of an older version stays.
+    for folder in &.{ from, site } { try(.ok) clear(gpa, folder); }
     try(.ok) run(gpa, &.{ omen, "build", "src/web.omen", "--target", "wasm32-web", "-o", compiler });
     try(.ok) run(gpa, &.{ omen, "docs", "std", "--live", compiler });
 
     const version = try(.ok) version_of(gpa, &.{ from, "examples", "site/play", "site/guide", "site/reference", "site" });
-    var index = read(gpa, try(.ok) path_in(gpa, from, "search.js"));
+    var index = try(.ok) shorten_links(gpa, read(gpa, try(.ok) path_in(gpa, from, "search.js")));
     const site_: guide.Site = .{
         .gpa = gpa,
         .chapters = try(.ok) read_chapters(gpa),
@@ -38,7 +42,7 @@ const main = fn() Result(void) {
 
     // The guide, the reference and the front page.
     for chapter, i in site_.chapters, 0.. {
-        try(.ok) write(gpa, try(.ok) std.fmt.alloc(gpa, "guide/{s}.html", .{chapter.file}), try(.ok) site_.page_of(i));
+        try(.ok) write(gpa, try(.ok) std.fmt.alloc(gpa, "guide/{s}/index.html", .{chapter.file}), try(.ok) site_.page_of(i));
     }
     try(.ok) write(gpa, "guide/guide.css", read(gpa, "site/guide/guide.css"));
     try(.ok) write(gpa, "reference/index.html", try(.ok) site_.reference_page(try(.ok) read_chapter(gpa, "site/reference.md", .none)));
@@ -48,7 +52,8 @@ const main = fn() Result(void) {
     // The docs of std. The search there also finds the guide and the reference.
     for name in try(.ok) names_in(gpa, from) {
         const text = read(gpa, try(.ok) path_in(gpa, from, name));
-        const changed = if string.ends_with(name, ".html") { try(.ok) std_page(gpa, name, text, version) } else { text };
+        const is_page = string.ends_with(name, ".html");
+        const changed = if is_page { try(.ok) std_page(gpa, name, try(.ok) shorten_links(gpa, text), version) } else { text };
         try(.ok) write(gpa, try(.ok) path_in(gpa, "std", name), changed);
     }
     index = try(.ok) string.replace(gpa, index, "const INDEX = [\n", try(.ok) string.join(gpa, &.{ "const INDEX = [\n", try(.ok) site_.search_entries() }, ""));
@@ -105,16 +110,33 @@ const read_chapter = fn(gpa: Allocator, path: []const u8, part: ?guide.Part) Res
     return .ok(chapter);
 };
 
+// `omen docs` has `index.html` in its links, for reading the pages without a web server.
+// It is always at the start of an address or after a `/`.
+const shorten_links = fn(gpa: Allocator, text: []const u8) Result([]const u8) {
+    var result = text;
+    for end in &.{ "\"", "#" } {
+        for start in &.{ "/", "\"" } {
+            const long = try(.ok) std.fmt.alloc(gpa, "{s}index.html{s}", .{ start, end });
+            const short = if start[0] == '/' { "/" } else { "\"./" };
+            result = try(.ok) string.replace(gpa, result, long, try(.ok) std.fmt.alloc(gpa, "{s}{s}", .{ short, end }));
+        }
+    }
+    return .ok(result);
+};
+
 // `omen docs` doesn't know about the rest of the website.
 const std_page = fn(gpa: Allocator, name: []const u8, page: []const u8, version: []const u8) Result([]const u8) {
-    const home = "<a class=\"name\" href=\"index.html\">";
+    // Only the first page isn't in a folder.
+    const root = if string.contains(name, "/") { "../" } else { "" };
+    const home = try(.ok) string.join(gpa, &.{ "<a class=\"name\" href=\"", if root.len == 0 { "./" } else { root }, "\">" }, "");
     const search = "<div class=\"find\">";
     const .some(live) = string.cut(page, "live.js?v=") else { fail("{s} doesn't run its examples", .{name}); };
     const .some(after) = string.cut(live.after, "\"") else { fail("{s} has no end of a link", .{name}); };
     if !string.contains(page, home) || !string.contains(page, search) { fail("{s} has no place for the links", .{name}); }
     var result = try(.ok) string.join(gpa, &.{ live.before, "live.js?v=", version, "\"", after.after }, "");
-    result = try(.ok) string.replace(gpa, result, home, "<a class=\"name\" href=\"../\">");
-    return .ok(try(.ok) string.replace(gpa, result, search, try(.ok) string.join(gpa, &.{ try(.ok) guide.links(gpa, "../", .some(.library)), search }, "")));
+    result = try(.ok) string.replace(gpa, result, home, try(.ok) string.join(gpa, &.{ "<a class=\"name\" href=\"../", root, "\">" }, ""));
+    const links = try(.ok) guide.links(gpa, try(.ok) string.join(gpa, &.{ "../", root }, ""), .some(.library));
+    return .ok(try(.ok) string.replace(gpa, result, search, try(.ok) string.join(gpa, &.{ links, search }, "")));
 };
 
 // ---- Files and programs ----
@@ -123,13 +145,32 @@ const path_in = fn(gpa: Allocator, folder: []const u8, name: []const u8) Result(
     return .ok(try(.ok) std.fmt.alloc(gpa, "{s}/{s}", .{ folder, name }));
 };
 
-// Only the files, by the alphabet.
+// The files, by the alphabet, and the page of each folder.
 const names_in = fn(gpa: Allocator, folder: []const u8) Result([]const []const u8) {
     const .ok(entries) = fs.list(gpa, folder) else .err(problem) { fail("can't list {s}: {any}", .{ folder, problem }); };
     var names: std.ArrayList([]const u8) = .empty;
-    for entry in entries { if entry.kind == .file { try(.ok) names.append(gpa, entry.name); } }
+    for entry in entries {
+        if entry.kind == .file { try(.ok) names.append(gpa, entry.name); }
+        if entry.kind != .directory { continue; }
+        const page = try(.ok) path_in(gpa, entry.name, "index.html");
+        if fs.info(try(.ok) path_in(gpa, folder, page)) == .ok { try(.ok) names.append(gpa, page); }
+    }
     std.algo.sort(names.items);
     return .ok(names.items);
+};
+
+// Removes everything in a folder that this made before.
+const clear = fn(gpa: Allocator, folder: []const u8) Result(void) {
+    const .ok(entries) = fs.list(gpa, folder) else .err(problem) {
+        if problem == .not_found { return .ok; }
+        fail("can't list {s}: {any}", .{ folder, problem });
+    };
+    for entry in entries {
+        const path = try(.ok) path_in(gpa, folder, entry.name);
+        if entry.kind == .directory { try(.ok) clear(gpa, path); }
+        if const .err(problem) = fs.remove(path) { fail("can't remove {s}: {any}", .{ path, problem }); }
+    }
+    return .ok;
 };
 
 const read = fn(gpa: Allocator, path: []const u8) []const u8 {

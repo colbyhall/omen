@@ -304,9 +304,9 @@ const add_all = fn(self: *Tests) Result(void) {
         .stdout = .exactly("omen-out/birds-docs/index.html\n"),
         .written = &.{
             .{ .path = "omen-out/birds-docs/index.html", .saved = "tests/docs/pages/index.html" },
-            .{ .path = "omen-out/birds-docs/birds.Bird.html", .saved = "tests/docs/pages/birds.Bird.html" },
-            .{ .path = "omen-out/birds-docs/birds.FlockWith.html", .saved = "tests/docs/pages/birds.FlockWith.html" },
-            .{ .path = "omen-out/birds-docs/birds.places.html", .saved = "tests/docs/pages/birds.places.html" },
+            .{ .path = "omen-out/birds-docs/birds.Bird/index.html", .saved = "tests/docs/pages/birds.Bird.html" },
+            .{ .path = "omen-out/birds-docs/birds.FlockWith/index.html", .saved = "tests/docs/pages/birds.FlockWith.html" },
+            .{ .path = "omen-out/birds-docs/birds.places/index.html", .saved = "tests/docs/pages/birds.places.html" },
         },
     });
     try(.ok) self.add(.{ .arguments = &.{ "docs", "tests/docs/broken.omen" }, .exit_code = 1, .stderr = .saved("tests/docs/broken.txt") });

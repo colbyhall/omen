@@ -79,7 +79,7 @@ pub const Site = struct {
         const chapter = self.chapters[index];
         var toc: Html = .init(self.gpa);
         var text: Html = .init(self.gpa);
-        try(.ok) self.add_text(&text, &toc, .{ .site = self, .root = "../" }, chapter);
+        try(.ok) self.add_text(&text, &toc, .{ .site = self, .root = "../../", .to_file = "../" }, chapter);
         text.raw("<div class=\"next\">");
         if index > 0 { try(.ok) self.neighbor(&text, "Before", self.chapters[index - 1]); }
         if index + 1 < self.chapters.len { try(.ok) self.neighbor(&text, "Next", self.chapters[index + 1]); }
@@ -88,7 +88,7 @@ pub const Site = struct {
             .name = try(.ok) std.fmt.alloc(self.gpa, "{s} – Omen guide", .{chapter.name}),
             .kind = "guide",
             .place = .some(.guide),
-            .names = .{ .site = self, .root = "../" },
+            .names = .{ .site = self, .root = "../../", .to_file = "../" },
             .menu = "All pages",
             .nav = try(.ok) self.nav(chapter),
             .text = try(.ok) text.done(),
@@ -141,7 +141,7 @@ pub const Site = struct {
             .nav = "",
             .text = try(.ok) text.done(),
             .toc = "",
-            .after = "<div class=\"start\"><a href=\"guide/first-program.html\">Start with the guide</a><a href=\"play/\">Try it here</a></div>",
+            .after = "<div class=\"start\"><a href=\"guide/first-program/\">Start with the guide</a><a href=\"play/\">Try it here</a></div>",
         });
     };
 
@@ -160,7 +160,7 @@ pub const Site = struct {
     pub const search_entries = fn(self: *const Site) Result([]const u8) {
         var text: ArrayList(u8) = .empty;
         for chapter in self.chapters {
-            const page = try(.ok) std.fmt.alloc(self.gpa, "../guide/{s}.html", .{chapter.file});
+            const page = try(.ok) std.fmt.alloc(self.gpa, "../guide/{s}/", .{chapter.file});
             try(.ok) self.add_entry(&text, chapter.name, "guide", page);
             try(.ok) self.add_headings(&text, chapter, "guide", page);
         }
@@ -313,6 +313,15 @@ const Names = struct {
     root: []const u8,
     // Whether this is in the reference itself.
     is_reference: bool = false,
+    // From the page to where its file would be, which the links in that start from.
+    to_file: []const u8 = "",
+
+    // The page of a file is a folder.
+    pub const link_address = fn(self: Names, address: []const u8) Result([]const u8) {
+        if !html_.is_relative(address) { return .ok(address); }
+        const gpa = self.site.gpa;
+        return .ok(try(.ok) string.join(gpa, &.{ self.to_file, try(.ok) string.replace(gpa, address, ".md", "/") }, ""));
+    };
 
     pub const look_up = fn(self: Names, name: []const u8) Result(?[]const u8) {
         const gpa = self.site.gpa;
@@ -337,7 +346,7 @@ pub const Place = enum { guide, reference, library, sandbox };
 // The ones at the top of every page. `root` leads to the front page.
 pub const links = fn(gpa: Allocator, root: []const u8, here: ?Place) Result([]const u8) {
     const all: [_]struct { place: Place, name: []const u8, address: []const u8 } = .{
-        .{ .place = .guide, .name = "Guide", .address = "guide/first-program.html" },
+        .{ .place = .guide, .name = "Guide", .address = "guide/first-program/" },
         .{ .place = .reference, .name = "Reference", .address = "reference/" },
         .{ .place = .library, .name = "Library", .address = "std/" },
         .{ .place = .sandbox, .name = "Sandbox", .address = "play/" },
@@ -352,7 +361,8 @@ pub const links = fn(gpa: Allocator, root: []const u8, here: ?Place) Result([]co
     return html.done();
 };
 
-const address_of = fn(gpa: Allocator, chapter: Chapter) Result([]const u8) { return .ok(try(.ok) std.fmt.alloc(gpa, "{s}.html", .{chapter.file})); };
+// From the page of another chapter.
+const address_of = fn(gpa: Allocator, chapter: Chapter) Result([]const u8) { return .ok(try(.ok) std.fmt.alloc(gpa, "../{s}/", .{chapter.file})); };
 
 // "Run a function early" is at `#run-a-function-early`, and "`@cast`" at `#cast`.
 const id_of = fn(gpa: Allocator, heading: []const u8) Result([]const u8) {

@@ -28,7 +28,9 @@ const Result = std.mem.Result;
 // Something to write into the folder.
 pub const Output = struct { name: []const u8, text: []const u8 };
 
-// The first page is `index.html`. Free the memory all at once, with an arena.
+// The first page is `index.html`, and every other one is an `index.html` in a folder of its
+// own. Links have that name in them too, so that they work without a web server. Free the
+// memory all at once, with an arena.
 pub const make = fn(gpa: Allocator, files: *const Files, docs: Docs, live: ?Live) Result([]const Output) {
     var maker: Maker = .{ .gpa = gpa, .files = files, .docs = docs, .live = live };
     for *module in docs.modules { try(.ok) maker.plan(module); }
@@ -49,6 +51,7 @@ pub const make = fn(gpa: Allocator, files: *const Files, docs: Docs, live: ?Live
 const Page = struct {
     // Its whole name, like `std.fs.File`.
     name: []const u8,
+    // From the folder that everything is in.
     address: []const u8,
     module: *const Module,
     // None for the page of the module itself.
@@ -61,6 +64,7 @@ const SourceFile = struct { file: *const File, name: []const u8, address: []cons
 const Parts = struct {
     title: []const u8,
     brand: []const u8,
+    root: []const u8,
     heading: []const u8,
     intro: []const u8 = "",
     nav: []const u8,
@@ -85,6 +89,8 @@ const Maker = struct {
     taken: std.HashMap([]const u8, bool) = .empty,
     // What the search finds.
     found: ArrayList(Found) = .empty,
+    // From the page that is written now to the folder that everything is in.
+    root: []const u8 = "",
 
     const Found = struct { name: []const u8, kind: []const u8 };
 
@@ -97,10 +103,15 @@ const Maker = struct {
         return .ok(try(.ok) std.fmt.alloc(self.gpa, text, args));
     };
 
+    // An address as it is in a link on the page that is written now.
+    const from_here = fn(self: *const Maker, address: []const u8) Result([]const u8) {
+        return self.format("{s}{s}", .{ self.root, address });
+    };
+
     // ---- Where everything goes ----
 
     const plan = fn(self: *Maker, module: *const Module) Result(void) {
-        const address = if self.pages.items.len == 0 { try(.ok) self.file_for("index") } else { try(.ok) self.file_for(module.name) };
+        const address = if self.pages.items.len == 0 { "index.html" } else { try(.ok) self.file_for(module.name) };
         try(.ok) self.add_page(.{ .name = module.name, .address = address, .module = module, .item = .none }, "module");
         for *item in module.items {
             const name = try(.ok) self.format("{s}.{s}", .{ module.name, item.name });
@@ -138,10 +149,10 @@ const Maker = struct {
 
     const file_for = fn(self: *Maker, name: []const u8) Result([]const u8) {
         const start = try(.ok) slug(self.gpa, name);
-        var result = try(.ok) self.format("{s}.html", .{start});
+        var result = try(.ok) self.format("{s}/index.html", .{start});
         var number: usize = 2;
         while self.taken.contains(try(.ok) string.to_lower(self.gpa, result)) {
-            result = try(.ok) self.format("{s}-{d}.html", .{ start, number });
+            result = try(.ok) self.format("{s}-{d}/index.html", .{ start, number });
             number += 1;
         }
         try(.ok) self.taken.put(self.gpa, try(.ok) string.to_lower(self.gpa, result), true);
@@ -152,12 +163,12 @@ const Maker = struct {
     const source_address = fn(self: *Maker, position: u32) Result([]const u8) {
         const at = self.files.locate(position);
         for source in self.sources.items {
-            if source.file == at.file { return self.format("{s}#L{d}", .{ source.address, at.line }); }
+            if source.file == at.file { return self.format("{s}{s}#L{d}", .{ self.root, source.address, at.line }); }
         }
         const name = self.name_of_file(at.file);
         const address = try(.ok) self.file_for(try(.ok) self.format("source.{s}", .{name}));
         try(.ok) self.sources.append(self.gpa, .{ .file = at.file, .name = name, .address = address });
-        return self.format("{s}#L{d}", .{ address, at.line });
+        return self.format("{s}{s}#L{d}", .{ self.root, address, at.line });
     };
 
     // Starting from the folder of the first file, so that it says nothing about this
@@ -173,6 +184,7 @@ const Maker = struct {
 
     const page = fn(self: *Maker, index: usize) Result(void) {
         const here = self.pages.items[index];
+        self.root = root_of(here.address);
         const doc = if const .some(item) = here.item { item.doc } else { here.module.doc };
         const context: Context = .{ .maker = self, .name = here.name, .code = if const .some(item) = here.item { item.code.text } else { "" } };
         var blocks = try(.ok) markdown.parse(self.gpa, doc);
@@ -189,7 +201,7 @@ const Maker = struct {
         toc.raw("<h2>On this page</h2><ul>");
         if const .some(item) = here.item {
             try(.ok) signature(&text, context, item.code);
-            link_to(&text, self, item.link);
+            try(.ok) link_to(&text, self, item.link);
         }
         try(.ok) text.blocks(context, blocks);
         if const .some(item) = here.item { try(.ok) example(&text, context, item); }
@@ -231,7 +243,7 @@ const Maker = struct {
         if index + 1 < self.pages.items.len {
             const after = self.pages.items[index + 1];
             text.raw("<span>Next<b>");
-            text.anchor(after.address, after.name);
+            text.anchor(try(.ok) self.from_here(after.address), after.name);
             text.raw("</b></span>");
         }
         text.raw("</div>");
@@ -246,7 +258,7 @@ const Maker = struct {
             if !std.mem.eql(u8, inner.name[0..end], module.name) { continue; }
             if is_first { heading(text, toc, "Modules"); }
             is_first = false;
-            const address = self.address_named(inner.name);
+            const address = try(.ok) self.from_here(self.address_named(inner.name));
             text.raw("<section class=\"item\"><div><h3>");
             text.anchor(address, inner.name[end + 1..]);
             text.raw("</h3></div>");
@@ -260,7 +272,7 @@ const Maker = struct {
         const name = try(.ok) self.format("{s}.{s}", .{ here.module.name, item.name });
         const id = try(.ok) slug(self.gpa, item.name[skip..]);
         const has_own = here.item == .none && has_page(item);
-        const address = if has_own { self.address_named(name) } else { try(.ok) self.format("#{s}", .{id}) };
+        const address = if has_own { try(.ok) self.from_here(self.address_named(name)) } else { try(.ok) self.format("#{s}", .{id}) };
         const context: Context = .{ .maker = self, .name = name, .code = item.code.text };
         text.raw("<section class=\"item\" id=\"");
         text.raw(id);
@@ -272,7 +284,7 @@ const Maker = struct {
         try(.ok) signature(text, context, item.code);
         if has_own { try(.ok) first_block(text, context, item.doc); } else {
             try(.ok) text.blocks(context, try(.ok) markdown.parse(self.gpa, item.doc));
-            link_to(text, self, item.link);
+            try(.ok) link_to(text, self, item.link);
             try(.ok) example(text, context, item);
             try(.ok) self.inside(text, here, item, skip);
         }
@@ -293,7 +305,7 @@ const Maker = struct {
             try(.ok) linked_code(text, context, member.code, member.code.name_at);
             text.raw("</pre>");
             try(.ok) text.blocks(context, try(.ok) markdown.parse(self.gpa, member.doc));
-            link_to(text, self, member.link);
+            try(.ok) link_to(text, self, member.link);
             try(.ok) example(text, context, member);
             try(.ok) self.inside(text, here, member, skip);
             text.raw("</div>");
@@ -344,6 +356,7 @@ const Maker = struct {
         const parts: Parts = .{
             .title = try(.ok) escape(self.gpa, name),
             .brand = if first.file.is_std() { "Omen" } else { try(.ok) escape(self.gpa, first.name) },
+            .root = self.root,
             .heading = try(.ok) escape(self.gpa, name),
             .intro = intro,
             .nav = try(.ok) self.nav(here),
@@ -351,7 +364,7 @@ const Maker = struct {
             .toc = toc,
             .footer = "<span>Made by <code>omen docs</code> from the comments in the code.</span>",
             .scripts = if const .some(live) = self.live {
-                try(.ok) self.format("<script type=\"module\" src=\"live.js?v={x}\"></script>", .{live.version()})
+                try(.ok) self.format("<script type=\"module\" src=\"{s}live.js?v={x}\"></script>", .{ self.root, live.version() })
             } else {
                 ""
             },
@@ -367,7 +380,7 @@ const Maker = struct {
         for *item in module.items {
             if item.kind != .@"type" { continue; }
             const name = try(.ok) self.format("{s}.{s}", .{ module.name, item.name });
-            const address = self.address_named(name);
+            const address = try(.ok) self.from_here(self.address_named(name));
             if is_first { html.raw("<h2>Types</h2><ul>"); }
             is_first = false;
             html.entry(address, item.name, true, std.mem.eql(u8, name, name_here));
@@ -376,7 +389,7 @@ const Maker = struct {
         html.raw("<h2>Modules</h2><ul>");
         const root = self.docs.modules[0].name;
         for one in self.docs.modules {
-            const address = self.address_named(one.name);
+            const address = try(.ok) self.from_here(self.address_named(one.name));
             const short = if one.name.len > root.len { one.name[root.len + 1..] } else { one.name };
             html.entry(address, short, true, std.mem.eql(u8, one.name, name_here));
         }
@@ -385,6 +398,7 @@ const Maker = struct {
     };
 
     const source_page = fn(self: *Maker, source: SourceFile) Result(void) {
+        self.root = root_of(source.address);
         var html: Html = .init(self.gpa);
         html.raw("<pre class=\"lines\">");
         var lines = string.lines(source.file.source);
@@ -422,7 +436,7 @@ const Maker = struct {
         while true {
             const whole = if around.len == 0 { name } else { try(.ok) self.format("{s}.{s}", .{ around, name }) };
             if const .some(address) = self.addresses.get(whole) {
-                return .ok(if std.mem.eql(u8, whole, context.name) { .none } else { .some(address) });
+                return .ok(if std.mem.eql(u8, whole, context.name) { .none } else { .some(try(.ok) self.from_here(address)) });
             }
             if around.len == 0 { return .ok(.none); }
             around = around[0..if const .some(dot) = string.find_last(around, ".") { dot } else { 0 }];
@@ -445,7 +459,14 @@ const Context = struct {
     code: []const u8 = "",
 
     pub const look_up = fn(self: Context, name: []const u8) Result(?[]const u8) { return self.maker.look_up(self, name); };
+
+    pub const link_address = fn(self: Context, address: []const u8) Result([]const u8) {
+        return if html_.is_relative(address) { self.maker.from_here(address) } else { .ok(address) };
+    };
 };
+
+// A page is in a folder, apart from the first one.
+const root_of = fn(address: []const u8) []const u8 { return if string.contains(address, "/") { "../" } else { "" }; };
 
 // ---- Parts of a page ----
 
@@ -474,23 +495,24 @@ const signature = fn(html: *Html, context: Context, code_: Code) Result(void) {
 const linked_code = fn(html: *Html, context: Context, code_: Code, from: usize) Result(void) {
     var links: ArrayList(Link) = .empty;
     for one in code_.links {
-        const .some(address) = address_of(context, one.position) else { continue; };
+        const .some(address) = try(.ok) address_of(context, one.position) else { continue; };
         try(.ok) links.append(html.gpa, .{ .start = one.start, .end = one.end, .address = address });
     }
     html.code(code_.text, from, links.items);
     return .ok;
 };
 
-const link_to = fn(html: *Html, maker: *const Maker, link: Item.Link) void {
+const link_to = fn(html: *Html, maker: *const Maker, link: Item.Link) Result(void) {
     const position = switch link {
-        .none => return,
+        .none => return .ok,
         .same_as(position) | .made_by(position) => position,
     };
-    const .some(name) = maker.docs.names.get(position) else { return; };
-    const .some(address) = maker.addresses.get(name) else { return; };
+    const .some(name) = maker.docs.names.get(position) else { return .ok; };
+    const .some(address) = maker.addresses.get(name) else { return .ok; };
     html.raw(if link == .same_as { "<p>The same as <code>" } else { "<p>It has everything that is in <code>" });
-    html.anchor(address, name);
+    html.anchor(try(.ok) maker.from_here(address), name);
     html.raw("</code>.</p>");
+    return .ok;
 };
 
 const example = fn(html: *Html, context: Context, item: *const Item) Result(void) {
@@ -510,9 +532,11 @@ const first_block = fn(html: *Html, context: Context, doc: []const u8) Result(vo
 };
 
 // Nothing links to itself.
-const address_of = fn(context: Context, position: u32) ?[]const u8 {
-    const name = try(.some) context.maker.docs.names.get(position);
-    return if std.mem.eql(u8, name, context.name) { .none } else { context.maker.addresses.get(name) };
+const address_of = fn(context: Context, position: u32) Result(?[]const u8) {
+    const .some(name) = context.maker.docs.names.get(position) else { return .ok(.none); };
+    if std.mem.eql(u8, name, context.name) { return .ok(.none); }
+    const .some(address) = context.maker.addresses.get(name) else { return .ok(.none); };
+    return .ok(.some(try(.ok) context.maker.from_here(address)));
 };
 
 // Puts each part where its name is, like `{{title}}`.
@@ -567,16 +591,16 @@ test "pages, links and source" {
         "/// Any `size`.\npub const size: Size = .{ .size = 5 };\n");
     expect_in(outputs, "index.html", "<title>zoo</title>");
     expect_in(outputs, "index.html", "<h1>zoo</h1><p>Animals.</p>");
-    expect_in(outputs, "index.html", "<p>See <code><a href=\"zoo.Cat.html#meow\">Cat.meow</a></code> and <code><a href=\"index.html#size\">size</a></code>.</p>");
+    expect_in(outputs, "index.html", "<p>See <code><a href=\"zoo.Cat/index.html#meow\">Cat.meow</a></code> and <code><a href=\"index.html#size\">size</a></code>.</p>");
     // A type with only fields has no page.
     expect_in(outputs, "index.html", "<div id=\"Size.size\"><pre class=\"sig\">size: <span class=\"t\">u8</span></pre></div>");
-    @expect(find_output(outputs, "zoo.Size.html") == .none);
+    @expect(find_output(outputs, "zoo.Size/index.html") == .none);
     // The parameter called `size` comes before the constant.
-    expect_in(outputs, "zoo.Cat.html", "Loud, up to <code>size</code>.");
-    expect_in(outputs, "zoo.Cat.html", "<a href=\"index.html#Size\"><span class=\"t\">Size</span></a>) <span class=\"t\">void</span>");
-    expect_in(outputs, "zoo.Cat.html", "href=\"source.zoo.omen.html#L8\">Source</a>");
-    expect_in(outputs, "source.zoo.omen.html", "<span id=\"L4\"><a href=\"#L4\">4</a><span class=\"c\">/// Has a `name`.</span></span>\n");
-    expect_in(outputs, "search.js", "[\"zoo.Cat.meow\",\"function\",\"zoo.Cat.html#meow\"],\n");
+    expect_in(outputs, "zoo.Cat/index.html", "Loud, up to <code>size</code>.");
+    expect_in(outputs, "zoo.Cat/index.html", "<a href=\"../index.html#Size\"><span class=\"t\">Size</span></a>) <span class=\"t\">void</span>");
+    expect_in(outputs, "zoo.Cat/index.html", "href=\"../source.zoo.omen/index.html#L8\">Source</a>");
+    expect_in(outputs, "source.zoo.omen/index.html", "<span id=\"L4\"><a href=\"#L4\">4</a><span class=\"c\">/// Has a `name`.</span></span>\n");
+    expect_in(outputs, "search.js", "[\"zoo.Cat.meow\",\"function\",\"zoo.Cat/index.html#meow\"],\n");
     for one in outputs { @expect(!string.contains(one.text, "some/where")); }
 }
 
@@ -591,7 +615,7 @@ test "nothing in the code becomes HTML" {
         }
     }
     expect_in(outputs, "index.html", "&lt;b&gt;&amp;");
-    expect_in(outputs, "source.zoo.omen.html", "<span class=\"c\">// &lt;em&gt;</span>");
+    expect_in(outputs, "source.zoo.omen/index.html", "<span class=\"c\">// &lt;em&gt;</span>");
 }
 
 const bad_tags: [_][]const u8 = .{ "<b>&", "<i>", "<u>", "<s>", "<p>\"", "<em>", "<a>" };
@@ -608,7 +632,7 @@ test "names that only differ in case" {
     defer arena.deinit();
     const outputs = try(.ok) outputs_of(arena.allocator(),
         "pub const Cat = struct { pub const a = 1; };\npub const cat = struct { pub const b = 2; };\npub const c = Cat;\n");
-    expect_in(outputs, "zoo.Cat.html", "<h1>zoo.Cat</h1>");
-    expect_in(outputs, "zoo.cat-2.html", "<h1>zoo.cat</h1>");
-    expect_in(outputs, "index.html", "The same as <code><a href=\"zoo.Cat.html\">zoo.Cat</a></code>.");
+    expect_in(outputs, "zoo.Cat/index.html", "<h1>zoo.Cat</h1>");
+    expect_in(outputs, "zoo.cat-2/index.html", "<h1>zoo.cat</h1>");
+    expect_in(outputs, "index.html", "The same as <code><a href=\"zoo.Cat/index.html\">zoo.Cat</a></code>.");
 }

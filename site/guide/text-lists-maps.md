@@ -303,4 +303,4 @@ A map doesn't copy its keys. Here they're parts of a text that is always there. 
 
 ## Look it up
 
-There is more than this page shows. The library has every function, with what it does: [`std.string`](../std/std.string.html), [`std.ArrayList`](../std/std.ArrayList.html), [`std.HashMap`](../std/std.HashMapWith.html) and [`std.algo`](../std/std.algo.html).
+There is more than this page shows. The library has every function, with what it does: [`std.string`](../std/std.string/), [`std.ArrayList`](../std/std.ArrayList/), [`std.HashMap`](../std/std.HashMapWith/) and [`std.algo`](../std/std.algo/).

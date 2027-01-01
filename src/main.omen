@@ -261,6 +261,8 @@ const write_pages = fn(gpa: mem.Allocator, files: *const Files, found: docs.Docs
     const outputs = try(.ok) pages.make(gpa, files, found, live);
     for output in outputs {
         const path = try(.ok) std.fmt.alloc(gpa, "{s}/{s}", .{ folder, output.name });
+        const inside = path[0..path.len - files_.base_name(path).len];
+        if const .err(problem) = std.fs.make_path(inside) { stop(1, "can't create {s}: {any}\n", .{ inside, problem }); }
         if const .err(problem) = std.fs.write(path, output.text) { stop(1, "can't write {s}: {any}\n", .{ path, problem }); }
     }
     std.io.print("{s}/{s}\n", .{ folder, outputs[0].name });
