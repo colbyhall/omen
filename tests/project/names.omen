@@ -1,5 +1,5 @@
-// Builds, runs and tests what has a name in tests/project/game. tests/all.omen compares what this
-// prints with names.txt.
+// Builds, runs and tests what has a name in tests/project/game, in a copy of it. tests/all.omen
+// compares what this prints with names.txt.
 
 const std = @import("std");
 const fs = std.fs;
@@ -8,9 +8,19 @@ const string = std.string;
 const Allocator = std.mem.Allocator;
 const Result = std.mem.Result;
 
-const root = "tests/project/game";
+const root = "omen-out/project-game";
 
+// A '+' adds a line to a file first, and a '-' removes one.
 const commands: [_][]const u8 = .{
+    "build",
+    "build",
+    "+ libs/shapes.omen",
+    "build",
+    "+ src/make_words.omen",
+    "build",
+    "- omen-out/game",
+    "build",
+    "+ libs/lonely.omen",
     "build",
     "build --list",
     "build version=2 --release",
@@ -18,6 +28,16 @@ const commands: [_][]const u8 = .{
     "run game level=easy -- a b",
     "build page",
     "build app",
+    "build app",
+    "+ assets/more/two.txt",
+    "build app",
+    "build list",
+    "build list",
+    "+ assets/one.txt",
+    "build list both",
+    "+ omen-out/list.txt",
+    "build list",
+    "build typo",
     "run copied",
     "run inside -- more words",
     "build lazy",
@@ -40,8 +60,16 @@ const main = fn() Result(void) {
     defer arena.deinit();
     const gpa = arena.allocator();
     const .ok(omen) = fs.full_path(gpa, "omen-out/omen") else { @panic("there is no omen-out/omen"); };
-    try(.ok) clear(gpa, root ++ "/omen-out");
+    @expectEqual(process.run(&.{ "rm", "-rf", root }, .{}), .ok(.exited(0)));
+    @expectEqual(process.run(&.{ "cp", "-R", "tests/project/game", root }, .{}), .ok(.exited(0)));
+    // Someone could have built it there.
+    @expectEqual(process.run(&.{ "rm", "-rf", root ++ "/omen-out" }, .{}), .ok(.exited(0)));
     for command in commands {
+        if command[0] == '+' || command[0] == '-' {
+            change(gpa, try(.ok) std.fmt.alloc(gpa, "{s}/{s}", .{ root, command[2..] }), command[0] == '+');
+            std.io.print("{s}\n", .{command});
+            continue;
+        }
         var arguments: std.ArrayList([]const u8) = .empty;
         try(.ok) arguments.append(gpa, omen);
         var words = string.split(command, " ");
@@ -54,12 +82,13 @@ const main = fn() Result(void) {
     return .ok;
 };
 
-const clear = fn(gpa: Allocator, folder: []const u8) Result(void) {
-    const .ok(entries) = fs.list(gpa, folder) else { return .ok; };
-    for entry in entries {
-        const path = try(.ok) std.fmt.alloc(gpa, "{s}/{s}", .{ folder, entry.name });
-        if entry.kind == .directory { try(.ok) clear(gpa, path); }
-        if fs.remove(path) != .ok { @panic("can't clear the folder"); }
-    }
-    return .ok;
+const change = fn(gpa: Allocator, path: []const u8, adds: bool) void {
+    const worked = if adds {
+        const .ok(before) = fs.read(gpa, path) else { @panic("can't read it"); };
+        const .ok(after) = std.fmt.alloc(gpa, "{s}\n", .{before}) else { @panic("no memory"); };
+        fs.write(path, after) == .ok
+    } else {
+        fs.remove(path) == .ok
+    };
+    if !worked { @panic("can't change it"); }
 };

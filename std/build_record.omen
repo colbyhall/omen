@@ -1,0 +1,214 @@
+//! What a build has done before, so that it doesn't have to do it again. Only `std.Build` uses
+//! this.
+//!
+//! Everything goes by what is in the files, and not by when they changed.
+
+const algo = @import("algo.omen");
+const fmt = @import("fmt.omen");
+const fs = @import("fs.omen");
+const hash = @import("hash.omen");
+const heap = @import("heap.omen");
+const mem = @import("mem.omen");
+const os = @import("os.omen");
+const process = @import("process.omen");
+const string = @import("string.omen");
+const testing = @import("testing.omen");
+
+/// What is written down about something that was made.
+pub const Record = struct {
+    /// Everything that it was made from, except for what is in `files`.
+    key: u64,
+    /// What came out.
+    made: u64,
+    /// Lines with the hash of a file and its path, from `omen build --save-files`.
+    files: []const u8 = "",
+
+    /// None if it was never made, or if there is something odd about the file.
+    pub const read = fn(gpa: mem.Allocator, path: []const u8) ?Record {
+        const .ok(source) = fs.read(gpa, path) else { return .none; };
+        // The last line has an end too, or else not all of it was written.
+        if !string.ends_with(source, "\n") { return .none; }
+        const first = try(.some) string.cut(source, "\n");
+        const numbers = try(.some) string.cut(first.before, " ");
+        return .some(.{
+            .key = try(.some) fmt.parse_int(u64, numbers.before),
+            .made = try(.some) fmt.parse_int(u64, numbers.after),
+            .files = first.after,
+        });
+    };
+
+    /// Without this file it is only made again, so nothing is said if that doesn't work.
+    pub const write = fn(self: *const Record, gpa: mem.Allocator, path: []const u8) mem.Result(void) {
+        _ = fs.write(path, try(.ok) fmt.alloc(gpa, "{d} {d}\n{s}", .{ self.key, self.made, self.files }));
+        return .ok;
+    };
+
+    /// Whether every file in `files` is still the same.
+    pub const files_are_same = fn(self: *const Record) bool {
+        var lines = string.lines(self.files);
+        while const .some(line) = lines.next() {
+            const .some(parts) = string.cut(line, " ") else { return false; };
+            const .some(number) = fmt.parse_int(u64, parts.before) else { return false; };
+            const .ok(now) = of_file(parts.after) else { return false; };
+            if now != number { return false; }
+        }
+        return true;
+    };
+};
+
+/// One number for two things.
+pub const mix = fn(number: u64, value: any) u64 { return hash.of(.{ number, hash.of(value) }); };
+
+/// What is in a file. The compiler calculates the same for `--save-files`.
+pub const of_file = fn(path: []const u8) fs.Result(u64) {
+    const bytes = try(.ok) fs.read(heap.default, path);
+    defer heap.default.free(bytes);
+    return .ok(hash.of(bytes));
+};
+
+/// The same for a folder, with everything in it. What is in an `omen-out` doesn't count, and
+/// links to folders only count by their name.
+pub const of_path = fn(path: []const u8) fs.Result(u64) {
+    const about = try(.ok) fs.info(path);
+    if about.kind != .directory { return of_file(path); }
+    const entries = try(.ok) fs.list(heap.default, path);
+    defer fs.free_list(heap.default, entries);
+    algo.sort_by_field(entries, "name");
+    var all = hash.of("a folder");
+    for entry in entries {
+        if mem.eql(u8, entry.name, "omen-out") { continue; }
+        const inside = try(.ok) join(path, entry.name);
+        defer heap.default.free(inside);
+        const contents = if is_counted(entry, inside) { try(.ok) of_path(inside) } else { 0 };
+        all = mix(all, .{ hash.of(entry.name), contents });
+    }
+    return .ok(all);
+};
+
+// A link could lead to a folder that it is in, and something like a pipe never ends.
+const is_counted = fn(entry: fs.Entry, path: []const u8) bool {
+    if entry.kind == .directory || entry.kind == .file { return true; }
+    const .ok(about) = fs.info(path) else { return false; };
+    return about.kind == .file;
+};
+
+/// Whether `to` has everything that is in `from`. It can have more.
+pub const is_copy = fn(from: []const u8, to: []const u8) fs.Result(bool) {
+    const about = try(.ok) fs.info(from);
+    const .ok(other) = fs.info(to) else { return .ok(false); };
+    if about.kind != other.kind { return .ok(false); }
+    if about.kind != .directory { return .ok(about.size == other.size && try(.ok) of_file(from) == try(.ok) of_file(to)); }
+    const entries = try(.ok) fs.list(heap.default, from);
+    defer fs.free_list(heap.default, entries);
+    for entry in entries {
+        // It isn't worth looking at where these lead.
+        if entry.kind != .directory && entry.kind != .file { return .ok(false); }
+        const one = try(.ok) join(from, entry.name);
+        defer heap.default.free(one);
+        const two = try(.ok) join(to, entry.name);
+        defer heap.default.free(two);
+        if !try(.ok) is_copy(one, two) { return .ok(false); }
+    }
+    return .ok(true);
+};
+
+const join = fn(folder: []const u8, name: []const u8) mem.Result([]u8) { return fmt.alloc(heap.default, "{s}/{s}", .{ folder, name }); };
+
+// ---- Tests ----
+
+// A new folder in a place for such things, since tests can run several times at once.
+const TestFolder = struct {
+    gpa: mem.Allocator,
+    root: []const u8,
+
+    const make = fn(gpa: mem.Allocator) TestFolder {
+        const code = "root=$(mktemp -d /tmp/omen-test-XXXXXX) && mkdir -p \"$root/a/more\" && printf one > \"$root/a/one\" && printf two > \"$root/a/more/two\" && echo \"$root\"";
+        const .ok(output) = process.capture(gpa, &.{ "sh", "-c", code }, .{}) else { @panic("can't make a folder for this test"); };
+        return .{ .gpa = gpa, .root = string.trim(output.stdout) };
+    };
+
+    const at = fn(self: TestFolder, name: []const u8) []const u8 {
+        const .ok(path) = fmt.alloc(self.gpa, "{s}/{s}", .{ self.root, name }) else { @panic("there is no memory for it"); };
+        return path;
+    };
+
+    const delete = fn(self: TestFolder) void { @expectEqual(process.run(&.{ "rm", "-r", self.root }, .{}), .ok(.exited(0))); };
+};
+
+test "folders" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const folder = TestFolder.make(arena.allocator());
+    defer folder.delete();
+    const before = try(.ok) of_path(folder.root);
+    @expectEqual(try(.ok) of_path(folder.root), before);
+    // Only what is in a file counts, and not when it was written.
+    os.sleep(5);
+    try(.ok) fs.write(folder.at("a/one"), "one");
+    @expectEqual(try(.ok) of_path(folder.root), before);
+    try(.ok) fs.write(folder.at("a/more/two"), "TWO");
+    @expect(try(.ok) of_path(folder.root) != before);
+    try(.ok) fs.write(folder.at("a/more/two"), "two");
+    @expectEqual(try(.ok) of_path(folder.root), before);
+    try(.ok) fs.rename(folder.at("a/one"), folder.at("a/two"));
+    @expect(try(.ok) of_path(folder.root) != before);
+    try(.ok) fs.rename(folder.at("a/two"), folder.at("a/one"));
+    // What was built there doesn't count.
+    try(.ok) fs.make_path(folder.at("omen-out"));
+    @expectEqual(try(.ok) of_path(folder.root), before);
+    try(.ok) fs.make_path(folder.at("empty"));
+    @expect(try(.ok) of_path(folder.root) != before);
+    @expectEqual(of_path(folder.at("nothing")), .err(.not_found));
+}
+
+test "a link to where it is" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const folder = TestFolder.make(arena.allocator());
+    defer folder.delete();
+    @expectEqual(process.run(&.{ "ln", "-s", "..", folder.at("a/up") }, .{}), .ok(.exited(0)));
+    @expect(of_path(folder.root) == .ok);
+    @expectEqual(is_copy(folder.at("a"), folder.at("a")), .ok(false));
+}
+
+test "copies" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const folder = TestFolder.make(arena.allocator());
+    defer folder.delete();
+    const from = folder.at("a");
+    const to = folder.at("b");
+    @expectEqual(is_copy(from, to), .ok(false));
+    @expectEqual(process.run(&.{ "cp", "-R", from, to }, .{}), .ok(.exited(0)));
+    @expectEqual(is_copy(from, to), .ok(true));
+    try(.ok) fs.write(folder.at("b/own"), "more");
+    @expectEqual(is_copy(from, to), .ok(true));
+    try(.ok) fs.write(folder.at("b/more/two"), "tow");
+    @expectEqual(is_copy(from, to), .ok(false));
+    @expectEqual(is_copy(from, folder.at("b/one")), .ok(false));
+    @expectEqual(is_copy(folder.at("nothing"), to), .err(.not_found));
+}
+
+test Record {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const folder = TestFolder.make(gpa);
+    defer folder.delete();
+    const one = folder.at("a/one");
+    const path = folder.at("record");
+    @expectEqual(Record.read(gpa, path), .none);
+    const record: Record = .{ .key = 5, .made = 0xffffffffffffffff, .files = try(.ok) fmt.alloc(gpa, "{d} {s}\n", .{ try(.ok) of_file(one), one }) };
+    try(.ok) record.write(gpa, path);
+    const .some(found) = Record.read(gpa, path) else { @panic("it was written"); };
+    @expectEqual(found, record);
+    @expect(found.files_are_same());
+    try(.ok) fs.write(one, "other");
+    @expect(!found.files_are_same());
+    try(.ok) fs.remove(one);
+    @expect(!found.files_are_same());
+    for broken in &.{ "", "5", "5 6", "5\n", "a b\n" } {
+        try(.ok) fs.write(path, broken);
+        @expectEqual(Record.read(gpa, path), .none);
+    }
+}

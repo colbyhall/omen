@@ -14,6 +14,7 @@ pub const build = fn(b: *std.Build) void {
     const make_words = b.program("make-words", "src/make_words.omen");
     const words = b.command("words", .{ make_words, "omen-out/words.omen" });
     words.makes("omen-out/words.omen");
+    words.reads("src/make_words.omen");
 
     const game = b.program("game", "src/main.omen");
     game.about = "the game itself";
@@ -42,6 +43,16 @@ pub const build = fn(b: *std.Build) void {
     b.command("after-broken", .{ "echo", "never" }).after(broken);
     const lazy = b.command("lazy", .{"true"});
     lazy.makes("omen-out/nothing.txt");
+
+    // These two run at the same time, and what they print doesn't get mixed up.
+    const both = b.command("both", .{ "echo", "four" });
+    both.after(b.command("slow", .{ "sh", "-c", "echo one; sleep 0.3; echo two" }));
+    both.after(b.command("quick", .{ "sh", "-c", "echo three" }));
+    const list = b.command("list", .{ "sh", "-c", "cat assets/*.txt > $0", "omen-out/list.txt" });
+    list.makes("omen-out/list.txt");
+    list.reads("assets");
+    const typo = b.command("typo", .{"true"});
+    typo.reads("assets/nothing.txt");
 
     const check = b.command("check", .{ "echo", "checked" });
     check.is_test = true;

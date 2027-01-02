@@ -47,6 +47,26 @@ pub const write = fn(path: []const u8, bytes: []const u8) void {
     if const .err(problem) = std.fs.write(path, bytes) { stop(1, "can't write {s}: {any}\n", .{ path, problem }); }
 };
 
+// What follows the file on the command line, without the '-o' and the path after it.
+pub const Given = struct { place: ?[]const u8, others: []const []const u8 };
+
+pub const split_place = fn(gpa: Allocator, given: []const []const u8) Result(Given) {
+    var place: ?[]const u8 = .none;
+    var others: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while i < given.len {
+        if mem.eql(u8, given[i], "-o") {
+            if i + 1 == given.len { stop(2, "there has to be a file after '-o'\n", .{}); }
+            place = .some(given[i + 1]);
+            i += 2;
+            continue;
+        }
+        try(.ok) others.append(gpa, given[i]);
+        i += 1;
+    }
+    return .ok(.{ .place = place, .others = others.items });
+};
+
 // Makes the folder that a file goes to.
 pub const make_folder_for = fn(path: []const u8) void { make_folder(path[0..path.len - files.base_name(path).len]); };
 
@@ -65,9 +85,6 @@ const names_text = "check the names of every 'extern fn' and 'export fn', and th
 // Compiles code to a program at this path. `given` is what else is on the command line,
 // for the C compiler or the linker.
 pub const program = fn(gpa: Allocator, program_path: []const u8, code: Code, optimize: std.Build.Optimize, given: []const []const u8) Result(void) {
-    var goes_elsewhere = false;
-    for one in given { if mem.eql(u8, one, "-o") { goes_elsewhere = true; } }
-    if !goes_elsewhere { make_folder_for(program_path); }
     switch code {
         .c(text) => {
             const code_path = try(.ok) save(gpa, program_path, ".c", text);
@@ -147,7 +164,7 @@ const stem = fn(path: []const u8) []const u8 {
 // that a shell gives it.
 pub const run = fn(gpa: Allocator, path: []const u8, arguments: []const []const u8) Result(u8) {
     var all: std.ArrayList([]const u8) = .empty;
-    try(.ok) all.append(gpa, path);
+    try(.ok) all.append(gpa, try(.ok) runnable(gpa, path));
     try(.ok) all.append_slice(gpa, arguments);
     const .ok(ended) = process.run(all.items, .{}) else .err(problem) { stop(1, "can't run {s}: {any}\n", .{ path, problem }); };
     return .ok(switch ended {
@@ -155,6 +172,11 @@ pub const run = fn(gpa: Allocator, path: []const u8, arguments: []const []const 
         .signal(number) => 128 +| number,
         .timed_out => @panic("there is no timeout"),
     });
+};
+
+// Without a '/', it would be looked for where the system has its programs.
+const runnable = fn(gpa: Allocator, path: []const u8) Result([]const u8) {
+    return .ok(if string.contains(path, "/") { path } else { try(.ok) std.fmt.alloc(gpa, "./{s}", .{path}) });
 };
 
 // ---- Tests ----
@@ -168,9 +190,10 @@ const test_seconds = 60;
 // whether all of them passed.
 pub const run_tests = fn(gpa: Allocator, path: []const u8, tests: []const typed.Test) Result(bool) {
     var failed: usize = 0;
+    const program_path = try(.ok) runnable(gpa, path);
     for one, i in tests, 0.. {
         const number = try(.ok) std.fmt.alloc(gpa, "{d}", .{i});
-        const .ok(output) = process.capture(gpa, &.{ path, number }, .{ .timeout_ms = .some(test_seconds * 1000) }) else .err(problem) {
+        const .ok(output) = process.capture(gpa, &.{ program_path, number }, .{ .timeout_ms = .some(test_seconds * 1000) }) else .err(problem) {
             stop(1, "can't run {s}: {any}\n", .{ path, problem });
         };
         if const .exited(code) = output.ended { if code == test_passed { continue; } }

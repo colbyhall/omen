@@ -212,6 +212,14 @@ pub const Child = struct {
         return .ok(.{ .ended = ended, .stdout = printed, .stderr = try(.ok) stderr.to_slice(gpa) });
     };
 
+    /// How it ended, or none if it still runs. This doesn't wait.
+    pub const check = fn(self: *Child) Result(?Ended) {
+        if self.ended == .none {
+            if const .some(status) = try(.ok) os.wait(self.id, false) { self.ended = .some(ended_of(status)); }
+        }
+        return .ok(self.ended);
+    };
+
     /// Stops the program right away. It can't do anything about that.
     pub const kill = fn(self: *const Child) void {
         // The number could belong to another program by now.
@@ -422,6 +430,15 @@ test "kill" {
     var child = try(.ok) spawn(&.{ "sleep", "20" }, .{}, .{});
     child.kill();
     @expectEqual(try(.ok) child.wait(), .signal(9));
+}
+
+test "check" {
+    var child = try(.ok) spawn(&.{"cat"}, .{ .stdin = .pipe, .stdout = .ignore }, .{});
+    @expectEqual(try(.ok) child.check(), .none);
+    close_pipe(&child.stdin);
+    while try(.ok) child.check() == .none { os.sleep(1); }
+    @expectEqual(try(.ok) child.check(), .some(.exited(0)));
+    @expectEqual(try(.ok) child.wait(), .exited(0));
 }
 
 test "write to a program that has ended" {

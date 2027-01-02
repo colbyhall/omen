@@ -66,7 +66,7 @@ pub const Made = struct {
 
     // Whether the program is there, and would be the same if it was made again. Each line of
     // the list has the hash of a file and its path, after one about the compiler.
-    pub const is_right = fn(self: *const Made, files: *const Files) bool {
+    pub const is_right = fn(self: *const Made) bool {
         if std.fs.info(self.program_path) != .ok { return false; }
         const .ok(list) = std.fs.read(self.gpa, self.list_path) else { return false; };
         // The last line has an end too, or else not all of it was written.
@@ -77,7 +77,7 @@ pub const Made = struct {
         while const .some(line) = lines.next() {
             const .some(parts) = string.cut(line, " ") else { return false; };
             const .some(hash) = std.fmt.parse_int(u64, parts.before) else { return false; };
-            const .ok(source) = files.read_file(parts.after) else { return false; };
+            const .ok(source) = std.fs.read(self.gpa, parts.after) else { return false; };
             if std.hash.of(source) != hash { return false; }
         }
         return true;
@@ -90,17 +90,23 @@ pub const Made = struct {
             if problem != .not_found { stop(1, "can't remove {s}: {any}\n", .{ self.list_path, problem }); }
         }
         if const .err(problem) = std.fs.rename(path, self.program_path) { stop(1, "can't move {s}: {any}\n", .{ path, problem }); }
-        var list: std.ArrayList(u8) = .empty;
-        try(.ok) list.append_slice(self.gpa, self.compiler);
-        try(.ok) list.append(self.gpa, '\n');
-        var read = files.contents.iterator();
-        while const .some(entry) = read.next() {
-            // Those in the compiler only change with it.
-            if files.std_from == .none && string.starts_with(entry.key, "<") { continue; }
-            const .some(source) = entry.value.* else { continue; };
-            try(.ok) list.append_slice(self.gpa, try(.ok) std.fmt.alloc(self.gpa, "{d} {s}\n", .{ std.hash.of(source), entry.key }));
-        }
-        make.write(self.list_path, list.items);
+        const list = try(.ok) std.fmt.alloc(self.gpa, "{s}\n{s}", .{ self.compiler, try(.ok) list_of(files) });
+        make.write(self.list_path, list);
         return .ok;
     };
+};
+
+// Every file that was read, with the hash of what was in it. `std.Build` reads this too.
+pub const list_of = fn(files: *const Files) Result([]const u8) {
+    const gpa = files.gpa;
+    var list: std.ArrayList(u8) = .empty;
+    var read = files.contents.iterator();
+    while const .some(entry) = read.next() {
+        const path = try(.ok) files.shown(entry.key);
+        // Those in the compiler only change with it.
+        if string.starts_with(path, "<") { continue; }
+        const .some(source) = entry.value.* else { continue; };
+        try(.ok) list.append_slice(gpa, try(.ok) std.fmt.alloc(gpa, "{d} {s}\n", .{ std.hash.of(source), path }));
+    }
+    return .ok(list.items);
 };

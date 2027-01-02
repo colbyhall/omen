@@ -996,6 +996,10 @@ Projects:
   `b.option(bool, "lld", false, "...")`. What ends in `.omen` is always a file.
 - `build` only describes programs, modules and commands. The work starts after it returns, and
   `std.Build` calls `omen` again for each program. Only `b.ask` runs something right away.
+- What is done already isn't done again. That goes by what is in the files and not by their dates,
+  so a file that was written again without a change doesn't matter. For a program, `omen` knows
+  what it read. A command has to say it with `reads` and `makes`, and runs every time otherwise.
+- What doesn't need each other runs at the same time. The output looks as if it ran in order.
 - These are objects with methods, and not chains, since an unused result is an error.
 - `program.define("version", ...)` is for values that the program gets from
   `@import("build").version`.

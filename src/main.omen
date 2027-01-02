@@ -69,6 +69,8 @@ const usage =
     "  --optimize <goal>  for the same: 'speed', which is part of '--release', 'size' for a\n"
     "                     small program, or 'none'\n"
     "  --module <name=path>  lets '@import(\"name\")' find this file\n"
+    "  --save-files <file>  for 'build': write a list of every file that was read, each with a\n"
+    "                     hash of what is in it\n"
     "  --list             for 'build' without a file: print what there is in 'build.omen'\n"
     "  --bare             for 'c': leave out what the standard library adds to every program,\n"
     "                     such as the messages when a check fails\n"
@@ -114,6 +116,7 @@ const Option = enum {
     release,
     optimize,
     module,
+    @"save-files",
     list,
 
     const parse = fn(text: []const u8) ?Option {
@@ -127,7 +130,7 @@ const Option = enum {
             .tests => command.only_prints() || command == .build,
             .bare => command.only_prints(),
             .llvm | .c | .release | .optimize => command.needs_host(),
-            .list => command == .build,
+            .list | .@"save-files" => command == .build,
         };
     };
 
@@ -136,7 +139,7 @@ const Option = enum {
         return switch self {
             .std => .some("folder"),
             .target => .some("system"),
-            .live => .some("file"),
+            .live | .@"save-files" => .some("file"),
             .optimize => .some("goal"),
             .module => .some("name and a path, as in 'gpu=libs/gpu.omen',"),
             .tests | .bare | .llvm | .c | .release | .list => .none,
@@ -163,6 +166,7 @@ pub const main = fn() Result(void) {
     var is_release = false;
     var goal: ?Optimize = .none;
     var only_lists = false;
+    var saved_files: ?[]const u8 = .none;
     // What `--llvm` or `--c` asks for.
     var wanted: ?Output = .none;
     var i: usize = if takes_file { 3 } else { 2 };
@@ -214,6 +218,7 @@ pub const main = fn() Result(void) {
                 const .some(parts) = std.string.cut(given, "=") else { stop(2, "'--module' needs a name and a path, as in 'gpu=libs/gpu.omen', not '{s}'\n", .{given}); };
                 if !try(.ok) files.add_module(parts.before, parts.after) { stop(2, "there is already a module called '{s}'\n", .{parts.before}); }
             },
+            .@"save-files" => saved_files = .some(given),
             .list => only_lists = true,
         }
     }
@@ -230,6 +235,7 @@ pub const main = fn() Result(void) {
     const for_cc = others.items;
     if is_project {
         if command == .build && files.for_tests { stop(2, "'--tests' only works with a file, and that goes before it\n", .{}); }
+        if saved_files != .none { stop(2, "'--save-files' only works with a file, and that goes before it\n", .{}); }
         if files.modules.count > 0 { stop(2, "'--module' only works with a file, and that goes before it\n", .{}); }
         const job: Project = .{
             .action = if only_lists { "list" } else { @tagName(command) },
@@ -262,6 +268,8 @@ pub const main = fn() Result(void) {
     const .ok(source) = files.read_file(path) else .err(problem) {
         stop(1, "can't read {s}: {any}\n", .{ typed_path, problem });
     };
+    // `--save-files` needs this one too.
+    try(.ok) files.contents.put(gpa, path, .some(source));
     const .some(file) = try(.ok) files.add(path, source) else { stop(1, "{s} is too big\n", .{path}); };
     if command == .tokens {
         print_tokens(file.source);
@@ -304,6 +312,7 @@ pub const main = fn() Result(void) {
         const saved = if gives_path { for_cc[1] } else { try(.ok) make.path_of(gpa, path, files.for_tests, ".wasm") };
         if !gives_path { make.make_folder_for(saved); }
         make.write(saved, job.code);
+        try(.ok) save_files(&files, saved_files);
         std.io.print("{s}\n", .{saved});
         return .ok;
     }
@@ -311,14 +320,23 @@ pub const main = fn() Result(void) {
         std.io.print("there are no tests\n", .{});
         return .ok;
     }
-    const program = try(.ok) make.path_of(gpa, path, files.for_tests, "");
+    // The place for it can be among what is for the linker, as for a C compiler.
+    const given = try(.ok) make.split_place(gpa, for_cc);
+    const program = if const .some(place) = given.place { place } else { try(.ok) make.path_of(gpa, path, files.for_tests, "") };
+    if given.place == .none { make.make_folder_for(program); }
     try(.ok) make.program(gpa, program, if output == .llvm {
         .bitcode(.{ .bytes = job.code, .externs = job.externs })
     } else {
         .c(job.code)
-    }, optimize, for_cc);
+    }, optimize, given.others);
+    try(.ok) save_files(&files, saved_files);
     if command == .run { std.process.exit(try(.ok) make.run(gpa, program, for_program)); }
     if command == .@"test" && !try(.ok) make.run_tests(gpa, program, job.tests) { std.process.exit(1); }
+    return .ok;
+};
+
+const save_files = fn(files: *const Files, path: ?[]const u8) Result(void) {
+    if const .some(to) = path { make.write(to, try(.ok) project.list_of(files)); }
     return .ok;
 };
 
@@ -359,7 +377,7 @@ const Project = struct {
         files.for_tests = false;
 
         const made = try(.ok) project.Made.init(gpa, omen, @tagName(self.output), files.std_from);
-        if !made.is_right(files) {
+        if !made.is_right() {
             _ = try(.ok) files.add(project.start_path, project.start_source);
             var job: Compiling = .{ .files = files, .output = self.output };
             deep.run(Compiling.start, &job);

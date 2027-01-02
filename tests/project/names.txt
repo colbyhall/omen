@@ -3,6 +3,26 @@ omen build src/make_words.omen -o omen-out/make-words
 omen-out/make-words omen-out/words.omen
 omen build src/main.omen -o omen-out/game --module shapes=libs/shapes.omen --module sizes=libs/sizes.omen --module build=omen-out/cache/game-build.omen -lm
 
+$ omen build
+everything is up to date
+
++ libs/shapes.omen
+$ omen build
+omen build src/main.omen -o omen-out/game --module shapes=libs/shapes.omen --module sizes=libs/sizes.omen --module build=omen-out/cache/game-build.omen -lm
+
++ src/make_words.omen
+$ omen build
+omen build src/make_words.omen -o omen-out/make-words
+omen-out/make-words omen-out/words.omen
+
+- omen-out/game
+$ omen build
+omen build src/main.omen -o omen-out/game --module shapes=libs/shapes.omen --module sizes=libs/sizes.omen --module build=omen-out/cache/game-build.omen -lm
+
++ libs/lonely.omen
+$ omen build
+everything is up to date
+
 $ omen build --list
 programs:
   make-words
@@ -25,6 +45,11 @@ commands:
   broken
   after-broken
   lazy
+  both
+  slow
+  quick
+  list
+  typo
   check
 
 options:
@@ -51,9 +76,6 @@ $ omen build page
 omen build src/page.omen -o omen-out/page.wasm --target wasm32-web
 
 $ omen build app
-omen build src/make_words.omen -o omen-out/make-words
-omen-out/make-words omen-out/words.omen
-omen build src/main.omen -o omen-out/game --module shapes=libs/shapes.omen --module sizes=libs/sizes.omen --module build=omen-out/cache/game-build.omen -lm
 copy omen-out/game to omen-out/Game.app/bin/Game
 copy assets to omen-out/Game.app/assets
 write omen-out/Game.app/about.txt
@@ -61,9 +83,48 @@ cat omen-out/Game.app/about.txt omen-out/Game.app/assets/more/two.txt
 a game
 two
 
+$ omen build app
+cat omen-out/Game.app/about.txt omen-out/Game.app/assets/more/two.txt
+a game
+two
+
++ assets/more/two.txt
+$ omen build app
+copy assets to omen-out/Game.app/assets
+cat omen-out/Game.app/about.txt omen-out/Game.app/assets/more/two.txt
+a game
+two
+
+
+$ omen build list
+sh -c 'cat assets/*.txt > $0' omen-out/list.txt
+
+$ omen build list
+everything is up to date
+
++ assets/one.txt
+$ omen build list both
+sh -c 'cat assets/*.txt > $0' omen-out/list.txt
+sh -c 'echo one; sleep 0.3; echo two'
+one
+two
+sh -c 'echo three'
+three
+echo four
+four
+
++ omen-out/list.txt
+$ omen build list
+sh -c 'cat assets/*.txt > $0' omen-out/list.txt
+
+$ omen build typo
+build.omen: can't read assets/nothing.txt, which 'typo' reads: .not_found
+.exited(1)
+
 $ omen run copied
 a game
 two
+
 version 1 "beta", 3 lives, 1.5, true, .easy
 made 9 &.{}
 

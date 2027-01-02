@@ -52,6 +52,7 @@ const system = struct {
     const free = extern fn(memory: *void) void;
     const pipe = extern fn(handles: *[2]i32) i32;
     const dup = extern fn(handle: i32) i32;
+    const sysconf = extern fn(name: i32) isize;
     const ioctl = extern fn(handle: i32, request: u64) i32;
     const poll = extern fn(list: [*]Waiting, count: usize, milliseconds: i32) i32;
     const clock_gettime = extern fn(clock: i32, time: *Time) i32;
@@ -605,6 +606,12 @@ pub const now = fn() u64 {
     var time: Time = .{ .seconds = 0, .nanoseconds = 0 };
     _ = system.clock_gettime(switch unix { .macos => 6, .linux => 1 }, &time);
     return @cast(u64, time.seconds * 1000 + time.nanoseconds / 1000000);
+};
+
+/// How many programs can work at the same time. At least 1.
+pub const processor_count = fn() usize {
+    const count = system.sysconf(switch unix { .macos => 58, .linux => 84 });
+    return if count < 1 { 1 } else { @cast(usize, count) };
 };
 
 // ---- Memory ----

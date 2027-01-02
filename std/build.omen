@@ -21,7 +21,8 @@ const testing = @import("testing.omen");
 /// Paths start at the folder of `build.omen`, and programs run there.
 ///
 /// Everything here only describes, and the work starts after `build` returns. Then only what was
-/// asked for is done. `ask` and `ask_or` are the exceptions.
+/// asked for is done, without what is done already, and several things at the same time if none
+/// needs the other. `ask` and `ask_or` are the exceptions.
 ///
 /// Nothing returns an error. What goes wrong is remembered, and all of it is reported before any
 /// work starts.
@@ -90,7 +91,8 @@ pub const Build = struct {
     /// - a `*Program`, which is built first. The command gets its path.
     /// - a `*Step` that makes one file, which runs first. The command gets the path of that.
     ///
-    /// There is no shell in between, so spaces and quotes mean nothing.
+    /// There is no shell in between, so spaces and quotes mean nothing. Others can run at the same
+    /// time, so it can't read what someone types. Only the one that `omen run` is about can.
     pub const command = fn(self: *Build, name: []const u8, list: any) *Step {
         self.check_name(name);
         const .@"struct"(info) = @typeInfo(@TypeOf(list)) else { @compileError(needs_tuple); };
@@ -300,6 +302,7 @@ pub const Build = struct {
         if const .some(item) = running { if worked { code = self.run_last(&plan, item, for_program); } }
         if self.state.ran_out { return .err(.out_of_memory); }
         if code != 0 { process.exit(code); }
+        if action == .build && !plan.did_something { io.print("everything is up to date\n", .{}); }
         return .ok;
     };
 
@@ -403,7 +406,7 @@ pub const Build = struct {
     const run_last = fn(self: *Build, plan: *plans.Plan, item: plans.Item, args: []const []const u8) u8 {
         switch item {
             .text(_) => @panic("only a program or a command can run"),
-            .step(one) => return if const .some(code) = plan.code_of_step(one, args) { code } else { 1 },
+            .step(one) => return if const .some(code) = plan.run_step(one, args) { code } else { 1 },
             .program(one) => {
                 var list: array_list.ArrayList([]const u8) = .empty;
                 self.remember(&list, plans.path_of(self, one));
@@ -476,7 +479,8 @@ pub const Build = struct {
         pub const link_folder = fn(self: *Program, path: []const u8) void { self.state.build.remember(&self.state.links.folders, path); };
         /// One of Apple's, such as `Metal`.
         pub const framework = fn(self: *Program, name: []const u8) void { self.state.build.remember(&self.state.links.frameworks, name); };
-        /// Something else for the C compiler or the linker, such as `helper.c`.
+        /// Something else for the C compiler or the linker, such as `helper.c`. With code in C, the
+        /// program is built every time, since nobody knows what that includes.
         pub const pass = fn(self: *Program, argument: []const u8) void { self.state.build.remember(&self.state.passed, argument); };
 
         /// Does this step first, for example because it writes code that this program imports.
@@ -493,6 +497,7 @@ pub const Build = struct {
         passed: array_list.ArrayList([]const u8) = .empty,
         after: array_list.ArrayList(*Step) = .empty,
         mark: plans.Mark = .missing,
+        is_done: bool = false,
     };
 
     /// Code with a name. What it links goes to every program that uses it.
@@ -538,6 +543,14 @@ pub const Build = struct {
 
         /// A file or a folder that a command makes. The folder that it is in is made before.
         pub const makes = fn(self: *Step, path: []const u8) void { self.state.build.remember(&self.state.made, path); };
+
+        /// A file or a folder that a command reads, without what is in an `omen-out` there.
+        ///
+        /// A command runs every time, unless it has both a `makes` and a `reads`. Then it only
+        /// runs if something has changed: what it reads or makes, its list with the files in it,
+        /// or what it comes after. What makes this file has to be one of those too, since
+        /// otherwise it can run at the same time.
+        pub const reads = fn(self: *Step, path: []const u8) void { self.state.build.remember(&self.state.read, path); };
     };
 
     const StepState = struct {
@@ -546,7 +559,9 @@ pub const Build = struct {
         kind: plans.StepKind,
         after: array_list.ArrayList(plans.Item) = .empty,
         made: array_list.ArrayList([]const u8) = .empty,
+        read: array_list.ArrayList([]const u8) = .empty,
         mark: plans.Mark = .missing,
+        is_done: bool = false,
     };
 
     /// How to compile a program.

@@ -137,6 +137,9 @@ pub const build = fn(b: *std.Build) void {
 `@import("build").version` is what git said. `omen build --list` shows what there is, also for the
 [`build.omen`](build.omen) of this repository.
 
+Only what has changed is built again, and several things are built at the same time. A command
+like `sign` runs every time, unless it says what it `reads` and `makes`.
+
 LLVM and its linker can also be inside `omen`. Then nothing has to be installed, and LLVM is
 the default. The first command downloads LLVM's source and builds it, which takes a while:
 

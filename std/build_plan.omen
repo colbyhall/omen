@@ -11,13 +11,16 @@ const fs = @import("fs.omen");
 const heap = @import("heap.omen");
 const io = @import("io.omen");
 const mem = @import("mem.omen");
+const os = @import("os.omen");
 const process = @import("process.omen");
+const record = @import("build_record.omen");
 const string = @import("string.omen");
 const testing = @import("testing.omen");
 const ArrayList = array_list.ArrayList;
 const Build = @import("build.omen").Build;
 const Module = Build.Module;
 const Program = Build.Program;
+const Record = record.Record;
 const Step = Build.Step;
 
 pub const folder = "omen-out";
@@ -52,10 +55,43 @@ pub const Action = enum { build, run, @"test", list };
 
 const Work = union(enum) { program: *Program, step: *Step, test_: *Program };
 
+// One thing of the plan while it is done.
+const Job = struct {
+    work: Work,
+    state: enum { waiting, running, finished } = .waiting,
+    child: ?process.Child = .none,
+    // What isn't shown yet, since something before it isn't finished.
+    said: ArrayList(Plan.Piece) = .empty,
+    // What a test has printed.
+    printed: ArrayList(Plan.Piece) = .empty,
+    // What it is made from, if it doesn't have to be made again while that stays the same.
+    key: ?u64 = .none,
+    // Where a program goes at first.
+    to: []const u8 = "",
+    is_omen: bool = false,
+};
+
+const Started = enum { running, finished, failed };
+
+// `unknown` is for a command that has to run every time.
+const StepKey = union(enum) { unknown, failed, known: u64 };
+
 pub const Plan = struct {
     b: *Build,
     action: Action,
     work: ArrayList(Work) = .empty,
+    /// Whether anything wasn't done already.
+    did_something: bool = false,
+
+    jobs: []Job = &.{},
+    // The first one that isn't finished, and the one that this is about now.
+    first: usize = 0,
+    current: ?*Job = .none,
+    has_stopped: bool = false,
+    has_failed_test: bool = false,
+    // The hash of the compiler, and where it is after it was replaced.
+    compiler: ?u64 = .none,
+    old_omen: ?[]const u8 = .none,
 
     // ---- What is needed ----
 
@@ -155,45 +191,410 @@ pub const Plan = struct {
 
     // ---- The work ----
 
-    /// Does all of it in order. Returns whether everything worked. Nothing comes after something
-    /// that didn't, except for other tests.
+    /// Does all of it, several things at the same time if they don't need each other. Returns
+    /// whether everything worked. Nothing new starts after something that didn't, except if it
+    /// was a test.
+    ///
+    /// The output looks as if everything ran in order: of those that aren't finished, the first
+    /// one shows what it prints right away, and the others wait for that.
     pub const do_all = fn(self: *Plan) bool {
-        var all_passed = true;
-        for work in self.work.items {
-            switch work {
-                .program(program) => if !self.make(program) { return false; },
-                .step(step) => if !self.do_step(step, &.{}) {
-                    if self.action != .@"test" || !step.is_test { return false; }
-                    all_passed = false;
-                },
-                .test_(program) => if !self.test_one(program) { all_passed = false; },
-            }
-            if self.b.state.ran_out { return false; }
+        const b = self.b;
+        self.jobs = &.{};
+        const .ok(jobs) = b.gpa.alloc(Job, self.work.items.len) else {
+            b.state.ran_out = true;
+            return false;
+        };
+        for *job, work in jobs, self.work.items { job.* = .{ .work = work }; }
+        self.jobs = jobs;
+        const limit = os.processor_count();
+        while true {
+            while self.start_some(limit) {}
+            if self.count_running() == 0 { break; }
+            self.listen();
         }
-        return all_passed;
+        self.show_finished();
+        self.current = .none;
+        if const .some(path) = self.old_omen { _ = fs.remove(path); }
+        return !self.has_stopped && !self.has_failed_test && !b.state.ran_out;
     };
 
-    const make = fn(self: *Plan, program: *Program) bool {
+    // Starts what can start. Returns whether that made something else possible.
+    const start_some = fn(self: *Plan, limit: usize) bool {
+        var has_finished = false;
+        for *job in self.jobs {
+            if self.b.state.ran_out { self.has_stopped = true; }
+            if self.has_stopped { return false; }
+            if job.state != .waiting || !is_ready(job.work) { continue; }
+            if self.count_running() >= limit { break; }
+            self.current = .some(job);
+            job.state = .running;
+            switch self.start(job) {
+                .running => {},
+                .finished => {
+                    self.finish(job, true);
+                    has_finished = true;
+                },
+                .failed => self.finish(job, false),
+            }
+        }
+        return has_finished;
+    };
+
+    const is_ready = fn(work: Work) bool {
+        switch work {
+            .program(program) | .test_(program) => for step in program.state.after.items { if !step.state.is_done { return false; } },
+            .step(step) => {
+                for item in step.state.after.items { if !is_done(item) { return false; } }
+                switch step.state.kind {
+                    .command(items) => for item in items { if !is_done(item) { return false; } },
+                    .copy(c) => return is_done(c.from),
+                    .write(_) => {},
+                }
+            },
+        }
+        return true;
+    };
+
+    const is_done = fn(item: Item) bool {
+        return switch item { .text(_) => true, .program(program) => program.state.is_done, .step(step) => step.state.is_done };
+    };
+
+    const count_running = fn(self: *const Plan) usize {
+        var count: usize = 0;
+        for job in self.jobs { if job.state == .running { count += 1; } }
+        return count;
+    };
+
+    const finish = fn(self: *Plan, job: *Job, worked: bool) void {
+        job.state = .finished;
+        switch job.work {
+            .program(program) => program.state.is_done = worked,
+            .test_(_) => if !worked { self.has_failed_test = true; },
+            .step(step) => {
+                const is_test = self.action == .@"test" && step.is_test;
+                step.state.is_done = worked || is_test;
+                if is_test && !worked { self.has_failed_test = true; }
+            },
+        }
+        const is_needed = switch job.work { .program(program) => !program.state.is_done, .test_(_) => false, .step(step) => !step.state.is_done };
+        if is_needed { self.has_stopped = true; }
+        self.show_finished();
+    };
+
+    // Waits until a program prints something or ends.
+    const listen = fn(self: *Plan) void {
         const b = self.b;
+        var list: ArrayList(os.Waiting) = .empty;
+        defer list.deinit(heap.default);
+        var is_silent = false;
+        for job in self.jobs {
+            var handles: [2]i32 = .{ -1, -1 };
+            if const .some(child) = job.child {
+                if const .some(file) = child.stdout { handles[0] = file.handle; }
+                if const .some(file) = child.stderr { handles[1] = file.handle; }
+                if handles[0] == -1 && handles[1] == -1 { is_silent = true; }
+            }
+            for handle in handles { if list.append(heap.default, .{ .handle = handle }) != .ok { b.state.ran_out = true; } }
+        }
+        // Something that it started could have its pipes for much longer, so this looks now and
+        // then whether it has ended.
+        const time: u64 = if is_silent { 2 } else { 50 };
+        if b.state.ran_out || os.wait_for(list.items, .some(time)) != .ok { os.sleep(2); }
+        for *job, i in self.jobs, 0.. {
+            if job.state != .running { continue; }
+            self.current = .some(job);
+            const .some(*child) = job.child else { continue; };
+            if 2 * i + 1 < list.items.len {
+                if list.items[2 * i].ready != 0 { self.read_some(job, &child.stdout, .stdout); }
+                if list.items[2 * i + 1].ready != 0 { self.read_some(job, &child.stderr, .stderr); }
+            }
+            const .ok(ended) = child.check() else .err(problem) {
+                self.finish(job, self.failed("can't wait for a program: {any}", .{problem}));
+                continue;
+            };
+            const .some(how) = ended else { continue; };
+            self.read_rest(job, child);
+            self.finish(job, self.end(job, how));
+        }
+    };
+
+    const read_some = fn(self: *Plan, job: *Job, pipe: *?fs.File, stream: io.Stream) void {
+        const .some(file) = pipe.* else { return; };
+        var buffer: [16384]u8 = undefined;
+        const part: []const u8 = if const .ok(bytes) = file.read(&buffer) { bytes } else { "" };
+        if part.len == 0 {
+            file.close();
+            pipe.* = .none;
+            return;
+        }
+        switch job.work {
+            // It is shown in another way.
+            .test_(_) => self.keep(&job.printed, stream, part),
+            // For the web, omen prints where the program is.
+            .program(_) => if stream == .stderr { self.say(stream, part); },
+            .step(_) => self.say(stream, part),
+        }
+    };
+
+    // After it has ended, so what is there is all of it.
+    const read_rest = fn(self: *Plan, job: *Job, child: *process.Child) void {
+        for stream in &.{ io.Stream.stdout, io.Stream.stderr } {
+            const pipe = if stream == .stdout { &child.stdout } else { &child.stderr };
+            while const .some(file) = pipe.* {
+                var list: [1]os.Waiting = .{.{ .handle = file.handle }};
+                if os.wait_for(&list, .some(0)) != .ok || list[0].ready == 0 {
+                    file.close();
+                    pipe.* = .none;
+                    break;
+                }
+                self.read_some(job, pipe, stream);
+            }
+        }
+    };
+
+    // ---- What is shown ----
+
+    const Piece = struct { stream: io.Stream, bytes: []const u8 };
+
+    const keep = fn(self: *Plan, list: *ArrayList(Piece), stream: io.Stream, bytes: []const u8) void {
+        const b = self.b;
+        if list.append(b.gpa, .{ .stream = stream, .bytes = b.text("{s}", .{bytes}) }) != .ok { b.state.ran_out = true; }
+    };
+
+    // Shows something that the current job has printed, or keeps it until it is its turn.
+    const say = fn(self: *Plan, stream: io.Stream, bytes: []const u8) void {
+        if const .some(job) = self.current {
+            if self.first >= self.jobs.len || &self.jobs[self.first] != job {
+                self.keep(&job.said, stream, bytes);
+                return;
+            }
+        }
+        show_now(stream, bytes);
+    };
+
+    const show_now = fn(stream: io.Stream, bytes: []const u8) void {
+        if stream == .stderr { io.flush(); }
+        io.write_all(stream, bytes);
+        io.flush();
+    };
+
+    // Goes on to the first one that isn't finished.
+    const show_finished = fn(self: *Plan) void {
+        while self.first < self.jobs.len {
+            const job = &self.jobs[self.first];
+            for piece in job.said.items { show_now(piece.stream, piece.bytes); }
+            job.said = .empty;
+            const is_over = job.state == .finished || (self.has_stopped && job.state == .waiting);
+            if !is_over { return; }
+            self.first += 1;
+        }
+    };
+
+    // ---- Starting and ending ----
+
+    const start = fn(self: *Plan, job: *Job) Started {
+        return switch job.work {
+            .program(program) => self.start_program(job, program),
+            .test_(program) => self.start_test(job, program),
+            .step(step) => self.start_step(job, step),
+        };
+    };
+
+    // After its program has ended. Returns whether it worked.
+    const end = fn(self: *Plan, job: *Job, ended: process.Ended) bool {
+        return switch job.work {
+            .program(program) => self.end_program(job, program, ended),
+            .test_(program) => self.end_test(job, program, ended),
+            .step(step) => self.end_step(job, step, ended),
+        };
+    };
+
+    const spawn = fn(self: *Plan, job: *Job, arguments: []const []const u8, options: process.Options) Started {
+        const .ok(child) = process.spawn(arguments, .{ .stdin = .ignore, .stdout = .pipe, .stderr = .pipe }, options) else .err(problem) {
+            _ = self.cant_run(arguments[0], problem);
+            return .failed;
+        };
+        job.child = .some(child);
+        return .running;
+    };
+
+    const start_program = fn(self: *Plan, job: *Job, program: *Program) Started {
+        const b = self.b;
+        const name = program.state.name;
         const out = path_of(b, program);
         // A running program can't always be written to, and has to stay if this fails.
-        const is_omen = is_same_file(b, out, b.omen);
-        const to = if is_omen { b.text("{s}/{s}-new", .{ cache, program.state.name }) } else { out };
-        if !self.make_folder(cache) { return false; }
-        const .some(arguments) = self.compile(program, "build", &.{ "-o", to }) else { return false; };
+        job.is_omen = is_same_file(b, out, b.omen);
+        job.to = if job.is_omen { b.text("{s}/{s}-new", .{ cache, name }) } else { out };
+        if !self.make_folder(cache) { return .failed; }
+        const .some(arguments) = self.compile(program, "build", &.{ "-o", job.to }) else { return .failed; };
+        job.key = self.key_of_program(program, arguments);
+        if const .some(key) = job.key { if is_program_done(b, name, out, key) { return .finished; } }
         self.show(arguments);
-        // For the web, omen prints where the program is.
-        const ended = if program.target.os == .web {
-            const .ok(output) = process.capture(b.gpa, arguments, .{}) else .err(problem) { return self.cant_run(arguments[0], problem); };
-            io.write_all(.stderr, output.stderr);
-            output.ended
-        } else {
-            const .ok(ended) = process.run(arguments, .{}) else .err(problem) { return self.cant_run(arguments[0], problem); };
-            ended
-        };
-        if code_of(ended) != 0 { return self.failed("can't build '{s}'", .{program.state.name}); }
-        if is_omen { if const .err(problem) = fs.rename(to, out) { return self.failed("can't move {s} to {s}: {any}", .{ to, out, problem }); } }
+        var all: ArrayList([]const u8) = .empty;
+        for one in arguments { b.remember(&all, one); }
+        add_option(b, &all, "--save-files", files_path(b, name));
+        if b.state.ran_out { return .failed; }
+        return self.spawn(job, all.items, .{});
+    };
+
+    const end_program = fn(self: *Plan, job: *Job, program: *Program, ended: process.Ended) bool {
+        const b = self.b;
+        const name = program.state.name;
+        const out = path_of(b, program);
+        if code_of(ended) != 0 { return self.failed("can't build '{s}'", .{name}); }
+        if job.is_omen {
+            // The others are still compiled by the one that started this, so that it doesn't
+            // matter which of them comes first.
+            const old = b.text("{s}/{s}-old", .{ cache, name });
+            if const .err(problem) = fs.rename(out, old) { return self.failed("can't move {s} to {s}: {any}", .{ out, old, problem }); }
+            if const .err(problem) = fs.rename(job.to, out) {
+                _ = fs.rename(old, out);
+                return self.failed("can't move {s} to {s}: {any}", .{ job.to, out, problem });
+            }
+            b.omen = old;
+            self.old_omen = .some(old);
+        }
+        const .some(key) = job.key else { return true; };
+        const .ok(files) = fs.read(b.gpa, files_path(b, name)) else { return true; };
+        const .ok(made) = record.of_file(out) else { return true; };
+        self.write_down(name, .{ .key = key, .made = made, .files = files });
         return true;
+    };
+
+    const is_program_done = fn(b: *Build, name: []const u8, out: []const u8, key: u64) bool {
+        const .some(before) = Record.read(b.gpa, record_path(b, name)) else { return false; };
+        if before.key != key || !before.files_are_same() { return false; }
+        const .ok(made) = record.of_file(out) else { return false; };
+        return made == before.made;
+    };
+
+    // Everything that a program is made from, except for the files that the compiler reads. None
+    // if that isn't known.
+    const key_of_program = fn(self: *Plan, program: *Program, arguments: []const []const u8) ?u64 {
+        const b = self.b;
+        if self.compiler == .none {
+            const .ok(number) = record.of_file(b.omen) else { return .none; };
+            self.compiler = .some(number);
+        }
+        var key = record.mix(try(.some) self.compiler, arguments[1..]);
+        for path in program.state.passed.items {
+            if string.starts_with(path, "-") { continue; }
+            const .ok(about) = fs.info(path) else { continue; };
+            if about.kind != .file { continue; }
+            // Code in C can include anything.
+            if !is_compiled(path) { return .none; }
+            key = record.mix(key, try(.some) ok_of(record.of_file(path)));
+        }
+        key = try(.some) add_library_files(b, key, &program.state.links);
+        for module in self.modules_of(program) { key = try(.some) add_library_files(b, key, &module.state.links); }
+        return .some(key);
+    };
+
+    const start_test = fn(self: *Plan, job: *Job, program: *Program) Started {
+        const b = self.b;
+        if !self.make_folder(cache) { return .failed; }
+        // Two of them can have a file with the same name.
+        const to = b.text("{s}/{s}.test", .{ cache, program.state.name });
+        const .some(arguments) = self.compile(program, "test", &.{ "-o", to }) else { return .failed; };
+        return self.spawn(job, arguments, .{});
+    };
+
+    const end_test = fn(self: *Plan, job: *Job, program: *Program, ended: process.Ended) bool {
+        const b = self.b;
+        const name = program.state.name;
+        const printed = job.printed.items;
+        if code_of(ended) == 0 {
+            if printed.len == 1 && mem.eql(u8, printed[0].bytes, "there are no tests\n") { return true; }
+            self.say(.stdout, b.text("{s}: ", .{name}));
+        } else {
+            self.say(.stdout, b.text("{s}:\n", .{name}));
+        }
+        for piece in printed { self.say(piece.stream, piece.bytes); }
+        return code_of(ended) == 0;
+    };
+
+    const start_step = fn(self: *Plan, job: *Job, step: *Step) Started {
+        const b = self.b;
+        switch step.state.kind {
+            .write(w) => {
+                if const .ok(before) = fs.read(b.gpa, w.to) { if mem.eql(u8, before, w.contents) { return .finished; } }
+                self.show_text(b.text("write {s}\n", .{w.to}));
+                return if self.make_folder(folder_of(w.to)) && self.write(w.to, w.contents) { .finished } else { .failed };
+            },
+            .copy(c) => return self.start_copy(job, path_of_item(b, c.from), c.to),
+            .command(_) => {
+                const .some(arguments) = self.arguments_of(step, &.{}) else { return .failed; };
+                switch self.key_of_step(step, arguments) {
+                    .unknown => {},
+                    .failed => return .failed,
+                    .known(key) => {
+                        job.key = .some(key);
+                        // Someone who asks for the tests wants to see them run.
+                        const is_test = self.action == .@"test" && step.is_test;
+                        if !is_test && is_step_done(b, step, key) { return .finished; }
+                    },
+                }
+                if !self.make_folders_for(step) { return .failed; }
+                self.show(arguments);
+                return self.spawn(job, arguments, .{ .folder = step.folder });
+            },
+        }
+    };
+
+    const end_step = fn(self: *Plan, job: *Job, step: *Step, ended: process.Ended) bool {
+        const code = code_of(ended);
+        if const .copy(c) = step.state.kind { return code == 0 || self.failed("can't copy {s} to {s}", .{ path_of_item(self.b, c.from), c.to }); }
+        if code != 0 { return self.failed("'{s}' ended with {d}", .{ step.state.name, code }); }
+        if !self.check_made(step) { return false; }
+        const .some(key) = job.key else { return true; };
+        if const .some(made) = number_of_made(step) { self.write_down(step.state.name, .{ .key = key, .made = made }); }
+        return true;
+    };
+
+    const is_step_done = fn(b: *Build, step: *const Step, key: u64) bool {
+        const .some(before) = Record.read(b.gpa, record_path(b, step.state.name)) else { return false; };
+        if before.key != key { return false; }
+        const .some(made) = number_of_made(step) else { return false; };
+        return made == before.made;
+    };
+
+    // Everything that a command could depend on.
+    const key_of_step = fn(self: *Plan, step: *const Step, arguments: []const []const u8) StepKey {
+        const b = self.b;
+        const state = &step.state;
+        var key = record.mix(1, arguments);
+        if const .some(path) = step.folder { key = record.mix(key, path); }
+        for path in state.read.items {
+            const .ok(number) = record.of_path(path) else .err(problem) {
+                _ = self.failed("can't read {s}, which '{s}' reads: {any}", .{ path, state.name, problem });
+                return .failed;
+            };
+            key = record.mix(key, number);
+        }
+        if state.read.items.len == 0 || state.made.items.len == 0 { return .unknown; }
+        for item in state.after.items { key = if const .some(number) = number_of(b, item) { record.mix(key, number) } else { return .unknown; }; }
+        const .command(items) = state.kind else { return .unknown; };
+        for item, argument in items, arguments[0..items.len] {
+            if item != .text {
+                key = if const .some(number) = number_of(b, item) { record.mix(key, number) } else { return .unknown; };
+                continue;
+            }
+            // It could be a file, such as a script.
+            var is_made = false;
+            for path in state.made.items { if mem.eql(u8, path, argument) { is_made = true; } }
+            if is_made { continue; }
+            const path = if const .some(start_folder) = step.folder { b.text("{s}/{s}", .{ start_folder, argument }) } else { argument };
+            const .ok(about) = fs.info(path) else { continue; };
+            if about.kind != .file { continue; }
+            const .ok(number) = record.of_file(path) else { return .unknown; };
+            key = record.mix(key, number);
+        }
+        return .known(key);
+    };
+
+    const write_down = fn(self: *Plan, name: []const u8, what: Record) void {
+        const b = self.b;
+        if what.write(b.gpa, record_path(b, name)) != .ok { b.state.ran_out = true; }
     };
 
     // The command that compiles a program.
@@ -233,98 +634,96 @@ pub const Plan = struct {
         return .some(list.items);
     };
 
-    /// Runs a step. `more` comes after what is in the list of a command.
-    pub const do_step = fn(self: *Plan, step: *Step, more: []const []const u8) bool {
-        const .some(code) = self.code_of_step(step, more) else { return false; };
-        return code == 0 || self.failed("'{s}' ended with {d}", .{ step.state.name, code });
+    /// Runs a command in this terminal, and returns how it ended. `more` comes after what is in
+    /// its list. None if it didn't work in another way, which is reported. Anything but a command
+    /// is only done.
+    pub const run_step = fn(self: *Plan, step: *Step, more: []const []const u8) ?u8 {
+        const .some(arguments) = self.arguments_of(step, more) else { return .none; };
+        if !self.make_folders_for(step) { return .none; }
+        const .ok(ended) = process.run(arguments, .{ .folder = step.folder }) else .err(problem) {
+            _ = self.cant_run(arguments[0], problem);
+            return .none;
+        };
+        const code = code_of(ended);
+        return if code != 0 || self.check_made(step) { .some(code) } else { .none };
     };
 
-    /// The same, but returns how a command ended. None if it didn't start, which is reported.
-    pub const code_of_step = fn(self: *Plan, step: *Step, more: []const []const u8) ?u8 {
+    // What a command runs, and with what.
+    const arguments_of = fn(self: *Plan, step: *const Step, more: []const []const u8) ?[]const []const u8 {
         const b = self.b;
-        for path in step.state.made.items { if !self.make_folder(folder_of(path)) { return .none; } }
-        switch step.state.kind {
-            .write(w) => {
-                if self.action == .build { io.print("write {s}\n", .{w.to}); }
-                return if self.write(w.to, w.contents) { .some(0) } else { .none };
-            },
-            .copy(c) => return if self.copy(path_of_item(b, c.from), c.to) { .some(0) } else { .none },
-            .command(items) => {
-                var list: ArrayList([]const u8) = .empty;
-                for item in items {
-                    const path = path_of_item(b, item);
-                    // It runs somewhere else, so only a whole path works there.
-                    if item != .text && step.folder != .none {
-                        const .ok(whole) = fs.full_path(b.gpa, path) else .err(problem) {
-                            _ = self.failed("can't find {s}: {any}", .{ path, problem });
-                            return .none;
-                        };
-                        b.remember(&list, whole);
-                    } else {
-                        b.remember(&list, path);
-                    }
-                }
-                for one in more { b.remember(&list, one); }
-                self.show(list.items);
-                const .ok(ended) = process.run(list.items, .{ .folder = step.folder }) else .err(problem) {
-                    _ = self.cant_run(list.items[0], problem);
+        const .command(items) = step.state.kind else { @panic("only commands have names"); };
+        var list: ArrayList([]const u8) = .empty;
+        for item in items {
+            const path = path_of_item(b, item);
+            // It runs somewhere else, so only a whole path works there.
+            if item != .text && step.folder != .none {
+                const .ok(whole) = fs.full_path(b.gpa, path) else .err(problem) {
+                    _ = self.failed("can't find {s}: {any}", .{ path, problem });
                     return .none;
                 };
-                const code = code_of(ended);
-                if code != 0 { return .some(code); }
-                for path in step.state.made.items {
-                    if fs.info(path) == .ok { continue; }
-                    _ = self.failed("'{s}' worked, but there is no {s}", .{ step.state.name, path });
-                    return .none;
-                }
-                return .some(0);
-            },
+                b.remember(&list, whole);
+            } else {
+                b.remember(&list, path);
+            }
         }
+        for one in more { b.remember(&list, one); }
+        return if b.state.ran_out { .none } else { .some(list.items) };
+    };
+
+    const make_folders_for = fn(self: *Plan, step: *const Step) bool {
+        for path in step.state.made.items { if !self.make_folder(folder_of(path)) { return false; } }
+        return true;
+    };
+
+    const check_made = fn(self: *Plan, step: *const Step) bool {
+        for path in step.state.made.items {
+            if fs.info(path) != .ok { return self.failed("'{s}' worked, but there is no {s}", .{ step.state.name, path }); }
+        }
+        return true;
     };
 
     // The programs for this keep who may run a file, and know what to do with links.
-    const copy = fn(self: *Plan, from: []const u8, to: []const u8) bool {
-        if self.action == .build { io.print("copy {s} to {s}\n", .{ from, to }); }
-        const .ok(about) = fs.info(from) else .err(problem) { return self.failed("can't copy {s}: {any}", .{ from, problem }); };
-        const arguments: []const []const u8 = if about.kind == .directory {
-            if !self.make_folder(to) { return false; }
-            // With a `.` it is what is in there, also if `to` exists.
-            &.{ "cp", "-R", self.b.text("{s}/.", .{from}), to }
-        } else {
-            // macOS stops a signed program that was written to, so this has to be a new file.
-            if const .err(problem) = fs.remove(to) { if problem != .not_found { return self.failed("can't replace {s}: {any}", .{ to, problem }); } }
-            &.{ "cp", from, to }
-        };
-        const .ok(ended) = process.run(arguments, .{}) else .err(problem) { return self.cant_run("cp", problem); };
-        return code_of(ended) == 0 || self.failed("can't copy {s} to {s}", .{ from, to });
-    };
-
-    const test_one = fn(self: *Plan, program: *Program) bool {
+    const start_copy = fn(self: *Plan, job: *Job, from: []const u8, to: []const u8) Started {
         const b = self.b;
-        const .some(arguments) = self.compile(program, "test", &.{}) else { return false; };
-        const .ok(output) = process.capture(b.gpa, arguments, .{}) else .err(problem) { return self.cant_run(arguments[0], problem); };
-        const name = program.state.name;
-        if code_of(output.ended) == 0 {
-            if !mem.eql(u8, output.stdout, "there are no tests\n") { io.print("{s}: {s}", .{ name, output.stdout }); }
-            return true;
+        const .ok(about) = fs.info(from) else .err(problem) {
+            _ = self.failed("can't copy {s}: {any}", .{ from, problem });
+            return .failed;
+        };
+        if const .ok(true) = record.is_copy(from, to) { return .finished; }
+        self.show_text(b.text("copy {s} to {s}\n", .{ from, to }));
+        if !self.make_folder(folder_of(to)) { return .failed; }
+        if about.kind == .directory {
+            if !self.make_folder(to) { return .failed; }
+            // With a `.` it is what is in there, also if `to` exists.
+            return self.spawn(job, &.{ "cp", "-R", b.text("{s}/.", .{from}), to }, .{});
         }
-        io.print("{s}:\n{s}", .{ name, output.stdout });
-        io.write_all(.stderr, output.stderr);
-        io.flush();
-        return false;
+        // macOS stops a signed program that was written to, so this has to be a new file.
+        if const .err(problem) = fs.remove(to) {
+            if problem != .not_found {
+                _ = self.failed("can't replace {s}: {any}", .{ to, problem });
+                return .failed;
+            }
+        }
+        return self.spawn(job, &.{ "cp", from, to }, .{});
     };
 
     // ---- What those need ----
 
     // Prints a command before it runs, so that someone can run it too.
     const show = fn(self: *Plan, arguments: []const []const u8) void {
-        if self.action != .build { return; }
+        const b = self.b;
+        var line: []const u8 = "";
         for one, i in arguments, 0.. {
-            const word = if i == 0 && mem.eql(u8, one, self.b.omen) { "omen" } else { one };
-            if i > 0 { io.print(" ", .{}); }
-            if needs_quotes(word) { io.print("'{s}'", .{word}); } else { io.print("{s}", .{word}); }
+            const word = if i == 0 && mem.eql(u8, one, b.omen) { "omen" } else { one };
+            const quote = if needs_quotes(word) { "'" } else { "" };
+            line = b.text("{s}{s}{s}{s}{s}", .{ line, if i > 0 { " " } else { "" }, quote, word, quote });
         }
-        io.print("\n", .{});
+        self.show_text(b.text("{s}\n", .{line}));
+    };
+
+    const show_text = fn(self: *Plan, line: []const u8) void {
+        self.did_something = true;
+        if self.action == .build { self.say(.stdout, line); }
     };
 
     const make_folder = fn(self: *Plan, path: []const u8) bool {
@@ -345,7 +744,7 @@ pub const Plan = struct {
     // Says what went wrong. Always false.
     const failed = fn(self: *Plan, comptime format: []const u8, args: any) bool {
         // Without memory the texts are empty, and that is reported in the end.
-        if !self.b.state.ran_out { io.write(.stderr, "build.omen: " ++ format ++ "\n", args); }
+        if !self.b.state.ran_out { self.say(.stderr, self.b.text("build.omen: " ++ format ++ "\n", args)); }
         return false;
     };
 };
@@ -361,6 +760,47 @@ const path_of_item = fn(b: *Build, item: Item) []const u8 {
         .program(program) => path_of(b, program),
         .step(step) => step.state.made.items[0],
     };
+};
+
+// The list that the compiler makes, and what is written down about something that is done.
+const files_path = fn(b: *Build, name: []const u8) []const u8 { return b.text("{s}/{s}.files", .{ cache, name }); };
+const record_path = fn(b: *Build, name: []const u8) []const u8 { return b.text("{s}/{s}.done", .{ cache, name }); };
+
+const ok_of = fn(result: fs.Result(u64)) ?u64 { return if const .ok(number) = result { .some(number) } else { .none }; };
+
+// What came out of something that is done. None for a command that doesn't say what it makes.
+const number_of = fn(b: *Build, item: Item) ?u64 {
+    return switch item {
+        .text(_) => .none,
+        .program(program) => ok_of(record.of_file(path_of(b, program))),
+        .step(step) => number_of_made(step),
+    };
+};
+
+const number_of_made = fn(step: *const Step) ?u64 {
+    if step.state.made.items.len == 0 { return .none; }
+    var all: u64 = 0;
+    for path in step.state.made.items { all = record.mix(all, try(.some) ok_of(record.of_path(path))); }
+    return .some(all);
+};
+
+const is_compiled = fn(path: []const u8) bool {
+    for ending in &.{ ".o", ".a", ".so", ".dylib", ".tbd" } { if string.ends_with(path, ending) { return true; } }
+    return false;
+};
+
+// Those that are found where the linker looks too, except for what comes with the system.
+const add_library_files = fn(b: *Build, key: u64, links: *const Links) ?u64 {
+    var all = key;
+    for name in links.libraries.items {
+        for start in links.folders.items {
+            for ending in &.{ "dylib", "so", "a" } {
+                const path = b.text("{s}/lib{s}.{s}", .{ start, name, ending });
+                if fs.info(path) == .ok { all = record.mix(all, try(.some) ok_of(record.of_file(path))); }
+            }
+        }
+    }
+    return .some(all);
 };
 
 /// The number that a program ended with. A signal gets the one that a shell gives it.
@@ -460,6 +900,72 @@ test "what comes first" {
     made.state.mark = .missing;
     tests.need_tests(game);
     @expectEqual(order_of(&tests), "make-code, test game");
+}
+
+// Does one step, and returns whether there was something to do. None if it failed.
+const do_one = fn(b: *Build, step: *Step) ?bool {
+    for one in b.state.steps.items {
+        one.state.mark = .missing;
+        one.state.is_done = false;
+    }
+    var plan: Plan = .{ .b = b, .action = .@"test" };
+    plan.need_step(step);
+    @expectEqual(b.state.mistakes.items.len, 0);
+    return if plan.do_all() { .some(plan.did_something) } else { .none };
+};
+
+test "what is done already" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    var b: Build = .{ .gpa = arena.allocator() };
+    // Tests can run several times at once, so this needs its own folder and names.
+    const root = b.ask(.{ "mktemp", "-d", "/tmp/omen-test-XXXXXX" });
+    defer @expectEqual(process.run(&.{ "rm", "-r", root }, .{}), .ok(.exited(0)));
+    const name = root["/tmp/".len..];
+    const first = b.text("{s}-copy", .{name});
+    const second = b.text("{s}-all", .{name});
+    defer {
+        for one in &.{ first, second } { @expectEqual(fs.remove(record_path(&b, one)), .ok); }
+    }
+    const source = b.text("{s}/in", .{root});
+    const out = b.text("{s}/out", .{root});
+    const twice = b.text("{s}/twice", .{root});
+    try(.ok) fs.make_path(cache);
+    try(.ok) fs.write(source, "one");
+
+    // Each of them takes a while, and the second one needs the first.
+    const copy_it = b.command(first, .{ "sh", "-c", "sleep 0.05; cat \"$0\" > \"$1\"", source, out });
+    copy_it.reads(source);
+    copy_it.makes(out);
+    const all = b.command(second, .{ "sh", "-c", "sleep 0.05; cat \"$0\" \"$0\" > \"$1\"", copy_it, twice });
+    all.reads(out);
+    all.makes(twice);
+    @expectEqual(do_one(&b, all), .some(true));
+    @expectEqual(try(.ok) fs.read(b.gpa, twice), "oneone");
+    @expectEqual(do_one(&b, all), .some(false));
+    try(.ok) fs.write(source, "two");
+    @expectEqual(do_one(&b, all), .some(true));
+    @expectEqual(try(.ok) fs.read(b.gpa, twice), "twotwo");
+    // Something else has written to it.
+    try(.ok) fs.write(twice, "three");
+    @expectEqual(do_one(&b, all), .some(true));
+    @expectEqual(try(.ok) fs.read(b.gpa, twice), "twotwo");
+    @expectEqual(do_one(&b, all), .some(false));
+}
+
+test "several at the same time" {
+    if os.processor_count() < 2 { return; }
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    var b: Build = .{ .gpa = arena.allocator() };
+    const root = b.ask(.{ "mktemp", "-d", "/tmp/omen-test-XXXXXX" });
+    defer @expectEqual(process.run(&.{ "rm", "-r", root }, .{}), .ok(.exited(0)));
+    // Each waits for a file of the other one.
+    const wait = "touch \"$0/$1\"; i=0; while ! test -e \"$0/$2\"; do i=$((i+1)); test $i -lt 500 || exit 1; sleep 0.01; done";
+    const both = b.command("both", .{"true"});
+    both.after(b.command("a", .{ "sh", "-c", wait, root, "a", "b" }));
+    both.after(b.command("b", .{ "sh", "-c", wait, root, "b", "a" }));
+    @expectEqual(do_one(&b, both), .some(true));
 }
 
 test "mistakes in a plan" {

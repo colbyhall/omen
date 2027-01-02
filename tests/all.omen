@@ -289,7 +289,10 @@ const add_all = fn(self: *Tests) Result(void) {
     const hello = "../../../examples/hello.omen";
     const cache = "../../../tests/link/cache.omen";
     try(.ok) self.add_leaving(&.{ "build", hello, "--c" }, &.{ "omen-out/cache/hello.c", "omen-out/hello" }, "");
-    try(.ok) self.add_leaving(&.{ "build", hello, "--c", "-o", "here" }, &.{ "here", "omen-out/cache/hello.c" }, "");
+    try(.ok) self.add_leaving(&.{ "build", hello, "--c", "-o", "here" }, &.{ "here", "omen-out/cache/here.c" }, "");
+    // A path without a '/' isn't looked for where the system has its programs.
+    try(.ok) self.add_leaving(&.{ "run", cache, "--c", "-o", "here" }, &.{ "here", "omen-out/cache/here.c" }, "works\n");
+    try(.ok) self.add_leaving(&.{ "build", hello, "--c", "--save-files", "list" }, &.{ "list", "omen-out/cache/hello.c", "omen-out/hello" }, "");
     try(.ok) self.add_leaving(&.{ "build", hello, "--target", "wasm32-web" }, &.{"omen-out/hello.wasm"}, "omen-out/hello.wasm\n");
     try(.ok) self.add_leaving(&.{ "build", hello, "--target", "wasm32-web", "-o", "here.wasm" }, &.{"here.wasm"}, "here.wasm\n");
     try(.ok) self.add_leaving(&.{ "run", cache, "--c" }, &.{ "omen-out/cache/cache", "omen-out/cache/cache.c" }, "works\n");
@@ -379,6 +382,12 @@ const add_all = fn(self: *Tests) Result(void) {
             .stderr = .exactly(if string.contains(wrong, "=") { "there is already a module called 'std'\n" } else { "'--module' needs a name and a path, as in 'gpu=libs/gpu.omen', not 'sizes'\n" }),
         });
     }
+    try(.ok) self.add(.{
+        .arguments = &.{ "build", "--save-files", "a.txt" },
+        .exit_code = 2,
+        .stderr = .exactly("'--save-files' only works with a file, and that goes before it\n"),
+    });
+    try(.ok) self.add(.{ .arguments = &.{ "build", "examples/fib.omen", "-o" }, .exit_code = 2, .stderr = .exactly("there has to be a file after '-o'\n") });
     try(.ok) self.add(.{
         .arguments = &.{ "build", "--module", "a=b.omen" },
         .exit_code = 2,

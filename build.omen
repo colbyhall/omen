@@ -60,10 +60,14 @@ pub const build = fn(b: *Build) void {
 const add_linker = fn(b: *Build, omen: *Build.Program) void {
     const lld = b.command("lld", .{"src/llvm/lld/build.sh"});
     lld.makes("omen-out/lld/libomen_lld.a");
+    lld.reads("src/llvm/lld");
 
     omen.after(lld);
     omen.link_folder("omen-out/lld");
     omen.link("omen_lld");
+    // LLVM is the default as soon as its linker is inside, but this has code in C++. So it needs a
+    // C compiler each time.
+    omen.pass("--c");
     if b.target.os == .macos {
         omen.link("c++");
         omen.pass("-Wl,-dead_strip");
