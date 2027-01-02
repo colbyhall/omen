@@ -8,6 +8,7 @@
 
 const array_list = @import("array_list.omen");
 const c = @import("c.omen");
+const fmt = @import("fmt.omen");
 const fs = @import("fs.omen");
 const heap = @import("heap.omen");
 const io = @import("io.omen");
@@ -36,6 +37,12 @@ pub const args = fn(gpa: Allocator) mem.Result([][]const u8) {
     const list = try(.ok) gpa.alloc([]const u8, pointers.len);
     for *slot, pointer in list, pointers { slot.* = c.text(pointer); }
     return .ok(list);
+};
+
+/// Where the program itself is, from the start of the disk. Free it with the same allocator.
+pub const own_path = fn(gpa: Allocator) Result([]u8) {
+    var buffer: os.PathBuffer = undefined;
+    return .ok(try(.ok) fmt.alloc(gpa, "{s}", .{try(.ok) os.own_path(&buffer)}));
 };
 
 /// Ends the program right here. What was printed is still written, but no `defer`
@@ -292,6 +299,17 @@ test "args" {
     // Its own name, and the number of this test.
     @expect(list.len == 2);
     @expect(list[0].len > 0);
+}
+
+test "own_path" {
+    const path = try(.ok) own_path(testing.gpa);
+    defer testing.gpa.free(path);
+    @expect(string.starts_with(path, "/"));
+    const list = try(.ok) args(testing.gpa);
+    defer testing.gpa.free(list);
+    const typed = try(.ok) fs.full_path(testing.gpa, list[0]);
+    defer testing.gpa.free(typed);
+    @expectEqual(path, typed);
 }
 
 // Starting `sh` is enough for these, since every system has it.

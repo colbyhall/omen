@@ -35,6 +35,7 @@ const system = struct {
     const fstatat = extern("fstatat" ++ wide) fn(folder: i32, path: [*]const u8, info: *Stat, flags: i32) i32;
     const rename = extern fn(from: [*]const u8, to: [*]const u8) i32;
     const remove = extern fn(path: [*]const u8) i32;
+    const realpath = extern fn(path: [*]const u8, full: *PathBuffer) ?[*]const u8;
     const mkdir = extern fn(path: [*]const u8, permissions: u32) i32;
     const opendir = extern("opendir" ++ wide) fn(path: [*]const u8) ?*void;
     const readdir = extern("readdir" ++ wide) fn(folder: *void) ?*const Listed;
@@ -233,7 +234,7 @@ pub const sync = fn(handle: i32) Result(void) {
 // ---- Paths ----
 
 // C wants a zero at the end. No system takes longer paths than this.
-const PathBuffer = [4096]u8;
+pub const PathBuffer = [4096]u8;
 
 const terminated = fn(buffer: *PathBuffer, path: []const u8) Result([*]const u8) {
     if path.len >= buffer.len { return .err(.other(name_too_long)); }
@@ -339,6 +340,23 @@ pub const path_info = fn(path: []const u8) Result(Info) {
     const stat = @ptrCast(*Stat, &stat_buffer);
     try(.ok) check(system.stat(name, stat));
     return .ok(describe(stat));
+};
+
+/// The path of a file or folder from the start of the disk, without links. It is in `full`.
+pub const full_path = fn(full: *PathBuffer, path: []const u8) Result([]const u8) {
+    var buffer: PathBuffer = @splat(0);
+    const .some(found) = system.realpath(try(.ok) terminated(&buffer, path), full) else { return .err(last_error()); };
+    return .ok(std.c.text(found));
+};
+
+/// The same, for the program itself.
+pub const own_path = fn(full: *PathBuffer) Result([]const u8) {
+    if unix == .linux { return full_path(full, "/proc/self/exe"); }
+    const get = extern("_NSGetExecutablePath") fn(path: [*]u8, size: *u32) i32;
+    var buffer: PathBuffer = @splat(0);
+    var size: u32 = @cast(u32, buffer.len);
+    if get(buffer[0..].ptr, &size) != 0 { return .err(.other(name_too_long)); }
+    return full_path(full, std.c.text(buffer[0..].ptr));
 };
 
 // ---- What is in a folder ----
@@ -484,8 +502,7 @@ const is_relative = fn(program: []const u8) bool { return std.string.contains(pr
 // The whole path of a program in a folder. Some versions of macOS, such as 15, need it. With
 // a relative path they say that there is no such program, but start it all the same.
 const path_from = fn(full: *PathBuffer, folder: [*]const u8, program: []const u8) Result([*]const u8) {
-    const realpath = extern fn(path: [*]const u8, full: *PathBuffer) ?[*]const u8;
-    const .some(found) = realpath(folder, full) else { return .err(last_error()); };
+    const .some(found) = system.realpath(folder, full) else { return .err(last_error()); };
     const len = std.c.text(found).len;
     // Another two for the `/` and the zero at the end.
     if len + program.len + 2 > full.len { return .err(.other(name_too_long)); }

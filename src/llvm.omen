@@ -31,12 +31,13 @@ const checked = @import("llvm/checked.omen");
 const number_of = layout_.number_of;
 
 // Nothing is freed, so `gpa` should be an arena.
-pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files) Result([]const u8) {
+pub const generate = fn(gpa: Allocator, source: ir.Program, files: *const Files, is_small: bool) Result([]const u8) {
     const program = source.source;
     const .some(host) = system_of(files.target) else { @panic("LLVM isn't used for this system"); };
     var g: Generator = .{
         .gpa = gpa,
         .files = files,
+        .is_small = is_small,
         .module = .{ .gpa = gpa, .triple = host.triple, .layout = host.layout, .source = files.list.items[0].shown },
         .layouts = .{ .gpa = gpa, .pointer_size = files.target.pointer_size() },
     };
@@ -199,6 +200,8 @@ const Constant = struct { type: module_.Type, ref: Ref };
 pub const Generator = struct {
     gpa: Allocator,
     files: *const Files,
+    // Whether a small program is better than a fast one.
+    is_small: bool,
     module: Module,
     layouts: Layouts,
 
@@ -375,6 +378,7 @@ pub const Generator = struct {
         try(.ok) of_function.append(gpa, .flag(.no_unwind));
         if result == .noreturn { try(.ok) of_function.append(gpa, .flag(.no_return)); }
         if is_extern { try(.ok) of_function.append(gpa, .flag(.not_builtin)); }
+        if self.is_small && !is_extern { try(.ok) of_function.append(gpa, .flag(.for_size)); }
         return .ok(.{
             .type = try(.ok) m.type_of(.function(.{ .result = try(.ok) self.result_type(result, how), .params = types.items })),
             .attributes = try(.ok) m.attributes(.{

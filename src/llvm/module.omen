@@ -88,6 +88,7 @@ pub const Flag = enum(u32) {
     no_inline = 14,
     no_return = 17,
     no_unwind = 18,
+    for_size = 19,
     sign_extend = 24,
     // A pointer to where the result goes.
     result_place = 29,

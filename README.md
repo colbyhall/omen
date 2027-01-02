@@ -94,6 +94,7 @@ Then use it:
 | `omen run file.omen` | compiles the file and runs it |
 | `omen test file.omen` | runs the `test` blocks in the file and its imports |
 | `omen build file.omen` | compiles the file to `omen-out/` |
+| `omen build` | runs the `build.omen` of the project |
 | `omen build file.omen --target wasm32-web` | compiles the file to WebAssembly in `omen-out/` |
 | `omen docs file.omen` | writes web pages about what is `pub` in the file to `omen-out/` |
 | `omen c file.omen` | prints the generated C |
@@ -106,9 +107,15 @@ Then use it:
 
 - **With a C compiler.** This is the default for an `omen` from `bootstrap.sh`, and `--c`
   always does it.
-- **With LLVM**, after `--llvm`. This takes much less time, but the program is slower. With
-  `--release` it takes longer and the program is fast. It needs LLVM's linker, but no C
-  compiler. On Linux it only works with glibc for now.
+- **With LLVM**, after `--llvm`. This takes much less time, but the program is slower. It needs
+  LLVM's linker, but no C compiler. On Linux it only works with glibc for now.
+
+With `--release`, both take longer and make a faster program. `--optimize size` makes a small one
+instead.
+
+`build.omen` is an Omen program with a `pub const build = fn(b: *std.Build) void`. So far it can
+only ask other programs, offer options and report mistakes. `omen` looks for it in this folder and
+the ones above, and only compiles it again after something in it changed.
 
 LLVM and its linker can also be inside `omen`. Then nothing has to be installed, and LLVM is
 the default. The first command downloads LLVM's source and builds it, which takes a while:

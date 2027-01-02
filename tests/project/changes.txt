@@ -1,0 +1,103 @@
+---- the first time ----
+there is nothing to build
+one: lld false, .easy, .{ .optimize = .none }, for the web false
+omen works: true
+[a new program]
+
+---- nothing changed ----
+there is nothing to build
+one: lld false, .easy, .{ .optimize = .none }, for the web false
+omen works: true
+[the same program]
+
+---- from a folder inside ----
+there is nothing to build
+one: lld true, .hard, .{ .optimize = .speed }, for the web false
+omen works: true
+[the same program]
+
+---- for the web ----
+there is nothing to build
+one: lld false, .easy, .{ .optimize = .size }, for the web true
+omen works: true
+[the same program]
+
+---- the options ----
+options:
+  lld=false  put LLVM's linker inside omen; 'true' or 'false'
+  level=easy  how hard it is; 'easy' or 'hard'
+one: lld false, .easy, .{ .optimize = .none }, for the web false
+omen works: true
+[the same program]
+
+---- wrong names and values ----
+one: lld false, .easy, .{ .optimize = .none }, for the web false
+omen works: true
+build.omen: 'lld' has to be 'true' or 'false', not 'maybe'
+build.omen: there is nothing called 'game'
+build.omen: there is no option called 'color'
+.exited(1)
+[the same program]
+
+---- an embedded file changed ----
+there is nothing to build
+two: lld false, .easy, .{ .optimize = .none }, for the web false
+omen works: true
+[a new program]
+
+---- it was written again, but is the same ----
+there is nothing to build
+two: lld false, .easy, .{ .optimize = .none }, for the web false
+omen works: true
+[the same program]
+
+---- an import changed ----
+there is nothing to build
+three: lld false, .easy, .{ .optimize = .none }, for the web false
+omen works: true
+[a new program]
+
+---- a mistake ----
+tools/words.omen:1:19: error: unknown name 'three'
+    pub const first = three;
+                      ^^^^^
+.exited(1)
+[the same program]
+
+---- without the mistake ----
+there is nothing to build
+three: lld false, .easy, .{ .optimize = .none }, for the web false
+omen works: true
+[the same program]
+
+---- the list isn't complete ----
+there is nothing to build
+three: lld false, .easy, .{ .optimize = .none }, for the web false
+omen works: true
+[a new program]
+
+---- the program is gone ----
+there is nothing to build
+three: lld false, .easy, .{ .optimize = .none }, for the web false
+omen works: true
+[a new program]
+
+---- it fails ----
+build.omen: this needs version 2
+.exited(1)
+[a new program]
+
+---- no 'build' ----
+<build>.omen:4:38: error: build.omen needs a 'pub const build = fn(b: *std.Build) void'
+        if !@hasDecl(project, "build") { @compileError("build.omen needs a 'pub const build = fn(b: *std.Build) void'"); }
+                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.exited(1)
+[the same program]
+
+---- another 'build' ----
+<build>.omen:5:28: error: expected fn(*Build) void, found fn(*i32) void
+        return std.Build.start(project.build);
+                               ^^^^^^^^^^^^^
+.exited(1)
+[the same program]
+

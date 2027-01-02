@@ -29,6 +29,7 @@ pub const std_files: [_]StdFile = .{
     .{ .path = std_folder ++ "/std.omen", .source = @embedFile("../std/std.omen") },
     .{ .path = std_folder ++ "/algo.omen", .source = @embedFile("../std/algo.omen") },
     .{ .path = std_folder ++ "/array_list.omen", .source = @embedFile("../std/array_list.omen") },
+    .{ .path = std_folder ++ "/build.omen", .source = @embedFile("../std/build.omen"), .needs = .system },
     .{ .path = std_folder ++ "/c.omen", .source = @embedFile("../std/c.omen") },
     .{ .path = std_folder ++ "/debug.omen", .source = @embedFile("../std/debug.omen") },
     .{ .path = std_folder ++ "/float.omen", .source = @embedFile("../std/float.omen") },

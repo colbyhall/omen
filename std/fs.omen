@@ -108,6 +108,13 @@ pub const info = fn(path: []const u8) Result(Info) {
     return os.path_info(path);
 };
 
+/// The path of a file or folder from the start of the disk, without links or `..`. Free it
+/// with the same allocator.
+pub const full_path = fn(gpa: Allocator, path: []const u8) Result([]u8) {
+    var buffer: os.PathBuffer = undefined;
+    return .ok(try(.ok) fmt.alloc(gpa, "{s}", .{try(.ok) os.full_path(&buffer, path)}));
+};
+
 /// Moves a file or folder. A file that is already at `to` is replaced.
 pub const rename = fn(from: []const u8, to: []const u8) Result(void) {
     return os.rename(from, to);
@@ -527,6 +534,17 @@ test "without permission" {
     try(.ok) write(path, "x");
     @expect(chmod((try(.ok) c.string(gpa, path)).ptr, 0) == 0);
     @expectEqual(read(testing.gpa, path), .err(.no_permission));
+}
+
+test "full_path" {
+    const gpa = testing.gpa;
+    const root = try(.ok) full_path(gpa, "/usr/../usr/./bin/");
+    defer gpa.free(root);
+    @expectEqual(root, "/usr/bin");
+    const here = try(.ok) full_path(gpa, ".");
+    defer gpa.free(here);
+    @expect(here[0] == '/');
+    @expectEqual(full_path(gpa, "there-is-no-such-file"), .err(.not_found));
 }
 
 test "a path that is too long" {

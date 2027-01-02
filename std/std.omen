@@ -20,6 +20,7 @@ pub const shader = @import("shader.omen");
 pub const string = @import("string.omen");
 pub const testing = @import("testing.omen");
 
+pub const Build = if has_system { @import("build.omen").Build } else { @compileError("the web has no other programs, so 'std.Build' doesn't work there") };
 pub const ArrayList = @import("array_list.omen").ArrayList;
 pub const HashMap = @import("hash_map.omen").HashMap;
 pub const HashMapWith = @import("hash_map.omen").HashMapWith;

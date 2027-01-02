@@ -985,6 +985,14 @@ Files:
   `omen c a.omen --target x86_64-linux` prints the C for another system. It only
   compiles on the system it was made for.
 
+Projects:
+
+- `omen build` without a file runs `build` in the closest `build.omen`, which is an ordinary
+  program. It gets a `*std.Build`. What isn't an option of `omen` is for that, such as
+  `omen build lld=true` for `b.option(bool, "lld", false, "...")`.
+- `--release` is short for everything that a release needs. `--optimize` with `none`, `speed` or
+  `size` only changes that one part, whichever comes first.
+
 The web:
 
 - `omen build a.omen --target wasm32-web` writes `omen-out/a.wasm`, or the file after

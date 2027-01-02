@@ -21,7 +21,7 @@ pub const Input = struct {
     bitcode: []const u8,
     // The names of the functions from outside.
     externs: []const []const u8,
-    is_release: bool,
+    optimize: std.Build.Optimize,
     // What follows the file on the command line.
     given: []const []const u8,
 };
@@ -157,7 +157,8 @@ pub const Linking = struct {
 
     // How much LLVM should optimise.
     pub const add_level = fn(self: *const Linking, to: *ArrayList([]const u8)) Result(void) {
-        const level = if self.input.is_release { "2" } else { "0" };
+        // To get a small program, each function says so. There is no level for that.
+        const level = if self.input.optimize == .none { "0" } else { "2" };
         try(.ok) to.append(self.gpa, try(.ok) std.fmt.alloc(self.gpa, "--lto-O{s}", .{level}));
         return to.append(self.gpa, try(.ok) std.fmt.alloc(self.gpa, "--lto-CGO{s}", .{level}));
     };
@@ -169,7 +170,7 @@ pub const Linking = struct {
             const object = try(.ok) build.cache_path(gpa, self.input.program_path, try(.ok) std.fmt.alloc(gpa, "-{s}.o", .{files.base_name(source)}));
             var all: ArrayList([]const u8) = .empty;
             // Warnings are about code that isn't from here, just as when all of it is C.
-            try(.ok) all.append_slice(gpa, &.{ "cc", "-w", if self.input.is_release { "-O2" } else { "-O0" } });
+            try(.ok) all.append_slice(gpa, &.{ "cc", "-w", switch self.input.optimize { .none => "-O0", .speed => "-O2", .size => "-Os" } });
             try(.ok) all.append_slice(gpa, options);
             try(.ok) all.append_slice(gpa, self.for_c.items);
             try(.ok) all.append_slice(gpa, &.{ "-c", source, "-o", object });

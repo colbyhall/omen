@@ -1,0 +1,106 @@
+// The `build.omen` of a project. `omen build` makes a program from it and runs that, and keeps
+// the program until something in it changes.
+
+const std = @import("std");
+const files_ = @import("files.omen");
+const build = @import("build.omen");
+const Files = files_.Files;
+const string = std.string;
+const mem = std.mem;
+const Allocator = mem.Allocator;
+const Result = std.mem.Result;
+const stop = build.stop;
+
+pub const name = "build.omen";
+
+// The first file of that program. It is next to `build.omen`, but only in memory.
+pub const start_path = "<build>.omen";
+pub const start_source =
+    "const std = @import(\"std\");\n"
+    "const project = @import(\"build.omen\");\n"
+    "const main = fn() std.mem.Result(void) {\n"
+    "    if !@hasDecl(project, \"build\") { @compileError(\"build.omen needs a 'pub const build = fn(b: *std.Build) void'\"); }\n"
+    "    return std.Build.start(project.build);\n"
+    "};\n";
+
+// Goes to the closest folder that has one: this one, or one that it is in. Returns whether
+// there is one. From then on, every path starts there.
+pub const enter = fn(gpa: Allocator) Result(bool) {
+    const .ok(here) = std.fs.full_path(gpa, ".") else .err(problem) { stop(1, "can't find this folder: {any}\n", .{problem}); };
+    var folder = here;
+    while true {
+        const path = try(.ok) std.fmt.alloc(gpa, "{s}/{s}\0", .{ folder, name });
+        if const .ok(found) = std.fs.info(path[0..path.len - 1]) {
+            if found.kind == .file {
+                if folder.len == here.len { return .ok(true); }
+                const change = extern("chdir") fn(path: [*]const u8) i32;
+                path[if folder.len == 0 { 1 } else { folder.len }] = 0;
+                if change(path.ptr) != 0 { stop(1, "can't go to {s}\n", .{folder}); }
+                return .ok(true);
+            }
+        }
+        const .some(slash) = string.find_last(folder, "/") else { return .ok(false); };
+        folder = folder[0..slash];
+    }
+};
+
+// What the program was made from.
+pub const Made = struct {
+    gpa: Allocator,
+    // Where the program is, and the list with what it was made from.
+    program_path: []const u8,
+    list_path: []const u8,
+    // The compiler, and how it makes programs.
+    compiler: []const u8,
+
+    pub const init = fn(gpa: Allocator, omen: []const u8, how: []const u8, std_from: ?[]const u8) Result(Made) {
+        const .ok(about) = std.fs.info(omen) else .err(problem) { stop(1, "can't look at {s}: {any}\n", .{ omen, problem }); };
+        const from = if const .some(folder) = std_from { folder } else { "" };
+        return .ok(.{
+            .gpa = gpa,
+            .program_path = try(.ok) build.cache_path(gpa, "build-program", ""),
+            .list_path = try(.ok) build.cache_path(gpa, "build-program", ".txt"),
+            .compiler = try(.ok) std.fmt.alloc(gpa, "{s} {d} {d} {s} {s}", .{ omen, about.size, about.modified, how, from }),
+        });
+    };
+
+    // Whether the program is there, and would be the same if it was made again. Each line of
+    // the list has the hash of a file and its path, after one about the compiler.
+    pub const is_right = fn(self: *const Made, files: *const Files) bool {
+        if std.fs.info(self.program_path) != .ok { return false; }
+        const .ok(list) = std.fs.read(self.gpa, self.list_path) else { return false; };
+        // The last line has an end too, or else not all of it was written.
+        if !string.ends_with(list, "\n") { return false; }
+        var lines = string.lines(list);
+        const .some(first) = lines.next() else { return false; };
+        if !mem.eql(u8, first, self.compiler) { return false; }
+        while const .some(line) = lines.next() {
+            const .some(parts) = string.cut(line, " ") else { return false; };
+            const .some(hash) = std.fmt.parse_int(u64, parts.before) else { return false; };
+            const .ok(source) = files.read_file(parts.after) else { return false; };
+            if std.hash.of(source) != hash { return false; }
+        }
+        return true;
+    };
+
+    // Puts the program from `path` in its place. If this stops in the middle, the list is
+    // missing, and it is made again.
+    pub const keep = fn(self: *const Made, path: []const u8, files: *const Files) Result(void) {
+        if const .err(problem) = std.fs.remove(self.list_path) {
+            if problem != .not_found { stop(1, "can't remove {s}: {any}\n", .{ self.list_path, problem }); }
+        }
+        if const .err(problem) = std.fs.rename(path, self.program_path) { stop(1, "can't move {s}: {any}\n", .{ path, problem }); }
+        var list: std.ArrayList(u8) = .empty;
+        try(.ok) list.append_slice(self.gpa, self.compiler);
+        try(.ok) list.append(self.gpa, '\n');
+        var read = files.contents.iterator();
+        while const .some(entry) = read.next() {
+            // Those in the compiler only change with it.
+            if files.std_from == .none && string.starts_with(entry.key, "<") { continue; }
+            const .some(source) = entry.value.* else { continue; };
+            try(.ok) list.append_slice(self.gpa, try(.ok) std.fmt.alloc(self.gpa, "{d} {s}\n", .{ std.hash.of(source), entry.key }));
+        }
+        build.write(self.list_path, list.items);
+        return .ok;
+    };
+};

@@ -314,11 +314,6 @@ const add_all = fn(self: *Tests) Result(void) {
     // Without LLVM inside, C is the default.
     if !self.is_inside {
         try(.ok) self.add(.{
-            .arguments = &.{ "build", "examples/fib.omen", "--release" },
-            .exit_code = 2,
-            .stderr = .contains(&.{"'--release' only works with '--llvm'"}),
-        });
-        try(.ok) self.add(.{
             .arguments = &.{ "build", "tests/link/missing.omen" },
             .exit_code = 1,
             .stderr = .contains(&.{"can't build this with C; check the names of every 'extern fn'"}),
@@ -331,15 +326,18 @@ const add_all = fn(self: *Tests) Result(void) {
         .exit_code = 2,
         .stderr = .exactly("'--llvm' and '--c' don't work together\n"),
     });
+    for goal in &.{ "none", "speed", "size" } {
+        try(.ok) self.add_leaving(&.{ "run", cache, "--c", "--release", "--optimize", goal }, &.{ "omen-out/cache/cache", "omen-out/cache/cache.c" }, "works\n");
+    }
     try(.ok) self.add(.{
-        .arguments = &.{ "build", "examples/fib.omen", "--c", "--release" },
+        .arguments = &.{ "build", "examples/fib.omen", "--optimize", "fast" },
         .exit_code = 2,
-        .stderr = .contains(&.{"'--release' only works with '--llvm'"}),
+        .stderr = .exactly("'--optimize' needs 'none', 'speed' or 'size', not 'fast'\n"),
     });
     try(.ok) self.add(.{
         .arguments = &.{ "build", "examples/fib.omen", "--target", "wasm32-web", "--release" },
         .exit_code = 2,
-        .stderr = .exactly("'--llvm', '--c' and '--release' aren't for the web\n"),
+        .stderr = .exactly("'--llvm', '--c', '--release' and '--optimize' aren't for the web\n"),
     });
     if self.uses_llvm || self.is_inside || has_linker() {
         // What comes with the library from `pkg-config` changes nothing.
@@ -360,9 +358,28 @@ const add_all = fn(self: *Tests) Result(void) {
             .stderr = .exactly("'-g' is for code in C, and there is none; with '--c', all of the program is\n"),
         });
         try(.ok) self.add(.{ .arguments = try(.ok) self.with_llvm(&.{ "test", "std/process.omen", "--release" }), .stdout = .contains(&.{" passed\n"}) });
+        try(.ok) self.add(.{ .arguments = try(.ok) self.with_llvm(&.{ "test", "std/build.omen", "--optimize", "size" }), .stdout = .contains(&.{" passed\n"}) });
     } else {
         std.io.print("there is no linker from LLVM, so nothing is linked with it\n", .{});
     }
+
+    // A project with a 'build.omen'.
+    try(.ok) self.add(.{ .arguments = &.{ "run", "tests/project/changes.omen" }, .stdout = .saved("tests/project/changes.txt") });
+    try(.ok) self.add(.{
+        .arguments = &.{ "build", "--tests" },
+        .exit_code = 2,
+        .stderr = .exactly("'--tests' only works with a file, and that goes before it\n"),
+    });
+    try(.ok) self.add(.{
+        .arguments = &.{ "build", "-o", "game" },
+        .exit_code = 2,
+        .stderr = .exactly("'-o' only works with a file, and that goes before it\n"),
+    });
+    try(.ok) self.add(.{
+        .arguments = &.{ "build", "examples/fib.omen", "--list" },
+        .exit_code = 2,
+        .stderr = .exactly("'--list' is about 'build.omen', so it doesn't work with a file\n"),
+    });
 
     // What an editor hears while someone types.
     try(.ok) self.add(.{ .arguments = &.{ "run", "tests/lsp/session.omen" }, .stdout = .saved("tests/lsp/session.txt") });

@@ -57,21 +57,21 @@ const make_folder = fn(path: []const u8) void {
 pub const Code = union(enum) {
     c: []const u8,
     // For LLVM, with the names of the functions from outside.
-    bitcode: struct { bytes: []const u8, externs: []const []const u8, is_release: bool },
+    bitcode: struct { bytes: []const u8, externs: []const []const u8 },
 };
 
 const names_text = "check the names of every 'extern fn' and 'export fn', and that the libraries are given";
 
 // Compiles code to a program at this path. `given` is what else is on the command line,
 // for the C compiler or the linker.
-pub const program = fn(gpa: Allocator, program_path: []const u8, code: Code, given: []const []const u8) Result(void) {
+pub const program = fn(gpa: Allocator, program_path: []const u8, code: Code, optimize: std.Build.Optimize, given: []const []const u8) Result(void) {
     var goes_elsewhere = false;
     for one in given { if mem.eql(u8, one, "-o") { goes_elsewhere = true; } }
     if !goes_elsewhere { make_folder_for(program_path); }
     switch code {
         .c(text) => {
             const code_path = try(.ok) save(gpa, program_path, ".c", text);
-            if try(.ok) run_cc(gpa, program_path, code_path, given) { return .ok; }
+            if try(.ok) run_cc(gpa, program_path, code_path, optimize, given) { return .ok; }
             // Only the linker knows whether a C function exists.
             if given.len > 0 || string.contains(text, "\nextern ") { stop(1, "can't build this with C; {s}\n", .{names_text}); }
             stop(1, "the C compiler rejected {s}; this is a bug in omen\n", .{code_path});
@@ -81,7 +81,7 @@ pub const program = fn(gpa: Allocator, program_path: []const u8, code: Code, giv
                 .program_path = program_path,
                 .bitcode = b.bytes,
                 .externs = b.externs,
-                .is_release = b.is_release,
+                .optimize = optimize,
                 .given = given,
             };
             if !try(.ok) link.program(gpa, input) { stop(1, "can't build this; {s}\n", .{names_text}); }
@@ -90,11 +90,11 @@ pub const program = fn(gpa: Allocator, program_path: []const u8, code: Code, giv
     return .ok;
 };
 
-const run_cc = fn(gpa: Allocator, program_path: []const u8, code_path: []const u8, given: []const []const u8) Result(bool) {
+const run_cc = fn(gpa: Allocator, program_path: []const u8, code_path: []const u8, optimize: std.Build.Optimize, given: []const []const u8) Result(bool) {
     // `-ffp-contract=off` stops C from changing how decimals are rounded, and
     // `-fno-strict-aliasing` lets memory be used as another type.
     const arguments: [_][]const u8 = .{
-        "cc", "-std=c11", "-O1", "-w", "-ffp-contract=off", "-fno-strict-aliasing", "-o", program_path, code_path,
+        "cc", "-std=c11", switch optimize { .none => "-O1", .speed => "-O2", .size => "-Os" }, "-w", "-ffp-contract=off", "-fno-strict-aliasing", "-o", program_path, code_path,
     };
     var all: std.ArrayList([]const u8) = .empty;
     try(.ok) all.append_slice(gpa, &arguments);

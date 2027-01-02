@@ -1,0 +1,111 @@
+// Builds a small project again and again, and changes something in between. tests/all.omen
+// compares what this prints with changes.txt.
+
+const std = @import("std");
+const fs = std.fs;
+const process = std.process;
+const string = std.string;
+const Allocator = std.mem.Allocator;
+const Result = std.mem.Result;
+
+const root = "omen-out/all-project";
+const program = root ++ "/omen-out/cache/build-program";
+const list = program ++ ".txt";
+
+const build_file =
+    "const std = @import(\"std\");\n"
+    "const words = @import(\"tools/words.omen\");\n"
+    "\n"
+    "pub const build = fn(b: *std.Build) void {\n"
+    "    const lld = b.option(bool, \"lld\", false, \"put LLVM's linker inside omen\");\n"
+    "    const level = b.option(enum { easy, hard }, \"level\", .easy, \"how hard it is\");\n"
+    "    const for_web = b.target.os == .web;\n"
+    "    std.debug.print(\"{s}: lld {any}, {any}, {any}, for the web {any}\\n\", .{ words.first, lld, level, b.mode, for_web });\n"
+    // The same program, and the folder of this file.
+    "    const is_omen = b.ask(.{ b.omen, \"tokens\", \"tools/words.omen\" }).len > 0;\n"
+    "    std.debug.print(\"omen works: {any}\\n\", .{is_omen});\n"
+    "};\n";
+
+const main = fn() Result(void) {
+    var arena: std.heap.Arena = .init(std.heap.default);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const .ok(omen) = fs.full_path(gpa, "omen-out/omen") else { @panic("there is no omen-out/omen"); };
+    var session: Session = .{ .gpa = gpa, .omen = omen };
+    try(.ok) clear(gpa, root);
+    if fs.make_path(root ++ "/tools") != .ok || fs.make_path(root ++ "/deep/er") != .ok { @panic("can't make the folders"); }
+
+    write("build.omen", build_file);
+    write("tools/words.omen", "pub const first = @embedFile(\"first.txt\");\n");
+    write("tools/first.txt", "one");
+    try(.ok) session.run("the first time", root, &.{});
+    try(.ok) session.run("nothing changed", root, &.{});
+    try(.ok) session.run("from a folder inside", root ++ "/deep/er", &.{ "lld=true", "level=hard", "--release" });
+    try(.ok) session.run("for the web", root, &.{ "--release", "--optimize", "size", "--target", "wasm32-web" });
+    try(.ok) session.run("the options", root, &.{"--list"});
+    try(.ok) session.run("wrong names and values", root, &.{ "game", "lld=maybe", "color=red" });
+
+    write("tools/first.txt", "two");
+    try(.ok) session.run("an embedded file changed", root, &.{});
+    write("tools/first.txt", "two");
+    try(.ok) session.run("it was written again, but is the same", root, &.{});
+    write("tools/words.omen", "pub const first = \"three\";\n");
+    try(.ok) session.run("an import changed", root, &.{});
+
+    write("tools/words.omen", "pub const first = three;\n");
+    try(.ok) session.run("a mistake", root, &.{});
+    write("tools/words.omen", "pub const first = \"three\";\n");
+    try(.ok) session.run("without the mistake", root, &.{});
+
+    const .ok(all) = fs.read(gpa, list) else { @panic("there is a list"); };
+    if fs.write(list, all[0..all.len - 1]) != .ok { @panic("can't write the list"); }
+    try(.ok) session.run("the list isn't complete", root, &.{});
+    if fs.remove(program) != .ok { @panic("can't remove the program"); }
+    try(.ok) session.run("the program is gone", root, &.{});
+
+    write("build.omen", "pub const build = fn(b: *@import(\"std\").Build) void { b.fail(\"this needs version {d}\", .{2}); };\n");
+    try(.ok) session.run("it fails", root, &.{});
+    write("build.omen", "const build = 1;\n");
+    try(.ok) session.run("no 'build'", root, &.{});
+    write("build.omen", "pub const build = fn(b: *i32) void { _ = b; };\n");
+    try(.ok) session.run("another 'build'", root, &.{});
+    return .ok;
+};
+
+const Session = struct {
+    gpa: Allocator,
+    omen: []const u8,
+    // When the program was made.
+    made: i64 = 0,
+
+    const run = fn(self: *Session, what: []const u8, folder: []const u8, options: []const []const u8) Result(void) {
+        const gpa = self.gpa;
+        var arguments: std.ArrayList([]const u8) = .empty;
+        try(.ok) arguments.append_slice(gpa, &.{ self.omen, "build" });
+        try(.ok) arguments.append_slice(gpa, options);
+        const .ok(output) = process.capture(gpa, arguments.items, .{ .folder = .some(folder) }) else { @panic("can't run omen"); };
+
+        std.io.print("---- {s} ----\n{s}{s}", .{ what, output.stdout, output.stderr });
+        if const .exited(0) = output.ended {} else { std.io.print("{any}\n", .{output.ended}); }
+        const made = if const .ok(info) = fs.info(program) { info.modified } else { 0 };
+        std.io.print("[{s}]\n\n", .{if made == self.made { "the same program" } else { "a new program" }});
+        self.made = made;
+        return .ok;
+    };
+};
+
+const write = fn(name: []const u8, text: []const u8) void {
+    var buffer: [200]u8 = @splat(0);
+    const .some(path) = std.fmt.into(&buffer, "{s}/{s}", .{ root, name }) else { @panic("it fits"); };
+    if fs.write(path, text) != .ok { @panic("can't write a file"); }
+};
+
+const clear = fn(gpa: Allocator, folder: []const u8) Result(void) {
+    const .ok(entries) = fs.list(gpa, folder) else { return .ok; };
+    for entry in entries {
+        const path = try(.ok) std.fmt.alloc(gpa, "{s}/{s}", .{ folder, entry.name });
+        if entry.kind == .directory { try(.ok) clear(gpa, path); }
+        if fs.remove(path) != .ok { @panic("can't clear the folder"); }
+    }
+    return .ok;
+};

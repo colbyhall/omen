@@ -1,0 +1,332 @@
+//! How a project is built. `omen build` runs the `build` function of `build.omen`, which
+//! gets a `Build`.
+
+const array_list = @import("array_list.omen");
+const builtin = @import("builtin");
+const fmt = @import("fmt.omen");
+const heap = @import("heap.omen");
+const io = @import("io.omen");
+const mem = @import("mem.omen");
+const process = @import("process.omen");
+const string = @import("string.omen");
+const testing = @import("testing.omen");
+
+/// What `build` in a `build.omen` gets:
+///
+/// ```
+/// pub const build = fn(b: *std.Build) void { ... };
+/// ```
+///
+/// Paths start at the folder of `build.omen`, and programs run there.
+///
+/// Nothing here returns an error. What goes wrong is remembered, and all of it is reported
+/// after `build` returns.
+///
+/// So far this can only decide and report things. Programs and commands come next.
+pub const Build = struct {
+    /// For whatever `build` needs itself. Nothing has to be freed.
+    gpa: mem.Allocator,
+    /// From `--target`, or else this computer.
+    target: Target = .host,
+    /// From `--release` and `--optimize`.
+    mode: Mode = .debug,
+    /// The path of the `omen` that runs this, to start it again.
+    omen: []const u8 = "omen",
+    /// Only for the library.
+    state: State = .{},
+
+    const State = struct {
+        // What is after `omen build` and isn't for omen, such as `game` and `lld=true`.
+        typed: []const []const u8 = &.{},
+        options: array_list.ArrayList(Option) = .empty,
+        mistakes: array_list.ArrayList([]const u8) = .empty,
+        // The rest goes on with empty text, so that `build` doesn't have to look for this.
+        ran_out: bool = false,
+    };
+
+    const Option = struct { name: []const u8, otherwise: []const u8, values: []const u8, about: []const u8 };
+
+    /// A choice for whoever builds this, like `omen build lld=true`. Returns `otherwise` if it
+    /// isn't on the command line. `T` can be `bool`, a whole number, an enum or `[]const u8`.
+    /// `omen build --list` shows `about`.
+    pub const option = fn(self: *Build, comptime T: type, name: []const u8, otherwise: T, about: []const u8) T {
+        const values = comptime values_of(T);
+        for other in self.state.options.items {
+            if mem.eql(u8, other.name, name) { self.fail("there are two options called '{s}'", .{name}); }
+        }
+        const shown = switch @typeInfo(T) {
+            .@"enum"(_) => @tagName(otherwise),
+            .slice(_) => otherwise,
+            _ => self.text("{any}", .{otherwise}),
+        };
+        const entry: Option = .{ .name = name, .otherwise = shown, .values = values, .about = about };
+        if self.state.options.append(self.gpa, entry) != .ok { self.state.ran_out = true; }
+
+        var value = otherwise;
+        for one in self.state.typed {
+            const .some(parts) = string.cut(one, "=") else { continue; };
+            if !mem.eql(u8, parts.before, name) { continue; }
+            if const .some(given) = value_from(T, parts.after) {
+                value = given;
+            } else {
+                self.fail("'{s}' has to be {s}, not '{s}'", .{ name, values, parts.after });
+            }
+        }
+        return value;
+    };
+
+    /// Runs a program right away, and returns what it printed, without the line break at the
+    /// end. `list` is a tuple with the program and its arguments, like
+    /// `.{ "git", "describe", "--always" }`. If it can't run or doesn't end with 0, the build
+    /// fails.
+    pub const ask = fn(self: *Build, list: any) []const u8 {
+        return switch self.run_now(list) {
+            .printed(printed) => printed,
+            .failed(why) => {
+                self.fail("{s}", .{why});
+                ""
+            },
+        };
+    };
+
+    /// The same, but returns `otherwise` if that doesn't work.
+    pub const ask_or = fn(self: *Build, otherwise: []const u8, list: any) []const u8 {
+        return switch self.run_now(list) { .printed(printed) => printed, .failed(_) => otherwise };
+    };
+
+    /// Makes text, like `std.fmt.alloc`.
+    pub const text = fn(self: *Build, comptime format: []const u8, args: any) []const u8 {
+        const .ok(made) = fmt.alloc(self.gpa, format, args) else {
+            self.state.ran_out = true;
+            return "";
+        };
+        return made;
+    };
+
+    /// Reports a mistake, so nothing is built.
+    pub const fail = fn(self: *Build, comptime format: []const u8, args: any) void {
+        if self.state.mistakes.append(self.gpa, self.text(format, args)) != .ok { self.state.ran_out = true; }
+    };
+
+    const Answer = union(enum) { printed: []const u8, failed: []const u8 };
+
+    const run_now = fn(self: *Build, list: any) Answer {
+        const .@"struct"(info) = @typeInfo(@TypeOf(list)) else {
+            @compileError("the program and its arguments have to be a tuple, such as '.{ \"git\", \"status\" }'");
+        };
+        var arguments: [info.fields.len][]const u8 = undefined;
+        comptime for field, i in info.fields, 0.. { arguments[i] = @field(list, field.name); }
+
+        const .ok(output) = process.capture(self.gpa, &arguments, .{}) else .err(problem) {
+            if problem == .out_of_memory { self.state.ran_out = true; }
+            return .failed(self.text("can't run '{s}': {any}", .{ arguments[0], problem }));
+        };
+        if const .exited(0) = output.ended {
+            const has_break = string.ends_with(output.stdout, "\n");
+            return .printed(output.stdout[0..output.stdout.len - if has_break { 1 } else { 0 }]);
+        }
+        var line: []const u8 = "";
+        for argument in arguments { line = self.text("{s}{s}{s}", .{ line, if line.len > 0 { " " } else { "" }, argument }); }
+        const how = switch output.ended {
+            .exited(code) => self.text("ended with {d}", .{code}),
+            .signal(number) => self.text("was stopped by signal {d}", .{number}),
+            .timed_out => @panic("there is no timeout"),
+        };
+        const said = string.trim_end(output.stderr);
+        return .failed(self.text("'{s}' {s}{s}{s}", .{ line, how, if said.len > 0 { ":\n" } else { "" }, said }));
+    };
+
+    /// What `omen` calls. The arguments of this program are from `omen` too.
+    pub const start = fn(build: fn(b: *Build) void) mem.Result(void) {
+        var arena: heap.Arena = .init(heap.default);
+        defer arena.deinit();
+        const gpa = arena.allocator();
+        const args = try(.ok) process.args(gpa);
+        if args.len < 5 {
+            io.write(.stderr, "'omen build' starts this program\n", .{});
+            process.exit(2);
+        }
+        const .some(target) = Target.parse(args[3]) else { @panic("omen knows this system"); };
+        const .some(optimize) = value_from(Optimize, args[4]) else { @panic("omen knows this name"); };
+        var self: Build = .{ .gpa = gpa, .omen = args[1], .target = target, .mode = .{ .optimize = optimize }, .state = .{ .typed = args[5..] } };
+        build(&self);
+
+        const only_lists = mem.eql(u8, args[2], "list");
+        self.check_typed();
+        if self.state.ran_out { return .err(.out_of_memory); }
+        for mistake in self.state.mistakes.items { io.write(.stderr, "build.omen: {s}\n", .{mistake}); }
+        if self.state.mistakes.items.len > 0 { process.exit(1); }
+        if only_lists { self.list_all(); } else { io.print("there is nothing to build\n", .{}); }
+        return .ok;
+    };
+
+    // Whether everything that was typed is there.
+    const check_typed = fn(self: *Build) void {
+        for one in self.state.typed {
+            const .some(parts) = string.cut(one, "=") else {
+                self.fail("there is nothing called '{s}'", .{one});
+                continue;
+            };
+            var is_known = false;
+            for other in self.state.options.items { if mem.eql(u8, other.name, parts.before) { is_known = true; } }
+            if !is_known { self.fail("there is no option called '{s}'", .{parts.before}); }
+        }
+    };
+
+    const list_all = fn(self: *const Build) void {
+        if self.state.options.items.len == 0 {
+            io.print("there is nothing to build, and there are no options\n", .{});
+            return;
+        }
+        io.print("options:\n", .{});
+        for one in self.state.options.items { io.print("  {s}={s}  {s}; {s}\n", .{ one.name, one.otherwise, one.about, one.values }); }
+    };
+
+    // ---- What those need ----
+
+    /// How to compile a program.
+    pub const Mode = struct {
+        optimize: Optimize = .none,
+
+        /// Without an option.
+        pub const debug: Mode = .{};
+        /// With `--release`.
+        pub const release: Mode = .{ .optimize = .speed };
+    };
+
+    /// What the compiler works towards. `.none` compiles fastest.
+    pub const Optimize = enum { none, speed, size };
+
+    /// The system that a program is for.
+    pub const Target = struct {
+        os: @TypeOf(builtin.os),
+        arch: @TypeOf(builtin.arch),
+
+        /// This computer.
+        pub const host: Target = .{ .os = builtin.os, .arch = builtin.arch };
+        /// WebAssembly for a web page.
+        pub const web: Target = .{ .os = .web, .arch = .wasm32 };
+
+        // `x86_64-linux`
+        const parse = fn(name: []const u8) ?Target {
+            const parts = try(.some) string.cut(name, "-");
+            return .some(.{
+                .os = try(.some) value_from(@TypeOf(builtin.os), parts.after),
+                .arch = try(.some) value_from(@TypeOf(builtin.arch), parts.before),
+            });
+        };
+    };
+};
+
+// What someone typed, as a `T`.
+const value_from = fn(comptime T: type, typed: []const u8) ?T {
+    switch @typeInfo(T) {
+        .bool => return if mem.eql(u8, typed, "true") { .some(true) } else if mem.eql(u8, typed, "false") { .some(false) } else { .none },
+        .int(_) => return fmt.parse_int(T, typed),
+        .@"enum"(info) => {
+            comptime for field in info.fields { if mem.eql(u8, typed, field.name) { return .some(@field(T, field.name)); } }
+            return .none;
+        },
+        _ => return .some(typed),
+    }
+};
+
+// What a `T` can be, for people. A mistake in the type is found here.
+const values_of = fn(comptime T: type) []const u8 {
+    switch @typeInfo(T) {
+        .bool => return "'true' or 'false'",
+        .int(_) => return "a whole number that fits in " ++ @typeName(T),
+        .@"enum"(info) => {
+            var all: []const u8 = "";
+            comptime for field, i in info.fields, 0.. {
+                const between = if i == 0 { "" } else if i + 1 == info.fields.len { " or " } else { ", " };
+                all = all ++ between ++ "'" ++ field.name ++ "'";
+            }
+            return all;
+        },
+        _ => {
+            if T != []const u8 { @compileError("an option can be a 'bool', a whole number, an enum or '[]const u8', but not " ++ @typeName(T)); }
+            return "text";
+        },
+    }
+};
+
+// ---- Examples ----
+
+test Build.option {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    // As if someone typed `omen build lld=true`.
+    var b: Build = .{ .gpa = arena.allocator(), .state = .{ .typed = &.{"lld=true"} } };
+    @expect(b.option(bool, "lld", false, "put LLVM's linker inside omen"));
+    @expectEqual(b.option(u16, "port", 8080, "where the website is"), 8080);
+}
+
+test Build.ask {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    var b: Build = .{ .gpa = arena.allocator() };
+    @expectEqual(b.ask(.{ "echo", "two words" }), "two words");
+    @expectEqual(b.ask_or("unknown", .{ "there-is-no-such-program", "--version" }), "unknown");
+}
+
+// ---- Tests ----
+
+test "options" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    const Color = enum { red, green, blue };
+    var b: Build = .{ .gpa = arena.allocator(), .state = .{ .typed = &.{ "game", "color=green", "name=a=b", "level=300", "fast=yes", "empty=", "lod=1" } } };
+    @expectEqual(b.option(Color, "color", .red, ""), .green);
+    @expectEqual(b.option([]const u8, "name", "none", ""), "a=b");
+    @expectEqual(b.option([]const u8, "empty", "none", ""), "");
+    @expectEqual(b.state.mistakes.items.len, 0);
+    // These keep what they have without an option.
+    @expectEqual(b.option(u8, "level", 7, ""), 7);
+    @expectEqual(b.option(bool, "fast", false, ""), false);
+    @expectEqual(b.option(Color, "color", .red, ""), .green);
+    b.check_typed();
+    const wanted: [_][]const u8 = .{
+        "'level' has to be a whole number that fits in u8, not '300'",
+        "'fast' has to be 'true' or 'false', not 'yes'",
+        "there are two options called 'color'",
+        "there is nothing called 'game'",
+        "there is no option called 'lod'",
+    };
+    @expectEqual(b.state.mistakes.items.len, wanted.len);
+    for mistake, text in b.state.mistakes.items, wanted { @expectEqual(mistake, text); }
+    @expectEqual(comptime values_of(Color), "'red', 'green' or 'blue'");
+}
+
+test "ask for what doesn't work" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    var b: Build = .{ .gpa = arena.allocator() };
+    @expectEqual(b.ask(.{"there-is-no-such-program"}), "");
+    @expectEqual(b.ask(.{ "sh", "-c", "echo out; echo wrong >&2; exit 3" }), "");
+    // Only one line break goes away.
+    @expectEqual(b.ask(.{ "printf", "a\n\n" }), "a\n");
+    @expectEqual(b.ask(.{"true"}), "");
+    const mistakes = b.state.mistakes.items;
+    @expectEqual(mistakes.len, 2);
+    @expectEqual(mistakes[0], "can't run 'there-is-no-such-program': .not_found");
+    @expectEqual(mistakes[1], "'sh -c echo out; echo wrong >&2; exit 3' ended with 3:\nwrong");
+}
+
+test "no memory for a build" {
+    var failing: testing.Failing = .{ .left = 0 };
+    var b: Build = .{ .gpa = failing.allocator() };
+    b.fail("this is wrong", .{});
+    @expectEqual(b.text("{d}", .{5}), "");
+    @expect(b.state.ran_out);
+}
+
+test "systems" {
+    const host = Build.Target.host;
+    const name = switch host.os { .macos => "macos", .linux => "linux", .web => "web" };
+    var buffer: [32]u8 = @splat(0);
+    const .some(text) = fmt.into(&buffer, "{s}-{s}", .{ @tagName(host.arch), name }) else { @panic("it fits"); };
+    @expectEqual(Build.Target.parse(text), .some(host));
+    @expectEqual(Build.Target.parse("wasm32-web"), .some(.web));
+    @expectEqual(Build.Target.parse("wasm32"), .none);
+}
