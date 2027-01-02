@@ -65,14 +65,13 @@ const add_linker = fn(b: *Build, omen: *Build.Program) void {
     omen.after(lld);
     omen.link_folder("omen-out/lld");
     omen.link("omen_lld");
-    // LLVM is the default as soon as its linker is inside, but this has code in C++. So it needs a
-    // C compiler each time.
-    omen.pass("--c");
     if b.target.os == .macos {
         omen.link("c++");
         omen.pass("-Wl,-dead_strip");
     } else {
-        // The C++ library goes into omen too, since not every system has it.
+        // The C++ library goes into omen too, since not every system has it. Only a C compiler
+        // knows where that is.
+        omen.pass("--c");
         omen.pass("-l:libstdc++.a");
         omen.pass("-Wl,--gc-sections");
     }

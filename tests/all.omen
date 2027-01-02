@@ -29,6 +29,8 @@ const Result = mem.Result;
 const ArrayList = std.ArrayList;
 
 const compiler = "omen-out/omen";
+// For those that are made for a test.
+const library_folder = "omen-out/all-libraries";
 // How many run at the same time.
 const at_once = 8;
 const time_limit_ms = 300000;
@@ -350,6 +352,20 @@ const add_all = fn(self: *Tests) Result(void) {
         });
         const path = "tests/link/libraries.omen";
         if builtin.os == .macos { try(.ok) self.add(.{ .arguments = try(.ok) self.with_llvm(&.{ "run", path, "-lsqlite3", "-lz", "-framework", "Cocoa" }), .stdout = try(.ok) self.comments(path) }); }
+        // Libraries that are copied into the program.
+        try(.ok) self.make_library("cc", "tests/link/static.c", "static");
+        try(.ok) self.add(.{
+            .arguments = try(.ok) self.with_llvm(&.{ "run", "tests/link/static.omen", "-L" ++ library_folder, "-lstatic" }),
+            .stdout = try(.ok) self.comments("tests/link/static.omen"),
+        });
+        // On Linux, only a C++ compiler knows where its library is.
+        if builtin.os == .macos {
+            try(.ok) self.make_library("c++", "tests/link/static_cpp.cpp", "static_cpp");
+            try(.ok) self.add(.{
+                .arguments = try(.ok) self.with_llvm(&.{ "run", "tests/link/static_cpp.omen", "-L" ++ library_folder, "-lstatic_cpp", "-lc++" }),
+                .stdout = try(.ok) self.comments("tests/link/static_cpp.omen"),
+            });
+        }
         try(.ok) self.add(.{
             .arguments = try(.ok) self.with_llvm(&.{ "run", "tests/link/missing.omen" }),
             .exit_code = 1,
@@ -623,6 +639,16 @@ const Tests = struct {
     };
 
     // Asks for LLVM, if that isn't the default.
+    const make_library = fn(self: *Tests, cc: []const u8, source: []const u8, name: []const u8) Result(void) {
+        const code = "mkdir -p \"$3\" && \"$0\" -fPIC -c \"$1\" -o \"$3/$2.o\" && rm -f \"$3/lib$2.a\" && ar rc \"$3/lib$2.a\" \"$3/$2.o\"";
+        const .ok(output) = process.capture(self.gpa, &.{ "sh", "-c", code, cc, source, name, library_folder }, .{}) else { @panic("can't run a shell"); };
+        if const .exited(0) = output.ended {} else {
+            std.io.write(.stderr, "can't make a library from {s}:\n{s}", .{ source, output.stderr });
+            process.exit(1);
+        }
+        return .ok;
+    };
+
     const with_llvm = fn(self: *Tests, arguments: []const []const u8) Result([]const []const u8) {
         var all: ArrayList([]const u8) = .empty;
         try(.ok) all.append_slice(self.gpa, arguments);

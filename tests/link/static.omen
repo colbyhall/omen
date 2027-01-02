@@ -1,0 +1,11 @@
+// Uses a library that is copied into the program, and that needs more from the system than this
+// program does itself.
+const std = @import("std");
+
+const shout = extern fn(letter: i32) i32;
+const own_ffs = extern fn(number: i32) i32;
+
+const main = fn() void {
+    std.io.print("{c} {d}\n", .{ @cast(u8, shout('o')), own_ffs(5) });
+    //== O 500
+};

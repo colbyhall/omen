@@ -1,0 +1,176 @@
+// What the code in a static library needs from others.
+//
+// Such a library is an archive, which is many files in one: a header of 60 bytes before each,
+// and then what is in it. Here those are in Apple's format for compiled code, Mach-O. Each has a
+// table with the names that it has and the ones that it needs.
+//
+// Nothing here is an error. What isn't understood has no names, and then the linker says what
+// is missing.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const mem = std.mem;
+const string = std.string;
+const Result = mem.Result;
+
+pub const Names = std.HashMap([]const u8, bool);
+
+const archive_start = "!<arch>\n";
+const header_size = 60;
+
+// Adds every name that something in the library needs, also those that another part of it has.
+// They are as in C, and point into `bytes`.
+pub const add = fn(gpa: mem.Allocator, names: *Names, bytes: []const u8) Result(void) {
+    const library = for_this_processor(bytes);
+    if !string.starts_with(library, archive_start) { return .ok; }
+    var at: usize = archive_start.len;
+    while const .some(header) = part(library, at, header_size) {
+        const .some(size) = std.fmt.parse_int(usize, string.trim(header[48..58])) else { return .ok; };
+        const .some(contents) = part(library, at + header_size, size) else { return .ok; };
+        // A long name is at the start of what is in it.
+        const name = string.trim(header[0..16]);
+        const skipped = if string.starts_with(name, "#1/") { if const .some(len) = std.fmt.parse_int(usize, name[3..]) { len } else { 0 } } else { 0 };
+        if skipped <= size { try(.ok) add_object(gpa, names, contents[skipped..]); }
+        // Each starts at an even position.
+        at += header_size + size + size % 2;
+    }
+    return .ok;
+};
+
+const add_object = fn(gpa: mem.Allocator, names: *Names, object: []const u8) Result(void) {
+    // Anything else, such as the list with the names of the whole archive, has nothing to add.
+    if const .some(0xfeedfacf) = little(u32, object, 0) {} else { return .ok; }
+    const .some(count) = little(u32, object, 16) else { return .ok; };
+    var at: usize = 32;
+    for _ in 0..count {
+        if at >= object.len { return .ok; }
+        const .some(kind) = little(u32, object, at) else { return .ok; };
+        const .some(size) = little(u32, object, at + 4) else { return .ok; };
+        const is_table = kind == 2;
+        if is_table { return add_table(gpa, names, object, at); }
+        at += size;
+    }
+    return .ok;
+};
+
+const add_table = fn(gpa: mem.Allocator, names: *Names, object: []const u8, command: usize) Result(void) {
+    const .some(start) = little(u32, object, command + 8) else { return .ok; };
+    const .some(count) = little(u32, object, command + 12) else { return .ok; };
+    const .some(text_start) = little(u32, object, command + 16) else { return .ok; };
+    const .some(text_size) = little(u32, object, command + 20) else { return .ok; };
+    const .some(texts) = part(object, text_start, text_size) else { return .ok; };
+    for i in 0..count {
+        const .some(entry) = part(object, start + i * 16, 16) else { return .ok; };
+        // It is for others, it isn't here, and it isn't for a debugger. With a number it is a
+        // variable that is made if nobody has it.
+        const has_value = if const .some(0) = little(u64, entry, 8) { false } else { true };
+        const is_needed = entry[4] & 0xef == 1 && !has_value;
+        const .some(position) = little(u32, entry, 0) else { return .ok; };
+        if !is_needed || position >= texts.len { continue; }
+        const .some(found) = string.cut(texts[position..], "\0") else { continue; };
+        // In C, every name has a '_' in front there.
+        if string.starts_with(found.before, "_") { try(.ok) names.put(gpa, found.before[1..], true); }
+    }
+    return .ok;
+};
+
+// A library can be for several processors, one after the other.
+const for_this_processor = fn(bytes: []const u8) []const u8 {
+    if const .some(0xcafebabe) = big(bytes, 0) {} else { return bytes; }
+    const wanted: u32 = if builtin.arch == .aarch64 { 0x0100000c } else { 0x01000007 };
+    const .some(count) = big(bytes, 4) else { return ""; };
+    for i in 0..count {
+        const entry = 8 + @cast(usize, i) * 20;
+        const .some(processor) = big(bytes, entry) else { return ""; };
+        if processor != wanted { continue; }
+        const .some(start) = big(bytes, entry + 8) else { return ""; };
+        const .some(size) = big(bytes, entry + 12) else { return ""; };
+        return if const .some(one) = part(bytes, start, size) { one } else { "" };
+    }
+    return "";
+};
+
+const part = fn(bytes: []const u8, start: usize, size: usize) ?[]const u8 {
+    if start > bytes.len || size > bytes.len - start { return .none; }
+    return .some(bytes[start..start + size]);
+};
+
+const little = fn(comptime T: type, bytes: []const u8, at: usize) ?T {
+    const all = try(.some) part(bytes, at, @sizeOf(T));
+    var number: T = 0;
+    for i in 0..all.len { number = number << 8 | all[all.len - 1 - i]; }
+    return .some(number);
+};
+
+const big = fn(bytes: []const u8, at: usize) ?u32 {
+    const all = try(.some) part(bytes, at, 4);
+    var number: u32 = 0;
+    for byte in all { number = number << 8 | byte; }
+    return .some(number);
+};
+
+// ---- Tests ----
+
+// Writes a number, with its lowest byte first.
+const put = fn(comptime T: type, to: []u8, at: usize, number: T) void {
+    for i in 0..@sizeOf(T) { to[at + i] = @truncate(u8, number >> i * 8); }
+};
+
+const example_size = archive_start.len + header_size + 8 + 201;
+
+// A library with one file, with a name for each way that it can be in the table.
+const example = fn() [example_size]u8 {
+    var bytes: [example_size]u8 = @splat(0);
+    mem.copy(u8, bytes[0..8], archive_start);
+    mem.copy(u8, bytes[8..68], "#1/8            0           0     0     644     209       `\n");
+    mem.copy(u8, bytes[68..76], "birds.o\0");
+    const object = bytes[76..];
+    put(u32, object, 0, 0xfeedfacf);
+    put(u32, object, 16, 2);
+    // Something else comes first.
+    put(u32, object, 32, 1);
+    put(u32, object, 36, 24);
+    put(u32, object, 56, 2);
+    put(u32, object, 60, 24);
+    put(u32, object, 64, 80);
+    put(u32, object, 68, 5);
+    put(u32, object, 72, 160);
+    put(u32, object, 76, 41);
+    const kinds: [5]u8 = .{ 0x01, 0x0f, 0x01, 0x64, 0x01 };
+    const starts: [5]u32 = .{ 1, 9, 15, 22, 28 };
+    const values: [5]u64 = .{ 0, 16, 8, 0, 0 };
+    for i in 0..5 {
+        put(u32, object, 80 + i * 16, starts[i]);
+        object[80 + i * 16 + 4] = kinds[i];
+        put(u64, object, 80 + i * 16 + 8, values[i]);
+    }
+    // Only the first one is needed and a name from C.
+    mem.copy(u8, object[160..201], "\0_getenv\0_sing\0_spare\0_line\0no_underline\0");
+    return bytes;
+};
+
+test "names in a library" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const bytes = example();
+    var names: Names = .empty;
+    try(.ok) add(gpa, &names, &bytes);
+    @expectEqual(names.count, 1);
+    @expect(names.get("getenv") != .none);
+}
+
+test "a library that isn't right" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    var names: Names = .empty;
+    const bytes = example();
+    // Wherever it stops, and with any byte that is as big as it can be.
+    for i in 0..bytes.len {
+        try(.ok) add(gpa, &names, bytes[0..i]);
+        var wrong = bytes;
+        wrong[i] = 0xff;
+        try(.ok) add(gpa, &names, &wrong);
+    }
+}

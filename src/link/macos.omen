@@ -2,12 +2,14 @@
 //
 // The linker has to know which library has each function. Apple's files with that come with
 // Xcode, so this asks the system instead, and makes lists with only what the program uses.
-// With code in C there is a C compiler, and then Apple's files are there too.
+// With code in C there is a C compiler, and then Apple's files are there too. A static library
+// doesn't need one, and what it uses is in the library.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const make = @import("../make.omen");
 const link = @import("../link.omen");
+const needs = @import("needs.omen");
 const process = std.process;
 const string = std.string;
 const Allocator = std.mem.Allocator;
@@ -28,8 +30,6 @@ const helpers =
 const system = struct {
     const dlopen = extern fn(path: [*]const u8, mode: i32) usize;
     const dlsym = extern fn(library: usize, name: [*]const u8) usize;
-    // Everything that this program has.
-    const default: usize = 0 -% @cast(usize, 2);
     // `dlsym` shouldn't look at what the library uses itself.
     const only_this = 0x101;
 };
@@ -53,12 +53,12 @@ pub const arguments = fn(linking: *Linking) Result([]const []const u8) {
 
 const use_sdk = fn(linking: *const Linking, to: *ArrayList([]const u8)) Result(void) {
     const gpa = linking.gpa;
-    const needs = "code in C needs Apple's developer tools, which 'xcode-select --install' adds";
+    const message = "code in C needs Apple's developer tools, which 'xcode-select --install' adds";
     const .ok(output) = process.capture(gpa, &.{ "xcrun", "--show-sdk-path" }, .{}) else .err(problem) {
         if problem == .out_of_memory { return .err(.out_of_memory); }
-        stop(1, "{s}\n", .{needs});
+        stop(1, "{s}\n", .{message});
     };
-    if !link.succeeded(output.ended) { stop(1, "{s}\n", .{needs}); }
+    if !link.succeeded(output.ended) { stop(1, "{s}\n", .{message}); }
     try(.ok) to.append_slice(gpa, &.{ "-syslibroot", string.trim(output.stdout) });
     try(.ok) linking.compile_c(to, &.{"-mmacosx-version-min=11.0"});
     for argument in linking.arguments.items {
@@ -73,13 +73,14 @@ const use_sdk = fn(linking: *const Linking, to: *ArrayList([]const u8)) Result(v
 
 const use_own_lists = fn(linking: *Linking, to: *ArrayList([]const u8)) Result(void) {
     const gpa = linking.gpa;
-    // This has to come before any other library is opened.
+    const main_library = "/usr/lib/libSystem.B.dylib";
+    const opened = system.dlopen((main_library ++ "\0").ptr, system.only_this);
     var known: ArrayList([]const u8) = .empty;
     var others: ArrayList([]const u8) = .empty;
     var names = string.split(helpers, " ");
-    while const .some(name) = names.next() { if try(.ok) has(gpa, system.default, name) { try(.ok) known.append(gpa, name); } }
-    for name in linking.input.externs {
-        const list = if try(.ok) has(gpa, system.default, name) { &known } else { &others };
+    while const .some(name) = names.next() { if try(.ok) has(gpa, opened, name) { try(.ok) known.append(gpa, name); } }
+    for name in try(.ok) needed(linking) {
+        const list = if try(.ok) has(gpa, opened, name) { &known } else { &others };
         try(.ok) list.append(gpa, name);
     }
 
@@ -87,30 +88,50 @@ const use_own_lists = fn(linking: *Linking, to: *ArrayList([]const u8)) Result(v
         switch argument {
             .other(text) => try(.ok) to.append(gpa, text),
             .library(library) => {
-                const own: ?[]const u8 = if try(.ok) is_in_folder(linking, library) { .none } else { try(.ok) system_library(linking, library, others.items) };
+                const own: ?[]const u8 = if try(.ok) find(linking, library) != .none { .none } else { try(.ok) system_library(linking, library, others.items) };
                 // If nobody has it, the linker says so.
                 if const .some(path) = own { try(.ok) to.append(gpa, path); } else { try(.ok) add_plain(gpa, to, library); }
             },
         }
     }
-    try(.ok) to.append(gpa, try(.ok) write_list(linking, "System", "/usr/lib/libSystem.B.dylib", known.items));
+    try(.ok) to.append(gpa, try(.ok) write_list(linking, "System", main_library, known.items));
     return .ok;
 };
 
-// Whether it is in one of the folders on the command line.
-const is_in_folder = fn(linking: *const Linking, library: Library) Result(bool) {
+// The name of everything that isn't in the program itself, each once.
+const needed = fn(linking: *const Linking) Result([]const []const u8) {
+    const gpa = linking.gpa;
+    var names: needs.Names = .empty;
+    for name in linking.input.externs { try(.ok) names.put(gpa, name, true); }
+    for argument in linking.arguments.items {
+        const .library(library) = argument else { continue; };
+        // The linker looks there by itself.
+        const path = if const .some(given) = try(.ok) find(linking, library) { given } else { try(.ok) std.fmt.alloc(gpa, "/usr/local/lib/lib{s}.a", .{library.name}) };
+        if library.is_framework || !string.ends_with(path, ".a") { continue; }
+        if const .ok(bytes) = std.fs.read(gpa, path) { try(.ok) needs.add(gpa, &names, bytes); }
+    }
+    var list: ArrayList([]const u8) = .empty;
+    var each = names.iterator();
+    while const .some(entry) = each.next() { try(.ok) list.append(gpa, entry.key); }
+    return .ok(list.items);
+};
+
+// Where it is, if that is one of the folders on the command line.
+const find = fn(linking: *const Linking, library: Library) Result(?[]const u8) {
     const gpa = linking.gpa;
     const folders = if library.is_framework { linking.framework_folders.items } else { linking.library_folders.items };
     for folder in folders {
         if library.is_framework {
-            if exists(try(.ok) std.fmt.alloc(gpa, "{s}/{s}.framework", .{ folder, library.name })) { return .ok(true); }
+            const path = try(.ok) std.fmt.alloc(gpa, "{s}/{s}.framework", .{ folder, library.name });
+            if exists(path) { return .ok(.some(path)); }
             continue;
         }
         for ending in &.{ "dylib", "tbd", "a" } {
-            if exists(try(.ok) std.fmt.alloc(gpa, "{s}/lib{s}.{s}", .{ folder, library.name, ending })) { return .ok(true); }
+            const path = try(.ok) std.fmt.alloc(gpa, "{s}/lib{s}.{s}", .{ folder, library.name, ending });
+            if exists(path) { return .ok(.some(path)); }
         }
     }
-    return .ok(false);
+    return .ok(.none);
 };
 
 // How the linker finds a list with what the program uses from this, if it is part of the system.

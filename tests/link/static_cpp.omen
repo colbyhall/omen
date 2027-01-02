@@ -1,0 +1,9 @@
+// Uses a library in C++, which needs the one that C++ has.
+const std = @import("std");
+
+const letters = extern fn(text: [*]const u8, times: i32) i32;
+
+const main = fn() void {
+    std.io.print("{d} {d}\n", .{ letters("omen\0".ptr, 3), letters("omen\0".ptr, 4) });
+    //== 12 -8
+};
