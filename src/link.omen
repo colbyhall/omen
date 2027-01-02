@@ -18,7 +18,7 @@ const Result = std.mem.Result;
 
 pub const Input = struct {
     program_path: []const u8,
-    code_path: []const u8,
+    bitcode: []const u8,
     // The names of the functions from outside.
     externs: []const []const u8,
     is_release: bool,
@@ -26,13 +26,18 @@ pub const Input = struct {
     given: []const []const u8,
 };
 
+// What the linker inside reads from memory instead of from a file. It is in C++, so there is
+// a zero after the path and after the bytes. src/llvm/lld/lld.cpp has the same struct.
+pub const File = struct { path: [*]const u8, bytes: [*]const u8, size: usize };
+
 // The linker, if this compiler has it inside. src/with_lld.omen sets this.
-pub var inside: ?fn(arguments: [*]const [*]const u8, count: usize) i32 = .none;
+pub var inside: ?fn(arguments: [*]const [*]const u8, count: usize, files: [*]const File, file_count: usize) i32 = .none;
 
 // Returns whether it worked. If not, the linker has said why.
 pub const program = fn(gpa: Allocator, input: Input) Result(bool) {
     var linking: Linking = .{ .gpa = gpa, .input = input };
     try(.ok) linking.sort_given();
+    linking.code_path = try(.ok) linking.add_file(".bc", input.bitcode);
     const arguments = switch builtin.os {
         .macos => try(.ok) macos.arguments(&linking),
         .linux => try(.ok) linux.arguments(&linking, .{ .arch = Target.host.arch }),
@@ -41,9 +46,9 @@ pub const program = fn(gpa: Allocator, input: Input) Result(bool) {
     if const .some(lld) = inside {
         // C wants a zero after each.
         const all = try(.ok) gpa.alloc([*]const u8, arguments.len);
-        for *to, argument in all, arguments { to.* = (try(.ok) std.fmt.alloc(gpa, "{s}\0", .{argument})).ptr; }
+        for *to, argument in all, arguments { to.* = try(.ok) with_zero(gpa, argument); }
         std.io.flush();
-        return .ok(lld(all.ptr, all.len) == 0);
+        return .ok(lld(all.ptr, all.len, linking.in_memory.items.ptr, linking.in_memory.items.len) == 0);
     }
     const .ok(ended) = process.run(arguments, .{}) else .err(problem) {
         const how = if builtin.os == .macos { "With Homebrew: brew install lld@21" } else { "It is in the package 'lld'" };
@@ -65,6 +70,10 @@ pub const Argument = union(enum) { library: Library, other: []const u8 };
 pub const Linking = struct {
     gpa: Allocator,
     input: Input,
+    // How the linker finds the bitcode.
+    code_path: []const u8 = "",
+    // What only the linker inside needs, so there are no files for it.
+    in_memory: ArrayList(File) = .empty,
     // Files for the C compiler, and what else it gets.
     sources: ArrayList([]const u8) = .empty,
     for_c: ArrayList([]const u8) = .empty,
@@ -132,6 +141,17 @@ pub const Linking = struct {
         return .ok;
     };
 
+    // Gives the linker a file, and returns what the arguments call it. It is only written
+    // if the linker is another program.
+    pub const add_file = fn(self: *Linking, ending: []const u8, bytes: []const u8) Result([]const u8) {
+        const gpa = self.gpa;
+        if inside == .none { return build.save(gpa, self.input.program_path, ending, bytes); }
+        // No file on the command line is called that.
+        const name = try(.ok) std.fmt.alloc(gpa, "<{s}{s}>", .{ files.base_name(self.input.program_path), ending });
+        try(.ok) self.in_memory.append(gpa, .{ .path = try(.ok) with_zero(gpa, name), .bytes = try(.ok) with_zero(gpa, bytes), .size = bytes.len });
+        return .ok(name);
+    };
+
     // Whether some of it is from a C compiler.
     pub const has_c = fn(self: *const Linking) bool { return self.sources.items.len > 0 || self.has_objects; };
 
@@ -146,7 +166,7 @@ pub const Linking = struct {
     pub const compile_c = fn(self: *const Linking, to: *ArrayList([]const u8), options: []const []const u8) Result(void) {
         const gpa = self.gpa;
         for source in self.sources.items {
-            const object = try(.ok) std.fmt.alloc(gpa, "{s}-{s}.o", .{ self.input.program_path, files.base_name(source) });
+            const object = try(.ok) build.cache_path(gpa, self.input.program_path, try(.ok) std.fmt.alloc(gpa, "-{s}.o", .{files.base_name(source)}));
             var all: ArrayList([]const u8) = .empty;
             // Warnings are about code that isn't from here, just as when all of it is C.
             try(.ok) all.append_slice(gpa, &.{ "cc", "-w", if self.input.is_release { "-O2" } else { "-O0" } });
@@ -159,6 +179,10 @@ pub const Linking = struct {
         }
         return .ok;
     };
+};
+
+const with_zero = fn(gpa: Allocator, bytes: []const u8) Result([*]const u8) {
+    return .ok((try(.ok) std.fmt.alloc(gpa, "{s}\0", .{bytes})).ptr);
 };
 
 pub const succeeded = fn(ended: process.Ended) bool { return if const .exited(0) = ended { true } else { false }; };

@@ -7,7 +7,7 @@ const main_ = @import("main.omen");
 const link = @import("link.omen");
 const Result = std.mem.Result;
 
-const lld = extern("omen_lld") fn(arguments: [*]const [*]const u8, count: usize) i32;
+const lld = extern("omen_lld") fn(arguments: [*]const [*]const u8, count: usize, files: [*]const link.File, file_count: usize) i32;
 
 const main = fn() Result(void) {
     link.inside = .some(lld);

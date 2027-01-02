@@ -57,6 +57,10 @@ const Test = struct {
     prints_metal: bool = false,
     // What it writes, and the file that should be the same.
     written: []const Written = &.{},
+    // If this is set, the compiler runs in an empty folder of its own. These are all of the
+    // files in there afterwards, by the alphabet.
+    leaves: ?[]const []const u8 = .none,
+    folder: []const u8 = "",
 };
 
 const Written = struct { path: []const u8, saved: []const u8 };
@@ -279,6 +283,32 @@ const add_all = fn(self: *Tests) Result(void) {
         }
     } else {
         std.io.print("there is no LLVM 21, so nothing reads the bitcode\n", .{});
+    }
+
+    // What a build leaves. The linker inside gets everything from memory.
+    const hello = "../../../examples/hello.omen";
+    const cache = "../../../tests/link/cache.omen";
+    try(.ok) self.add_leaving(&.{ "build", hello, "--c" }, &.{ "omen-out/cache/hello.c", "omen-out/hello" }, "");
+    try(.ok) self.add_leaving(&.{ "build", hello, "--c", "-o", "here" }, &.{ "here", "omen-out/cache/hello.c" }, "");
+    try(.ok) self.add_leaving(&.{ "build", hello, "--target", "wasm32-web" }, &.{"omen-out/hello.wasm"}, "omen-out/hello.wasm\n");
+    try(.ok) self.add_leaving(&.{ "build", hello, "--target", "wasm32-web", "-o", "here.wasm" }, &.{"here.wasm"}, "here.wasm\n");
+    try(.ok) self.add_leaving(&.{ "run", cache, "--c" }, &.{ "omen-out/cache/cache", "omen-out/cache/cache.c" }, "works\n");
+    try(.ok) self.add_leaving(&.{ "build", cache, "--target", "wasm32-web" }, &.{"omen-out/cache.wasm"}, "omen-out/cache.wasm\n");
+    if self.is_inside {
+        try(.ok) self.add_leaving(&.{ "build", hello }, &.{"omen-out/hello"}, "");
+        try(.ok) self.add_leaving(&.{ "build", hello, "--release" }, &.{"omen-out/hello"}, "");
+        try(.ok) self.add_leaving(&.{ "build", hello, "-o", "here" }, &.{"here"}, "");
+        try(.ok) self.add_leaving(&.{ "run", cache }, &.{"omen-out/cache/cache"}, "works\n");
+        // A C compiler makes files.
+        const c = "../../../tests/guide/c/price";
+        try(.ok) self.add_leaving(&.{ "run", c ++ ".omen", c ++ ".c" }, &.{ "omen-out/cache/price-price.c.o", "omen-out/price" }, "bread: 3.50\n");
+    } else if has_linker() {
+        const all: []const []const u8 = if builtin.os == .macos {
+            &.{ "omen-out/cache/hello-System.tbd", "omen-out/cache/hello.bc", "omen-out/hello" }
+        } else {
+            &.{ "omen-out/cache/hello.bc", "omen-out/hello" }
+        };
+        try(.ok) self.add_leaving(&.{ "build", hello, "--llvm" }, all, "");
     }
 
     // Without LLVM inside, C is the default.
@@ -512,7 +542,7 @@ const Tests = struct {
     has_failed: bool = false,
 
     const add = fn(self: *Tests, one: Test) Result(void) {
-        if mem.eql(u8, one.arguments[0], "run") {
+        if mem.eql(u8, one.arguments[0], "run") && one.leaves == .none {
             const path = one.arguments[1];
             const start_ = if const .some(slash) = string.find_last(path, "/") { slash + 1 } else { 0 };
             const name = path[start_..];
@@ -521,6 +551,11 @@ const Tests = struct {
         }
         try(.ok) self.list_.append(self.gpa, one);
         return .ok;
+    };
+
+    const add_leaving = fn(self: *Tests, arguments: []const []const u8, leaves: []const []const u8, stdout: []const u8) Result(void) {
+        const folder = try(.ok) std.fmt.alloc(self.gpa, "omen-out/all-leaves/{d}", .{self.list_.items.len});
+        return self.add(.{ .arguments = try(.ok) self.list(arguments), .stdout = .exactly(stdout), .leaves = .some(try(.ok) self.list(leaves)), .folder = folder });
     };
 
     // Leaves only the ones with one of the words in their name.
@@ -587,7 +622,7 @@ const Tests = struct {
 
     const start = fn(self: *Tests, one: Test) Result(process.Child) {
         var arguments: ArrayList([]const u8) = .empty;
-        if one.is_web { try(.ok) arguments.append_slice(self.gpa, &.{ "node", one.web_script }); } else { try(.ok) arguments.append(self.gpa, compiler); }
+        if one.is_web { try(.ok) arguments.append_slice(self.gpa, &.{ "node", one.web_script }); } else { try(.ok) arguments.append(self.gpa, if one.leaves == .none { compiler } else { "../../../" ++ compiler }); }
         const command = one.arguments[0];
         var takes_options = !one.is_web && (mem.eql(u8, command, "run") || mem.eql(u8, command, "test"));
         for argument in one.arguments { if mem.eql(u8, argument, "--c") { takes_options = false; } }
@@ -600,8 +635,13 @@ const Tests = struct {
         } else {
             try(.ok) arguments.append_slice(self.gpa, one.arguments);
         }
+        if one.leaves != .none {
+            try(.ok) clear(self.gpa, one.folder);
+            if const .err(problem) = std.fs.make_path(one.folder) { fail("can't create {s}: {any}\n", .{ one.folder, problem }); }
+        }
         const streams: process.Streams = .{ .stdin = .ignore, .stdout = .pipe, .stderr = .pipe };
-        const .ok(child) = process.spawn(arguments.items, streams, .{ .timeout_ms = .some(time_limit_ms) }) else .err(problem) {
+        const options: process.Options = .{ .timeout_ms = .some(time_limit_ms), .folder = if one.leaves == .none { .none } else { .some(one.folder) } };
+        const .ok(child) = process.spawn(arguments.items, streams, options) else .err(problem) {
             fail("can't run {s}: {any}\n", .{ arguments.items[0], problem });
         };
         return .ok(child);
@@ -631,6 +671,13 @@ const Tests = struct {
             } else {
                 try(.ok) self.report(one, "it didn't write {s}", .{file.path});
             }
+        }
+        if const .some(leaves) = one.leaves {
+            var found: ArrayList([]const u8) = .empty;
+            try(.ok) add_files(self.gpa, &found, one.folder, "");
+            std.algo.sort(found.items);
+            const wanted = try(.ok) string.join(self.gpa, leaves, "\n");
+            try(.ok) self.compare(one, "what it leaves", try(.ok) string.join(self.gpa, found.items, "\n"), .exactly(wanted), ended_well);
         }
         if self.has_failed { self.failed += 1; }
         return .ok;
@@ -725,6 +772,31 @@ const Tests = struct {
         }
         return .ok;
     };
+};
+
+// Every file in a folder and in the folders in it. `inside` is what comes before their names.
+const add_files = fn(gpa: Allocator, to: *ArrayList([]const u8), folder: []const u8, inside: []const u8) Result(void) {
+    const .ok(entries) = std.fs.list(gpa, folder) else .err(problem) { fail("can't list {s}: {any}\n", .{ folder, problem }); };
+    for entry in entries {
+        const name = try(.ok) std.fmt.alloc(gpa, "{s}{s}", .{ inside, entry.name });
+        if entry.kind != .directory { try(.ok) to.append(gpa, name); continue; }
+        try(.ok) add_files(gpa, to, try(.ok) std.fmt.alloc(gpa, "{s}/{s}", .{ folder, entry.name }), try(.ok) std.fmt.alloc(gpa, "{s}/", .{name}));
+    }
+    return .ok;
+};
+
+// Removes everything in a folder that an earlier run made.
+const clear = fn(gpa: Allocator, folder: []const u8) Result(void) {
+    const .ok(entries) = std.fs.list(gpa, folder) else .err(problem) {
+        if problem == .not_found { return .ok; }
+        fail("can't list {s}: {any}\n", .{ folder, problem });
+    };
+    for entry in entries {
+        const path = try(.ok) std.fmt.alloc(gpa, "{s}/{s}", .{ folder, entry.name });
+        if entry.kind == .directory { try(.ok) clear(gpa, path); }
+        if const .err(problem) = std.fs.remove(path) { fail("can't remove {s}: {any}\n", .{ path, problem }); }
+    }
+    return .ok;
 };
 
 // How to run it by hand.

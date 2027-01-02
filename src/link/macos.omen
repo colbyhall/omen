@@ -1,7 +1,7 @@
 // How to link a program for macOS.
 //
 // The linker has to know which library has each function. Apple's files with that come with
-// Xcode, so this asks the system instead, and writes files with only what the program uses.
+// Xcode, so this asks the system instead, and makes lists with only what the program uses.
 // With code in C there is a C compiler, and then Apple's files are there too.
 
 const std = @import("std");
@@ -35,7 +35,7 @@ const system = struct {
 };
 
 // The linker, and everything it should get.
-pub const arguments = fn(linking: *const Linking) Result([]const []const u8) {
+pub const arguments = fn(linking: *Linking) Result([]const []const u8) {
     const gpa = linking.gpa;
     const input = linking.input;
     const arch = if builtin.arch == .aarch64 { "arm64" } else { "x86_64" };
@@ -46,7 +46,7 @@ pub const arguments = fn(linking: *const Linking) Result([]const []const u8) {
         try(.ok) link.linker(gpa, "ld64.lld"), "-arch", arch, "-platform_version", "macos", "11.0", "11.0", "-fixup_chains", "-w",
     });
     try(.ok) linking.add_level(&all);
-    try(.ok) all.append_slice(gpa, &.{ "-o", input.program_path, input.code_path });
+    try(.ok) all.append_slice(gpa, &.{ "-o", input.program_path, linking.code_path });
     if linking.has_c() { try(.ok) use_sdk(linking, &all); } else { try(.ok) use_own_lists(linking, &all); }
     return .ok(all.items);
 };
@@ -71,7 +71,7 @@ const use_sdk = fn(linking: *const Linking, to: *ArrayList([]const u8)) Result(v
     return .ok;
 };
 
-const use_own_lists = fn(linking: *const Linking, to: *ArrayList([]const u8)) Result(void) {
+const use_own_lists = fn(linking: *Linking, to: *ArrayList([]const u8)) Result(void) {
     const gpa = linking.gpa;
     // This has to come before any other library is opened.
     var known: ArrayList([]const u8) = .empty;
@@ -113,8 +113,8 @@ const is_in_folder = fn(linking: *const Linking, library: Library) Result(bool) 
     return .ok(false);
 };
 
-// The path of a list with what the program uses from this, if it is part of the system.
-const system_library = fn(linking: *const Linking, library: Library, externs: []const []const u8) Result(?[]const u8) {
+// How the linker finds a list with what the program uses from this, if it is part of the system.
+const system_library = fn(linking: *Linking, library: Library, externs: []const []const u8) Result(?[]const u8) {
     const gpa = linking.gpa;
     const path = if library.is_framework {
         try(.ok) std.fmt.alloc(gpa, "/System/Library/Frameworks/{s}.framework/{s}", .{ library.name, library.name })
@@ -128,8 +128,8 @@ const system_library = fn(linking: *const Linking, library: Library, externs: []
     return .ok(.some(try(.ok) write_list(linking, library.name, path, known.items)));
 };
 
-// Returns the path of the file. `library` is where the system has it.
-const write_list = fn(linking: *const Linking, name: []const u8, library: []const u8, functions: []const []const u8) Result([]const u8) {
+// Returns how the linker finds the list. `library` is where the system has it.
+const write_list = fn(linking: *Linking, name: []const u8, library: []const u8, functions: []const []const u8) Result([]const u8) {
     const gpa = linking.gpa;
     const target = if builtin.arch == .aarch64 { "arm64-macos" } else { "x86_64-macos" };
     const names = try(.ok) gpa.alloc([]const u8, functions.len);
@@ -144,7 +144,7 @@ const write_list = fn(linking: *const Linking, name: []const u8, library: []cons
         "  - targets: [ {s} ]\n"
         "    symbols: [ {s} ]\n"
         "...\n", .{ target, library, target, try(.ok) string.join(gpa, names, ", ") });
-    return build.save(gpa, linking.input.program_path, try(.ok) std.fmt.alloc(gpa, "-{s}.tbd", .{name}), text);
+    return linking.add_file(try(.ok) std.fmt.alloc(gpa, "-{s}.tbd", .{name}), text);
 };
 
 const has = fn(gpa: Allocator, library: usize, name: []const u8) Result(bool) {

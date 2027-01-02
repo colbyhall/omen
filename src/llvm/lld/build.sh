@@ -60,7 +60,7 @@ cmake -S "$source/llvm" -B "$build" -G Ninja \
 ninja -C "$build" ${JOBS:+-j "$JOBS"} lld
 
 "${CXX:-c++}" -std=c++17 -O2 -fno-exceptions -fno-rtti -c src/llvm/lld/lld.cpp -o "$out/lld.o" \
-    -I"$source/llvm/include" -I"$build/include" -I"$source/lld/include" \
+    -I"$source/llvm/include" -I"$build/include" -I"$source/lld/include" -I"$source/lld" \
     $(if [ "$(uname)" = Darwin ]; then echo -mmacosx-version-min=11.0; fi)
 
 # One file with all of it.

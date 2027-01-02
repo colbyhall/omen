@@ -237,8 +237,7 @@ pub const main = fn() Result(void) {
     for mistake in job.mistakes { try(.ok) print_diagnostic(gpa, &files, mistake); }
     if job.mistakes.len > 0 { std.process.exit(1); }
     if command == .llvm {
-        const start = try(.ok) build.path_of(gpa, path, files.for_tests);
-        const place = if files.target.is_host() { start } else { try(.ok) std.fmt.alloc(gpa, "{s}-{s}", .{ start, try(.ok) files.target.to_text(gpa) }) };
+        const place = try(.ok) build.path_of(gpa, path, files.for_tests, "");
         std.io.print("{s}", .{try(.ok) build.llvm_text(gpa, place, job.code)});
         return .ok;
     }
@@ -247,9 +246,9 @@ pub const main = fn() Result(void) {
         return .ok;
     }
     if files.target.is_web() {
-        const saved = if gives_path { try(.ok) build.save(gpa, for_cc[1], "", job.code) } else {
-            try(.ok) build.save(gpa, try(.ok) build.path_of(gpa, path, files.for_tests), ".wasm", job.code)
-        };
+        const saved = if gives_path { for_cc[1] } else { try(.ok) build.path_of(gpa, path, files.for_tests, ".wasm") };
+        if !gives_path { build.make_folder_for(saved); }
+        build.write(saved, job.code);
         std.io.print("{s}\n", .{saved});
         return .ok;
     }
@@ -257,7 +256,7 @@ pub const main = fn() Result(void) {
         std.io.print("there are no tests\n", .{});
         return .ok;
     }
-    const program = try(.ok) build.path_of(gpa, path, files.for_tests);
+    const program = try(.ok) build.path_of(gpa, path, files.for_tests, "");
     try(.ok) build.program(gpa, program, if output == .llvm {
         .bitcode(.{ .bytes = job.code, .externs = job.externs, .is_release = is_release })
     } else {

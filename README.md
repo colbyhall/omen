@@ -118,6 +118,10 @@ the default. The first command downloads LLVM's source and builds it, which take
 ./omen-out/omen build src/with_lld.omen $(cat omen-out/lld/given.txt)
 ```
 
+A build then leaves only the program. A C compiler or a separate linker has to read files, and
+those go to `omen-out/cache/`. Nothing needs them after the build, so you can always delete that
+folder.
+
 ### What else you may need
 
 None of this is needed to build the compiler or to use it with a C compiler.

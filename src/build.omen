@@ -13,6 +13,10 @@ const Result = std.mem.Result;
 
 pub const folder = "omen-out";
 
+// What other programs have to read, such as the code in C. Nothing needs it after a build.
+const cache_name = "cache";
+const cache = folder ++ "/" ++ cache_name;
+
 // Prints a message and ends the program with this exit code.
 pub const stop = fn(code: u8, comptime format: []const u8, args: any) noreturn {
     std.io.write(.stderr, format, args);
@@ -20,16 +24,34 @@ pub const stop = fn(code: u8, comptime format: []const u8, args: any) noreturn {
 };
 
 // Where the program made from a file goes.
-pub const path_of = fn(gpa: Allocator, path: []const u8, for_tests: bool) Result([]const u8) {
-    return .ok(try(.ok) std.fmt.alloc(gpa, "{s}/{s}{s}", .{ folder, stem(path), if for_tests { "-test" } else { "" } }));
+pub const path_of = fn(gpa: Allocator, path: []const u8, for_tests: bool, ending: []const u8) Result([]const u8) {
+    const name = try(.ok) std.fmt.alloc(gpa, "{s}{s}{s}", .{ stem(path), if for_tests { "-test" } else { "" }, ending });
+    // There is a folder with that name already, so it goes in there.
+    return .ok(try(.ok) std.fmt.alloc(gpa, "{s}/{s}", .{ if mem.eql(u8, name, cache_name) { cache } else { folder }, name }));
 };
 
-// Writes code next to where the program goes, and returns its path.
+// Where something goes that is only for building a program.
+pub const cache_path = fn(gpa: Allocator, program_path: []const u8, ending: []const u8) Result([]const u8) {
+    make_folder(cache);
+    return .ok(try(.ok) std.fmt.alloc(gpa, "{s}/{s}{s}", .{ cache, files.base_name(program_path), ending }));
+};
+
+// Writes something that is only for building a program, and returns its path.
 pub const save = fn(gpa: Allocator, program_path: []const u8, ending: []const u8, code: []const u8) Result([]const u8) {
-    const code_path = try(.ok) std.fmt.alloc(gpa, "{s}{s}", .{ program_path, ending });
-    if const .err(problem) = std.fs.make_path(folder) { stop(1, "can't create {s}: {any}\n", .{ folder, problem }); }
-    if const .err(problem) = std.fs.write(code_path, code) { stop(1, "can't write {s}: {any}\n", .{ code_path, problem }); }
-    return .ok(code_path);
+    const path = try(.ok) cache_path(gpa, program_path, ending);
+    write(path, code);
+    return .ok(path);
+};
+
+pub const write = fn(path: []const u8, bytes: []const u8) void {
+    if const .err(problem) = std.fs.write(path, bytes) { stop(1, "can't write {s}: {any}\n", .{ path, problem }); }
+};
+
+// Makes the folder that a file goes to.
+pub const make_folder_for = fn(path: []const u8) void { make_folder(path[0..path.len - files.base_name(path).len]); };
+
+const make_folder = fn(path: []const u8) void {
+    if const .err(problem) = std.fs.make_path(path) { stop(1, "can't create {s}: {any}\n", .{ path, problem }); }
 };
 
 pub const Code = union(enum) {
@@ -43,6 +65,9 @@ const names_text = "check the names of every 'extern fn' and 'export fn', and th
 // Compiles code to a program at this path. `given` is what else is on the command line,
 // for the C compiler or the linker.
 pub const program = fn(gpa: Allocator, program_path: []const u8, code: Code, given: []const []const u8) Result(void) {
+    var goes_elsewhere = false;
+    for one in given { if mem.eql(u8, one, "-o") { goes_elsewhere = true; } }
+    if !goes_elsewhere { make_folder_for(program_path); }
     switch code {
         .c(text) => {
             const code_path = try(.ok) save(gpa, program_path, ".c", text);
@@ -52,10 +77,9 @@ pub const program = fn(gpa: Allocator, program_path: []const u8, code: Code, giv
             stop(1, "the C compiler rejected {s}; this is a bug in omen\n", .{code_path});
         },
         .bitcode(b) => {
-            const code_path = try(.ok) save(gpa, program_path, ".bc", b.bytes);
             const input: link.Input = .{
                 .program_path = program_path,
-                .code_path = code_path,
+                .bitcode = b.bytes,
                 .externs = b.externs,
                 .is_release = b.is_release,
                 .given = given,
@@ -94,13 +118,22 @@ pub const tool = fn(gpa: Allocator, name: []const u8) Result([]const u8) {
 
 // Bitcode as text, from LLVM's own program for that.
 pub const llvm_text = fn(gpa: Allocator, program_path: []const u8, bitcode: []const u8) Result([]const u8) {
-    const code_path = try(.ok) save(gpa, program_path, ".bc", bitcode);
     const printer = try(.ok) tool(gpa, "llvm-dis");
-    const .ok(output) = process.capture(gpa, &.{ printer, "-o", "-", code_path }, .{}) else .err(problem) {
+    const .ok(output) = process_with_input(gpa, &.{ printer, "-o", "-" }, bitcode) else .err(problem) {
         stop(1, "can't run '{s}', which is a part of LLVM: {any}\n", .{ printer, problem });
     };
     if const .exited(0) = output.ended { return .ok(output.stdout); }
+    const code_path = try(.ok) save(gpa, program_path, ".bc", bitcode);
     stop(1, "LLVM rejected {s}; this is a bug in omen\n{s}", .{ code_path, output.stderr });
+};
+
+// Returns what a program prints. It has to read all of `input` before it prints anything.
+const process_with_input = fn(gpa: Allocator, arguments: []const []const u8, input: []const u8) process.Result(process.Output) {
+    var child = try(.ok) process.spawn(arguments, .{ .stdin = .pipe, .stdout = .pipe, .stderr = .pipe }, .{});
+    const .some(stdin) = child.stdin else { @panic("it has a pipe"); };
+    // If this fails, the program has ended already, and has said why.
+    _ = stdin.write(input);
+    return child.collect(gpa);
 };
 
 // `src/list.omen` makes a program called `list`.
@@ -201,6 +234,16 @@ test "the name of a program" {
     @expectEqual(stem("list"), "list");
     @expectEqual(stem("a.b/.omen"), ".omen");
     @expectEqual(stem("a.b.omen"), "a.b");
+}
+
+test "where a program goes" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    @expectEqual(try(.ok) path_of(gpa, "a/list.omen", false, ""), "omen-out/list");
+    @expectEqual(try(.ok) path_of(gpa, "a/list.omen", true, ""), "omen-out/list-test");
+    @expectEqual(try(.ok) path_of(gpa, "cache.omen", false, ""), "omen-out/cache/cache");
+    @expectEqual(try(.ok) path_of(gpa, "cache.omen", false, ".wasm"), "omen-out/cache.wasm");
 }
 
 test "signals" {

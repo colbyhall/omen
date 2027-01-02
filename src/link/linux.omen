@@ -40,7 +40,7 @@ pub const arguments = fn(linking: *const Linking, system: System) Result([]const
     // Libraries know themselves what else they need.
     try(.ok) all.append(gpa, "--allow-shlib-undefined");
     try(.ok) linking.add_level(&all);
-    try(.ok) all.append_slice(gpa, &.{ "-o", input.program_path, input.code_path });
+    try(.ok) all.append_slice(gpa, &.{ "-o", input.program_path, linking.code_path });
     try(.ok) linking.compile_c(&all, &.{"-fPIE"});
     for argument in linking.arguments.items {
         switch argument {

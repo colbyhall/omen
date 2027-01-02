@@ -1,0 +1,5 @@
+// A program that has the name of the folder for what is only needed during a build.
+const std = @import("std");
+
+//== works
+const main = fn() void { std.io.print("works\n", .{}); };
