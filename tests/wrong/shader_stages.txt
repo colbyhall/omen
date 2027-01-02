@@ -4,7 +4,7 @@ tests/wrong/shader_stages.omen:15:11: error: the vertex shader returns Placed(@V
 tests/wrong/shader_stages.omen:16:11: error: the vertex shader returns @Vector(4, f32), but for this fragment shader it has to be Placed(@Vector(2, f32))
     const b = shader.Program(.{ .vertex = no_place, .fragment = shade });
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shader_stages.omen:17:11: error: a fragment shader returns a color, as a 'Vec4', not @Vector(2, f32)
+tests/wrong/shader_stages.omen:17:11: error: a fragment shader returns a color, as a 'Vec4' or a '?Vec4', not @Vector(2, f32)
     const c = shader.Program(.{ .vertex = place, .fragment = no_color });
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 tests/wrong/shader_stages.omen:18:11: error: a vertex shader takes only one vertex, so put @Vector(2, f32) in the same struct

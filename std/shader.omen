@@ -25,7 +25,8 @@ pub const Placed = fn(comptime Out: type) type {
         /// `w`, which is 1 if nothing should look smaller when it is far away.
         position: math.Vec4,
         /// What the fragment shader takes. Between the corners, decimal numbers are
-        /// blended. Whole numbers are those of the first corner.
+        /// blended. Everything else, like a whole number or an enum, is that of the first
+        /// corner.
         out: Out,
     };
 };
@@ -90,6 +91,9 @@ pub const Target = enum {
 /// The vertex shader can take a vertex, a `VertexInfo` or both. A vertex is a number, a
 /// vector, or a struct with these.
 ///
+/// The fragment shader returns a color: red, green, blue and how solid it is, each from 0
+/// to 1. If it returns a `?Vec4`, `.none` leaves the pixel as it is.
+///
 /// Both can also take a struct with what they read from the program. The type of each field
 /// says what it is: `*const T` is a single value, `[]const T` is a list, and `Texture2D` is
 /// a picture.
@@ -100,7 +104,9 @@ pub const Program = fn(comptime stages: any) type {
     if vertex.return_type != Placed(In) {
         @compileError("the vertex shader returns " ++ @typeName(vertex.return_type) ++ ", but for this fragment shader it has to be " ++ @typeName(Placed(In)));
     }
-    if fragment.return_type != math.Vec4 { @compileError("a fragment shader returns a color, as a 'Vec4', not " ++ @typeName(fragment.return_type)); }
+    if fragment.return_type != math.Vec4 && fragment.return_type != ?math.Vec4 {
+        @compileError("a fragment shader returns a color, as a 'Vec4' or a '?Vec4', not " ++ @typeName(fragment.return_type));
+    }
 
     // Here, so that mistakes in these are found even if nothing uses them.
     const Corner = input_of(vertex.params, "a vertex shader takes only one vertex");

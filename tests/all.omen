@@ -684,7 +684,7 @@ const Tests = struct {
         while const .some(part) = parts.next() {
             const whole = try(.ok) std.fmt.alloc(self.gpa, "#include <metal_stdlib>{s}", .{part});
             if const .err(problem) = std.fs.write(path, whole) { fail("can't write {s}: {any}\n", .{ path, problem }); }
-            const .ok(output) = process.capture(self.gpa, &.{ "xcrun", "metal", "-Wall", "-Wextra", "-c", path, "-o", "/dev/null" }, .{}) else .err(problem) {
+            const .ok(output) = process.capture(self.gpa, &.{ "xcrun", "metal", "-Wall", "-Wextra", path, "-o", "omen-out/all-check.metallib" }, .{}) else .err(problem) {
                 fail("can't run 'xcrun metal': {any}\n", .{problem});
             };
             if const .exited(0) = output.ended { if output.stderr.len == 0 { continue; } }

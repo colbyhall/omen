@@ -1,0 +1,215 @@
+// Everything that a shader can choose between: enums, unions, optionals and `switch`. A
+// program can draw one pixel for each `k` and compare it with what `value` returns without
+// a graphics card. Where that is `.none`, the pixel has to stay as it was.
+const std = @import("std");
+const math = std.math;
+const shader = std.shader;
+const Vec2 = math.Vec2;
+const Vec3 = math.Vec3;
+const Vec4 = math.Vec4;
+
+pub const Kind = enum { dark, light, glass };
+// Names that mean something in Metal, and numbers that don't start at 0.
+pub const Level = enum(i16) { half = -300, float, sample = 7, constant_ = 1000 };
+pub const Shape = union(enum) {
+    ball: struct { at: Vec3, size: f32 },
+    box: Vec3,
+    nothing,
+    plane: f32,
+    // Larger steps than anything else here.
+    far: u64,
+    points: [3]Vec2,
+    tag: Kind,
+};
+pub const Only = union(enum) { all: Vec4, none_of_them };
+// Variants with gaps in other places, and a union in a union.
+pub const Packet = union(enum) {
+    bytes: [5]u8,
+    gap: struct { a: u8, b: u32 },
+    inner: union(enum) { one: [3]u8, two: struct { x: u8, y: u16 }, three },
+    empty,
+};
+pub const Light = struct { kind: Kind, level: Level, reach: ?f32, color: ?Vec3, shape: ?Shape };
+
+pub const Scene = struct {
+    shapes: []const Shape,
+    lights: []const Light,
+    kind: *const Kind,
+    maybe: *const ?Vec4,
+    only: *const Only,
+    numbers: []const ?u8,
+    packets: []const Packet,
+};
+
+const Hit = struct { distance: f32, kind: Kind };
+const area = fn(shape: Shape) f32 {
+    return switch shape {
+        .ball(ball) => ball.size * ball.size + ball.at.y,
+        .box(size) => size.x * size.y * size.z,
+        .nothing => -1,
+        .plane(height) => height,
+        .far(far) => @cast(f32, far >> 32),
+        .points(points) => points[1].x + points[2].y,
+        .tag(kind) => @cast(f32, @cast(u32, kind)) + 0.5,
+    };
+};
+const hit = fn(shape: *const Shape, limit: f32) ?Hit {
+    const size = area(shape.*);
+    if size < limit { return .none; }
+    return .some(.{ .distance = size, .kind = if shape.* == .ball { .glass } else { .light } });
+};
+const nearest = fn(shapes: []const Shape, limit: f32) ?Hit {
+    var best: ?Hit = .none;
+    for *shape in shapes {
+        const .some(found) = hit(shape, limit) else { continue; };
+        if const .some(old) = best { if old.distance <= found.distance { continue; } }
+        best = .some(found);
+    }
+    return best;
+};
+const distance = fn(shapes: []const Shape, limit: f32) ?f32 {
+    const found = try(.some) nearest(shapes, limit);
+    return .some(found.distance);
+};
+// A pointer to what is in a union.
+const grow = fn(shape: *Shape) void {
+    switch shape.* {
+        .ball(*ball) => { ball.size += 1; ball.at.y = 10; },
+        .box(*size) => size.* *= 2,
+        .points(*points) => for *point in points { point.* += 1; },
+        _ => shape.* = .plane(77),
+    }
+};
+const steps = fn(start: u32) u32 {
+    var count_: u32 = 0;
+    var left = start;
+    walk: switch start {
+        0 => return count_,
+        1 => { count_ += 100; continue :walk 0; },
+        2..=4 => { count_ += 10; continue :walk 1; },
+        _ => { count_ += 1; left /= 3; continue :walk left; },
+    }
+};
+const jumps = fn(n: u32) u32 {
+    var sum: u32 = 0;
+    outer: for i in 0..n {
+        for j in 0..n {
+            switch j {
+                3 => break,
+                5 => continue :outer,
+                _ => switch i * 10 + j { 42 => break :outer, 20..=21 => continue, _ => sum += 1 },
+            }
+            switch i { 1 => continue, 6 => return sum * 1000, _ => {} }
+            sum += 10;
+        }
+        sum += 100;
+    }
+    return sum;
+};
+const signed = fn(n: i32) f32 {
+    return switch n { -2147483648..=-100 => 1, -99..=-1 => 2, 0 => 3, 1 | 3 | 5 => 4, 2147483647 => 5, _ => 6 };
+};
+const small = fn(n: u8) f32 { return switch n { 'a'..='z' => 1, 'A' | 'B' => 2, 200..=255 => 3, _ => 4 }; };
+const wide = fn(n: u64) f32 { return switch n { 1099511627776 => 1, 1099511627777..=1125899906842624 => 2, 18446744073709551615 => 3, _ => 4 }; };
+const both = fn(a: bool, b: bool) f32 { return switch a { true => if b { 1 } else { 2 }, false => switch b { true => 3, false => 4 } }; };
+const level = fn(l: Level) f32 { return switch l { .half | .sample => 1, .float => 2, .constant_ => 3 }; };
+const inside = fn(shape: ?Shape) f32 {
+    return switch shape { .some(.box(size)) => size.z, .some(.tag(.glass)) => 50, .some(_) => 60, .none => 70 };
+};
+
+const weigh = fn(packet: Packet) Vec4 {
+    return switch packet {
+        .bytes(bytes) => .{ @cast(f32, bytes[0]), @cast(f32, bytes[1]), @cast(f32, bytes[3]), @cast(f32, bytes[4]) },
+        .gap(gap) => .{ @cast(f32, gap.a), @cast(f32, gap.b), 0, 0 },
+        .inner(.one(one)) => .{ @cast(f32, one[0]), @cast(f32, one[1]), @cast(f32, one[2]), 1 },
+        .inner(.two(two)) => .{ @cast(f32, two.x), @cast(f32, two.y), 0, 2 },
+        .inner(.three) => @splat(3),
+        .empty => @splat(4),
+    };
+};
+const same = fn(packet: ?Packet) ?Packet { return packet; };
+
+const table: [5]Shape = .{ .plane(2), .nothing, .box(.{ 1, 2, 3 }), .tag(.light), .far(5 << 32) };
+const names: [3]?Kind = .{ .some(.glass), .none, .some(.light) };
+
+pub const value = fn(k: u32, kind: Kind, scene: Scene) ?Vec4 {
+    const shapes = scene.shapes;
+    const lights = scene.lights;
+    return .some(switch k {
+        0..=6 => .{ area(shapes[k]), area(shapes[6 - k]), 0, 1 },
+        7 => .{ area(table[0]), area(table[k - 5]), area(table[3]), area(table[4]) },
+        8 => .{ @cast(f32, @cast(u32, kind)), @cast(f32, @cast(u32, scene.kind.*)), if kind == scene.kind.* { 1 } else { 0 }, 1 },
+        9 => if const .some(found) = nearest(shapes, 3) { .{ found.distance, @cast(f32, @cast(u32, found.kind)), 0, 0 } } else { @splat(-1) },
+        10 => if nearest(shapes, 1000000) == .none { @splat(3) } else { @splat(4) },
+        11 => .{ if const .some(d) = distance(shapes, 1) { d } else { -5 }, if const .some(d) = distance(shapes, 1000000) { d } else { -5 }, 0, 0 },
+        12 => {
+            var ball = shapes[0];
+            var box = shapes[1];
+            var points = shapes[5];
+            var other = shapes[2];
+            grow(&ball);
+            grow(&box);
+            grow(&points);
+            grow(&other);
+            .{ area(ball), area(box), area(points), area(other) }
+        },
+        13 => .{ @cast(f32, steps(0)), @cast(f32, steps(3)), @cast(f32, steps(k * 100)), @cast(f32, steps(1)) },
+        14 => .{ @cast(f32, jumps(3)), @cast(f32, jumps(4)), @cast(f32, jumps(k - 8)), @cast(f32, jumps(2)) },
+        15 => .{ signed(@cast(i32, k) - 115), signed(-100), signed(-2147483648), signed(-1) },
+        16 => .{ signed(0), signed(@cast(i32, k) - 11), signed(2147483647), signed(4) },
+        17 => .{ small('q'), small('B'), small(@cast(u8, k) + 200), small(7) },
+        18 => .{ wide(1 << 40), wide(@cast(u64, k) << 45), wide(18446744073709551615), wide(1 << 51) },
+        19 => .{ both(true, k > 3), both(true, false), both(k > 30, true), both(false, false) },
+        20 => .{ level(lights[0].level), level(lights[1].level), level(.constant_), level(.sample) },
+        21 => .{ @cast(f32, @cast(i16, lights[0].level)), @cast(f32, @cast(i16, lights[1].level)), 0, 0 },
+        22 => .{ if const .some(r) = lights[0].reach { r } else { 9 }, if const .some(r) = lights[1].reach { r } else { 9 }, 0, 0 },
+        23 => if const .some(tint) = lights[1].color { math.join(tint, 1) } else { @splat(0) },
+        24 => .{ inside(lights[0].shape), inside(lights[1].shape), inside(.none), inside(.some(shapes[1])) },
+        25 => if const .some(all) = scene.maybe.* { all } else { @splat(-1) },
+        26 => switch scene.only.* { .all(all) => all * 2, .none_of_them => @splat(-1) },
+        27 => {
+            var sum: Vec4 = @splat(0);
+            for number in scene.numbers { switch number { .some(0) => sum.x += 1, .some(n) => sum.y += @cast(f32, n), .none => sum.z += 1 } }
+            sum
+        },
+        28 => .{ if names[0] == .some { 1 } else { 0 }, if names[k - 27] == .none { 1 } else { 0 }, if const .some(.light) = names[2] { 1 } else { 0 }, 0 },
+        29 => .{ if @tag(shapes[1]) == .box { 1 } else { 0 }, if @tag(shapes[2]) == @tag(table[1]) { 1 } else { 0 }, 0, 0 },
+        30 => .{ @cast(f32, @cast(i32, k) * 100000 *| 100000), @cast(f32, -@cast(i32, k) *| 2147483647), @cast(f32, k *| 5), @cast(f32, k *| 4294967295) },
+        31 => .{ @cast(f32, @cast(i8, k) *| 5), @cast(f32, @cast(i8, k) *| -5), @cast(f32, @cast(i8, k) *| 3), @cast(f32, @cast(u8, k) *| 9) },
+        32 => {
+            const many: @Vector(4, i32) = .{ 100000, -100000, 7, -7 };
+            const product = many *| @splat(@cast(i32, k) * 1000);
+            .{ @cast(f32, product[0]), @cast(f32, product[1]), @cast(f32, product[2]), @cast(f32, product[3]) }
+        },
+        33 => .{ @cast(f32, (@cast(i64, k) << 40) *| (@cast(i64, k) << 40)), @cast(f32, (@cast(i64, k) << 40) *| -(@cast(i64, k) << 40)), @cast(f32, @cast(u64, k) *| 3), 0 },
+        34 => .{ @cast(f32, @cast(u32, @cast(Kind, k - 33))), 0, 0, 0 },
+        35..=40 => weigh(scene.packets[k - 35]),
+        41..=46 => if const .some(.inner(inner)) = same(.some(scene.packets[k - 41])) { weigh(.inner(inner)) } else { weigh(scene.packets[46 - k]) },
+        47 => {
+            // All of them have to fit in the same place, one after another.
+            var packet: Packet = .empty;
+            var sum: Vec4 = @splat(0);
+            for next in scene.packets { packet = next; const copy = packet; sum += weigh(copy); }
+            sum
+        },
+        _ => return .none,
+    });
+};
+
+pub const count = 50;
+pub const Corner = struct { position: Vec2, which: f32 };
+const Between = struct { which: u32, kind: Kind, extra: struct { tiny: i8, on: bool, pair: @Vector(2, u8) } };
+const place = fn(corner: Corner, scene: Scene) shader.Placed(Between) {
+    const kind: Kind = switch scene.kind.* { .dark => .glass, .light => .dark, .glass => .light };
+    return .{
+        .position = math.join(corner.position, Vec2.{ 0, 1 }),
+        .out = .{ .which = @cast(u32, corner.which), .kind = kind, .extra = .{ .tiny = -3, .on = kind == .light, .pair = .{ 3, 250 } } },
+    };
+};
+const color = fn(between: Between, scene: Scene) ?Vec4 {
+    const extra = between.extra;
+    // They have to be the same as before.
+    if extra.tiny != -3 || !extra.on || extra.pair[0] != 3 || extra.pair[1] != 250 { return .some(@splat(-99)); }
+    return value(between.which, between.kind, scene);
+};
+pub const choices = shader.Program(.{ .vertex = place, .fragment = color });

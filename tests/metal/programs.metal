@@ -134,7 +134,7 @@ struct VertexInfo {
     uint instance;
 };
 
-constant metal::array<packed_float2, 3> known = metal::array<packed_float2, 3>{float2((-1.0f), (-1.0f)), float2(3.0f, (-1.0f)), float2((-1.0f), 3.0f)};
+constant metal::array<packed_float2, 3> known = metal::array<packed_float2, 3>{packed_float2((-1.0f), (-1.0f)), packed_float2(3.0f, (-1.0f)), packed_float2((-1.0f), 3.0f)};
 
 static float4 join(float2 a, float2 b) {
     float4 result;

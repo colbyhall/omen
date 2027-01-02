@@ -26,7 +26,7 @@ struct Outer {
     Inner second;
 };
 
-constant metal::array<packed_float3, 3> known = metal::array<packed_float3, 3>{float3(1.0f, 2.0f, 3.0f), float3(4.0f, 5.0f, 6.0f), float3(7.0f, 8.0f, 9.0f)};
+constant metal::array<packed_float3, 3> known = metal::array<packed_float3, 3>{packed_float3(1.0f, 2.0f, 3.0f), packed_float3(4.0f, 5.0f, 6.0f), packed_float3(7.0f, 8.0f, 9.0f)};
 constant metal::array<float, 5> known_2 = metal::array<float, 5>{1.5f, (-2.0f), 3.25f, 10000000000.0f, 0.1f};
 
 static uint remainder(uint a, uint b) {
@@ -362,7 +362,7 @@ static float4 one(float x) {
 }
 
 static Matrix translation(float3 by) {
-    Matrix result = Matrix{metal::array<packed_float4, 4>{float4(1.0f, 0.0f, 0.0f, 0.0f), float4(0.0f, 1.0f, 0.0f, 0.0f), float4(0.0f, 0.0f, 1.0f, 0.0f), float4(0.0f, 0.0f, 0.0f, 1.0f)}};
+    Matrix result = Matrix{metal::array<packed_float4, 4>{packed_float4(1.0f, 0.0f, 0.0f, 0.0f), packed_float4(0.0f, 1.0f, 0.0f, 0.0f), packed_float4(0.0f, 0.0f, 1.0f, 0.0f), packed_float4(0.0f, 0.0f, 0.0f, 1.0f)}};
     ulong i = 0ul;
     while (true) {
         const ulong t7 = i;

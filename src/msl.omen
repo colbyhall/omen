@@ -114,6 +114,7 @@ const Generator = struct {
 
     const field_name = fn(self: *Generator, container: *const typed.Container, index: usize) Result([]const u8) {
         var taken: Names = .empty;
+        if container.kind == .@"union" { for name in .{ "tag", "whole" } { try(.ok) taken.put(self.gpa, name, true); } }
         for field, i in container.fields, 0.. {
             const name = try(.ok) self.free_name(field.name, &.{&taken});
             if i == index { return .ok(name); }
@@ -160,9 +161,14 @@ const Generator = struct {
         return self.format("metal::array<{s}, {d}>", .{ try(.ok) self.stored_name(array.child), if array.len == 0 { 1 } else { array.len } });
     };
 
-    // The first time, this writes the struct too.
+    // The first time, this writes the struct or the enum too.
     const struct_name = fn(self: *Generator, container: *const typed.Container) Result([]const u8) {
         if const .some(known) = self.containers.get(container) { return .ok(known); }
+        switch container.kind {
+            .@"enum" => return self.enum_name(container, try(.ok) self.new_name(container.name)),
+            .@"union" => return self.union_name(container),
+            .@"struct" => {},
+        }
         var body: Text = .{ .gpa = self.gpa };
         for field, i in container.fields, 0.. {
             if field.type == .void { continue; }
@@ -174,6 +180,88 @@ const Generator = struct {
         return .ok(name);
     };
 
+    // Writes an enum with this name.
+    const enum_name = fn(self: *Generator, container: *const typed.Container, name: []const u8) Result([]const u8) {
+        try(.ok) self.containers.put(self.gpa, container, name);
+        const values = try(.ok) self.gpa.alloc([]const u8, container.fields.len);
+        for *text, field, i in values, container.fields, 0.. {
+            text.* = try(.ok) self.format("{s} = {s}", .{ try(.ok) self.field_name(container, i), try(.ok) field.tag_value.to_text(self.gpa) });
+        }
+        self.types.print("\nenum class {s} : {s} {{ {s} }};\n", .{ name, try(.ok) self.type_name(.int(container.tag)), try(.ok) string.join(self.gpa, values, ", ") });
+        return .ok(name);
+    };
+
+    // The same bytes as in C: first which variant it is, and then all of them in one place.
+    const union_name = fn(self: *Generator, container: *const typed.Container) Result([]const u8) {
+        var body: Text = .{ .gpa = self.gpa };
+        const count = payload_count(container);
+        const indent = if count > 1 { "        " } else { "    " };
+        if count > 1 {
+            // When a function gets a union, Apple's compiler only copies the variant with the
+            // largest alignment. Without this, the end of a longer one would be lost.
+            const .some(size) = self.shader.unions.get(container) else { @panic("every union was measured"); };
+            const word: Type = .int(.{ .bits = @cast(u16, size.alignment * 8), .is_signed = false });
+            // What all of them take, without which variant it is.
+            body.print("        metal::array<{s}, {d}> whole;\n", .{ try(.ok) self.type_name(word), size.size / size.alignment - 1 });
+        }
+        for field, i in container.fields, 0.. {
+            if field.type == .void { continue; }
+            body.print("{s}{s} {s};\n", .{ indent, try(.ok) self.stored_name(field.type), try(.ok) self.field_name(container, i) });
+        }
+        if count == 0 { body.add("    char unused;\n"); }
+        const wanted = if const .some(child) = container.optional_child {
+            try(.ok) self.format("Optional_{s}", .{try(.ok) string.replace(self.gpa, try(.ok) self.type_name(child), "metal::", "")})
+        } else {
+            container.name
+        };
+        const name = try(.ok) self.new_name(wanted);
+        try(.ok) self.containers.put(self.gpa, container, name);
+        var tag = try(.ok) self.type_name(.int(container.tag));
+        if const .some(.container(made)) = container.tag_enum {
+            if const .some(known) = self.containers.get(made) { tag = known; } else {
+                tag = try(.ok) self.enum_name(made, try(.ok) self.new_name(if container.optional_child == .none { try(.ok) self.format("{s}Tag", .{name}) } else { "OptionalTag" }));
+            }
+        }
+        self.types.print("\nstruct {s} {{\n    {s} tag;\n", .{ name, tag });
+        if count > 1 { self.types.add("    union {\n"); }
+        self.types.add(try(.ok) body.bytes());
+        self.types.add(if count > 1 { "    } as;\n};\n" } else { "};\n" });
+        return .ok(name);
+    };
+
+    // Writes a union before something uses the enum with its variants, which gets its name
+    // from there.
+    const name_tag = fn(self: *Generator, t: Type) Result(void) {
+        _ = try(.ok) self.type_name(t);
+        return .ok;
+    };
+
+    // What says that a union has this variant.
+    const tag_text = fn(self: *Generator, container: *const typed.Container, index: u32) Result([]const u8) {
+        // This writes the enum too.
+        _ = try(.ok) self.struct_name(container);
+        if const .some(.container(made)) = container.tag_enum { return self.variant_name(made, index); }
+        return self.int_literal(.int(container.tag), container.fields[index].tag_value);
+    };
+
+    const variant_name = fn(self: *Generator, container: *const typed.Container, index: u32) Result([]const u8) {
+        return self.format("{s}::{s}", .{ try(.ok) self.struct_name(container), try(.ok) self.field_name(container, index) });
+    };
+
+    // Where a variant has what it holds.
+    const payload_name = fn(self: *Generator, container: *const typed.Container, index: u32) Result([]const u8) {
+        return self.format("{s}{s}", .{ if payload_count(container) > 1 { "as." } else { "" }, try(.ok) self.field_name(container, index) });
+    };
+
+    // A union with this variant. `payload` is empty if it holds nothing.
+    const variant = fn(self: *Generator, container: *const typed.Container, index: u32, payload: []const u8) Result([]const u8) {
+        const name = try(.ok) self.struct_name(container);
+        const inside = if payload.len == 0 { "{}" } else if payload_count(container) == 1 { payload } else {
+            try(.ok) self.format("{{.{s} = {s}}}", .{ try(.ok) self.field_name(container, index), payload })
+        };
+        return self.format("{s}{{{s}, {s}}}", .{ name, try(.ok) self.tag_text(container, index), inside });
+    };
+
     // ---- Constants ----
 
     const literal = fn(self: *Generator, t: Type, value: Value) Result([]const u8) {
@@ -183,6 +271,12 @@ const Generator = struct {
             .bool(b) => return .ok(if b { "true" } else { "false" }),
             .int(number) => return self.int_literal(t, number),
             .float(float) => return self.float_literal(float.narrow),
+            .variant(v) => {
+                const .container(container) = t else { @panic("only enums and unions have variants"); };
+                if container.kind == .@"enum" { return self.variant_name(container, v.index); }
+                const payload = if const .some(inside) = v.payload { try(.ok) self.stored_literal(container.fields[v.index].type, inside.*) } else { "" };
+                return self.variant(container, v.index, payload);
+            },
             .aggregate(_) | .repeat(_) | .bytes(_) => {},
             _ => @panic("a shader can't have this value"),
         }
@@ -202,10 +296,17 @@ const Generator = struct {
             if child == .void { continue; }
             if !is_first { text.add(", "); }
             is_first = false;
-            text.add(try(.ok) self.literal(child, value.item(i)));
+            text.add(try(.ok) self.stored_literal(child, value.item(i)));
         }
         text.add(if is_call { ")" } else { "}" });
         return text.bytes();
+    };
+
+    // For something in a struct, a union or an array. From a `float3`, Metal would only make
+    // it while the shader runs, and that isn't possible for a constant.
+    const stored_literal = fn(self: *Generator, t: Type, value: Value) Result([]const u8) {
+        const text = try(.ok) self.literal(t, value);
+        return if is_packed(t) { self.format("packed_{s}", .{text}) } else { .ok(text) };
     };
 
     const float_literal = fn(self: *Generator, value: f32) Result([]const u8) {
@@ -251,6 +352,26 @@ const Generator = struct {
         if self.written_helpers.contains(helper) { return .ok(false); }
         try(.ok) self.written_helpers.put(self.gpa, helper, true);
         return .ok(true);
+    };
+
+    // Writes `saturating` for a type: a product that doesn't fit becomes the closest number
+    // that does.
+    const need_saturating = fn(self: *Generator, t: Type) Result(void) {
+        const name = try(.ok) self.type_name(t);
+        if !try(.ok) self.begins(try(.ok) self.format("saturating {s}", .{name})) { return .ok; }
+        const .int(int) = t.one() else { @panic("only whole numbers need this"); };
+        const wide = try(.ok) self.wrapping_name(t);
+        const most = try(.ok) self.int_literal(.int(int), int.max());
+        self.helpers.print("\nstatic {s} saturating({s} a, {s} b) {{\n", .{ name, name, name });
+        self.helpers.print("    const {s} low = {s}({s}(a) * {s}(b));\n", .{ name, name, wide, wide });
+        if int.is_signed {
+            const least = try(.ok) self.int_literal(.int(int), int.min());
+            self.helpers.print("    const {s} closest = metal::select({s}({s}), {s}({s}), (a < {s}(0)) != (b < {s}(0)));\n", .{ name, name, most, name, least, name, name });
+            self.helpers.print("    return metal::select(low, closest, metal::mulhi(a, b) != {s}(low >> {s}({d})));\n}}\n", .{ name, name, int.bits - 1 });
+        } else {
+            self.helpers.print("    return metal::select(low, {s}({s}), metal::mulhi(a, b) != {s}(0));\n}}\n", .{ name, most, name });
+        }
+        return .ok;
     };
 
     // For lists whose length only the program knows.
@@ -349,14 +470,21 @@ const Generator = struct {
         }
         self.out.print("\nstruct {s} {{\n    float4 position [[position]];\n", .{between});
         for part, name in shader.between, between_names {
-            // Whole numbers can't be blended, so every pixel gets those of the first corner.
-            const how = if part.type.one() == .int { " [[flat]]" } else { "" };
-            self.out.print("    {s} {s}{s};\n", .{ try(.ok) self.type_name(part.type), name, how });
+            // Only decimals can be blended, so every pixel gets the rest from the first corner.
+            const how = if part.type.one() == .float { "" } else { " [[flat]]" };
+            self.out.print("    {s} {s}{s};\n", .{ try(.ok) self.type_between(part.type), name, how });
         }
         self.out.add("};\n");
 
-        // What those two functions have already.
-        for name in .{ "in", "out", "placed", "lengths", "vertex_id", "instance_id" } { try(.ok) self.entry_names.put(self.gpa, name, true); }
+        // What those two functions have of their own. They call functions of the shader, so
+        // nothing here can have the same name as one of those.
+        const in_name = try(.ok) self.entry_name("in");
+        const out_name = try(.ok) self.entry_name("out");
+        const placed_name = try(.ok) self.entry_name("placed");
+        const color_name = if fragment.return_type == .container { try(.ok) self.entry_name("color") } else { "" };
+        const lengths_name = try(.ok) self.entry_name("lengths");
+        const vertex_id = try(.ok) self.entry_name("vertex_id");
+        const instance_id = try(.ok) self.entry_name("instance_id");
         // The program gives the lengths of all lists, in this order.
         const lengths = try(.ok) self.new_name("Lengths");
         var length_names: Names = .empty;
@@ -374,13 +502,13 @@ const Generator = struct {
         }
         if has_lists { self.out.add("};\n"); }
         for resource in shader.resources {
-            // Numbers and vectors can't differ.
-            if resource.type != .container && resource.type != .array { continue; }
+            // Numbers, vectors and enums can't differ.
+            if resource.type.enum_container() != .none || resource.type != .container && resource.type != .array { continue; }
             const t = try(.ok) self.stored_name(resource.type);
             if !try(.ok) self.begins(try(.ok) self.format("size {s}", .{t})) { continue; }
             self.out.print("\n// The program stores it like this too.\nstatic_assert(sizeof({s}) == {d}, \"{s} is stored in another way\");\n", .{ t, resource.size, t });
         }
-        const given_: Given = .{ .lengths = lengths, .names = resource_names };
+        const given_: Given = .{ .lengths = lengths, .lengths_name = lengths_name, .names = resource_names };
 
         // The vertex shader.
         var params: ArrayList([]const u8) = .empty;
@@ -388,28 +516,29 @@ const Generator = struct {
         for input, param, i in shader.vertex.inputs, vertex.params, 0.. {
             switch input {
                 .data => {
-                    if shader.corner.len > 0 { try(.ok) params.append(self.gpa, try(.ok) self.format("{s} in [[stage_in]]", .{corner})); }
+                    if shader.corner.len > 0 { try(.ok) params.append(self.gpa, try(.ok) self.format("{s} {s} [[stage_in]]", .{ corner, in_name })); }
                     var next: usize = 0;
-                    try(.ok) args.append(self.gpa, try(.ok) self.gathered(param.type, corner_names, &next));
+                    try(.ok) args.append(self.gpa, try(.ok) self.gathered(param.type, in_name, corner_names, &next));
                 },
                 .info => {
-                    try(.ok) params.append(self.gpa, "uint vertex_id [[vertex_id]]");
-                    try(.ok) params.append(self.gpa, "uint instance_id [[instance_id]]");
-                    try(.ok) args.append(self.gpa, try(.ok) self.format("{s}{{vertex_id, instance_id}}", .{try(.ok) self.type_name(param.type)}));
+                    try(.ok) params.append(self.gpa, try(.ok) self.format("uint {s} [[vertex_id]]", .{vertex_id}));
+                    try(.ok) params.append(self.gpa, try(.ok) self.format("uint {s} [[instance_id]]", .{instance_id}));
+                    try(.ok) args.append(self.gpa, try(.ok) self.format("{s}{{{s}, {s}}}", .{ try(.ok) self.type_name(param.type), vertex_id, instance_id }));
                 },
                 .resources => try(.ok) self.add_resources(given_, self.functions.items[shader.vertex.instance].params[i], &params, &args),
             }
         }
         self.out.print("\nvertex {s} vertex_main({s}) {{\n", .{ between, try(.ok) string.join(self.gpa, params.items, ", ") });
-        self.out.print("    const {s} placed = {s}({s});\n", .{
-            try(.ok) self.type_name(vertex.return_type), self.functions.items[shader.vertex.instance].name, try(.ok) string.join(self.gpa, args.items, ", "),
+        self.out.print("    const {s} {s} = {s}({s});\n", .{
+            try(.ok) self.type_name(vertex.return_type), placed_name, self.functions.items[shader.vertex.instance].name, try(.ok) string.join(self.gpa, args.items, ", "),
         });
-        self.out.print("    {s} out;\n    out.position = placed.{s};\n", .{ between, try(.ok) self.field_name(placed, 0) });
+        self.out.print("    {s} {s};\n    {s}.position = {s}.{s};\n", .{ between, out_name, out_name, placed_name, try(.ok) self.field_name(placed, 0) });
         for part, name in shader.between, between_names {
-            const from = try(.ok) self.format("placed.{s}{s}", .{ try(.ok) self.field_name(placed, 1), try(.ok) self.path_text(given, part.path) });
-            self.out.print("    out.{s} = {s};\n", .{ name, from });
+            const from = try(.ok) self.format("{s}.{s}{s}", .{ placed_name, try(.ok) self.field_name(placed, 1), try(.ok) self.path_text(given, part.path) });
+            const is_small = is_small_type(part.type);
+            self.out.print("    {s}.{s} = {s};\n", .{ out_name, name, if is_small { try(.ok) self.format("{s}({s})", .{ try(.ok) self.type_between(part.type), from }) } else { from } });
         }
-        self.out.add("    return out;\n}\n");
+        self.out.print("    return {s};\n}}\n", .{out_name});
 
         // The fragment shader.
         params = .empty;
@@ -419,16 +548,31 @@ const Generator = struct {
                 try(.ok) self.add_resources(given_, self.functions.items[shader.fragment.instance].params[i], &params, &args);
                 continue;
             }
-            try(.ok) params.append(self.gpa, try(.ok) self.format("{s} in [[stage_in]]", .{between}));
+            try(.ok) params.append(self.gpa, try(.ok) self.format("{s} {s} [[stage_in]]", .{ between, in_name }));
             var next: usize = 0;
-            try(.ok) args.append(self.gpa, try(.ok) self.gathered(param.type, between_names, &next));
+            try(.ok) args.append(self.gpa, try(.ok) self.gathered(param.type, in_name, between_names, &next));
         }
-        self.out.print("\nfragment {s} fragment_main({s}) {{\n", .{ try(.ok) self.type_name(fragment.return_type), try(.ok) string.join(self.gpa, params.items, ", ") });
-        self.out.print("    return {s}({s});\n}}\n", .{ self.functions.items[shader.fragment.instance].name, try(.ok) string.join(self.gpa, args.items, ", ") });
+        self.out.print("\nfragment float4 fragment_main({s}) {{\n", .{try(.ok) string.join(self.gpa, params.items, ", ")});
+        const call = try(.ok) self.format("{s}({s})", .{ self.functions.items[shader.fragment.instance].name, try(.ok) string.join(self.gpa, args.items, ", ") });
+        const .container(optional) = fragment.return_type else {
+            self.out.print("    return {s};\n}}\n", .{call});
+            return .ok;
+        };
+        self.out.print("    const {s} {s} = {s};\n", .{ try(.ok) self.struct_name(optional), color_name, call });
+        self.out.print("    if ({s}.tag == {s}) {{\n", .{ color_name, try(.ok) self.tag_text(optional, 1) });
+        self.out.add("        // Nothing changes at this pixel.\n        metal::discard_fragment();\n    }\n");
+        self.out.print("    return {s}.{s};\n}}\n", .{ color_name, try(.ok) self.payload_name(optional, 0) });
         return .ok;
     };
 
-    const Given = struct { lengths: []const u8, names: []const []const u8 };
+    const Given = struct { lengths: []const u8, lengths_name: []const u8, names: []const []const u8 };
+
+    // A name for something in `vertex_main` and `fragment_main`.
+    const entry_name = fn(self: *Generator, wanted: []const u8) Result([]const u8) {
+        const name = try(.ok) self.free_name(wanted, &.{ &self.names, &self.entry_names });
+        try(.ok) self.entry_names.put(self.gpa, name, true);
+        return .ok(name);
+    };
 
     // What a shader takes from the program, and how it gives that to its function. SDL says
     // which number everything has: first the single values, then the lengths, then the lists.
@@ -439,7 +583,7 @@ const Generator = struct {
         for resource in self.shader.resources { if resource.kind == .value { values += 1; } }
         var has_length = false;
         for field in fields { if const .list(list) = field { if list.has_length { has_length = true; } } }
-        if has_length { try(.ok) params.append(gpa, try(.ok) self.format("constant {s} &lengths [[buffer({d})]]", .{ given.lengths, values })); }
+        if has_length { try(.ok) params.append(gpa, try(.ok) self.format("constant {s} &{s} [[buffer({d})]]", .{ given.lengths, given.lengths_name, values })); }
 
         for resource, name, field in self.shader.resources, given.names, fields {
             switch resource.kind {
@@ -454,7 +598,7 @@ const Generator = struct {
                         try(.ok) params.append(gpa, try(.ok) self.format("device const {s} *{s} [[buffer({d})]]", .{ try(.ok) self.stored_name(resource.type), name, number }));
                         try(.ok) args.append(gpa, name);
                     }
-                    if list.has_length { try(.ok) args.append(gpa, try(.ok) self.format("lengths.{s}", .{name})); }
+                    if list.has_length { try(.ok) args.append(gpa, try(.ok) self.format("{s}.{s}", .{ given.lengths_name, name })); }
                 },
                 .texture => {
                     const .texture(texture) = field else { @panic("this is one"); };
@@ -491,16 +635,23 @@ const Generator = struct {
     };
 
     // A value that is made from the parts with these names.
-    const gathered = fn(self: *Generator, t: Type, names: []const []const u8, next: *usize) Result([]const u8) {
+    const gathered = fn(self: *Generator, t: Type, from: []const u8, names: []const []const u8, next: *usize) Result([]const u8) {
         if const .container(container) = t {
-            if container.backing == .none {
+            if container.backing == .none && container.kind == .@"struct" {
                 var fields: ArrayList([]const u8) = .empty;
-                for field in container.fields { if field.type != .void { try(.ok) fields.append(self.gpa, try(.ok) self.gathered(field.type, names, next)); } }
+                for field in container.fields { if field.type != .void { try(.ok) fields.append(self.gpa, try(.ok) self.gathered(field.type, from, names, next)); } }
                 return self.format("{s}{{{s}}}", .{ try(.ok) self.type_name(t), try(.ok) string.join(self.gpa, fields.items, ", ") });
             }
         }
         next.* += 1;
-        return self.format("in.{s}", .{names[next.* - 1]});
+        const name = names[next.* - 1];
+        return if is_small_type(t) { self.format("{s}({s}.{s})", .{ try(.ok) self.type_name(t), from, name }) } else { self.format("{s}.{s}", .{ from, name }) };
+    };
+
+    // How it gets from one shader to the other, where everything has 32 bits.
+    const type_between = fn(self: *Generator, t: Type) Result([]const u8) {
+        if !is_small_type(t) { return self.type_name(t); }
+        return if const .vector(vector) = t { self.format("uint{d}", .{vector.len}) } else { .ok("uint") };
     };
 
     // `.surface.normal`
@@ -538,7 +689,12 @@ const Parameter = union(enum) {
 const Jump = struct { step: u32, is_repeat: bool };
 
 // A loop or block that `break` can leave.
-const Around = struct { step: u32, is_loop: bool, crossed: ArrayList(Jump) = .empty };
+const Around = struct {
+    step: u32,
+    // In a `switch`, `break` only leaves that one. `continue` is still for the loop around it.
+    is_switch: bool = false,
+    crossed: ArrayList(Jump) = .empty,
+};
 
 // What a value is written as, or the place that a pointer leads to.
 const Written = struct {
@@ -764,9 +920,11 @@ const Writer = struct {
     const operands = fn(self: *const Writer, kind: ir.Step.Kind) Operands {
         return switch kind {
             .load(one) | .undefine(one) | .splat(one) | .not(one) | .bit_not(one) | .sqrt(one) | .negate(one) | .widen(one) |
-            .cast(one) | .truncate(one) | .bit_cast(one) | .return_(one) | .len(one) => .{ .first = .{ one, .none, .none } },
+            .cast(one) | .truncate(one) | .bit_cast(one) | .return_(one) | .len(one) | .tag(one) | .load_tag(one) => .{ .first = .{ one, .none, .none } },
             .store(s) => .{ .first = .{ s.to, s.value, .none } },
-            .field_at(m) | .field(m) => .{ .first = .{ m.base, .none, .none } },
+            .switch_(s) => .{ .first = .{ s.value, .none, .none } },
+            .variant(v) => .{ .first = .{ v.payload, .none, .none } },
+            .field_at(m) | .field(m) | .payload_at(m) | .payload(m) => .{ .first = .{ m.base, .none, .none } },
             .item_at(i) | .item(i) => .{ .first = .{ i.base, i.index, .none } },
             .slice(s) => .{ .first = .{ s.base, s.start, s.end } },
             .math(m) => .{ .first = .{ m.left, m.right, .none } },
@@ -920,7 +1078,7 @@ const Writer = struct {
                     return .ok(inside.end);
                 }
                 self.line("do {{", .{});
-                try(.ok) self.around.append(self.g.gpa, .{ .step = n, .is_loop = false });
+                try(.ok) self.around.append(self.g.gpa, .{ .step = n });
                 try(.ok) self.nested(inside);
                 self.line("}} while (false);", .{});
                 try(.ok) self.go_on();
@@ -928,7 +1086,7 @@ const Writer = struct {
             },
             .loop(inside) => {
                 self.line("while (true) {{", .{});
-                try(.ok) self.around.append(self.g.gpa, .{ .step = n, .is_loop = true });
+                try(.ok) self.around.append(self.g.gpa, .{ .step = n });
                 try(.ok) self.nested(inside);
                 // Only `repeat` runs it again.
                 if self.reaches_end(inside) {
@@ -953,6 +1111,7 @@ const Writer = struct {
                 self.line("}}", .{});
                 return .ok(i.else_.end);
             },
+            .switch_(s) => return self.write_switch(n, s.value, s.arms),
             .leave(to) => try(.ok) self.jump(.{ .step = to, .is_repeat = false }),
             .repeat(to) => try(.ok) self.jump(.{ .step = to, .is_repeat = true }),
             .return_(result) => if result.is_none() { self.line("return;", .{}); } else { self.line("return {s};", .{try(.ok) self.assigned(result)}); },
@@ -964,13 +1123,41 @@ const Writer = struct {
         return .ok(n + 1);
     };
 
+    const write_switch = fn(self: *Writer, n: u32, looked_at: Ref, arms: Part) Result(u32) {
+        const value_ = try(.ok) self.value(looked_at);
+        // Apple's compiler has a warning for a `bool` here.
+        self.line("switch ({s}) {{", .{if self.type_of(looked_at) == .bool { try(.ok) self.format("uint({s})", .{value_}) } else { value_ }});
+        try(.ok) self.around.append(self.g.gpa, .{ .step = n, .is_switch = true });
+        const all = self.function.arms[arms.start..arms.end];
+        for arm, i in all, 0.. {
+            for case in self.function.cases[arm.cases.start..arm.cases.end] {
+                const first = try(.ok) self.value(case.first);
+                const last = try(.ok) self.value(case.last);
+                if mem.eql(u8, first, last) { self.line("case {s}:", .{first}); } else { self.line("case {s} ... {s}:", .{ first, last }); }
+            }
+            // An enum from the program could have a value that isn't one of its variants.
+            if i == all.len - 1 { self.line("default:", .{}); }
+            self.line("{{", .{});
+            try(.ok) self.nested(arm.body);
+            if self.reaches_end(arm.body) {
+                self.depth += 1;
+                self.line("break;", .{});
+                self.depth -= 1;
+            }
+            self.line("}}", .{});
+        }
+        self.line("}}", .{});
+        try(.ok) self.go_on();
+        return .ok(all[all.len - 1].body.end);
+    };
+
     // Whether anything gets to the end of a body.
     const reaches_end = fn(self: *const Writer, part: Part) bool {
         var i = part.start;
         while i < part.end {
             const step = self.function.steps[i];
             if step.type == .noreturn { return false; }
-            i = switch step.kind { .block(inside) | .loop(inside) => inside.end, .if_(branches) => branches.else_.end, _ => i + 1 };
+            i = switch step.kind { .block(inside) | .loop(inside) => inside.end, .if_(branches) => branches.else_.end, .switch_(s) => self.function.arms[s.arms.end - 1].body.end, _ => i + 1 };
         }
         return true;
     };
@@ -1016,7 +1203,7 @@ const Writer = struct {
         const found = try(.ok) self.expression(n, step);
         // What a `var` has now can change before this is used.
         const can_change = switch step.kind {
-            .load(from) => self.changes(from),
+            .load(from) | .load_tag(from) => self.changes(from),
             .item(i) => self.changes(i.base),
             .call(_) => true,
             _ => false,
@@ -1108,10 +1295,19 @@ const Writer = struct {
 
     // ---- Jumps ----
 
+    // `break` or `continue`, if that is enough.
+    const direct = fn(self: *const Writer, to: Jump) ?[]const u8 {
+        for back in 1..=self.around.items.len {
+            const one = &self.around.items[self.around.items.len - back];
+            if one.step == to.step { return .some(if to.is_repeat { "continue" } else { "break" }); }
+            if !one.is_switch || !to.is_repeat { break; }
+        }
+        return .none;
+    };
+
     const jump = fn(self: *Writer, to: Jump) Result(void) {
-        const last = &self.around.items[self.around.items.len - 1];
-        if last.step == to.step {
-            self.line("{s};", .{if to.is_repeat { "continue" } else { "break" }});
+        if const .some(word) = self.direct(to) {
+            self.line("{s};", .{word});
             return .ok;
         }
         const flag = if const .some(known) = self.flags.get(to) { known } else {
@@ -1138,12 +1334,11 @@ const Writer = struct {
         const .some(closed) = self.around.pop() else { @panic("there is one to close"); };
         for to in closed.crossed.items {
             const .some(flag) = self.flags.get(to) else { @panic("a jump has set it"); };
-            const last = self.around.items[self.around.items.len - 1];
             self.line("if ({s}) {{", .{flag});
             self.depth += 1;
-            if last.step == to.step {
+            if const .some(word) = self.direct(to) {
                 self.line("{s} = false;", .{flag});
-                self.line("{s};", .{if to.is_repeat { "continue" } else { "break" }});
+                self.line("{s};", .{word});
             } else {
                 self.line("break;", .{});
                 try(.ok) self.cross(to);
@@ -1165,6 +1360,26 @@ const Writer = struct {
             .len(list) => return .ok((try(.ok) self.list_of(list)).length),
             .undefined_ => return plain(try(.ok) self.format("{s}{{}}", .{try(.ok) self.g.type_name(t)})),
             .field_at(m) => return stored(pointee(t), try(.ok) self.format("{s}.{s}", .{ try(.ok) self.place(m.base), try(.ok) self.member(pointee(self.type_of(m.base)), m.index) })),
+            .payload_at(m) => {
+                const .container(container) = pointee(self.type_of(m.base)) else { @panic("only unions hold something"); };
+                return stored(pointee(t), try(.ok) self.format("{s}.{s}", .{ try(.ok) self.place(m.base), try(.ok) self.g.payload_name(container, m.index) }));
+            },
+            .payload(m) => {
+                const .container(container) = self.type_of(m.base) else { @panic("only unions hold something"); };
+                return stored(t, try(.ok) self.format("{s}.{s}", .{ try(.ok) self.inner(m.base), try(.ok) self.g.payload_name(container, m.index) }));
+            },
+            .tag(whole) => {
+                try(.ok) self.g.name_tag(self.type_of(whole));
+                return plain(try(.ok) self.format("{s}.tag", .{try(.ok) self.inner(whole)}));
+            },
+            .load_tag(at) => {
+                try(.ok) self.g.name_tag(pointee(self.type_of(at)));
+                return plain(try(.ok) self.format("{s}.tag", .{try(.ok) self.place(at)}));
+            },
+            .variant(v) => {
+                const .container(container) = t else { @panic("only unions hold something"); };
+                return plain(try(.ok) self.g.variant(container, v.index, try(.ok) self.value(v.payload)));
+            },
             .item_at(i) => {
                 if const .list(list) = try(.ok) self.held(i.base) { return stored(pointee(t), try(.ok) self.item_text(list, i.index)); }
                 const .some(array) = pointee(self.type_of(i.base)).items() else { @panic("only arrays and vectors have items"); };
@@ -1289,6 +1504,10 @@ const Writer = struct {
                 try(.ok) self.g.need_division(t, helper);
                 return plain(try(.ok) self.format("{s}({s}, {s})", .{ helper, try(.ok) self.value(a), try(.ok) self.value(b) }));
             },
+            .mul_saturate => {
+                try(.ok) self.g.need_saturating(t);
+                return plain(try(.ok) self.format("saturating({s}, {s})", .{ try(.ok) self.value(a), try(.ok) self.value(b) }));
+            },
             .add_saturate | .sub_saturate => {
                 const helper = if op == .add_saturate { "addsat" } else { "subsat" };
                 return plain(try(.ok) self.format("metal::{s}({s}, {s})", .{ helper, try(.ok) self.value(a), try(.ok) self.value(b) }));
@@ -1326,9 +1545,21 @@ const Writer = struct {
 // Whether a step does something besides giving a value.
 const has_effect = fn(kind: ir.Step.Kind) bool {
     return switch kind {
-        .store(_) | .undefine(_) | .call(_) | .block(_) | .loop(_) | .if_(_) | .leave(_) | .repeat(_) | .return_(_) | .unreachable => true,
+        .store(_) | .undefine(_) | .call(_) | .block(_) | .loop(_) | .if_(_) | .switch_(_) | .leave(_) | .repeat(_) | .return_(_) | .unreachable => true,
         _ => false,
     };
+};
+
+// How many variants of a union hold something.
+const payload_count = fn(container: *const typed.Container) usize {
+    var count: usize = 0;
+    for field in container.fields { if field.type != .void { count += 1; } }
+    return count;
+};
+
+// Whether it has to become larger to get from one shader to the other.
+const is_small_type = fn(t: Type) bool {
+    return switch t.one() { .float(_) => false, .int(int) => int.bits < 32, _ => true };
 };
 
 // Whether Metal has vectors of this type. All others are arrays.
@@ -1364,7 +1595,7 @@ const words: []const []const u8 = &.{
     "using", "virtual", "void", "volatile", "while", "xor", "xor_eq",
     "as_type", "coherent", "complex", "constant", "device", "fragment", "imaginary", "kernel", "llong", "metal", "object_data",
     "quad", "ray_data", "simd", "thread", "threadgroup", "threadgroup_imageblock", "ullong", "vertex",
-    "main", "vertex_main", "fragment_main", "divide", "remainder", "inside", "load_pixel", "assert", "size_t", "ptrdiff_t", "intptr_t", "uintptr_t", "wchar_t", "char16_t", "char32_t", "is_function_constant_defined",
+    "main", "vertex_main", "fragment_main", "divide", "remainder", "saturating", "inside", "load_pixel", "assert", "size_t", "ptrdiff_t", "intptr_t", "uintptr_t", "wchar_t", "char16_t", "char32_t", "is_function_constant_defined",
     "NULL", "NAN", "INFINITY", "MAXFLOAT", "MAXHALF", "MAXBFLOAT", "MAXDOUBLE",
 };
 

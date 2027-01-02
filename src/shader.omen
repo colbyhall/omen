@@ -6,6 +6,7 @@ const checker_ = @import("checker.omen");
 const ir = @import("ir.omen");
 const lower = @import("lower.omen");
 const typed = @import("typed.omen");
+const types = @import("checker/types.omen");
 const verify = @import("verify.omen");
 const mem = std.mem;
 const Checked = checker_.Checked;
@@ -41,7 +42,10 @@ pub const Shader = struct {
     between: []const Part,
     // What both can read from the program.
     resources: []const Resource,
+    // How many bytes a union has, and how it is aligned.
+    unions: Unions,
 };
+const Unions = std.HashMap(*const typed.Container, types.Size);
 
 pub const Stage = struct {
     // Which of the instances it is.
@@ -150,15 +154,16 @@ pub const prepare = fn(checker: *Checker, request: Request) Checked(Shader) {
 
     const vertex_inputs = try(.ok) work.inputs(request.vertex, info_type, "a vertex shader takes a vertex, a 'VertexInfo' and a struct with what it can read, each only once");
     const fragment_inputs = try(.ok) work.inputs(request.fragment, .void, "a fragment shader takes what the vertex shader gives and a struct with what it can read, each only once");
-    const corner = try(.ok) work.parts(data_of(request.vertex, vertex_inputs), "a vertex");
+    const corner = try(.ok) work.parts(data_of(request.vertex, vertex_inputs), false);
     const given: Type = if placed.fields.len == 2 { placed.fields[1].type } else { .void };
     if !data_of(request.fragment, fragment_inputs).eql(given) {
         return .err(checker.fail_outside_std(request.span, "the fragment shader has to take what the vertex shader gives, which is {s}", .{try(.ok) checker.text_of(given)}));
     }
     const wanted = request.fragment.return_type;
-    const has_color = if const .vector(vector) = wanted { vector.len == 4 && vector.child.eql(.float(32)) } else { false };
-    if !has_color { return .err(checker.fail_outside_std(request.span, "a fragment shader returns a color, as @Vector(4, f32), not {s}", .{try(.ok) checker.text_of(wanted)})); }
-    const between = try(.ok) work.parts(given, "what goes from the vertex shader to the fragment shader");
+    const color = if const .container(container) = wanted { if const .some(child) = container.optional_child { child } else { wanted } } else { wanted };
+    const has_color = if const .vector(vector) = color { vector.len == 4 && vector.child.eql(.float(32)) } else { false };
+    if !has_color { return .err(checker.fail_outside_std(request.span, "a fragment shader returns a color, as @Vector(4, f32) or ?@Vector(4, f32), not {s}", .{try(.ok) checker.text_of(wanted)})); }
+    const between = try(.ok) work.parts(given, true);
 
     // First the vertex shader, which can do less. So what both call is looked at for that one.
     const vertex = try(.ok) work.start(request.vertex, vertex_inputs);
@@ -175,6 +180,7 @@ pub const prepare = fn(checker: *Checker, request: Request) Checked(Shader) {
                     .corner = corner,
                     .between = between,
                     .resources = work.resources,
+                    .unions = work.unions,
                 });
             }
         }
@@ -201,6 +207,7 @@ const Preparing = struct {
     visits: std.ArrayList(Visit) = .empty,
     known: std.HashMap(*const Function, Known) = .empty,
     resources: []const Resource = &.{},
+    unions: Unions = .empty,
     // Where `resources` are from.
     resources_type: Type = .void,
     is_fragment: bool = false,
@@ -208,13 +215,15 @@ const Preparing = struct {
 
     // ---- What goes in and out ----
 
-    const parts = fn(self: *Preparing, t: Type, comptime what: []const u8) Checked([]const Part) {
+    // Of a vertex, or of what goes from one shader to the other. That can also be something
+    // small, which takes 32 bits on the way.
+    const parts = fn(self: *Preparing, t: Type, is_between: bool) Checked([]const Part) {
         var found: std.ArrayList(Part) = .empty;
-        if t != .void { try(.ok) self.add_parts(&found, t, &.{}, what); }
+        if t != .void { try(.ok) self.add_parts(&found, t, &.{}, is_between); }
         return .ok(found.items);
     };
 
-    const add_parts = fn(self: *Preparing, found: *std.ArrayList(Part), t: Type, path: []const u32, comptime what: []const u8) Checked(void) {
+    const add_parts = fn(self: *Preparing, found: *std.ArrayList(Part), t: Type, path: []const u32, is_between: bool) Checked(void) {
         const checker = self.checker;
         if const .container(container) = t {
             if container.kind == .@"struct" && container.backing == .none {
@@ -223,16 +232,25 @@ const Preparing = struct {
                     const longer = try(.ok) checker.gpa.alloc(u32, path.len + 1);
                     for *to, from in longer[0..path.len], path { to.* = from; }
                     longer[path.len] = @cast(u32, i);
-                    try(.ok) self.add_parts(found, field.type, longer, what);
+                    try(.ok) self.add_parts(found, field.type, longer, is_between);
                 }
                 return .ok;
             }
         }
         const has_size = if const .vector(vector) = t { vector.len >= 2 && vector.len <= 4 } else { true };
-        const is_number = switch t.one() { .float(bits) => bits == 32, .int(int) => int.bits == 32, _ => false };
-        if !has_size || !is_number {
-            const text = " is made of numbers with 32 bits and vectors of 2 to 4 of them, so it can't have {s}";
-            return .err(checker.fail_outside_std(self.span, what ++ text, .{try(.ok) checker.text_of(t)}));
+        const can_go = switch t.one() {
+            .float(bits) => bits == 32,
+            .int(int) => int.bits == 32 || int.bits < 32 && is_between,
+            .bool => is_between,
+            _ => is_between && t.enum_container() != .none,
+        };
+        if !has_size || !can_go {
+            const text = try(.ok) checker.text_of(t);
+            return .err(if is_between {
+                checker.fail_outside_std(self.span, "what goes from the vertex shader to the fragment shader is made of numbers with up to 32 bits, vectors of 2 to 4 of them, 'bool' and enums, so it can't have {s}", .{text})
+            } else {
+                checker.fail_outside_std(self.span, "a vertex is made of numbers with 32 bits and vectors of 2 to 4 of them, so it can't have {s}", .{text})
+            });
         }
         try(.ok) found.append(checker.gpa, .{ .path = path, .type = t });
         return .ok;
@@ -298,15 +316,22 @@ const Preparing = struct {
             },
             .container(container) => {
                 if const .some(int) = container.backing { return self.check_shared(.int(int), name); }
-                if container.kind == .@"struct" && !self.is_texture(t) {
+                if container.kind == .@"union" { try(.ok) self.measure(t, container); }
+                if !self.is_texture(t) {
                     for field in container.fields { if field.type != .void { try(.ok) self.check_shared(field.type, name); } }
                 }
-                container.kind == .@"struct" && !self.is_texture(t) && container.fields.len > 0
+                !self.is_texture(t) && container.fields.len > 0
             },
             _ => false,
         };
         if can_share { return .ok; }
         return .err(checker.fail_outside_std(self.span, "a shader can't read {s} from the program yet, which is in '{s}'", .{ try(.ok) checker.text_of(t), name }));
+    };
+
+    const measure = fn(self: *Preparing, t: Type, container: *const typed.Container) Checked(void) {
+        const size = try(.ok) self.checker.layout_of(self.span, t);
+        try(.ok) self.unions.put(self.checker.gpa, container, size);
+        return .ok;
     };
 
     const is_texture = fn(self: *const Preparing, t: Type) bool {
@@ -419,7 +444,7 @@ const Preparing = struct {
                 try(.ok) self.check_type(child, span);
                 return .ok(.pointer(.{ .space = .local }));
             },
-            .field_at(m) => {
+            .field_at(m) | .payload_at(m) => {
                 const .pointer(base) = instance.of(m.base) else { @panic("expected an address"); };
                 return .ok(.pointer(.{ .space = base.space, .shape = .part }));
             },
@@ -450,8 +475,6 @@ const Preparing = struct {
             .call_value(_) => return .err(checker.fail(span, "a shader can only call functions that are known while compiling", .{})),
             .panic(_) => return .err(checker.fail(span, "a shader has no way to stop, so '@panic' doesn't work in it", .{})),
             .unexpected => return .err(checker.fail(span, "a shader has no way to stop, so '@expect' doesn't work in it", .{})),
-            .math(m) => if m.op == .mul_saturate { return .err(checker.fail(span, "'*|' doesn't work in a shader yet", .{})); },
-            .switch_(_) => return .err(checker.fail(span, "'switch' doesn't work in a shader yet", .{})),
             _ => {},
         }
         try(.ok) self.check_type(step.type, span);
@@ -515,10 +538,14 @@ const Preparing = struct {
             .container(container) => {
                 if const .some(int) = container.backing { return self.check_type(.int(int), span); }
                 if self.is_texture(t) { return .err(checker.fail(span, "a texture has to come from the program", .{})); }
-                if container.kind != .@"struct" {
-                    return .err(checker.fail(span, "{s} doesn't work in a shader yet", .{try(.ok) checker.text_of(t)}));
+                for field in container.fields {
+                    if container.kind == .@"union" { if try(.ok) self.leads_elsewhere(field.type) {
+                        const text = "{s} can't hold {s} in a shader, since it has to be known before where that leads";
+                        return .err(checker.fail(span, text, .{ try(.ok) checker.text_of(t), try(.ok) checker.text_of(field.type) }));
+                    } }
+                    try(.ok) self.check_type(field.type, span);
                 }
-                for field in container.fields { try(.ok) self.check_type(field.type, span); }
+                if container.kind == .@"union" { try(.ok) self.measure(t, container); }
             },
             .comptime_int | .comptime_float | .type | .any | .generic_function => @panic("these only exist while compiling"),
         }

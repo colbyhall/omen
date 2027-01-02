@@ -1307,7 +1307,7 @@ The standard library so far:
   can end with its own: `"rb\0".ptr`.
 - `std.mem` also has `eql` and `copy`.
 - `std.shader` is for functions that run on a graphics card. They are ordinary functions,
-  which a test can call too. Only Metal for now, and without `switch`, enums and unions.
+  which a test can call too. Only Metal for now.
 
   ```zig
   const place = fn(corner: Corner) shader.Placed(Vec3) {
@@ -1335,8 +1335,17 @@ The standard library so far:
   - Where each of them goes comes from the order of the fields. `Program.resources` has
     the list, for the code that talks to the graphics card.
   - Memory is the same on both sides, so a `Vec3` has 12 bytes there too.
+  - A fragment shader can return a `?Vec4`. `.none` leaves the pixel as it is:
+
+    ```zig
+    const shade = fn(surface: Surface, scene: Scene) ?Vec4 {
+        const color = scene.color.sample(surface.uv);
+        return if color.w < 0.5 { .none } else { .some(color) };
+    };
+    ```
+
   - A pointer or a list can't be chosen while a shader runs. The compiler has to know
-    where each one leads.
+    where each one leads. So a union can't hold one either.
   - A shader can't stop. Whole numbers wrap, dividing by 0 gives 0, and an index stays
     inside its list.
   - `std.math.sin` and `cos` are those of the graphics card, since ours need `f64`.

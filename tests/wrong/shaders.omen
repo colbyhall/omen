@@ -12,6 +12,7 @@ const gray = fn(x: f32) Vec4 { return .{ x, x, x, 1 }; };
 var brightness: f32 = 1;
 const c_abs = extern("abs") fn(x: i32) i32;
 const Kind = enum { dark, light };
+const Where = union(enum) { here: *const f32, nowhere };
 
 const uses_variable = fn(n: u32) Vec4 { _ = n; return gray(brightness); };
 const stops = fn(n: u32) Vec4 {
@@ -21,11 +22,10 @@ const stops = fn(n: u32) Vec4 {
 const calls_c = fn(n: u32) Vec4 { return gray(@cast(f32, c_abs(@cast(i32, n)))); };
 const has_f64 = fn(n: u32) Vec4 { return gray(@cast(f32, @cast(f64, n) / 3)); };
 const has_u128 = fn(n: u32) Vec4 { return gray(@cast(f32, @cast(u128, n) * n)); };
-const has_enum = fn(n: u32) Vec4 {
-    const kind: Kind = if n == 0 { .dark } else { .light };
-    return gray(if kind == .dark { 0 } else { 1 });
+const has_wide = fn(n: u32) Vec4 {
+    const either: union(enum) { small: u32, large: f64 } = .small(n);
+    return gray(switch either { .small(small) => @cast(f32, small), .large(_) => 0 });
 };
-const has_switch = fn(n: u32) Vec4 { return gray(switch n { 0 => 1, _ => 0 }); };
 // Where a pointer leads has to be known.
 const chooses = fn(n: u32) Vec4 {
     const a: f32 = 1;
@@ -38,6 +38,17 @@ const changes = fn(n: u32) Vec4 {
     var some: []const f32 = &list;
     if n > 2 { some = some[1..]; }
     return gray(some[0]);
+};
+// The same for a pointer in a union.
+const keeps = fn(n: u32) Vec4 {
+    const a: f32 = 1;
+    const where: Where = if n > 2 { .here(&a) } else { .nowhere };
+    return gray(switch where { .here(at) => at.*, .nowhere => 0 });
+};
+const may_have = fn(n: u32) Vec4 {
+    const list: [3]f32 = .{ 1, 2, 3 };
+    const some: ?[]const f32 = .some(list[0..n]);
+    return gray(if const .some(items) = some { items[0] } else { 0 });
 };
 const returns = fn(n: u32) Vec4 { return gray(pick(&.{ 1, 2, 3 }, n).*); };
 const pick = fn(list: []const f32, n: u32) *const f32 { return &list[n]; };
@@ -56,8 +67,9 @@ const down = fn(x: f32) f32 { return if x < 1 { 0 } else { down(x - 1) }; };
 
 const long_place = fn(corner: struct { position: Vec4, size: f64 }) shader.Placed(u32) { _ = corner.size; return .{ .position = corner.position, .out = 1 }; };
 const ok = fn(n: u32) Vec4 { return gray(@cast(f32, n)); };
-const between = fn(corner: Corner) shader.Placed(bool) { return .{ .position = corner.position, .out = corner.number > 1 }; };
-const from_bool = fn(b: bool) Vec4 { return gray(if b { 1 } else { 0 }); };
+const kind_place = fn(corner: struct { position: Vec4, kind: Kind }) shader.Placed(u32) { _ = corner.kind; return .{ .position = corner.position, .out = 1 }; };
+const between = fn(corner: Corner) shader.Placed(?f32) { return .{ .position = corner.position, .out = .none }; };
+const from_between = fn(x: ?f32) Vec4 { return gray(if x == .none { 1 } else { 0 }); };
 
 // What the program gives to a shader.
 const reads = fn(comptime Reads: type) type {
@@ -71,7 +83,7 @@ const Writes = struct { numbers: []const f32, more: []f32 };
 const Node = struct { value: f32, next: ?*const Node };
 const Tree = struct { root: *const Node };
 const Bools = struct { which: []const struct { all: @Vector(3, bool) } };
-const Kinds = struct { kind: *const Kind };
+const Wheres = struct { where: *const Where };
 const Plain = struct { time: f32, numbers: []const f32 };
 const Nested = struct { all: struct { numbers: []const f32 } };
 
@@ -86,12 +98,13 @@ const makes_texture = fn(n: u32) Vec4 {
 };
 
 const main = fn() void {
-    comptime for shade in .{ uses_variable, stops, calls_c, has_f64, has_u128, has_enum, has_switch, chooses, changes, returns, gives_item, compares, repeats } {
+    comptime for shade in .{ uses_variable, stops, calls_c, has_f64, has_u128, has_wide, chooses, changes, keeps, may_have, returns, gives_item, compares, repeats } {
         std.debug.print("{s}", .{with(shade).code(.metal)});
     }
     std.debug.print("{s}", .{shader.Program(.{ .vertex = long_place, .fragment = ok }).code(.metal)});
-    std.debug.print("{s}", .{shader.Program(.{ .vertex = between, .fragment = from_bool }).code(.metal)});
-    comptime for T in .{ Writes, Tree, Bools, Kinds } { std.debug.print("{s}", .{reads(T).code(.metal)}); }
+    std.debug.print("{s}", .{shader.Program(.{ .vertex = kind_place, .fragment = ok }).code(.metal)});
+    std.debug.print("{s}", .{shader.Program(.{ .vertex = between, .fragment = from_between }).code(.metal)});
+    comptime for T in .{ Writes, Tree, Bools, Wheres } { std.debug.print("{s}", .{reads(T).code(.metal)}); }
     std.debug.print("{s}", .{shader.Program(.{ .vertex = samples, .fragment = ok }).code(.metal)});
     std.debug.print("{s}", .{with(makes_texture).code(.metal)});
 };

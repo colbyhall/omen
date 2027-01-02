@@ -1,108 +1,117 @@
-tests/wrong/shaders.omen:16:60: error: 'brightness' is a variable of the program, so a shader can't use it
+tests/wrong/shaders.omen:17:60: error: 'brightness' is a variable of the program, so a shader can't use it
     const uses_variable = fn(n: u32) Vec4 { _ = n; return gray(brightness); };
                                                                ^^^^^^^^^^
-tests/wrong/shaders.omen:90:34: note: needed here
+tests/wrong/shaders.omen:102:34: note: needed here
             std.debug.print("{s}", .{with(shade).code(.metal)});
                                      ^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:18:16: error: a shader has no way to stop, so '@panic' doesn't work in it
+tests/wrong/shaders.omen:19:16: error: a shader has no way to stop, so '@panic' doesn't work in it
         if n > 5 { @panic("too much"); }
                    ^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:90:34: note: needed here
+tests/wrong/shaders.omen:102:34: note: needed here
             std.debug.print("{s}", .{with(shade).code(.metal)});
                                      ^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:21:58: error: 'abs' is from outside, so a shader can't call it
+tests/wrong/shaders.omen:22:58: error: 'abs' is from outside, so a shader can't call it
     const calls_c = fn(n: u32) Vec4 { return gray(@cast(f32, c_abs(@cast(i32, n)))); };
                                                              ^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:90:34: note: needed here
+tests/wrong/shaders.omen:102:34: note: needed here
             std.debug.print("{s}", .{with(shade).code(.metal)});
                                      ^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:22:74: error: a shader can't use f64, only f32
+tests/wrong/shaders.omen:23:74: error: a shader can't use f64, only f32
     const has_f64 = fn(n: u32) Vec4 { return gray(@cast(f32, @cast(f64, n) / 3)); };
                                                                              ^
-tests/wrong/shaders.omen:90:34: note: needed here
+tests/wrong/shaders.omen:102:34: note: needed here
             std.debug.print("{s}", .{with(shade).code(.metal)});
                                      ^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:23:59: error: a shader can't use u128, since its whole numbers have at most 64 bits
+tests/wrong/shaders.omen:24:59: error: a shader can't use u128, since its whole numbers have at most 64 bits
     const has_u128 = fn(n: u32) Vec4 { return gray(@cast(f32, @cast(u128, n) * n)); };
                                                               ^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:90:34: note: needed here
+tests/wrong/shaders.omen:102:34: note: needed here
             std.debug.print("{s}", .{with(shade).code(.metal)});
                                      ^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:25:36: error: Kind doesn't work in a shader yet
-        const kind: Kind = if n == 0 { .dark } else { .light };
-                                       ^^^^^
-tests/wrong/shaders.omen:90:34: note: needed here
-            std.debug.print("{s}", .{with(shade).code(.metal)});
-                                     ^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:28:50: error: 'switch' doesn't work in a shader yet
-    const has_switch = fn(n: u32) Vec4 { return gray(switch n { 0 => 1, _ => 0 }); };
-                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:90:34: note: needed here
+tests/wrong/shaders.omen:26:60: error: a shader can't use f64, only f32
+        const either: union(enum) { small: u32, large: f64 } = .small(n);
+                                                               ^^^^^^^^^
+tests/wrong/shaders.omen:102:34: note: needed here
             std.debug.print("{s}", .{with(shade).code(.metal)});
                                      ^^^^^^^^^^^^^^^^^^^^^^^^
 tests/wrong/shaders.omen:33:20: error: a shader can't choose a *const f32 while it runs, since it has to be known before where that leads
         const either = if n > 2 { &a } else { &b };
                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:90:34: note: needed here
+tests/wrong/shaders.omen:102:34: note: needed here
             std.debug.print("{s}", .{with(shade).code(.metal)});
                                      ^^^^^^^^^^^^^^^^^^^^^^^^
 tests/wrong/shaders.omen:38:29: error: a shader can't choose a []const f32 while it runs, since it has to be known before where that leads
         var some: []const f32 = &list;
                                 ^^^^^
-tests/wrong/shaders.omen:90:34: note: needed here
+tests/wrong/shaders.omen:102:34: note: needed here
             std.debug.print("{s}", .{with(shade).code(.metal)});
                                      ^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:43:55: error: 'pick' returns *const f32, which doesn't work in a shader yet
+tests/wrong/shaders.omen:45:37: error: Where can't hold *const f32 in a shader, since it has to be known before where that leads
+        const where: Where = if n > 2 { .here(&a) } else { .nowhere };
+                                        ^^^^^^^^^
+tests/wrong/shaders.omen:102:34: note: needed here
+            std.debug.print("{s}", .{with(shade).code(.metal)});
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:50:32: error: ?[]const f32 can't hold []const f32 in a shader, since it has to be known before where that leads
+        const some: ?[]const f32 = .some(list[0..n]);
+                                   ^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:102:34: note: needed here
+            std.debug.print("{s}", .{with(shade).code(.metal)});
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:54:55: error: 'pick' returns *const f32, which doesn't work in a shader yet
     const pick = fn(list: []const f32, n: u32) *const f32 { return &list[n]; };
                                                           ^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:90:34: note: needed here
+tests/wrong/shaders.omen:102:34: note: needed here
             std.debug.print("{s}", .{with(shade).code(.metal)});
                                      ^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:46:5: error: a shader can't give away the address of a vector's item
+tests/wrong/shaders.omen:57:5: error: a shader can't give away the address of a vector's item
         double(&v.x);
         ^^^^^^^^^^^^
-tests/wrong/shaders.omen:90:34: note: needed here
+tests/wrong/shaders.omen:102:34: note: needed here
             std.debug.print("{s}", .{with(shade).code(.metal)});
                                      ^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:52:20: error: a shader can't compare where two pointers lead
+tests/wrong/shaders.omen:63:20: error: a shader can't compare where two pointers lead
         return gray(if &a[0] == &a[n] { 1 } else { 0 });
                        ^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:90:34: note: needed here
+tests/wrong/shaders.omen:102:34: note: needed here
             std.debug.print("{s}", .{with(shade).code(.metal)});
                                      ^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:55:60: error: this ends up calling 'down' again, which doesn't work in a shader
+tests/wrong/shaders.omen:66:60: error: this ends up calling 'down' again, which doesn't work in a shader
     const down = fn(x: f32) f32 { return if x < 1 { 0 } else { down(x - 1) }; };
                                                                ^^^^^^^^^^^
-tests/wrong/shaders.omen:90:34: note: needed here
+tests/wrong/shaders.omen:102:34: note: needed here
             std.debug.print("{s}", .{with(shade).code(.metal)});
                                      ^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:81:27: error: only a fragment shader knows how much of a texture is in one pixel, so use 'sample_level' here
+tests/wrong/shaders.omen:93:27: error: only a fragment shader knows how much of a texture is in one pixel, so use 'sample_level' here
         return .{ .position = scene.color.sample(corner.position.xy), .out = 1 };
                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:95:30: note: needed here
+tests/wrong/shaders.omen:108:30: note: needed here
         std.debug.print("{s}", .{shader.Program(.{ .vertex = samples, .fragment = ok }).code(.metal)});
                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:85:12: error: a texture has to come from the program
+tests/wrong/shaders.omen:97:12: error: a texture has to come from the program
         return texture.load(.{ n, n }, 0);
                ^^^^^^^
-tests/wrong/shaders.omen:96:30: note: needed here
+tests/wrong/shaders.omen:109:30: note: needed here
         std.debug.print("{s}", .{with(makes_texture).code(.metal)});
                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:92:30: error: a vertex is made of numbers with 32 bits and vectors of 2 to 4 of them, so it can't have f64
+tests/wrong/shaders.omen:104:30: error: a vertex is made of numbers with 32 bits and vectors of 2 to 4 of them, so it can't have f64
         std.debug.print("{s}", .{shader.Program(.{ .vertex = long_place, .fragment = ok }).code(.metal)});
                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:93:30: error: what goes from the vertex shader to the fragment shader is made of numbers with 32 bits and vectors of 2 to 4 of them, so it can't have bool
-        std.debug.print("{s}", .{shader.Program(.{ .vertex = between, .fragment = from_bool }).code(.metal)});
-                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:94:82: error: these shaders can only read, so 'more' needs a 'const' in its type
-        comptime for T in .{ Writes, Tree, Bools, Kinds } { std.debug.print("{s}", .{reads(T).code(.metal)}); }
-                                                                                     ^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:94:82: error: a shader can't read ?*const Node from the program yet, which is in 'root'
-        comptime for T in .{ Writes, Tree, Bools, Kinds } { std.debug.print("{s}", .{reads(T).code(.metal)}); }
-                                                                                     ^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:94:82: error: a shader can't read @Vector(3, bool) from the program yet, which is in 'which'
-        comptime for T in .{ Writes, Tree, Bools, Kinds } { std.debug.print("{s}", .{reads(T).code(.metal)}); }
-                                                                                     ^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shaders.omen:94:82: error: a shader can't read Kind from the program yet, which is in 'kind'
-        comptime for T in .{ Writes, Tree, Bools, Kinds } { std.debug.print("{s}", .{reads(T).code(.metal)}); }
-                                                                                     ^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:105:30: error: a vertex is made of numbers with 32 bits and vectors of 2 to 4 of them, so it can't have Kind
+        std.debug.print("{s}", .{shader.Program(.{ .vertex = kind_place, .fragment = ok }).code(.metal)});
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:106:30: error: what goes from the vertex shader to the fragment shader is made of numbers with up to 32 bits, vectors of 2 to 4 of them, 'bool' and enums, so it can't have ?f32
+        std.debug.print("{s}", .{shader.Program(.{ .vertex = between, .fragment = from_between }).code(.metal)});
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:107:83: error: these shaders can only read, so 'more' needs a 'const' in its type
+        comptime for T in .{ Writes, Tree, Bools, Wheres } { std.debug.print("{s}", .{reads(T).code(.metal)}); }
+                                                                                      ^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:107:83: error: a shader can't read *const Node from the program yet, which is in 'root'
+        comptime for T in .{ Writes, Tree, Bools, Wheres } { std.debug.print("{s}", .{reads(T).code(.metal)}); }
+                                                                                      ^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:107:83: error: a shader can't read @Vector(3, bool) from the program yet, which is in 'which'
+        comptime for T in .{ Writes, Tree, Bools, Wheres } { std.debug.print("{s}", .{reads(T).code(.metal)}); }
+                                                                                      ^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:107:83: error: a shader can't read *const f32 from the program yet, which is in 'where'
+        comptime for T in .{ Writes, Tree, Bools, Wheres } { std.debug.print("{s}", .{reads(T).code(.metal)}); }
+                                                                                      ^^^^^^^^^^^^^^^^^^^^^
