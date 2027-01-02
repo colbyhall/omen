@@ -1,0 +1,26 @@
+// The part that runs on the graphics card.
+
+const std = @import("std");
+const math = std.math;
+const shader = std.shader;
+const Vec2 = math.Vec2;
+const Vec3 = math.Vec3;
+const Vec4 = math.Vec4;
+
+// The program makes a list of these.
+pub const Vertex = struct { position: Vec2, color: Vec3 };
+
+// Runs for each corner of the triangle, and says where it is.
+const place = fn(vertex: Vertex) shader.Placed(Vec3) {
+    return .{ .position = math.join(vertex.position, Vec2.{ 0, 1 }), .out = vertex.color };
+};
+
+// Runs for each pixel, and returns its color. What it takes is blended between the corners.
+const shade = fn(color: Vec3) Vec4 { return math.join(color, 1.0); };
+
+pub const triangle = shader.Program(.{ .vertex = place, .fragment = shade });
+
+test "the corners stay where they are" {
+    const placed = place(.{ .position = .{ 0.5, -1 }, .color = .{ 1, 0, 0 } });
+    @expectEqual(placed.position, .{ 0.5, -1, 0, 1 });
+}

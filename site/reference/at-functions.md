@@ -8,6 +8,7 @@ They work everywhere, without an `@import` for them. Your own names can't start 
 |---|---|
 | `@import` | gives you another file |
 | `@embedFile` | puts what's in a file into the program |
+| `@shaderCode` | the code of two functions for the graphics card |
 | `@cast` | converts a number, and stops the program if it doesn't fit |
 | `@truncate` | makes an integer smaller by dropping bits |
 | `@bitCast` | keeps the bits and changes the type |
@@ -68,6 +69,39 @@ The bytes of a file, which become a part of the program. The file doesn't have t
 ```omen part
 const page = @embedFile("page.html");
 ```
+
+### `@shaderCode`
+
+```omen part
+@shaderCode(comptime target: []const u8, comptime vertex: any, comptime fragment: any) []const u8
+```
+
+The code of two functions for a graphics card, as text. `target` can only be `"metal"` for now. `std.shader.Program` uses this and checks that the two fit together, so that is what a program should use:
+
+```omen
+const std = @import("std");
+const math = std.math;
+const shader = std.shader;
+
+const place = fn(corner: math.Vec2) shader.Placed(math.Vec2) {
+    return .{ .position = .{ corner.x, corner.y, 0, 1 }, .out = corner };
+};
+const shade = fn(at: math.Vec2) math.Vec4 { return .{ at.x, at.y, 0, 1 }; };
+const square = shader.Program(.{ .vertex = place, .fragment = shade });
+
+const main = fn() void {
+    const code = square.code(.metal);
+    std.io.print("{s}\n", .{code[0..24]});
+};
+```
+
+```output
+#include <metal_stdlib>
+```
+
+The compiler writes the code after everything else is checked. So the program can read it when it runs, but nothing can while compiling.
+
+In these functions, whole numbers wrap around, dividing one by 0 gives 0, and an index past the end of a list becomes the last one. A graphics card has no way to stop a program. What doesn't work there is a mistake in the code: `f64`, `@panic`, functions from C, and for now also pointers, slices, `switch`, enums and unions.
 
 ## Conversions
 

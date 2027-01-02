@@ -45,6 +45,12 @@ pub const known_function = fn(gpa: Allocator, source: *const typed.Function, usi
     return lower(gpa, source, .function, usize_type, next_id);
 };
 
+// For the graphics card, which has no way to stop a program. So there are no checks here:
+// whole numbers wrap, and what makes the output has to keep each index inside its list.
+pub const for_shader = fn(gpa: Allocator, source: *const typed.Function, usize_type: Type, next_id: *u32) Result(ir.Function) {
+    return lower(gpa, source, .shader, usize_type, next_id);
+};
+
 // A function that returns the value of `node`.
 pub const expression = fn(gpa: Allocator, node: *typed.Node, usize_type: Type, next_id: *u32) Result(ir.Function) {
     const source = try(.ok) gpa.create(typed.Function);
@@ -52,12 +58,12 @@ pub const expression = fn(gpa: Allocator, node: *typed.Node, usize_type: Type, n
     return lower(gpa, source, .expression, usize_type, next_id);
 };
 
-// What the steps are for: the program, which can have steps for whole vectors, or running
-// something while compiling.
+// What the steps are for: the program, which can have steps for whole vectors, a shader,
+// or running something while compiling.
 const Purpose = enum {
-    program, vectors, function, expression,
+    program, vectors, shader, function, expression,
 
-    const is_program = fn(self: Purpose) bool { return self == .program || self == .vectors; };
+    const is_program = fn(self: Purpose) bool { return self == .program || self == .vectors || self == .shader; };
 };
 
 const lower = fn(gpa: Allocator, function: *const typed.Function, purpose: Purpose, usize_type: Type, next_id: *u32) Result(ir.Function) {
@@ -191,6 +197,12 @@ const Lowering = struct {
 
     // Whether this is done for each item on its own.
     const is_split = fn(self: *const Lowering, kind: Kind, vector: *const Type.Array) bool {
+        if self.purpose == .shader {
+            return switch kind {
+                .math(_) | .compare(_) | .not(_) | .bit_not(_) | .negate(_) | .sqrt(_) | .cast(_) => vector.len < 2 || vector.len > 4,
+                _ => false,
+            };
+        }
         const is_wide = if const .int(int) = vector.child { int.bits == 128 } else { false };
         const has_step = self.purpose == .vectors && !is_wide && is_whole(vector.len);
         return switch kind {
@@ -469,7 +481,7 @@ const Lowering = struct {
     };
 
     const check_index = fn(self: *Lowering, base: Ref, t: Type, index: Ref, span: ast.Span) Result(void) {
-        if self.has_ended || t == .many_pointer { return .ok; }
+        if self.has_ended || t == .many_pointer || self.purpose == .shader { return .ok; }
         if const .some(array) = t.items() {
             // The checker has already looked at this one.
             if const .some(.int(number)) = self.known(index) { if number.compare(.of(array.len)) == .less { return .ok; } }
@@ -571,7 +583,9 @@ const Lowering = struct {
     };
 
     const math = fn(self: *Lowering, op: ir.Step.Math, left: Ref, right: Ref, t: Type, span: ast.Span) Result(Ref) {
-        return self.emit(.math(.{ .op = op, .left = left, .right = right }), t, span);
+        const wraps = self.purpose == .shader && t.one() == .int;
+        const used: ir.Step.Math = if !wraps { op } else { switch op { .add => .add_wrap, .sub => .sub_wrap, .mul => .mul_wrap, _ => op } };
+        return self.emit(.math(.{ .op = used, .left = left, .right = right }), t, span);
     };
 
     // Whether a flat pattern matches what `tested` returned.
@@ -1150,7 +1164,7 @@ const Lowering = struct {
             if range.end == .none { try(.ok) self.check_open_range(start, count, range.start.span); }
         }
 
-        const counter = try(.ok) self.new_var("", self.usize_type, span);
+        const counter = try(.ok) self.new_var(if self.purpose == .shader { "i" } else { "" }, self.usize_type, span);
         try(.ok) self.store(counter, try(.ok) self.size(0), span);
         const step = try(.ok) self.open(.loop(Lowering.nothing), span);
         try(.ok) self.targets.put(self.gpa, id, .{ .step = step, .first_defer = self.defers.items.len });
@@ -1188,6 +1202,7 @@ const Lowering = struct {
     // Stops the program if there are fewer than `count` numbers from `start` on.
     const check_open_range = fn(self: *Lowering, start: Ref, count: Ref, span: ast.Span) Result(void) {
         if self.has_ended { return .ok; }
+        if self.purpose == .shader { return .ok; }
         const t = self.type_of(start);
         const .int(int) = t else { @panic("a range has whole numbers"); };
         const has_size = bit_count(t) >= bit_count(self.usize_type) && !int.is_signed;
@@ -1210,16 +1225,38 @@ const Lowering = struct {
     // How many numbers there are from `start` up to `end`.
     const range_length = fn(self: *Lowering, start: Ref, end: Ref, t: Type, span: ast.Span) Result(Ref) {
         try(.ok) self.panic_if(try(.ok) self.compare(.greater, start, end, span), "this range ends before it starts", span);
+        if self.purpose == .shader {
+            if const .some(.int(from)) = self.known(start) {
+                if const .some(.int(to)) = self.known(end) {
+                    const .some(count) = to.sub(from) else { return self.size(0); };
+                    return self.constant(self.usize_type, .int(if count.is_negative { .zero } else { count }));
+                }
+            }
+        }
         const own = unsigned(bit_count(t));
         // Of numbers with a sign, this can be too large for their type.
         const first = try(.ok) self.emit(.bit_cast(start), own, span);
         const distance = try(.ok) self.math(.sub_wrap, try(.ok) self.emit(.bit_cast(end), own, span), first, own, span);
+        if self.purpose == .shader { return self.shader_length(start, end, distance, span); }
         const .int(index) = self.usize_type else { @panic("a size is a whole number"); };
         if bit_count(t) > index.bits {
             const most = try(.ok) self.constant(own, .int(index.max()));
             try(.ok) self.panic_if(try(.ok) self.compare(.greater, distance, most, span), "this range is too long", span);
         }
         return self.resize(distance, self.usize_type, span);
+    };
+
+    // For a shader, a range that ends before it starts has no numbers.
+    const shader_length = fn(self: *Lowering, start: Ref, end: Ref, distance: Ref, span: ast.Span) Result(Ref) {
+        const most = try(.ok) self.resize(distance, self.usize_type, span);
+        if self.has_ended { return .ok(most); }
+        const length = try(.ok) self.new_var("", self.usize_type, span);
+        try(.ok) self.store(length, try(.ok) self.size(0), span);
+        var branches = try(.ok) self.begin_if(try(.ok) self.compare(.less, start, end, span), span);
+        try(.ok) self.store(length, most, span);
+        try(.ok) self.begin_else(&branches, span);
+        self.end_if(branches);
+        return self.emit(.load(length), self.usize_type, span);
     };
 
     // The same for `start..=last`. It has none if `last` is right before `start`, as in
@@ -1255,6 +1292,7 @@ const Lowering = struct {
     };
 
     const panic_if = fn(self: *Lowering, condition: Ref, text: []const u8, span: ast.Span) Result(void) {
+        if self.purpose == .shader { return .ok; }
         var branches = try(.ok) self.begin_if(condition, span);
         const array = try(.ok) self.gpa.create(Type.Array);
         array.* = .{ .len = text.len, .child = Type.byte };

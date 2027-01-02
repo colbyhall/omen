@@ -1,0 +1,55 @@
+// What only turns out to be wrong once the code for the graphics card is written.
+const std = @import("std");
+const math = std.math;
+const shader = std.shader;
+const Vec4 = math.Vec4;
+const Corner = struct { position: Vec4, number: u32 };
+
+const place = fn(corner: Corner) shader.Placed(u32) { return .{ .position = corner.position, .out = corner.number }; };
+const with = fn(comptime shade: any) type { return shader.Program(.{ .vertex = place, .fragment = shade }); };
+const gray = fn(x: f32) Vec4 { return .{ x, x, x, 1 }; };
+
+var brightness: f32 = 1;
+const c_abs = extern("abs") fn(x: i32) i32;
+const Kind = enum { dark, light };
+
+const uses_variable = fn(n: u32) Vec4 { _ = n; return gray(brightness); };
+const stops = fn(n: u32) Vec4 {
+    if n > 5 { @panic("too much"); }
+    return gray(1);
+};
+const calls_c = fn(n: u32) Vec4 { return gray(@cast(f32, c_abs(@cast(i32, n)))); };
+const has_f64 = fn(n: u32) Vec4 { return gray(@cast(f32, @cast(f64, n) / 3)); };
+const has_u128 = fn(n: u32) Vec4 { return gray(@cast(f32, @cast(u128, n) * n)); };
+const has_enum = fn(n: u32) Vec4 {
+    const kind: Kind = if n == 0 { .dark } else { .light };
+    return gray(if kind == .dark { 0 } else { 1 });
+};
+const has_switch = fn(n: u32) Vec4 { return gray(switch n { 0 => 1, _ => 0 }); };
+const has_pointer = fn(n: u32) Vec4 {
+    var x: f32 = 1;
+    double(&x);
+    return gray(x + @cast(f32, n));
+};
+const double = fn(x: *f32) void { x.* *= 2; };
+const has_slice = fn(n: u32) Vec4 {
+    const list: [3]f32 = .{ 1, 2, 3 };
+    var sum: f32 = 0;
+    for x in list { sum += x; }
+    return gray(sum + @cast(f32, n));
+};
+const repeats = fn(n: u32) Vec4 { return gray(down(@cast(f32, n))); };
+const down = fn(x: f32) f32 { return if x < 1 { 0 } else { down(x - 1) }; };
+
+const long_place = fn(corner: struct { position: Vec4, size: f64 }) shader.Placed(u32) { _ = corner.size; return .{ .position = corner.position, .out = 1 }; };
+const ok = fn(n: u32) Vec4 { return gray(@cast(f32, n)); };
+const between = fn(corner: Corner) shader.Placed(bool) { return .{ .position = corner.position, .out = corner.number > 1 }; };
+const from_bool = fn(b: bool) Vec4 { return gray(if b { 1 } else { 0 }); };
+
+const main = fn() void {
+    comptime for shade in .{ uses_variable, stops, calls_c, has_f64, has_u128, has_enum, has_switch, has_pointer, has_slice, repeats } {
+        std.debug.print("{s}", .{with(shade).code(.metal)});
+    }
+    std.debug.print("{s}", .{shader.Program(.{ .vertex = long_place, .fragment = ok }).code(.metal)});
+    std.debug.print("{s}", .{shader.Program(.{ .vertex = between, .fragment = from_bool }).code(.metal)});
+};

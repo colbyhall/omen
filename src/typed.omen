@@ -415,6 +415,8 @@ pub const Program = struct {
     wide: ?Wide,
     // `usize` on the target.
     usize_type: Type,
+    // For `omen metal`.
+    shaders: []const Shader,
     // What the checker thinks about the size of types, for the output to confirm.
     layouts: []const Layout,
     // The first id that nothing has yet.
@@ -423,6 +425,9 @@ pub const Program = struct {
 
 // What runs one of the tests, in std/testing.omen.
 pub const Testing = struct { chosen: *Function, finish: *Function };
+
+// The code for the graphics card, which is also the value of a global.
+pub const Shader = struct { name: []const u8, code: []const u8 };
 
 pub const Test = struct { name: []const u8, function: *Function };
 

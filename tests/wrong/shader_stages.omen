@@ -1,0 +1,25 @@
+// Two functions that don't make a shader together.
+const std = @import("std");
+const math = std.math;
+const shader = std.shader;
+const Vec2 = math.Vec2;
+const Vec4 = math.Vec4;
+
+const place = fn(corner: Vec4) shader.Placed(Vec2) { return .{ .position = corner, .out = corner.xy }; };
+const place_twice = fn(corner: Vec4, more: Vec2) shader.Placed(Vec2) { return .{ .position = corner, .out = more }; };
+const no_place = fn(corner: Vec4) Vec4 { return corner; };
+const shade = fn(at: Vec2) Vec4 { return .{ at.x, at.y, 0, 1 }; };
+const shade_wide = fn(at: Vec4) Vec4 { return at; };
+const no_color = fn(at: Vec2) Vec2 { return at; };
+
+const a = shader.Program(.{ .vertex = place, .fragment = shade_wide });
+const b = shader.Program(.{ .vertex = no_place, .fragment = shade });
+const c = shader.Program(.{ .vertex = place, .fragment = no_color });
+const d = shader.Program(.{ .vertex = place_twice, .fragment = shade });
+const e = shader.Program(.{ .vertex = 5, .fragment = shade });
+// Nothing can look at the code while compiling.
+const length = shader.Program(.{ .vertex = place, .fragment = shade }).code(.metal).len;
+const code = comptime shader.Program(.{ .vertex = place, .fragment = shade }).code(.metal);
+const other = @shaderCode("glsl", place, shade);
+
+const main = fn() void {};

@@ -16,6 +16,7 @@ pub const process = if has_system {
 } else {
     @compileError("the web has no other programs, so 'std.process' doesn't work there")
 };
+pub const shader = @import("shader.omen");
 pub const string = @import("string.omen");
 pub const testing = @import("testing.omen");
 

@@ -1,0 +1,185 @@
+// What a shader can calculate. Each `k` tries something else, so that a program can draw one
+// pixel for each of them and compare it with what `value` returns without a graphics card.
+const std = @import("std");
+const math = std.math;
+const shader = std.shader;
+const Vec2 = math.Vec2;
+const Vec3 = math.Vec3;
+const Vec4 = math.Vec4;
+const IVec3 = @Vector(3, i32);
+
+pub const Corner = struct { position: Vec2, which: f32 };
+
+// A whole number as two decimal ones, which hold it exactly.
+const halves = fn(x: u32) Vec2 { return .{ @cast(f32, x & 0xffff), @cast(f32, x >> 16) }; };
+const bits = fn(x: i32) Vec2 { return halves(@bitCast(u32, x)); };
+const one = fn(x: f32) Vec4 { return .{ x, 0, 0, 0 }; };
+const two = fn(a: Vec2, b: Vec2) Vec4 { return math.join(a, b); };
+const long = fn(x: u64) Vec4 { return two(halves(@truncate(u32, x)), halves(@truncate(u32, x >> 32))); };
+
+const Inner = struct { at: Vec3, count: i32 };
+const Outer = struct { first: Inner, list: [3]Vec2, flag: bool, second: Inner };
+const Flags = packed struct(u32) { low: u8, is_on: bool, is_off: bool, a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, high: i16 };
+const table: [5]f32 = .{ 1.5, -2, 3.25, 1e10, 0.1 };
+const points: [3]Vec3 = .{ .{ 1, 2, 3 }, .{ 4, 5, 6 }, .{ 7, 8, 9 } };
+
+// The first pair with this product, found with a jump out of two loops.
+const pair = fn(wanted: i32) Vec2 {
+    var found: Vec2 = .{ -1, -1 };
+    outer: for a in @cast(i32, 2)..20 {
+        for b in @cast(i32, 2)..20 {
+            if a * b == wanted {
+                found = .{ @cast(f32, a), @cast(f32, b) };
+                break :outer;
+            }
+            if a * b > wanted { continue :outer; }
+        }
+    }
+    return found;
+};
+
+const early = fn(x: f32) f32 {
+    if x < 1 { return 10; }
+    var i: i32 = 0;
+    while i < 10 {
+        defer i += 2;
+        if i == 4 && x > 2 { return @cast(f32, i) + x; }
+        if i == 2 { continue; }
+    }
+    return if x > 1.5 { 20 } else if x > 1.25 { 30 } else { 40 };
+};
+
+const gcd = fn(first: u32, second: u32) u32 {
+    var a = first;
+    var b = second;
+    while b != 0 {
+        const rest = a % b;
+        a = b;
+        b = rest;
+    }
+    return a;
+};
+
+const labeled = fn(n: u32) f32 {
+    const size: f32 = size: {
+        if n % 2 == 0 { break :size 1; }
+        for i in 0..5 { if i * i == n { break :size 2; } }
+        3
+    };
+    return size;
+};
+
+// `n` is never known while compiling, so neither is what comes from it.
+pub const value = fn(which: u32) Vec4 {
+    const n = which + 1;
+    const x = @cast(f32, n) / 7;
+    const i = @cast(i32, n) - 20;
+    const v: Vec3 = .{ x, x - 2, 1 / x };
+    const w: IVec3 = .{ i, -i, i * 3 + 1 };
+    const k = which % 32;
+    if which >= 32 {
+        // What these do with numbers that aren't round.
+        const list: [8]f32 = .{ x, -x, x * 3, 1, 2, 3, 4, 5 };
+        const point = points[which % 3];
+        const number = math.select(w > 0, w, -w);
+        if k == 0 { return math.join(math.cross(v, point), math.dot(v, point)); }
+        if k == 1 { return math.join(math.min(v, point), 1.0); }
+        if k == 2 { return .{ list[which % 8], table[which % 5], point.z, 0 }; }
+        if k == 3 { return two(bits(number[0]), bits(number.z)); }
+        if k == 4 { return two(pair(35), pair(37)); }
+        if k == 5 { return .{ early(0.5), early(1.1), early(1.3), early(1.75) }; }
+        if k == 6 { return .{ early(3), labeled(4), labeled(9), labeled(7) }; }
+        if k == 7 { return two(halves(gcd(n * 12, n * 18)), halves(gcd(17, n))); }
+        if k == 8 {
+            const wide: @Vector(5, f32) = .{ x, 2, 3, 4, x };
+            const more = wide * wide + 1;
+            return .{ math.sum(more), more[which % 5], @cast(f32, more.len), 0 };
+        }
+        if k == 9 {
+            const single: @Vector(1, f32) = .{x};
+            return one((single + single)[0]);
+        }
+        if k == 10 {
+            const all: Outer = .{ .first = .{ .at = v, .count = i }, .list = .{ v.xy, v.yz, v.zx }, .flag = i > 0, .second = .{ .at = point, .count = 3 } };
+            var copy = all;
+            copy.second.at[which % 3] = 9;
+            copy.list[1].y += 1;
+            const last = copy.second;
+            return .{ last.at.x + last.at.y * 10, copy.list[1].y, @cast(f32, copy.first.count), if copy.flag { 1 } else { 2 } };
+        }
+        if k == 11 {
+            var flags: Flags = .{ .low = @truncate(u8, n), .is_on = n % 2 == 1, .is_off = false, .a = true, .b = false, .c = true, .d = false, .e = true, .f = false, .high = -5 };
+            flags.high += 3;
+            return two(halves(@bitCast(u32, flags)), .{ @cast(f32, flags.low), if flags.is_on { 1 } else { 0 } });
+        }
+        if k == 12 { return math.Mat4.translation(.{ 1, x, 3 }).apply(math.join(v, 1.0)); }
+        if k == 13 {
+            const mask = (v > point) | (v < 0.0);
+            return .{ if mask[0] { 1 } else { 0 }, if mask[1] { 1 } else { 0 }, if mask[2] { 1 } else { 0 }, if math.all(!mask) { 1 } else { 0 } };
+        }
+        if k == 14 { return .{ 1e-30, 3.4e38, -0.0, 16777216 }; }
+        if k == 15 {
+            var total: u32 = 0;
+            for a, b in 3..=9, 0.. { total += @cast(u32, a) * @cast(u32, b); }
+            for a in 0..n % 7 { total += @cast(u32, a) + 1; }
+            return two(halves(total), .{ 0, 0 });
+        }
+        if k == 16 {
+            // Names that mean something in Metal.
+            const float3: f32 = x;
+            var constant: f32 = 1;
+            const device = struct { const thread = fn(half: f32, uint: f32) f32 { return half - uint; }; };
+            constant += device.thread(float3, 2);
+            return one(constant);
+        }
+        if k == 17 { return math.join(@cast(Vec3, w), x % 0.3); }
+        if k == 18 { return two(bits(@cast(i32, -x * 10)), halves(@cast(u32, x * 100))); }
+        return one(0);
+    }
+    if k == 0 { return two(bits(i * 1000), bits(-i)); }
+    if k == 1 { return two(bits(i / 3), bits(i % 3)); }
+    if k == 2 { return two(halves(n / 3), halves(n % 5)); }
+    if k == 3 { return two(bits(i >> 2), bits(i << 5)); }
+    if k == 4 { return two(halves(n *% 0x9e3779b9), halves(n -% 100)); }
+    if k == 5 { return two(bits(i *% 0x7654321), bits(0x7fffffff +% i)); }
+    if k == 6 { return two(halves(n ^ 0xff00ff), halves(~n & 0xfff | 3)); }
+    if k == 7 {
+        const small: u8 = @cast(u8, n * 30);
+        return two(halves(small +% 200), halves(@cast(u32, small *% 7) + (small >> 3)));
+    }
+    if k == 8 {
+        const small: i8 = @cast(i8, i);
+        return two(bits(small -% 120), bits(~small));
+    }
+    if k == 9 {
+        const middle: u16 = @cast(u16, n * 6000);
+        return two(halves(middle *% middle), halves(middle +| 60000));
+    }
+    if k == 10 { return long(@cast(u64, n) * 0x123456789); }
+    if k == 11 { return long(@bitCast(u64, @cast(i64, -@cast(i32, n)) * 0x123456789 / 7)); }
+    if k == 12 { return long(@cast(u64, n) * 0x123456789abcdef % 1000000007 << 20); }
+    if k == 13 { return two(bits((w / 2).x), bits((w % IVec3.{ 2, 3, 4 }).z)); }
+    if k == 14 { return two(bits((w << 3).y), bits((w >> 1).x)); }
+    if k == 15 { return two(bits((w *% 0x7654321).z), bits((-w).x)); }
+    if k == 16 { return two(halves(0 -| n), halves(4294967290 +| n)); }
+    if k == 17 { return two(bits(2147483640 +| i * -100), bits(-2147483640 -| i * 100)); }
+    if k == 18 { return two(halves(@bitCast(u32, x)), halves(@bitCast(u32, -x))); }
+    if k == 19 { return one(@bitCast(f32, 0x3f800000 + n)); }
+    if k == 20 { return two(halves(if (i < 0) == (n > 3) { n } else { 7 }), halves(if (i > 0) != (x > 1) { 1 } else { 2 })); }
+    if k == 21 {
+        const bytes: @Vector(4, u8) = .{ 250, 3, 100, @cast(u8, n) };
+        const more = bytes +% 10;
+        return @cast(Vec4, more * @Vector(4, u8).{ 2, 2, 1, 1 });
+    }
+    if k == 22 { return .{ x + 1, x - 1, x * 3, -x }; }
+    if k == 23 { return .{ x / 3, 1 / 3.0, @sqrt(x), 0 }; }
+    if k == 24 { return math.join(v * 2.0 - point_of(n), 0.0); }
+    return one(1);
+};
+
+const point_of = fn(n: u32) Vec3 { return if n > 100 { points[0] } else { points[n % 3] }; };
+
+const place = fn(corner: Corner) shader.Placed(u32) {
+    return .{ .position = math.join(corner.position, Vec2.{ 0, 1 }), .out = @cast(u32, corner.which) };
+};
+pub const cases = shader.Program(.{ .vertex = place, .fragment = value });

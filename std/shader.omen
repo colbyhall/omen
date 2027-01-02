@@ -1,0 +1,99 @@
+//! Programs for the graphics card, written as functions.
+//!
+//! A vertex shader runs for each corner of a triangle and says where that is on the
+//! screen. A fragment shader runs for each pixel inside and returns its color. They are
+//! ordinary functions, so they can call others, and a test can call them.
+
+const math = @import("math.omen");
+
+/// Which corner a vertex shader runs for. It is a parameter of it, next to the vertex or
+/// instead of one.
+pub const VertexInfo = struct {
+    /// The number of the corner, from 0.
+    vertex: u32,
+    /// Which copy this is part of, if the same triangles are drawn several times.
+    instance: u32,
+};
+
+/// What a vertex shader returns. `Placed(void)` only has the position, for a fragment shader
+/// that takes nothing.
+pub const Placed = fn(comptime Out: type) type {
+    if Out == void { return struct { position: math.Vec4 }; }
+    return struct {
+        /// `x` goes from -1 at the left to 1 at the right, and `y` from -1 at the bottom to
+        /// 1 at the top. `z` is how far away it is, from 0 to 1. All of them are divided by
+        /// `w`, which is 1 if nothing should look smaller when it is far away.
+        position: math.Vec4,
+        /// What the fragment shader takes. Between the corners, decimal numbers are
+        /// blended. Whole numbers are those of the first corner.
+        out: Out,
+    };
+};
+
+/// What the code of a shader is for.
+pub const Target = enum {
+    /// The Metal Shading Language, for Apple's systems. The functions in the code are
+    /// called `vertex_main` and `fragment_main`.
+    metal,
+};
+
+/// A vertex shader and a fragment shader that belong together, as in
+/// `shader.Program(.{ .vertex = place, .fragment = shade })`. This checks that the second
+/// one takes what the first one gives.
+///
+/// The vertex shader can take a vertex, a `VertexInfo` or both. A vertex is a number, a
+/// vector, or a struct with these.
+pub const Program = fn(comptime stages: any) type {
+    const .function(vertex) = info_of(stages.vertex) else { @compileError("the vertex shader has to be a function"); };
+    const .function(fragment) = info_of(stages.fragment) else { @compileError("the fragment shader has to be a function"); };
+    if fragment.params.len > 1 { @compileError("a fragment shader takes one value, from the vertex shader"); }
+    const In = if fragment.params.len == 0 { void } else { fragment.params[0] };
+    if vertex.return_type != Placed(In) {
+        @compileError("the vertex shader returns " ++ @typeName(vertex.return_type) ++ ", but for this fragment shader it has to be " ++ @typeName(Placed(In)));
+    }
+    if fragment.return_type != math.Vec4 { @compileError("a fragment shader returns a color, as a 'Vec4', not " ++ @typeName(fragment.return_type)); }
+
+    // Here, so that a mistake in it is found even if nothing uses `Vertex`.
+    const Corner = vertex_of(vertex.params);
+    return struct {
+        /// What the vertex shader takes for each corner. It is `void` if it takes none.
+        pub const Vertex = Corner;
+
+        /// The code of both functions, which the graphics card gets from the program. It
+        /// isn't known yet while compiling.
+        pub const code = fn(comptime target: Target) []const u8 { return @shaderCode(@tagName(target), stages.vertex, stages.fragment); };
+    };
+};
+
+// The result is the type of `@typeInfo`, whatever it is given.
+const info_of = fn(comptime f: any) @TypeOf(@typeInfo(void)) { return @typeInfo(@TypeOf(f)); };
+
+const vertex_of = fn(comptime params: []const type) type {
+    var found: type = void;
+    comptime for T in params {
+        if T == VertexInfo { continue; }
+        if found != void { @compileError("a vertex shader takes only one vertex, so put " ++ @typeName(T) ++ " in the same struct"); }
+        found = T;
+    }
+    return found;
+};
+
+// ---- Examples ----
+
+test Program {
+    const Point = struct { position: math.Vec2, color: math.Vec3 };
+    const shaders = struct {
+        const place = fn(corner: Point) Placed(math.Vec3) {
+            return .{ .position = math.join(corner.position, math.Vec2.{ 0, 1 }), .out = corner.color };
+        };
+
+        const shade = fn(color: math.Vec3) math.Vec4 { return math.join(color, 1.0); };
+    };
+    const triangle = Program(.{ .vertex = shaders.place, .fragment = shaders.shade });
+    @expect(triangle.Vertex == Point);
+    // The graphics card gets this text.
+    @expect(triangle.code(.metal).len > 0);
+    // Without one, they are functions like any other.
+    const placed = shaders.place(.{ .position = .{ 0.5, 1 }, .color = .{ 1, 0, 0 } });
+    @expectEqual(placed.position, .{ 0.5, 1, 0, 1 });
+}

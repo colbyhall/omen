@@ -16,6 +16,7 @@ const parser = @import("parser.omen");
 const typed = @import("typed.omen");
 const interpreter = @import("interpreter.omen");
 const ir = @import("ir.omen");
+const shader = @import("shader.omen");
 const verify = @import("verify.omen");
 const conversions = @import("checker/conversions.omen");
 const data = @import("checker/data.omen");
@@ -24,6 +25,7 @@ const functions = @import("checker/functions.omen");
 const make = @import("checker/make.omen");
 const operators = @import("checker/operators.omen");
 const patterns = @import("checker/patterns.omen");
+const shaders = @import("checker/shaders.omen");
 const statements = @import("checker/statements.omen");
 const testing = @import("checker/testing.omen");
 const types = @import("checker/types.omen");
@@ -277,6 +279,8 @@ pub const Checker = struct {
     // The file that each of those is in.
     test_files: ArrayList(*const File) = .empty,
     globals: ArrayList(*typed.Global) = .empty,
+    // What `@shaderCode` asked for.
+    shaders: ArrayList(shader.Request) = .empty,
     declarations: ArrayList(*Declaration) = .empty,
     containers: ArrayList(*ContainerSource) = .empty,
     // Only for types that have one: options and types of literals don't.
@@ -388,6 +392,8 @@ pub const Checker = struct {
     pub const make_tuple = make.make_tuple;
     pub const name_made = make.name_made;
     pub const type_info_of = make.type_info_of;
+
+    pub const check_shader = shaders.check_shader;
 
     pub const hold = testing.hold;
     pub const check_expect = testing.check_expect;
@@ -723,7 +729,8 @@ pub const Checker = struct {
             .none
         };
         const file_type = try(.ok) self.new_file(file);
-        const needs_main = runner == .none || self.files.for_editor && self.has_main(file_type);
+        if self.files.for_shaders { _ = try(.ok) worked(shaders.ask_for_all(self, file_type)); }
+        const needs_main = runner == .none && !self.files.for_shaders || self.files.for_editor && self.has_main(file_type);
         const wrapped: ?*typed.Function = if needs_main && !self.files.is_bare {
             switch self.wrap_main(file_type) {
                 .ok(function) => function,
@@ -803,6 +810,8 @@ pub const Checker = struct {
             self.context.trace = pending.trace;
             _ = try(.ok) worked(verify.function(self, function, &used));
         }
+        var written: ArrayList(typed.Shader) = .empty;
+        for request in self.shaders.items { _ = try(.ok) worked(shaders.write(self, request, &written)); }
         if self.diagnostics.items.len > 0 { return .err(.failed); }
         return .ok(.{
             .globals = self.globals.items,
@@ -815,6 +824,7 @@ pub const Checker = struct {
             .panics = panics,
             .wide = wide,
             .usize_type = self.usize_type,
+            .shaders = written.items,
             .layouts = self.layouts.items,
             .next_id = self.next_id,
         });
@@ -920,7 +930,7 @@ pub const Checker = struct {
         return self.new_file(file);
     };
 
-    const resolve = fn(self: *Checker, declaration: *Declaration, used_at: Span) Checked(void) {
+    pub const resolve = fn(self: *Checker, declaration: *Declaration, used_at: Span) Checked(void) {
         switch declaration.state {
             .done => return .ok,
             // Already reported.

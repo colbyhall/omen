@@ -51,6 +51,8 @@ const Test = struct {
     stderr: Text = .exactly(""),
     // Whether stdout is C, which only has to be fine for the C compiler.
     prints_c: bool = false,
+    // Whether Apple's compiler should accept stdout too, if it is installed.
+    prints_metal: bool = false,
     // What it writes, and the file that should be the same.
     written: []const Written = &.{},
 };
@@ -155,6 +157,20 @@ const add_all = fn(self: *Tests) Result(void) {
 
     // Programs without the standard library, which are only compiled.
     for path in try(.ok) self.files("tests/bare") { try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "c", path, "--bare" }), .prints_c = true }); }
+
+    // Shaders. They are only compared as text, and nothing draws with them.
+    for path in try(.ok) self.files("tests/metal") {
+        const wanted = try(.ok) std.fmt.alloc(gpa, "{s}.metal", .{path[0..path.len - ".omen".len]});
+        try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "metal", path }), .stdout = .saved(wanted), .prints_metal = true });
+    }
+    try(.ok) self.add(.{ .arguments = &.{ "metal", "examples/triangle/shaders.omen" }, .stdout = .contains(&.{"vertex_main("}), .prints_metal = true });
+    try(.ok) self.add(.{ .arguments = &.{ "test", "examples/triangle/shaders.omen" }, .stdout = .exactly("1 passed\n") });
+    try(.ok) self.add(.{ .arguments = &.{ "c", "examples/triangle/main.omen" }, .prints_c = true });
+    try(.ok) self.add(.{
+        .arguments = &.{ "metal", "examples/hello.omen" },
+        .exit_code = 1,
+        .stderr = .contains(&.{"this file has no shaders, which are made with 'std.shader.Program'"}),
+    });
 
     // The steps of a program. The command also looks for mistakes in them.
     try(.ok) self.add(.{ .arguments = &.{ "ir", "tests/ir/steps.omen" }, .stdout = .saved("tests/ir/steps.txt") });
@@ -362,6 +378,11 @@ const has_node = fn(gpa: Allocator) bool {
     return output.ended == .exited;
 };
 
+const can_run = fn(gpa: Allocator, arguments: []const []const u8) bool {
+    const .ok(output) = process.capture(gpa, arguments, .{}) else { return false; };
+    return if const .exited(0) = output.ended { true } else { false };
+};
+
 // Whether LLVM's linker is installed, which makes programs without a C compiler.
 const has_linker = fn() bool {
     const linkers = switch builtin.os {
@@ -412,6 +433,7 @@ const main = fn() Result(void) {
     }
     if const .err(problem) = std.fs.info(compiler) { fail("can't find {s}: {any}; run ./bootstrap.sh first\n", .{ compiler, problem }); }
     if self.is_release && !self.is_inside { self.uses_llvm = true; }
+    self.has_metal = builtin.os == .macos && can_run(gpa, &.{ "xcrun", "metal", "--version" });
     try(.ok) add_all(&self);
     try(.ok) self.choose();
 
@@ -457,6 +479,7 @@ const Tests = struct {
     programs: ArrayList([]const u8) = .empty,
     failed: usize = 0,
     saved_count: usize = 0,
+    has_metal: bool = false,
     // Whether the test that is checked now has failed.
     has_failed: bool = false,
 
@@ -572,6 +595,7 @@ const Tests = struct {
         } else {
             try(.ok) self.compare(one, "stdout", output.stdout, one.stdout, ended_well);
         }
+        if one.prints_metal && ended_well && self.has_metal { try(.ok) self.check_metal(one, output.stdout); }
         try(.ok) self.compare(one, "stderr", output.stderr, one.stderr, ended_well);
         for file in one.written {
             if const .ok(text) = std.fs.read(self.gpa, file.path) {
@@ -646,6 +670,24 @@ const Tests = struct {
         if const .exited(0) = output.ended { return .ok; }
         try(.ok) self.report(one, "the C compiler doesn't accept its C:", .{});
         print_indented(output.stderr);
+        return .ok;
+    };
+
+    // The same for shaders, each of which is a file of its own.
+    const check_metal = fn(self: *Tests, one: Test, code: []const u8) Result(void) {
+        const path = "omen-out/all-check.metal";
+        var parts = string.split(code, "#include <metal_stdlib>");
+        _ = parts.next();
+        while const .some(part) = parts.next() {
+            const whole = try(.ok) std.fmt.alloc(self.gpa, "#include <metal_stdlib>{s}", .{part});
+            if const .err(problem) = std.fs.write(path, whole) { fail("can't write {s}: {any}\n", .{ path, problem }); }
+            const .ok(output) = process.capture(self.gpa, &.{ "xcrun", "metal", "-Wall", "-Wextra", "-c", path, "-o", "/dev/null" }, .{}) else .err(problem) {
+                fail("can't run 'xcrun metal': {any}\n", .{problem});
+            };
+            if const .exited(0) = output.ended { if output.stderr.len == 0 { continue; } }
+            try(.ok) self.report(one, "Apple's compiler doesn't accept its Metal:", .{});
+            print_indented(output.stderr);
+        }
         return .ok;
     };
 };

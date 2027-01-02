@@ -1306,6 +1306,27 @@ The standard library so far:
   `std.c.text(pointer)` is the text up to the zero. A string that is written out
   can end with its own: `"rb\0".ptr`.
 - `std.mem` also has `eql` and `copy`.
+- `std.shader` is for functions that run on a graphics card. They are ordinary functions,
+  which a test can call too. Only Metal for now, and only what a colored triangle needs:
+  numbers, vectors, structs, arrays, `if`, loops and calls.
+
+  ```zig
+  const place = fn(corner: Corner) shader.Placed(Vec3) {
+      return .{ .position = math.join(corner.position, Vec2.{ 0, 1 }), .out = corner.color };
+  };
+  const shade = fn(color: Vec3) Vec4 { return math.join(color, 1.0); };
+  const triangle = shader.Program(.{ .vertex = place, .fragment = shade });
+
+  const code = triangle.code(.metal);
+  ```
+
+  - `code` is text in the program. It is written after everything is checked, so
+    nothing can read it while compiling.
+  - There are no notes on fields. What a parameter is for comes from its type, such as
+    `shader.VertexInfo`.
+  - A shader can't stop. Whole numbers wrap, dividing by 0 gives 0, and an index stays
+    inside its list.
+  - `std.math.sin` and `cos` are those of the graphics card, since ours need `f64`.
 
 Not in the compiler yet: `*name` in a labeled `switch`, unions without `(enum)` and
 `comptime var`.

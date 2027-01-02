@@ -1,0 +1,80 @@
+// `@shaderCode(target, vertex, fragment)`, which is behind `std.shader.Program`.
+
+const std = @import("std");
+const ast = @import("../ast.omen");
+const checker_ = @import("../checker.omen");
+const msl = @import("../msl.omen");
+const shader = @import("../shader.omen");
+const typed = @import("../typed.omen");
+const mem = std.mem;
+const Checked = checker_.Checked;
+const Checker = checker_.Checker;
+const Node = typed.Node;
+const Span = ast.Span;
+
+pub const check_shader = fn(self: *Checker, span: Span, target: []const u8, vertex: *const ast.Expr, fragment: *const ast.Expr) Checked(*Node) {
+    if !mem.eql(u8, target, "metal") { return .err(self.fail(span, "there are no shaders for '{s}', only for 'metal'", .{target})); }
+    // The code is written at the end, so until then it is like a variable: nothing that
+    // runs while compiling can read it.
+    const text = try(.ok) self.string_type();
+    const code = try(.ok) self.create(typed.Global.{ .id = self.new_id(), .name = "shader code", .type = text, .value = .undefined_ });
+    try(.ok) self.globals.append(self.gpa, code);
+    try(.ok) self.shaders.append(self.gpa, .{
+        .target = .metal,
+        .vertex = try(.ok) known_function(self, vertex),
+        .fragment = try(.ok) known_function(self, fragment),
+        .code = code,
+        .span = span,
+        .trace = self.context.trace,
+    });
+    return self.node(span, text, .global(code));
+};
+
+const known_function = fn(self: *Checker, source: *const ast.Expr) Checked(*typed.Function) {
+    const node = try(.ok) self.check_expr(source, .none);
+    if const .constant(.function(function)) = node.kind {
+        if node.type == .generic_function { return .err(self.fail(source.span, "a shader can't be generic, since nothing calls it in the program", .{})); }
+        if function.extern_name == .none { return .ok(function); }
+    }
+    return .err(self.fail(source.span, "this has to be a function that is known while compiling", .{}));
+};
+
+// For `omen metal`: asks for the code of every `std.shader.Program` that has a name in the
+// file.
+pub const ask_for_all = fn(self: *Checker, file_type: typed.Type) Checked(void) {
+    const .container(file) = file_type else { @panic("a file is a struct"); };
+    const .some(source) = self.sources.get(file) else { @panic("a file has a scope"); };
+    const count = self.declarations.items.len;
+    for i in 0..count {
+        const declaration = self.declarations.items[i];
+        if declaration.scope != source.scope || !try(.ok) checker_.worked(self.resolve(declaration, declaration.source.span)) { continue; }
+        const .type(.container(container)) = declaration.value else { continue; };
+        const .some(made) = self.sources.get(container) else { continue; };
+        const names = &made.scope.names;
+        const is_program = mem.eql(u8, made.scope.find_file().path, "<std>/shader.omen") && names.contains("Vertex") && names.contains("code");
+        if !is_program { continue; }
+
+        const span = declaration.source.span;
+        const member = try(.ok) self.namespace_member(span, .container(container), "code");
+        const target = try(.ok) self.create(ast.Expr.{ .span = span, .kind = .variant("metal") });
+        const call = try(.ok) self.call_function(span, member, .none, &.{target});
+        const .call(code) = call.kind else { @panic("it has to be called when the program runs"); };
+        const first = self.shaders.items.len;
+        try(.ok) self.need_body(code.function, span);
+        // Another name for the same one adds nothing.
+        for *request in self.shaders.items[first..] { request.name = declaration.name; }
+    }
+    if self.shaders.items.len == 0 && self.diagnostics.items.len == 0 {
+        return .err(self.fail(.{ .start = 0, .end = 0 }, "this file has no shaders, which are made with 'std.shader.Program'", .{}));
+    }
+    return .ok;
+};
+
+// Once everything has been checked.
+pub const write = fn(self: *Checker, request: shader.Request, written: *std.ArrayList(typed.Shader)) Checked(void) {
+    const ready = try(.ok) shader.prepare(self, request);
+    const text = switch request.target { .metal => try(.ok) msl.generate(self.gpa, ready) };
+    request.code.value = try(.ok) self.string(text);
+    try(.ok) written.append(self.gpa, .{ .name = request.name, .code = text });
+    return .ok;
+};

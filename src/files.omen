@@ -45,6 +45,7 @@ pub const std_files: [_]StdFile = .{
     .{ .path = std_folder ++ "/os.omen", .source = @embedFile("../std/os.omen"), .needs = .system },
     .{ .path = std_folder ++ "/panic.omen", .source = @embedFile("../std/panic.omen") },
     .{ .path = std_folder ++ "/process.omen", .source = @embedFile("../std/process.omen"), .needs = .system },
+    .{ .path = std_folder ++ "/shader.omen", .source = @embedFile("../std/shader.omen") },
     .{ .path = std_folder ++ "/start.omen", .source = @embedFile("../std/start.omen") },
     .{ .path = std_folder ++ "/string.omen", .source = @embedFile("../std/string.omen") },
     .{ .path = std_folder ++ "/testing.omen", .source = @embedFile("../std/testing.omen") },
@@ -99,6 +100,8 @@ pub const Files = struct {
     // Whether this only looks for mistakes, for someone who is writing the first file. It
     // is checked as well as it can be, whether it is a program or part of one.
     for_editor: bool = false,
+    // Whether this only needs the shaders in the first file, which then needs no `main`.
+    for_shaders: bool = false,
     // Only this one of the tests, and what it needs.
     example: ?Example = .none,
     // Leaves out what std adds to every program: a failed check only stops the

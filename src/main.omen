@@ -40,6 +40,7 @@ const usage =
     "  c       print the generated C\n"
     "  ir      print the small steps that a program is turned into\n"
     "  llvm    print what LLVM gets, with its program 'llvm-dis'\n"
+    "  metal   print the code of the shaders in the file, as Apple's graphics cards get it\n"
     "  parse   print the syntax tree\n"
     "  tokens  print the tokens\n"
     "  lsp     tell an editor about mistakes while you type; the editor starts this\n"
@@ -73,6 +74,7 @@ const Command = enum {
     c,
     ir,
     llvm,
+    metal,
     parse,
     tokens,
     lsp,
@@ -81,7 +83,7 @@ const Command = enum {
     const needs_host = fn(self: Command) bool {
         return switch self {
             .run | .@"test" | .build => true,
-            .docs | .c | .ir | .llvm | .parse | .tokens | .lsp => false,
+            .docs | .c | .ir | .llvm | .metal | .parse | .tokens | .lsp => false,
         };
     };
 
@@ -129,7 +131,7 @@ pub const main = fn() Result(void) {
     // The editor says which files.
     const takes_file = command != .lsp;
     if takes_file && args.len < 3 { fail_usage(); }
-    var files: Files = .{ .gpa = gpa, .for_tests = command == .@"test" };
+    var files: Files = .{ .gpa = gpa, .for_tests = command == .@"test", .for_shaders = command == .metal };
     const typed_path = if takes_file { args[2] } else { "" };
     if std.string.starts_with(typed_path, "-") { stop(2, "the file goes before '{s}'\n", .{typed_path}); }
     var others: std.ArrayList([]const u8) = .empty;
@@ -184,6 +186,7 @@ pub const main = fn() Result(void) {
     const output: Output = switch command {
         .ir => .ir,
         .llvm => .llvm,
+        .metal => .metal,
         // With LLVM inside, nothing else has to be installed.
         .run | .@"test" | .build => if const .some(this) = wanted { this } else if link.inside != .none { .llvm } else { .c },
         .docs | .c | .parse | .tokens | .lsp => .c,
@@ -228,7 +231,7 @@ pub const main = fn() Result(void) {
         return .ok;
     }
 
-    var job: Compiling = .{ .files = &files, .output = if files.target.is_web() && output != .ir { .wasm } else { output } };
+    var job: Compiling = .{ .files = &files, .output = if files.target.is_web() && output != .ir && output != .metal { .wasm } else { output } };
     deep.run(Compiling.start, &job);
     try(.ok) job.ended;
     for mistake in job.mistakes { try(.ok) print_diagnostic(gpa, &files, mistake); }
@@ -239,7 +242,7 @@ pub const main = fn() Result(void) {
         std.io.print("{s}", .{try(.ok) build.llvm_text(gpa, place, job.code)});
         return .ok;
     }
-    if command.only_prints() {
+    if command.only_prints() || command == .metal {
         std.io.print("{s}", .{job.code});
         return .ok;
     }
@@ -326,7 +329,7 @@ const Finding = struct {
 };
 
 // What to make from a program.
-const Output = enum { ir, c, llvm, wasm };
+const Output = enum { ir, c, llvm, wasm, metal };
 
 const Compiling = struct {
     files: *Files,
@@ -351,6 +354,7 @@ const Compiling = struct {
         switch checker.check(gpa, self.files) {
             .ok(program) => {
                 self.code = switch self.output {
+                    .metal => try(.ok) shaders(gpa, program.shaders),
                     .ir => try(.ok) self.steps(program),
                     .c => try(.ok) c.generate(gpa, try(.ok) lower.program(gpa, program, false), self.files),
                     .llvm => try(.ok) llvm.generate(gpa, try(.ok) lower.program(gpa, program, true), self.files),
@@ -379,6 +383,16 @@ const Compiling = struct {
         if wrong.len > 0 { std.process.exit(1); }
         return ir_text.program(gpa, lowered, self.files);
     };
+};
+
+// With the names, if there are several.
+const shaders = fn(gpa: mem.Allocator, all: []const typed.Shader) Result([]const u8) {
+    if all.len == 1 { return .ok(all[0].code); }
+    var text: std.ArrayList(u8) = .empty;
+    for one, i in all, 0.. {
+        try(.ok) text.append_slice(gpa, try(.ok) std.fmt.alloc(gpa, "{s}// ---- {s} ----\n\n{s}", .{ if i > 0 { "\n" } else { "" }, one.name, one.code }));
+    }
+    return .ok(text.items);
 };
 
 const target_for = fn(gpa: mem.Allocator, command: Command, name: []const u8) Result(Target) {

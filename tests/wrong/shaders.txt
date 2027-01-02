@@ -1,0 +1,66 @@
+tests/wrong/shaders.omen:16:60: error: 'brightness' is a variable of the program, so a shader can't use it
+    const uses_variable = fn(n: u32) Vec4 { _ = n; return gray(brightness); };
+                                                               ^^^^^^^^^^
+tests/wrong/shaders.omen:51:34: note: needed here
+            std.debug.print("{s}", .{with(shade).code(.metal)});
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:18:16: error: a shader has no way to stop, so '@panic' doesn't work in it
+        if n > 5 { @panic("too much"); }
+                   ^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:51:34: note: needed here
+            std.debug.print("{s}", .{with(shade).code(.metal)});
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:21:58: error: 'abs' is from outside, so a shader can't call it
+    const calls_c = fn(n: u32) Vec4 { return gray(@cast(f32, c_abs(@cast(i32, n)))); };
+                                                             ^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:51:34: note: needed here
+            std.debug.print("{s}", .{with(shade).code(.metal)});
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:22:58: error: a shader can't use f64, only f32
+    const has_f64 = fn(n: u32) Vec4 { return gray(@cast(f32, @cast(f64, n) / 3)); };
+                                                             ^^^^^^^^^^^^^
+tests/wrong/shaders.omen:51:34: note: needed here
+            std.debug.print("{s}", .{with(shade).code(.metal)});
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:23:59: error: a shader can't use u128, since its whole numbers have at most 64 bits
+    const has_u128 = fn(n: u32) Vec4 { return gray(@cast(f32, @cast(u128, n) * n)); };
+                                                              ^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:51:34: note: needed here
+            std.debug.print("{s}", .{with(shade).code(.metal)});
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:25:24: error: Kind doesn't work in a shader yet
+        const kind: Kind = if n == 0 { .dark } else { .light };
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:51:34: note: needed here
+            std.debug.print("{s}", .{with(shade).code(.metal)});
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:28:50: error: 'switch' doesn't work in a shader yet
+    const has_switch = fn(n: u32) Vec4 { return gray(switch n { 0 => 1, _ => 0 }); };
+                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:51:34: note: needed here
+            std.debug.print("{s}", .{with(shade).code(.metal)});
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:34:33: error: pointers don't work in a shader yet
+    const double = fn(x: *f32) void { x.* *= 2; };
+                                    ^^^^^^^^^^^^^
+tests/wrong/shaders.omen:51:34: note: needed here
+            std.debug.print("{s}", .{with(shade).code(.metal)});
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:38:14: error: slices don't work in a shader yet
+        for x in list { sum += x; }
+                 ^^^^
+tests/wrong/shaders.omen:51:34: note: needed here
+            std.debug.print("{s}", .{with(shade).code(.metal)});
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:42:60: error: this ends up calling 'down' again, which doesn't work in a shader
+    const down = fn(x: f32) f32 { return if x < 1 { 0 } else { down(x - 1) }; };
+                                                               ^^^^^^^^^^^
+tests/wrong/shaders.omen:51:34: note: needed here
+            std.debug.print("{s}", .{with(shade).code(.metal)});
+                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:53:30: error: a vertex is made of numbers with 32 bits and vectors of 2 to 4 of them, so it can't have f64
+        std.debug.print("{s}", .{shader.Program(.{ .vertex = long_place, .fragment = ok }).code(.metal)});
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shaders.omen:54:30: error: what goes from the vertex shader to the fragment shader is made of numbers with 32 bits and vectors of 2 to 4 of them, so it can't have bool
+        std.debug.print("{s}", .{shader.Program(.{ .vertex = between, .fragment = from_bool }).code(.metal)});
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

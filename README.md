@@ -99,6 +99,7 @@ Then use it:
 | `omen c file.omen` | prints the generated C |
 | `omen ir file.omen` | prints the small steps that the program is turned into |
 | `omen llvm file.omen` | prints what LLVM gets, as text |
+| `omen metal file.omen` | prints the code of the shaders in the file, for Apple's graphics cards |
 | `omen lsp` | tells an editor about mistakes while you type |
 
 `run`, `test` and `build` can make a program in two ways:
@@ -154,6 +155,13 @@ There is also a Breakout game, which needs SDL 3. With Homebrew on an Apple sili
 
 ```sh
 ./omen-out/omen run examples/breakout/main.omen -L/opt/homebrew/lib -lSDL3
+```
+
+And a triangle on the graphics card, whose shaders are written in Omen. It only works on a
+Mac for now:
+
+```sh
+./omen-out/omen run examples/triangle/main.omen -L/opt/homebrew/lib -lSDL3
 ```
 
 ## Editors
