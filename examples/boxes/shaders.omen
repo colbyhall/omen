@@ -1,0 +1,50 @@
+// The part that runs on the graphics card: boxes with a picture on them, lit by the sun.
+
+const std = @import("std");
+const math = std.math;
+const shader = std.shader;
+const Vec2 = math.Vec2;
+const Vec3 = math.Vec3;
+const Vec4 = math.Vec4;
+
+// The program uses these two as well.
+pub const Vertex = struct { position: Vec3, normal: Vec3, uv: Vec2 };
+pub const Camera = struct { view: math.Mat4, ambient: f32, sun: Vec3 };
+
+// What the shaders can read. The type of a field says what kind of thing it is.
+const Scene = struct {
+    camera: *const Camera,
+    models: []const math.Mat4,
+    color: shader.Texture2D,
+};
+
+// Goes from one shader to the other. Between the corners of a triangle, it is blended.
+const Surface = struct { normal: Vec3, uv: Vec2 };
+
+// Runs for each corner of a triangle.
+const place = fn(vertex: Vertex, at: shader.VertexInfo, scene: Scene) shader.Placed(Surface) {
+    const model = scene.models[at.instance];
+    const position = model.apply(math.join(vertex.position, 1.0));
+    const normal = model.apply(math.join(vertex.normal, 0.0));
+    return .{
+        .position = scene.camera.view.apply(position),
+        .out = .{ .normal = normal.xyz, .uv = vertex.uv },
+    };
+};
+
+// Runs for each pixel, and returns its color.
+const shade = fn(surface: Surface, scene: Scene) Vec4 {
+    const toward_sun = math.dot(math.normalize(surface.normal), scene.camera.sun);
+    const light = if toward_sun > scene.camera.ambient { toward_sun } else { scene.camera.ambient };
+    const color = scene.color.sample(surface.uv);
+    return math.join(color.xyz * light, color.w);
+};
+
+pub const box = shader.Program(.{ .vertex = place, .fragment = shade });
+
+test "a corner in the middle stays there" {
+    const camera: Camera = .{ .view = math.Mat4.identity, .ambient = 0.1, .sun = .{ 0, 1, 0 } };
+    const scene: Scene = .{ .camera = &camera, .models = &.{math.Mat4.scaling(.{ 2, 2, 2, 1 })}, .color = undefined };
+    const placed = place(.{ .position = .{ 0, 1, 0 }, .normal = .{ 0, 1, 0 }, .uv = .{ 0, 0 } }, .{ .vertex = 0, .instance = 0 }, scene);
+    @expectEqual(placed.position, .{ 0, 2, 0, 1 });
+}

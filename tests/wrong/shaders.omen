@@ -26,17 +26,30 @@ const has_enum = fn(n: u32) Vec4 {
     return gray(if kind == .dark { 0 } else { 1 });
 };
 const has_switch = fn(n: u32) Vec4 { return gray(switch n { 0 => 1, _ => 0 }); };
-const has_pointer = fn(n: u32) Vec4 {
-    var x: f32 = 1;
-    double(&x);
-    return gray(x + @cast(f32, n));
+// Where a pointer leads has to be known.
+const chooses = fn(n: u32) Vec4 {
+    const a: f32 = 1;
+    const b: f32 = 2;
+    const either = if n > 2 { &a } else { &b };
+    return gray(either.*);
+};
+const changes = fn(n: u32) Vec4 {
+    const list: [3]f32 = .{ 1, 2, 3 };
+    var some: []const f32 = &list;
+    if n > 2 { some = some[1..]; }
+    return gray(some[0]);
+};
+const returns = fn(n: u32) Vec4 { return gray(pick(&.{ 1, 2, 3 }, n).*); };
+const pick = fn(list: []const f32, n: u32) *const f32 { return &list[n]; };
+const gives_item = fn(n: u32) Vec4 {
+    var v: Vec4 = .{ 1, 2, 3, @cast(f32, n) };
+    double(&v.x);
+    return v;
 };
 const double = fn(x: *f32) void { x.* *= 2; };
-const has_slice = fn(n: u32) Vec4 {
-    const list: [3]f32 = .{ 1, 2, 3 };
-    var sum: f32 = 0;
-    for x in list { sum += x; }
-    return gray(sum + @cast(f32, n));
+const compares = fn(n: u32) Vec4 {
+    const a: [2]f32 = .{ 1, 2 };
+    return gray(if &a[0] == &a[n] { 1 } else { 0 });
 };
 const repeats = fn(n: u32) Vec4 { return gray(down(@cast(f32, n))); };
 const down = fn(x: f32) f32 { return if x < 1 { 0 } else { down(x - 1) }; };
@@ -46,10 +59,39 @@ const ok = fn(n: u32) Vec4 { return gray(@cast(f32, n)); };
 const between = fn(corner: Corner) shader.Placed(bool) { return .{ .position = corner.position, .out = corner.number > 1 }; };
 const from_bool = fn(b: bool) Vec4 { return gray(if b { 1 } else { 0 }); };
 
+// What the program gives to a shader.
+const reads = fn(comptime Reads: type) type {
+    const own = struct {
+        const place_ = fn(corner: Corner, scene: Reads) shader.Placed(u32) { _ = scene; return place(corner); };
+        const shade = fn(n: u32, scene: Reads) Vec4 { _ = scene; return ok(n); };
+    };
+    return shader.Program(.{ .vertex = own.place_, .fragment = own.shade });
+};
+const Writes = struct { numbers: []const f32, more: []f32 };
+const Node = struct { value: f32, next: ?*const Node };
+const Tree = struct { root: *const Node };
+const Bools = struct { which: []const struct { all: @Vector(3, bool) } };
+const Kinds = struct { kind: *const Kind };
+const Plain = struct { time: f32, numbers: []const f32 };
+const Nested = struct { all: struct { numbers: []const f32 } };
+
+const Scene = struct { color: shader.Texture2D };
+// Nobody knows here how large a pixel is.
+const samples = fn(corner: Corner, scene: Scene) shader.Placed(u32) {
+    return .{ .position = scene.color.sample(corner.position.xy), .out = 1 };
+};
+const makes_texture = fn(n: u32) Vec4 {
+    const texture: shader.Texture2D = .{};
+    return texture.load(.{ n, n }, 0);
+};
+
 const main = fn() void {
-    comptime for shade in .{ uses_variable, stops, calls_c, has_f64, has_u128, has_enum, has_switch, has_pointer, has_slice, repeats } {
+    comptime for shade in .{ uses_variable, stops, calls_c, has_f64, has_u128, has_enum, has_switch, chooses, changes, returns, gives_item, compares, repeats } {
         std.debug.print("{s}", .{with(shade).code(.metal)});
     }
     std.debug.print("{s}", .{shader.Program(.{ .vertex = long_place, .fragment = ok }).code(.metal)});
     std.debug.print("{s}", .{shader.Program(.{ .vertex = between, .fragment = from_bool }).code(.metal)});
+    comptime for T in .{ Writes, Tree, Bools, Kinds } { std.debug.print("{s}", .{reads(T).code(.metal)}); }
+    std.debug.print("{s}", .{shader.Program(.{ .vertex = samples, .fragment = ok }).code(.metal)});
+    std.debug.print("{s}", .{with(makes_texture).code(.metal)});
 };

@@ -17,6 +17,22 @@ const b = shader.Program(.{ .vertex = no_place, .fragment = shade });
 const c = shader.Program(.{ .vertex = place, .fragment = no_color });
 const d = shader.Program(.{ .vertex = place_twice, .fragment = shade });
 const e = shader.Program(.{ .vertex = 5, .fragment = shade });
+
+// What they read from the program.
+const Scene = struct { time: *const f32 };
+const Other = struct { time: *const f32 };
+const place_in = fn(corner: Vec4, scene: Scene) shader.Placed(Vec2) { _ = scene; return .{ .position = corner, .out = corner.xy }; };
+const shade_in = fn(at: Vec2, scene: Scene) Vec4 { _ = scene; return shade(at); };
+const shade_other = fn(at: Vec2, scene: Other) Vec4 { _ = scene; return shade(at); };
+const shade_both = fn(at: Vec2, scene: Scene, more: Other) Vec4 { _ = scene; _ = more; return shade(at); };
+const shade_plain = fn(at: Vec2, scene: struct { time: f32, list: []const f32 }) Vec4 { _ = scene; return shade(at); };
+const shade_pointer = fn(at: Vec2, time: *const f32) Vec4 { _ = time; return shade(at); };
+const fits = shader.Program(.{ .vertex = place_in, .fragment = shade_in });
+const f = shader.Program(.{ .vertex = place_in, .fragment = shade_other });
+const g = shader.Program(.{ .vertex = place_in, .fragment = shade_both });
+const h = shader.Program(.{ .vertex = place, .fragment = shade_plain });
+const i = shader.Program(.{ .vertex = place, .fragment = shade_pointer });
+
 // Nothing can look at the code while compiling.
 const length = shader.Program(.{ .vertex = place, .fragment = shade }).code(.metal).len;
 const code = comptime shader.Program(.{ .vertex = place, .fragment = shade }).code(.metal);

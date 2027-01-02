@@ -391,7 +391,7 @@ pub const Size = struct { size: u64, alignment: u64 };
 // Neither C compilers nor the memory of a web page have types of this size.
 const too_big = fn(self: *const Checker) u64 { return if self.files.target.pointer_size() == 4 { 1 << 31 } else { 1 << 61 }; };
 
-const layout_of = fn(self: *Checker, span: Span, t: Type) Checked(Size) {
+pub const layout_of = fn(self: *Checker, span: Span, t: Type) Checked(Size) {
     const same = fn(size: u64) Checked(Size) { return .ok(.{ .size = size, .alignment = size }); };
     switch t {
         .int(int) => return same(int.bits / 8),

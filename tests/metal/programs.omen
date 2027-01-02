@@ -39,3 +39,22 @@ const cover = fn(info: shader.VertexInfo) shader.Placed(void) {
 };
 const white = fn() Vec4 { return color(.{ 1, 1, 1 }); };
 pub const everything = shader.Program(.{ .vertex = cover, .fragment = white });
+
+// Names that the code around the shaders uses too.
+const Names = struct {
+    @"in": *const Vec4,
+    out: []const Vec4,
+    placed: []const f32,
+    lengths: *const f32,
+    vertex_id: shader.Texture2D,
+    join: []const f32,
+    color: *const Vec4,
+    color_length: []const f32,
+};
+const paint = fn(from: Vec3, used: Names) Vec4 {
+    return used.@"in".* + used.out[1] * used.placed[0] + used.lengths.* + used.vertex_id.load(.{ 0, 0 }, 0) + used.join[2] + color(from) + used.color.* + used.color_length[0];
+};
+const put = fn(info: shader.VertexInfo, used: Names) shader.Placed(Vec3) {
+    return .{ .position = used.out[info.vertex] + used.@"in".*, .out = @splat(used.lengths.*) };
+};
+pub const names = shader.Program(.{ .vertex = put, .fragment = paint });

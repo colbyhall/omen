@@ -157,11 +157,13 @@ There is also a Breakout game, which needs SDL 3. With Homebrew on an Apple sili
 ./omen-out/omen run examples/breakout/main.omen -L/opt/homebrew/lib -lSDL3
 ```
 
-And a triangle on the graphics card, whose shaders are written in Omen. It only works on a
-Mac for now:
+And two programs that draw on the graphics card, with shaders that are written in Omen.
+`triangle` is the smallest one, and `boxes` has a camera, a list and a texture. They only
+work on a Mac for now:
 
 ```sh
 ./omen-out/omen run examples/triangle/main.omen -L/opt/homebrew/lib -lSDL3
+./omen-out/omen run examples/boxes/main.omen -L/opt/homebrew/lib -lSDL3
 ```
 
 ## Editors

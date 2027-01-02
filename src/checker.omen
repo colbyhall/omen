@@ -314,6 +314,7 @@ pub const Checker = struct {
     pub const resolve_fields = types.resolve_fields;
     const check_finite = types.check_finite;
     pub const used_layout = types.used_layout;
+    pub const layout_of = types.layout_of;
 
     pub const check_function = functions.check_function;
     pub const check_extern = functions.check_extern;

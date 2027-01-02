@@ -7,6 +7,7 @@ const ir = @import("ir.omen");
 const lower = @import("lower.omen");
 const typed = @import("typed.omen");
 const verify = @import("verify.omen");
+const mem = std.mem;
 const Checked = checker_.Checked;
 const Checker = checker_.Checker;
 const Function = typed.Function;
@@ -30,26 +31,103 @@ pub const Target = enum { metal };
 
 pub const Shader = struct {
     // Each one comes after those that it calls.
-    functions: []const ir.Function,
+    instances: []const Instance,
     // The functions that graphics cards already have.
     known: std.HashMap(*const Function, Known),
-    vertex: *const Function,
-    fragment: *const Function,
-    // What each parameter of the vertex shader gets.
-    inputs: []const Input,
+    vertex: Stage,
+    fragment: Stage,
     // The parts of a vertex, and what goes from one shader to the other.
     corner: []const Part,
     between: []const Part,
+    // What both can read from the program.
+    resources: []const Resource,
 };
 
-// The functions in `std.math` that calculate with f64, which graphics cards don't have.
-pub const Known = enum { sin, cos };
+pub const Stage = struct {
+    // Which of the instances it is.
+    instance: u32,
+    // What each of its parameters gets.
+    inputs: []const Input,
+};
+
+// A function for some kinds of pointers. Nothing in the source says what a pointer leads to,
+// but a graphics card has to know. So a function can be there several times.
+pub const Instance = struct {
+    function: ir.Function,
+    // What each step is, where the first ones are the parameters.
+    meanings: []const Meaning,
+    // The instance that each call goes to, by its step. Those in `known` aren't here.
+    calls: std.HashMap(u32, u32),
+
+    pub const of = fn(self: *const Instance, ref: ir.Ref) Meaning {
+        const .some(i) = ref.constant_index() else { return self.meanings[ref.number]; };
+        // `prepare` has looked at all others.
+        return switch self.function.constants[i].type {
+            .pointer(_) => .pointer(.{ .space = .known }),
+            .slice(_) => .list(.{ .space = .known, .shape = .part }),
+            _ => .plain,
+        };
+    };
+};
+
+// What a value is in a shader. Only plain ones are still values there. The others say where
+// something is, which is known for each of them before the shader runs.
+pub const Meaning = union(enum) {
+    plain,
+    pointer: Address,
+    // A slice. The address is that of its items.
+    list: Address,
+    // Together with how to look at it.
+    texture,
+    // The fields of a struct that has any of these. Nothing stores it as a whole.
+    fields: []const Meaning,
+};
+
+pub const Address = struct {
+    space: Space,
+    shape: Shape = .whole,
+
+    // Whether this can change while the shader runs.
+    pub const can_change = fn(self: Address) bool { return self.space == .local; };
+};
+
+pub const Space = enum {
+    // A part of the shader.
+    known,
+    // From the program: one value, or a list.
+    value, list,
+    // A variable of this function or of one that calls it.
+    local,
+};
+
+// Whether a value is stored on its own, or in a struct or an array. Metal doesn't store a
+// vector in the same way in both, and it has no address for an item of a vector.
+pub const Shape = enum { whole, part, item };
+
+// Something that the program gives to both shaders, from a field of a struct.
+pub const Resource = struct {
+    name: []const u8,
+    kind: Kind,
+    // Counted for each kind on its own, in the order of the fields.
+    slot: u32,
+    // What the pointer or the list leads to, and how many bytes the program uses for it.
+    type: Type,
+    size: u64 = 0,
+
+    pub const Kind = enum { value, list, texture };
+};
+
+// Functions that every graphics card has. `sin` and `cos` in `std.math` calculate with f64,
+// which graphics cards don't have. The others are those of `std.shader.Texture2D`.
+pub const Known = enum { sin, cos, sample, sample_level, load, size };
 
 pub const Input = enum {
-    // From the list of vertices.
-    corner,
+    // From the list of vertices, or what the vertex shader gives.
+    data,
     // A `std.shader.VertexInfo`.
     info,
+    // A struct with pointers, lists and textures.
+    resources,
 };
 
 // A number or a vector, maybe inside of structs. `path` says which field it is in each.
@@ -70,16 +148,11 @@ pub const prepare = fn(checker: *Checker, request: Request) Checked(Shader) {
     const .container(placed) = request.vertex.return_type else { return .err(checker.fail_outside_std(request.span, shape, .{})); };
     if placed.kind != .@"struct" || placed.fields.len == 0 || placed.fields.len > 2 { return .err(checker.fail_outside_std(request.span, shape, .{})); }
 
-    const inputs = try(.ok) checker.gpa.alloc(Input, request.vertex.params.len);
-    var corner: []const Part = &.{};
-    for *input, param, i in inputs, request.vertex.params, 0.. {
-        input.* = if param.type.eql(info_type) { .info } else { .corner };
-        for other in inputs[0..i] { if other == input.* { return .err(checker.fail_outside_std(request.span, "a vertex shader takes a vertex and a 'VertexInfo', each only once", .{})); } }
-        if input.* == .corner { corner = try(.ok) work.parts(param.type, "a vertex"); }
-    }
-    const takes = request.fragment.params;
+    const vertex_inputs = try(.ok) work.inputs(request.vertex, info_type, "a vertex shader takes a vertex, a 'VertexInfo' and a struct with what it can read, each only once");
+    const fragment_inputs = try(.ok) work.inputs(request.fragment, .void, "a fragment shader takes what the vertex shader gives and a struct with what it can read, each only once");
+    const corner = try(.ok) work.parts(data_of(request.vertex, vertex_inputs), "a vertex");
     const given: Type = if placed.fields.len == 2 { placed.fields[1].type } else { .void };
-    if if takes.len == 0 { given != .void } else { takes.len > 1 || !takes[0].type.eql(given) } {
+    if !data_of(request.fragment, fragment_inputs).eql(given) {
         return .err(checker.fail_outside_std(request.span, "the fragment shader has to take what the vertex shader gives, which is {s}", .{try(.ok) checker.text_of(given)}));
     }
     const wanted = request.fragment.return_type;
@@ -87,29 +160,50 @@ pub const prepare = fn(checker: *Checker, request: Request) Checked(Shader) {
     if !has_color { return .err(checker.fail_outside_std(request.span, "a fragment shader returns a color, as @Vector(4, f32), not {s}", .{try(.ok) checker.text_of(wanted)})); }
     const between = try(.ok) work.parts(given, "what goes from the vertex shader to the fragment shader");
 
-    try(.ok) work.visit(request.vertex);
-    try(.ok) work.visit(request.fragment);
-    if work.has_failed { return .err(.failed); }
-    return .ok(.{
-        .functions = work.functions.items,
-        .known = work.known,
-        .vertex = request.vertex,
-        .fragment = request.fragment,
-        .inputs = inputs,
-        .corner = corner,
-        .between = between,
-    });
+    // First the vertex shader, which can do less. So what both call is looked at for that one.
+    const vertex = try(.ok) work.start(request.vertex, vertex_inputs);
+    work.is_fragment = true;
+    const fragment = try(.ok) work.start(request.fragment, fragment_inputs);
+    if const .some(first) = vertex {
+        if const .some(second) = fragment {
+            if !work.has_failed {
+                return .ok(.{
+                    .instances = work.instances.items,
+                    .known = work.known,
+                    .vertex = .{ .instance = first, .inputs = vertex_inputs },
+                    .fragment = .{ .instance = second, .inputs = fragment_inputs },
+                    .corner = corner,
+                    .between = between,
+                    .resources = work.resources,
+                });
+            }
+        }
+    }
+    return .err(.failed);
 };
+
+// The type of what a shader gets for this corner or this pixel. `void` if it takes none.
+const data_of = fn(function: *const Function, inputs: []const Input) Type {
+    for input, param in inputs, function.params { if input == .data { return param.type; } }
+    return .void;
+};
+
+// An instance that is done, or that is being looked at. It has no number then, or if
+// something in it can't work.
+const Visit = struct { function: *const Function, params: []const Meaning, is_done: bool = false, number: ?u32 = .none };
 
 const Preparing = struct {
     checker: *Checker,
     // Where the code was asked for.
     span: Span,
     around: ?*const checker_.Trace,
-    functions: std.ArrayList(ir.Function) = .empty,
+    instances: std.ArrayList(Instance) = .empty,
+    visits: std.ArrayList(Visit) = .empty,
     known: std.HashMap(*const Function, Known) = .empty,
-    // Whether these are done, or what they call still is being looked at.
-    seen: std.HashMap(*const Function, bool) = .empty,
+    resources: []const Resource = &.{},
+    // Where `resources` are from.
+    resources_type: Type = .void,
+    is_fragment: bool = false,
     has_failed: bool = false,
 
     // ---- What goes in and out ----
@@ -144,91 +238,267 @@ const Preparing = struct {
         return .ok;
     };
 
+    const inputs = fn(self: *Preparing, function: *const Function, info: Type, comptime rule: []const u8) Checked([]const Input) {
+        const checker = self.checker;
+        const all = try(.ok) checker.gpa.alloc(Input, function.params.len);
+        for *input, param, i in all, function.params, 0.. {
+            input.* = if info != .void && param.type.eql(info) { .info } else if try(.ok) self.leads_elsewhere(param.type) { .resources } else { .data };
+            for other in all[0..i] { if other == input.* { return .err(checker.fail_outside_std(self.span, rule, .{})); } }
+            if input.* != .resources { continue; }
+            if self.resources_type == .void {
+                self.resources_type = param.type;
+                self.resources = try(.ok) self.find_resources(param.type);
+            } else if !self.resources_type.eql(param.type) {
+                const both = "both shaders have to read from the same struct, but one takes {s} and the other {s}";
+                return .err(checker.fail_outside_std(self.span, both, .{ try(.ok) checker.text_of(self.resources_type), try(.ok) checker.text_of(param.type) }));
+            }
+        }
+        return .ok(all);
+    };
+
+    const find_resources = fn(self: *Preparing, t: Type) Checked([]const Resource) {
+        const checker = self.checker;
+        const rule = "what a shader reads from the program is a struct whose fields are a '*const T', a '[]const T' or a 'shader.Texture2D'";
+        const .container(container) = t else { return .err(checker.fail_outside_std(self.span, rule ++ ", not {s}", .{try(.ok) checker.text_of(t)})); };
+        const all = try(.ok) checker.gpa.alloc(Resource, container.fields.len);
+        for field, *resource, i in container.fields, all, 0.. {
+            resource.* = .{ .name = field.name, .kind = .texture, .slot = 0, .type = .void };
+            switch field.type {
+                .pointer(p) | .slice(p) => {
+                    if !p.is_const { return .err(checker.fail_outside_std(self.span, "these shaders can only read, so '{s}' needs a 'const' in its type", .{field.name})); }
+                    try(.ok) self.check_shared(p.child, field.name);
+                    resource.kind = if field.type == .pointer { .value } else { .list };
+                    resource.type = p.child;
+                    resource.size = (try(.ok) checker.layout_of(self.span, p.child)).size;
+                },
+                _ => if !self.is_texture(field.type) {
+                    return .err(checker.fail_outside_std(self.span, rule ++ ", but '{s}' is {s}", .{ field.name, try(.ok) checker.text_of(field.type) }));
+                },
+            }
+            for earlier in all[0..i] { if earlier.kind == resource.kind { resource.slot += 1; } }
+        }
+        return .ok(all);
+    };
+
+    // Whether the program and a shader store this in the same way.
+    const check_shared = fn(self: *Preparing, t: Type, name: []const u8) Checked(void) {
+        const checker = self.checker;
+        const can_share = switch t {
+            .float(bits) => bits == 32,
+            .int(int) => int.bits <= 64,
+            .bool => true,
+            .array(array) => {
+                if array.len > 0 { return self.check_shared(array.child, name); }
+                false
+            },
+            // Graphics cards leave space after some vectors of `bool`.
+            .vector(vector) => {
+                if vector.child != .bool { return self.check_shared(vector.child, name); }
+                false
+            },
+            .container(container) => {
+                if const .some(int) = container.backing { return self.check_shared(.int(int), name); }
+                if container.kind == .@"struct" && !self.is_texture(t) {
+                    for field in container.fields { if field.type != .void { try(.ok) self.check_shared(field.type, name); } }
+                }
+                container.kind == .@"struct" && !self.is_texture(t) && container.fields.len > 0
+            },
+            _ => false,
+        };
+        if can_share { return .ok; }
+        return .err(checker.fail_outside_std(self.span, "a shader can't read {s} from the program yet, which is in '{s}'", .{ try(.ok) checker.text_of(t), name }));
+    };
+
+    const is_texture = fn(self: *const Preparing, t: Type) bool {
+        const .container(container) = t else { return false; };
+        const .some(source) = self.checker.sources.get(container) else { return false; };
+        return mem.eql(u8, container.name, "Texture2D") && mem.eql(u8, source.scope.find_file().path, shader_file);
+    };
+
+    // Whether a value of this type has a pointer, a list or a texture in it.
+    const leads_elsewhere = fn(self: *Preparing, t: Type) Checked(bool) {
+        switch t {
+            .pointer(_) | .slice(_) | .many_pointer(_) => return .ok(true),
+            .array(array) => return self.leads_elsewhere(array.child),
+            .container(container) => {
+                if self.is_texture(t) { return .ok(true); }
+                if container.kind == .@"enum" || container.backing != .none { return .ok(false); }
+                try(.ok) self.checker.resolve_fields(container, self.span);
+                for field in container.fields { if try(.ok) self.leads_elsewhere(field.type) { return .ok(true); } }
+                return .ok(false);
+            },
+            _ => return .ok(false),
+        }
+    };
+
     // ---- Functions ----
 
+    const start = fn(self: *Preparing, function: *const Function, given: []const Input) Checked(?u32) {
+        const gpa = self.checker.gpa;
+        const params = try(.ok) gpa.alloc(Meaning, given.len);
+        for *param, input in params, given {
+            param.* = .plain;
+            if input != .resources { continue; }
+            const fields = try(.ok) gpa.alloc(Meaning, self.resources.len);
+            for *field, resource in fields, self.resources {
+                field.* = switch resource.kind {
+                    .value => .pointer(.{ .space = .value, .shape = .part }),
+                    .list => .list(.{ .space = .list, .shape = .part }),
+                    .texture => .texture,
+                };
+            }
+            param.* = .fields(fields);
+        }
+        return .ok((try(.ok) self.visit(function, params)).number);
+    };
+
     // Adds a function after everything that it calls.
-    const visit = fn(self: *Preparing, function: *const Function) std.mem.Result(void) {
-        if self.seen.contains(function) { return .ok; }
+    const visit = fn(self: *Preparing, function: *const Function, params: []const Meaning) mem.Result(Visit) {
+        for known in self.visits.items { if known.function == function && is_same_list(known.params, params) { return .ok(known); } }
         const checker = self.checker;
-        try(.ok) self.seen.put(checker.gpa, function, false);
+        const index = self.visits.items.len;
+        try(.ok) self.visits.append(checker.gpa, .{ .function = function, .params = params });
         const saved = checker.context.trace;
         defer checker.context.trace = saved;
         const .some(pending) = checker.bodies.get(function) else { @panic("only functions with a body get here"); };
         checker.context.trace = if pending.trace == .none { self.around } else { pending.trace };
 
-        if !try(.ok) checker_.worked(self.add(function)) { self.has_failed = true; }
-        try(.ok) self.seen.put(checker.gpa, function, true);
-        return .ok;
+        if !try(.ok) checker_.worked(self.add(function, index)) { self.has_failed = true; }
+        self.visits.items[index].is_done = true;
+        return .ok(self.visits.items[index]);
     };
 
-    const add = fn(self: *Preparing, function: *const Function) Checked(void) {
+    const add = fn(self: *Preparing, function: *const Function, index: usize) Checked(void) {
         const checker = self.checker;
-        if const .some(known) = self.known_as(function) {
-            try(.ok) self.known.put(checker.gpa, function, known);
-            return .ok;
-        }
         var used: verify.Functions = .{ .gpa = checker.gpa };
         try(.ok) verify.function(checker, function, &used);
         const lowered = try(.ok) lower.for_shader(checker.gpa, function, checker.usize_type, &checker.next_id);
-        for step in lowered.steps { try(.ok) self.check_step(&lowered, step); }
+        if try(.ok) self.leads_elsewhere(function.return_type) {
+            const .some(body) = function.body else { @panic("it has one"); };
+            return .err(checker.fail(body.span, "'{s}' returns {s}, which doesn't work in a shader yet", .{ function.name, try(.ok) checker.text_of(function.return_type) }));
+        }
+        const meanings = try(.ok) checker.gpa.alloc(Meaning, lowered.steps.len);
+        const params = self.visits.items[index].params;
+        for *meaning, param in meanings[0..params.len], params { meaning.* = param; }
+        var instance: Instance = .{ .function = lowered, .meanings = meanings, .calls = .empty };
         for constant, span in lowered.constants, lowered.constant_spans { try(.ok) self.check_constant(constant, span); }
-        try(.ok) self.functions.append(checker.gpa, lowered);
+        for step, n in lowered.steps, 0.. { meanings[n] = if step.kind == .param { meanings[n] } else { try(.ok) self.look_at(&instance, @cast(u32, n)) }; }
+        try(.ok) self.instances.append(checker.gpa, instance);
+        self.visits.items[index].number = .some(@cast(u32, self.instances.items.len - 1));
         return .ok;
     };
 
     const known_as = fn(self: *const Preparing, function: *const Function) ?Known {
         const body = try(.some) function.body;
-        if !std.mem.eql(u8, self.checker.files.locate(body.span.start).file.path, "<std>/math.omen") { return .none; }
+        const path = self.checker.files.locate(body.span.start).file.path;
+        if mem.eql(u8, path, shader_file) {
+            comptime for known in .{ Known.sample, Known.sample_level, Known.load, Known.size } {
+                if mem.eql(u8, function.name, @tagName(known)) { return .some(known); }
+            }
+            return .none;
+        }
+        if !mem.eql(u8, path, "<std>/math.omen") { return .none; }
         if const .vector(vector) = function.return_type { if vector.len < 2 || vector.len > 4 { return .none; } }
-        if std.mem.eql(u8, function.name, "sin") { return .some(.sin); }
-        return if std.mem.eql(u8, function.name, "cos") { .some(.cos) } else { .none };
+        if mem.eql(u8, function.name, "sin") { return .some(.sin); }
+        return if mem.eql(u8, function.name, "cos") { .some(.cos) } else { .none };
     };
 
-    // ---- What a shader can't do ----
+    // ---- Steps ----
 
-    const check_step = fn(self: *Preparing, function: *const ir.Function, step: ir.Step) Checked(void) {
+    const look_at = fn(self: *Preparing, instance: *Instance, n: u32) Checked(Meaning) {
         const checker = self.checker;
+        const function = &instance.function;
+        const step = function.steps[n];
         const span = step.span;
         switch step.kind {
-            // Only what is there matters. The address itself is never a value in the shader.
-            .var_(_) | .field_at(_) | .item_at(_) => {
-                const .pointer(p) = step.type else { @panic("these are addresses"); };
-                return self.check_type(p.child, span);
+            .var_(_) => {
+                const child = pointee(step.type);
+                if try(.ok) self.leads_elsewhere(child) {
+                    return .err(checker.fail(span, "a shader can't choose a {s} while it runs, since it has to be known before where that leads", .{try(.ok) checker.text_of(child)}));
+                }
+                try(.ok) self.check_type(child, span);
+                return .ok(.pointer(.{ .space = .local }));
             },
+            .field_at(m) => {
+                const .pointer(base) = instance.of(m.base) else { @panic("expected an address"); };
+                return .ok(.pointer(.{ .space = base.space, .shape = .part }));
+            },
+            .item_at(i) => return .ok(.pointer(switch instance.of(i.base) {
+                .pointer(base) => .{ .space = base.space, .shape = if pointee(function.type_of(i.base)) == .vector { .item } else { .part } },
+                .list(items) => items,
+                _ => return .err(checker.fail(span, "a shader can't use {s}", .{try(.ok) checker.text_of(function.type_of(i.base))})),
+            })),
+            .slice(s) => {
+                const space = switch instance.of(s.base) {
+                    .pointer(base) | .list(base) => base.space,
+                    _ => return .err(checker.fail(span, "a shader can't use {s}", .{try(.ok) checker.text_of(function.type_of(s.base))})),
+                };
+                return .ok(.list(.{ .space = space, .shape = .part }));
+            },
+            .field(m) => if const .fields(fields) = instance.of(m.base) { return .ok(fields[m.index]); },
+            .make(list) => if try(.ok) self.leads_elsewhere(step.type) {
+                if step.type != .container { return .err(checker.fail(span, "{s} doesn't work in a shader yet", .{try(.ok) checker.text_of(step.type)})); }
+                const refs = function.list(list);
+                const fields = try(.ok) checker.gpa.alloc(Meaning, refs.len);
+                for *field, ref in fields, refs { field.* = if ref.is_none() { .plain } else { instance.of(ref) }; }
+                return .ok(.fields(fields));
+            },
+            .compare(c) => if instance.of(c.left) != .plain {
+                return .err(checker.fail(span, "a shader can't compare where two pointers lead", .{}));
+            },
+            .call(call) => return self.look_at_call(instance, n, call.function, function.list(call.args)),
+            .call_value(_) => return .err(checker.fail(span, "a shader can only call functions that are known while compiling", .{})),
             .panic(_) => return .err(checker.fail(span, "a shader has no way to stop, so '@panic' doesn't work in it", .{})),
             .unexpected => return .err(checker.fail(span, "a shader has no way to stop, so '@expect' doesn't work in it", .{})),
-            .call(call) => {
-                try(.ok) self.check_type(step.type, span);
-                const callee = call.function;
-                if const .some(name) = callee.extern_name { return .err(checker.fail(span, "'{s}' is from outside, so a shader can't call it", .{name})); }
-                if const .some(is_done) = self.seen.get(callee) {
-                    if !is_done { return .err(checker.fail(span, "this ends up calling '{s}' again, which doesn't work in a shader", .{function.source.name})); }
-                }
-                try(.ok) self.visit(callee);
-            },
-            .call_value(_) => return .err(checker.fail(span, "a shader can only call functions that are known while compiling", .{})),
-            .math(m) => {
-                if m.op == .mul_saturate { return .err(checker.fail(span, "'*|' doesn't work in a shader yet", .{})); }
-                return self.check_type(step.type, span);
-            },
+            .math(m) => if m.op == .mul_saturate { return .err(checker.fail(span, "'*|' doesn't work in a shader yet", .{})); },
             .switch_(_) => return .err(checker.fail(span, "'switch' doesn't work in a shader yet", .{})),
-            _ => return self.check_type(step.type, span),
+            _ => {},
         }
-        return .ok;
+        try(.ok) self.check_type(step.type, span);
+        return .ok(.plain);
+    };
+
+    const look_at_call = fn(self: *Preparing, instance: *Instance, n: u32, callee: *const Function, args: []const ir.Ref) Checked(Meaning) {
+        const checker = self.checker;
+        const span = instance.function.steps[n].span;
+        if const .some(name) = callee.extern_name { return .err(checker.fail(span, "'{s}' is from outside, so a shader can't call it", .{name})); }
+        const params = try(.ok) checker.gpa.alloc(Meaning, args.len);
+        for *param, arg in params, args {
+            param.* = instance.of(arg);
+            if const .pointer(address) = param.* { if address.shape == .item { return .err(checker.fail(span, "a shader can't give away the address of a vector's item", .{})); } }
+        }
+        if const .some(known) = self.known_as(callee) {
+            if known == .sample && !self.is_fragment {
+                return .err(checker.fail(span, "only a fragment shader knows how much of a texture is in one pixel, so use 'sample_level' here", .{}));
+            }
+            try(.ok) self.known.put(checker.gpa, callee, known);
+            return .ok(.plain);
+        }
+        const visited = try(.ok) self.visit(callee, params);
+        if !visited.is_done { return .err(checker.fail(span, "this ends up calling '{s}' again, which doesn't work in a shader", .{instance.function.source.name})); }
+        // What is wrong there has been said already.
+        const .some(number) = visited.number else { return .err(.failed); };
+        try(.ok) instance.calls.put(checker.gpa, n, number);
+        if instance.function.steps[n].type != .noreturn { try(.ok) self.check_type(instance.function.steps[n].type, span); }
+        return .ok(.plain);
     };
 
     const check_constant = fn(self: *Preparing, constant: typed.Constant, span: Span) Checked(void) {
+        const checker = self.checker;
         switch constant.value {
             .global(global) => {
-                return .err(self.checker.fail(span, "'{s}' is a variable of the program, so a shader can't use it", .{global.name}));
+                return .err(checker.fail(span, "'{s}' is a variable of the program, so a shader can't use it", .{global.name}));
             },
             // Something known that has an address, like a list that an item is taken from.
-            .pointer(_) => if const .pointer(p) = constant.type { return self.check_type(p.child, span); },
+            .pointer(_) | .slice(_) => if const .pointer(p) | .slice(p) = constant.type {
+                if !try(.ok) self.leads_elsewhere(p.child) { return self.check_type(p.child, span); }
+            },
             _ => {},
         }
         return self.check_type(constant.type, span);
     };
 
+    // For a value that is still one in the shader.
     const check_type = fn(self: *Preparing, t: Type, span: Span) Checked(void) {
         const checker = self.checker;
         switch t {
@@ -238,11 +508,13 @@ const Preparing = struct {
                 return .err(checker.fail(span, "a shader can't use {s}, since its whole numbers have at most 64 bits", .{try(.ok) checker.text_of(t)}));
             },
             .vector(array) | .array(array) => return self.check_type(array.child, span),
-            .pointer(_) | .many_pointer(_) => return .err(checker.fail(span, "pointers don't work in a shader yet", .{})),
-            .slice(_) => return .err(checker.fail(span, "slices don't work in a shader yet", .{})),
+            .pointer(_) | .many_pointer(_) | .slice(_) => {
+                return .err(checker.fail(span, "a shader can't use {s} like this yet", .{try(.ok) checker.text_of(t)}));
+            },
             .function(_) => return .err(checker.fail(span, "a shader can only call functions that are known while compiling", .{})),
             .container(container) => {
                 if const .some(int) = container.backing { return self.check_type(.int(int), span); }
+                if self.is_texture(t) { return .err(checker.fail(span, "a texture has to come from the program", .{})); }
                 if container.kind != .@"struct" {
                     return .err(checker.fail(span, "{s} doesn't work in a shader yet", .{try(.ok) checker.text_of(t)}));
                 }
@@ -251,5 +523,28 @@ const Preparing = struct {
             .comptime_int | .comptime_float | .type | .any | .generic_function => @panic("these only exist while compiling"),
         }
         return .ok;
+    };
+};
+
+const shader_file = "<std>/shader.omen";
+
+const pointee = fn(t: Type) Type {
+    const .pointer(p) = t else { @panic("expected an address"); };
+    return p.child;
+};
+
+const is_same_list = fn(a: []const Meaning, b: []const Meaning) bool {
+    if a.len != b.len { return false; }
+    for one, other in a, b { if !is_same(one, other) { return false; } }
+    return true;
+};
+
+const is_same = fn(a: Meaning, b: Meaning) bool {
+    return switch a {
+        .plain => b == .plain,
+        .texture => b == .texture,
+        .pointer(one) => if const .pointer(other) = b { one.space == other.space && one.shape == other.shape } else { false },
+        .list(one) => if const .list(other) = b { one.space == other.space } else { false },
+        .fields(fields) => if const .fields(others) = b { is_same_list(fields, others) } else { false },
     };
 };

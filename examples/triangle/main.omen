@@ -7,7 +7,7 @@
 //   ./omen-out/omen run examples/triangle/main.omen -L/opt/homebrew/lib -lSDL3 -- triangle.ppm
 
 const std = @import("std");
-const gpu = @import("gpu.omen");
+const gpu = @import("../shared/gpu.omen");
 const shaders = @import("shaders.omen");
 
 const corners: [3]shaders.Vertex = .{
@@ -20,30 +20,16 @@ const background: std.math.Vec4 = .{ 0.08, 0.08, 0.1, 1 };
 const main = fn() std.Result(void, gpu.Error) {
     const args = try(.ok) std.process.args(std.heap.default);
     const device = try(.ok) gpu.Device.open();
-    const buffer = try(.ok) device.buffer(shaders.Vertex, &corners);
+    const buffer = try(.ok) device.buffer(shaders.Vertex, &corners, .corners);
 
     if args.len > 1 {
         const pipeline = try(.ok) device.pipeline(shaders.triangle, gpu.picture_format);
-        const pixels = try(.ok) device.picture(shaders.triangle, pipeline, buffer, 640, 480, background);
-        return save(args[1], pixels, 640, 480);
+        const pixels = try(.ok) device.picture(shaders.triangle, 640, 480, .{ .pipeline = pipeline, .corners = buffer, .inputs = .{}, .background = background });
+        return gpu.save(args[1], pixels, 640, 480);
     }
 
-    const window = try(.ok) device.window("Triangle\0".ptr, 640, 480);
+    var window = try(.ok) device.window("Triangle\0".ptr, 640, 480);
     const pipeline = try(.ok) device.pipeline(shaders.triangle, window.format);
-    while !gpu.wants_to_quit() { try(.ok) window.draw(shaders.triangle, pipeline, buffer, background); }
-    return .ok;
-};
-
-// As a PPM file: a line of text, and then three bytes for each pixel.
-const save = fn(path: []const u8, pixels: []const [4]u8, width: usize, height: usize) std.Result(void, gpu.Error) {
-    const gpa = std.heap.default;
-    var bytes: std.ArrayList(u8) = .empty;
-    defer bytes.deinit(gpa);
-    try(.ok) bytes.append_slice(gpa, try(.ok) std.fmt.alloc(gpa, "P6 {d} {d} 255\n", .{ width, height }));
-    for pixel in pixels { try(.ok) bytes.append_slice(gpa, pixel[0..3]); }
-    if const .err(problem) = std.fs.write(path, bytes.items) {
-        std.debug.print("can't write {s}: {any}\n", .{ path, problem });
-        std.process.exit(1);
-    }
+    while !gpu.wants_to_quit() { try(.ok) window.draw(shaders.triangle, .{ .pipeline = pipeline, .corners = buffer, .inputs = .{}, .background = background }); }
     return .ok;
 };

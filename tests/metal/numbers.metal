@@ -378,14 +378,14 @@ static Matrix translation(float3 by) {
 
 static float4 apply(Matrix self, float4 v) {
     Matrix self_2 = self;
-    float4 result = self_2.columns[0] * float4(v[0]);
+    float4 result = float4(self_2.columns[0]) * float4(v[0]);
     ulong i = 0ul;
     while (true) {
         const ulong t16 = i;
         if (t16 < 3ul) {
             i = t16 + 1ul;
             const ulong t21 = 1ul + t16;
-            const float4 t28 = self_2.columns[metal::min(t21, 3ul)] * float4(v[metal::min(t21, 3ul)]);
+            const float4 t28 = float4(self_2.columns[metal::min(t21, 3ul)]) * float4(v[metal::min(t21, 3ul)]);
             result = result + t28;
             continue;
         }

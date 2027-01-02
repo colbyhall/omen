@@ -1,0 +1,109 @@
+// Three boxes on the graphics card, with SDL 3. This only works on macOS for now.
+//
+//   ./omen-out/omen run examples/boxes/main.omen -L/opt/homebrew/lib -lSDL3
+//
+// With the name of a file, it saves a picture there instead of opening a window:
+//
+//   ./omen-out/omen run examples/boxes/main.omen -L/opt/homebrew/lib -lSDL3 -- boxes.ppm
+
+const std = @import("std");
+const gpu = @import("../shared/gpu.omen");
+const shaders = @import("shaders.omen");
+const math = std.math;
+const Mat4 = math.Mat4;
+const Vec3 = math.Vec3;
+
+const width = 960;
+const height = 540;
+const background: math.Vec4 = .{ 0.09, 0.1, 0.13, 1 };
+
+const main = fn() std.Result(void, gpu.Error) {
+    const args = try(.ok) std.process.args(std.heap.default);
+    const device = try(.ok) gpu.Device.open();
+    const buffer = try(.ok) device.buffer(shaders.Vertex, &corners, .corners);
+    const models: [_]Mat4 = .{
+        turn(0.6),
+        Mat4.translation(.{ -2.6, 0, -1 }).mul(turn(-0.3)),
+        Mat4.translation(.{ 2.6, 0, -1 }).mul(turn(1.1)).mul(Mat4.scaling(.{ 0.7, 1.4, 0.7, 1 })),
+    };
+    const list = try(.ok) device.buffer(Mat4, &models, .list);
+    const picture = try(.ok) device.texture(8, 8, &checks);
+
+    if args.len > 1 {
+        const pixels = try(.ok) device.picture(shaders.box, width, height, .{
+            .pipeline = try(.ok) device.pipeline(shaders.box, gpu.picture_format),
+            .corners = buffer,
+            .copies = models.len,
+            .inputs = .{ .camera = camera(0), .models = list, .color = picture },
+            .background = background,
+        });
+        return gpu.save(args[1], pixels, width, height);
+    }
+
+    var window = try(.ok) device.window("Boxes\0".ptr, width, height);
+    const pipeline = try(.ok) device.pipeline(shaders.box, window.format);
+    while !gpu.wants_to_quit() {
+        try(.ok) window.draw(shaders.box, .{
+            .pipeline = pipeline,
+            .corners = buffer,
+            .copies = models.len,
+            .inputs = .{ .camera = camera(gpu.time() * 0.3), .models = list, .color = picture },
+            .background = background,
+        });
+    }
+    return .ok;
+};
+
+// `around` is how far it has gone around the boxes.
+const camera = fn(around: f32) shaders.Camera {
+    return .{
+        .view = perspective(0.9, 16.0 / 9.0, 0.1, 100).mul(Mat4.translation(.{ 0, -0.2, -6 })).mul(tilt(0.45)).mul(turn(around)),
+        .ambient = 0.15,
+        .sun = math.normalize(Vec3.{ 0.5, 1, 0.8 }),
+    };
+};
+
+// Orange and white, like a chess board.
+const checks: [64][4]u8 = comptime {
+    var pixels: [64][4]u8 = undefined;
+    for *pixel, i in pixels, 0.. { pixel.* = if (i + i / 8) % 2 == 0 { .{ 240, 130, 70, 255 } } else { .{ 250, 235, 210, 255 } }; }
+    pixels
+};
+
+// Two triangles for each side, all worked out by the compiler.
+const corners: [36]shaders.Vertex = comptime {
+    const sides: [_]Vec3 = .{ .{ 1, 0, 0 }, .{ -1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, -1, 0 }, .{ 0, 0, 1 }, .{ 0, 0, -1 } };
+    const order: [_]math.Vec2 = .{ .{ 0, 0 }, .{ 1, 0 }, .{ 1, 1 }, .{ 0, 0 }, .{ 1, 1 }, .{ 0, 1 } };
+    var all: [36]shaders.Vertex = undefined;
+    for normal, side in sides, 0.. {
+        const right = normal.yzx;
+        const up = math.cross(normal, right);
+        for uv, i in order, 0.. {
+            const at = uv * 2.0 - 1.0;
+            all[side * 6 + i] = .{ .position = normal + right * at.x + up * at.y, .normal = normal, .uv = uv };
+        }
+    }
+    all
+};
+
+// Turns around the y axis.
+const turn = fn(angle: f32) Mat4 {
+    const c = math.cos(angle);
+    const s = math.sin(angle);
+    return .{ .columns = .{ .{ c, 0, -s, 0 }, .{ 0, 1, 0, 0 }, .{ s, 0, c, 0 }, .{ 0, 0, 0, 1 } } };
+};
+
+// Turns around the x axis, toward the camera.
+const tilt = fn(angle: f32) Mat4 {
+    const c = math.cos(angle);
+    const s = math.sin(angle);
+    return .{ .columns = .{ .{ 1, 0, 0, 0 }, .{ 0, c, s, 0 }, .{ 0, -s, c, 0 }, .{ 0, 0, 0, 1 } } };
+};
+
+// What is twice as far away looks half as large. `angle` is how much the camera sees from
+// top to bottom.
+const perspective = fn(angle: f32, ratio: f32, near: f32, far: f32) Mat4 {
+    const size = math.cos(angle / 2) / math.sin(angle / 2);
+    const depth = far / (near - far);
+    return .{ .columns = .{ .{ size / ratio, 0, 0, 0 }, .{ 0, size, 0, 0 }, .{ 0, 0, depth, -1 }, .{ 0, 0, depth * near, 0 } } };
+};

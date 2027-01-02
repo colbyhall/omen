@@ -163,9 +163,12 @@ const add_all = fn(self: *Tests) Result(void) {
         const wanted = try(.ok) std.fmt.alloc(gpa, "{s}.metal", .{path[0..path.len - ".omen".len]});
         try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "metal", path }), .stdout = .saved(wanted), .prints_metal = true });
     }
-    try(.ok) self.add(.{ .arguments = &.{ "metal", "examples/triangle/shaders.omen" }, .stdout = .contains(&.{"vertex_main("}), .prints_metal = true });
-    try(.ok) self.add(.{ .arguments = &.{ "test", "examples/triangle/shaders.omen" }, .stdout = .exactly("1 passed\n") });
-    try(.ok) self.add(.{ .arguments = &.{ "c", "examples/triangle/main.omen" }, .prints_c = true });
+    for name in .{ "triangle", "boxes" } {
+        const shaders = try(.ok) std.fmt.alloc(gpa, "examples/{s}/shaders.omen", .{name});
+        try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "metal", shaders }), .stdout = .contains(&.{"vertex_main("}), .prints_metal = true });
+        try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "test", shaders }), .stdout = .exactly("1 passed\n") });
+        try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "c", try(.ok) std.fmt.alloc(gpa, "examples/{s}/main.omen", .{name}) }), .prints_c = true });
+    }
     try(.ok) self.add(.{
         .arguments = &.{ "metal", "examples/hello.omen" },
         .exit_code = 1,

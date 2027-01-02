@@ -740,7 +740,7 @@ const Lowering = struct {
                 const start = try(.ok) self.eval(s.start);
                 const end = if const .some(last) = s.end { try(.ok) self.eval(last) } else { try(.ok) self.emit(.len(base), self.usize_type, span) };
                 const len = if s.end == .none || s.base.type == .many_pointer { end } else { try(.ok) self.emit(.len(base), self.usize_type, span) };
-                try(.ok) self.add(.check_slice(.{ .start = start, .end = end, .len = len }), span);
+                if self.purpose != .shader { try(.ok) self.add(.check_slice(.{ .start = start, .end = end, .len = len }), span); }
                 return self.emit(.slice(.{ .base = base, .start = start, .end = end }), t, span);
             },
             .aggregate(elements) => return self.make(node, elements),

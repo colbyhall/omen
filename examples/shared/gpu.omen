@@ -1,0 +1,383 @@
+// The graphics part of SDL 3, as far as the examples need it. What SDL wants to know about a
+// vertex, and about what a shader reads, comes from their types.
+//
+// Nothing here gives memory back to the graphics card before the program ends.
+
+const std = @import("std");
+const shader = std.shader;
+const Vec4 = std.math.Vec4;
+
+pub const Error = union(enum) {
+    out_of_memory,
+    // What SDL says about it.
+    sdl: []const u8,
+};
+const Result = fn(comptime T: type) type { return std.Result(T, Error); };
+
+// ---- From SDL ----
+
+const SDL_Init = extern fn(flags: u32) bool;
+const SDL_GetError = extern fn() [*]const u8;
+const SDL_GetTicks = extern fn() u64;
+const SDL_PollEvent = extern fn(event: *RawEvent) bool;
+const SDL_CreateWindow = extern fn(title: [*]const u8, width: i32, height: i32, flags: u64) ?*void;
+const SDL_CreateGPUDevice = extern fn(formats: u32, debug: bool, name: ?[*]const u8) ?*void;
+const SDL_ClaimWindowForGPUDevice = extern fn(device: *void, window: *void) bool;
+const SDL_GetGPUSwapchainTextureFormat = extern fn(device: *void, window: *void) u32;
+const SDL_WaitAndAcquireGPUSwapchainTexture = extern fn(commands: *void, window: *void, texture: *?*void, width: ?*u32, height: ?*u32) bool;
+const SDL_CreateGPUShader = extern fn(device: *void, info: *const ShaderInfo) ?*void;
+const SDL_ReleaseGPUShader = extern fn(device: *void, shader: *void) void;
+const SDL_CreateGPUGraphicsPipeline = extern fn(device: *void, info: *const PipelineInfo) ?*void;
+const SDL_CreateGPUBuffer = extern fn(device: *void, info: *const BufferInfo) ?*void;
+const SDL_CreateGPUTransferBuffer = extern fn(device: *void, info: *const BufferInfo) ?*void;
+const SDL_CreateGPUTexture = extern fn(device: *void, info: *const TextureInfo) ?*void;
+const SDL_CreateGPUSampler = extern fn(device: *void, info: *const SamplerInfo) ?*void;
+const SDL_ReleaseGPUTexture = extern fn(device: *void, texture: *void) void;
+const SDL_MapGPUTransferBuffer = extern fn(device: *void, space: *void, cycle: bool) ?[*]u8;
+const SDL_UnmapGPUTransferBuffer = extern fn(device: *void, space: *void) void;
+const SDL_AcquireGPUCommandBuffer = extern fn(device: *void) ?*void;
+const SDL_SubmitGPUCommandBuffer = extern fn(commands: *void) bool;
+const SDL_WaitForGPUIdle = extern fn(device: *void) bool;
+const SDL_BeginGPUCopyPass = extern fn(commands: *void) *void;
+const SDL_EndGPUCopyPass = extern fn(pass: *void) void;
+const SDL_UploadToGPUBuffer = extern fn(pass: *void, from: *const Location, to: *const Region, cycle: bool) void;
+const SDL_UploadToGPUTexture = extern fn(pass: *void, from: *const TextureData, to: *const TextureRegion, cycle: bool) void;
+const SDL_DownloadFromGPUTexture = extern fn(pass: *void, from: *const TextureRegion, to: *const TextureData) void;
+const SDL_BeginGPURenderPass = extern fn(commands: *void, targets: *const ColorTarget, count: u32, depth: *const DepthTarget) *void;
+const SDL_EndGPURenderPass = extern fn(pass: *void) void;
+const SDL_BindGPUGraphicsPipeline = extern fn(pass: *void, pipeline: *void) void;
+const SDL_BindGPUVertexBuffers = extern fn(pass: *void, first: u32, buffers: *const Location, count: u32) void;
+const SDL_BindGPUVertexStorageBuffers = extern fn(pass: *void, first: u32, buffers: *const *void, count: u32) void;
+const SDL_BindGPUFragmentStorageBuffers = extern fn(pass: *void, first: u32, buffers: *const *void, count: u32) void;
+const SDL_BindGPUVertexSamplers = extern fn(pass: *void, first: u32, textures: *const Texture, count: u32) void;
+const SDL_BindGPUFragmentSamplers = extern fn(pass: *void, first: u32, textures: *const Texture, count: u32) void;
+const SDL_PushGPUVertexUniformData = extern fn(commands: *void, slot: u32, data: *const void, size: u32) void;
+const SDL_PushGPUFragmentUniformData = extern fn(commands: *void, slot: u32, data: *const void, size: u32) void;
+const SDL_DrawGPUPrimitives = extern fn(pass: *void, corners: u32, copies: u32, first_corner: u32, first_copy: u32) void;
+
+// In C this is a union of every kind of event.
+const RawEvent = struct { kind: u32 = 0, rest: [31]u32 = @splat(0) };
+
+const ShaderInfo = struct {
+    size: usize, code: [*]const u8, start: [*]const u8, format: u32, stage: u32,
+    samplers: u32 = 0, storage_textures: u32 = 0, storage_buffers: u32 = 0, uniforms: u32 = 0, props: u32 = 0,
+};
+const BufferInfo = struct { usage: u32, size: u32, props: u32 = 0 };
+const TextureInfo = struct {
+    kind: u32 = 0, format: u32, usage: u32, width: u32, height: u32, layers: u32 = 1, levels: u32 = 1, samples: u32 = 0, props: u32 = 0,
+};
+const SamplerInfo = struct {
+    // Smooth when the picture is small, and sharp when it is large.
+    when_small: u32 = 1, when_large: u32 = 0, between_levels: u32 = 1, x: u32 = 0, y: u32 = 0, z: u32 = 0, bias: f32 = 0, anisotropy: f32 = 1,
+    compare: u32 = 0, first_level: f32 = 0, last_level: f32 = 1000, has_anisotropy: bool = false, has_compare: bool = false, props: u32 = 0,
+};
+const Location = struct { buffer: *void, offset: u32 = 0 };
+const Region = struct { buffer: *void, offset: u32 = 0, size: u32 };
+const TextureData = struct { space: *void, offset: u32 = 0, row: u32 = 0, rows: u32 = 0 };
+const TextureRegion = struct {
+    texture: *void, level: u32 = 0, layer: u32 = 0, x: u32 = 0, y: u32 = 0, z: u32 = 0, width: u32, height: u32, depth: u32 = 1,
+};
+const ColorTarget = struct {
+    texture: *void, level: u32 = 0, layer: u32 = 0, clear: Vec4, load: u32 = 1, store: u32 = 0,
+    resolve: ?*void = .none, resolve_level: u32 = 0, resolve_layer: u32 = 0, cycle: bool = false, resolve_cycle: bool = false,
+};
+const DepthTarget = struct {
+    texture: *void, clear: f32 = 1, load: u32 = 1, store: u32 = 1, stencil_load: u32 = 2, stencil_store: u32 = 1,
+    cycle: bool = true, clear_stencil: u8 = 0, level: u8 = 0, layer: u8 = 0,
+};
+
+const PipelineInfo = struct {
+    vertex: *void,
+    fragment: *void,
+    input: struct { buffers: *const VertexBuffer, buffer_count: u32 = 1, attributes: [*]const Attribute, attribute_count: u32 },
+    // A list of triangles.
+    primitive: u32 = 0,
+    rasterizer: struct { fill: u32 = 0, cull: u32 = 0, front: u32 = 0, bias: [3]f32 = @splat(0), has_bias: bool = false, clips: bool = true } = .{},
+    multisample: struct { count: u32 = 0, mask: u32 = 0, has_mask: bool = false, has_alpha: bool = false } = .{},
+    // What is closer hides what is behind it.
+    depth: struct { compare: u32 = 2, stencil: [8]u32 = @splat(0), masks: [2]u8 = @splat(0), tests: bool = true, writes: bool = true, has_stencil: bool = false } = .{},
+    target: struct { colors: *const ColorFormat, count: u32 = 1, depth_format: u32 = depth_format, has_depth: bool = true },
+    props: u32 = 0,
+};
+const VertexBuffer = struct { slot: u32 = 0, pitch: u32, rate: u32 = 0, step: u32 = 0 };
+const Attribute = struct { location: u32, slot: u32 = 0, format: u32, offset: u32 };
+const ColorFormat = struct { format: u32, blend: [7]u32 = @splat(0) };
+
+const metal_code = 1 << 4;
+const quit_event = 0x100;
+const depth_format = 60;
+// What a texture is for.
+const for_sampling = 1;
+const for_target = 2;
+const for_depth = 4;
+// Four bytes for each pixel: red, green, blue and how solid it is.
+pub const picture_format = 4;
+
+const last_error = fn() Error { return .sdl(std.c.text(SDL_GetError())); };
+
+const need = fn(given: ?*void) Result(*void) { return if const .some(found) = given { .ok(found) } else { .err(last_error()) }; };
+
+const check = fn(has_worked: bool) Result(void) { return if has_worked { .ok } else { .err(last_error()) }; };
+
+// Whether someone closed the window.
+pub const wants_to_quit = fn() bool {
+    var event: RawEvent = .{};
+    while SDL_PollEvent(&event) { if event.kind == quit_event { return true; } }
+    return false;
+};
+
+// In seconds, since the program has started.
+pub const time = fn() f32 { return @cast(f32, SDL_GetTicks()) / 1000; };
+
+// ---- What a shader reads ----
+
+// Items in the memory of the graphics card.
+pub const Buffer = fn(comptime T: type) type { return struct { buffer: *void, len: u32, const Item = T; }; };
+
+pub const Texture = struct { texture: *void, sampler: *void };
+
+// What the program gives for `Resources`. It has the same fields, but a list is a `Buffer`
+// here and a texture is the `Texture` above.
+pub const Inputs = fn(comptime Resources: type) type {
+    if Resources == void { return struct {}; }
+    const .@"struct"(info) = @typeInfo(Resources) else { @compileError("the resources of a shader are a struct"); };
+    var fields: [info.fields.len]std.TypeInfo.Field = undefined;
+    comptime for field, i in info.fields, 0.. {
+        const T = switch @typeInfo(field.type) { .pointer(p) => p.child, .slice(s) => Buffer(s.child), _ => Texture };
+        fields[i] = .{ .name = field.name, .type = T, .default = .none };
+    }
+    return @Struct(&fields);
+};
+
+const count_of = fn(comptime resources: []const shader.Resource, comptime kind: shader.Resource.Kind) u32 {
+    var count: u32 = 0;
+    for resource in resources { if resource.kind == kind { count += 1; } }
+    return count;
+};
+
+const bind = fn(commands: *void, pass: *void, comptime Program: type, inputs: Inputs(Program.Resources)) void {
+    const list_count = comptime count_of(Program.resources, .list);
+    var lengths: [list_count]u32 = undefined;
+    comptime for resource in Program.resources {
+        const given = @field(inputs, resource.name);
+        switch resource.kind {
+            .value => push(commands, resource.slot, &given, @sizeOf(@TypeOf(given))),
+            .list => {
+                SDL_BindGPUVertexStorageBuffers(pass, resource.slot, &given.buffer, 1);
+                SDL_BindGPUFragmentStorageBuffers(pass, resource.slot, &given.buffer, 1);
+                lengths[resource.slot] = given.len;
+            },
+            .texture => {
+                SDL_BindGPUVertexSamplers(pass, resource.slot, &given, 1);
+                SDL_BindGPUFragmentSamplers(pass, resource.slot, &given, 1);
+            },
+        }
+    }
+    if list_count > 0 { push(commands, comptime count_of(Program.resources, .value), &lengths, @sizeOf(@TypeOf(lengths))); }
+};
+
+const push = fn(commands: *void, slot: u32, data: *const void, size: usize) void {
+    SDL_PushGPUVertexUniformData(commands, slot, data, @cast(u32, size));
+    SDL_PushGPUFragmentUniformData(commands, slot, data, @cast(u32, size));
+};
+
+// ---- The graphics card ----
+
+// A shader that is ready to draw with.
+pub const Pipeline = fn(comptime Program: type) type { return struct { pipeline: *void, const Shader = Program; }; };
+
+// Triangles, and what their shader needs.
+pub const Drawing = fn(comptime Program: type) type {
+    return struct {
+        pipeline: Pipeline(Program),
+        corners: Buffer(Program.Vertex),
+        // How often all of them are drawn. The shader knows which time it is from
+        // `VertexInfo.instance`.
+        copies: usize = 1,
+        inputs: Inputs(Program.Resources),
+        background: Vec4,
+    };
+};
+
+pub const Device = struct {
+    device: *void,
+
+    pub const open = fn() Result(Device) {
+        const video = 0x20;
+        try(.ok) check(SDL_Init(video));
+        return .ok(.{ .device = try(.ok) need(SDL_CreateGPUDevice(metal_code, true, .none)) });
+    };
+
+    pub const window = fn(self: Device, title: [*]const u8, width: i32, height: i32) Result(Window) {
+        const made = try(.ok) need(SDL_CreateWindow(title, width, height, 0));
+        try(.ok) check(SDL_ClaimWindowForGPUDevice(self.device, made));
+        return .ok(.{ .device = self, .window = made, .format = SDL_GetGPUSwapchainTextureFormat(self.device, made) });
+    };
+
+    // With a copy of these, for the corners of triangles or for a shader to read.
+    pub const buffer = fn(self: Device, comptime T: type, items: []const T, purpose: enum { corners, list }) Result(Buffer(T)) {
+        const size = @cast(u32, items.len * @sizeOf(T));
+        const usage: u32 = switch purpose { .corners => 1, .list => 8 };
+        const made = try(.ok) need(SDL_CreateGPUBuffer(self.device, &.{ .usage = usage, .size = size }));
+        const space = try(.ok) self.space_with(@ptrCast([*]const u8, items.ptr)[0..size]);
+        const commands = try(.ok) need(SDL_AcquireGPUCommandBuffer(self.device));
+        const pass = SDL_BeginGPUCopyPass(commands);
+        SDL_UploadToGPUBuffer(pass, &.{ .buffer = space }, &.{ .buffer = made, .size = size }, false);
+        SDL_EndGPUCopyPass(pass);
+        try(.ok) check(SDL_SubmitGPUCommandBuffer(commands));
+        return .ok(.{ .buffer = made, .len = @cast(u32, items.len) });
+    };
+
+    // With a copy of these pixels, row by row from the top.
+    pub const texture = fn(self: Device, width: u32, height: u32, pixels: []const [4]u8) Result(Texture) {
+        const made = try(.ok) need(SDL_CreateGPUTexture(self.device, &.{ .format = picture_format, .usage = for_sampling, .width = width, .height = height }));
+        const space = try(.ok) self.space_with(@ptrCast([*]const u8, pixels.ptr)[0..pixels.len * 4]);
+        const commands = try(.ok) need(SDL_AcquireGPUCommandBuffer(self.device));
+        const pass = SDL_BeginGPUCopyPass(commands);
+        SDL_UploadToGPUTexture(pass, &.{ .space = space }, &.{ .texture = made, .width = width, .height = height }, false);
+        SDL_EndGPUCopyPass(pass);
+        try(.ok) check(SDL_SubmitGPUCommandBuffer(commands));
+        return .ok(.{ .texture = made, .sampler = try(.ok) need(SDL_CreateGPUSampler(self.device, &.{})) });
+    };
+
+    // Memory that the graphics card can copy from.
+    const space_with = fn(self: Device, bytes: []const u8) Result(*void) {
+        const space = try(.ok) need(SDL_CreateGPUTransferBuffer(self.device, &.{ .usage = 0, .size = @cast(u32, bytes.len) }));
+        const .some(to) = SDL_MapGPUTransferBuffer(self.device, space, false) else { return .err(last_error()); };
+        std.mem.copy(u8, to[0..bytes.len], bytes);
+        SDL_UnmapGPUTransferBuffer(self.device, space);
+        return .ok(space);
+    };
+
+    // `format` is how the pixels are stored that it draws to.
+    pub const pipeline = fn(self: Device, comptime Program: type, format: u32) Result(Pipeline(Program)) {
+        const vertex = try(.ok) self.stage(Program, "vertex_main\0".ptr, 0);
+        defer SDL_ReleaseGPUShader(self.device, vertex);
+        const fragment = try(.ok) self.stage(Program, "fragment_main\0".ptr, 1);
+        defer SDL_ReleaseGPUShader(self.device, fragment);
+        const attributes = comptime attributes_of(Program.Vertex);
+        return .ok(.{ .pipeline = try(.ok) need(SDL_CreateGPUGraphicsPipeline(self.device, &.{
+            .vertex = vertex,
+            .fragment = fragment,
+            .input = .{
+                .buffers = &.{ .pitch = @cast(u32, @sizeOf(Program.Vertex)) },
+                .attributes = attributes.ptr,
+                .attribute_count = @cast(u32, attributes.len),
+            },
+            .target = .{ .colors = &.{ .format = format } },
+        })) });
+    };
+
+    const stage = fn(self: Device, comptime Program: type, start: [*]const u8, number: u32) Result(*void) {
+        const code = Program.code(.metal);
+        const lists = comptime count_of(Program.resources, .list);
+        return need(SDL_CreateGPUShader(self.device, &.{
+            .size = code.len,
+            .code = code.ptr,
+            .start = start,
+            .format = metal_code,
+            .stage = number,
+            .samplers = comptime count_of(Program.resources, .texture),
+            .storage_buffers = lists,
+            // One more for how long the lists are.
+            .uniforms = comptime count_of(Program.resources, .value) + if lists > 0 { 1 } else { 0 },
+        }));
+    };
+
+    const target = fn(self: Device, width: u32, height: u32, format: u32, usage: u32) Result(*void) {
+        return need(SDL_CreateGPUTexture(self.device, &.{ .format = format, .usage = usage, .width = width, .height = height }));
+    };
+
+    // Draws into memory instead of a window.
+    pub const picture = fn(self: Device, comptime Program: type, width: u32, height: u32, drawing: Drawing(Program)) Result([]const [4]u8) {
+        const color = try(.ok) self.target(width, height, picture_format, for_target);
+        const depth = try(.ok) self.target(width, height, depth_format, for_depth);
+        const commands = try(.ok) need(SDL_AcquireGPUCommandBuffer(self.device));
+        draw_to(commands, color, depth, Program, drawing);
+
+        const count: usize = width * height;
+        const space = try(.ok) need(SDL_CreateGPUTransferBuffer(self.device, &.{ .usage = 1, .size = width * height * 4 }));
+        const pass = SDL_BeginGPUCopyPass(commands);
+        SDL_DownloadFromGPUTexture(pass, &.{ .texture = color, .width = width, .height = height }, &.{ .space = space });
+        SDL_EndGPUCopyPass(pass);
+        try(.ok) check(SDL_SubmitGPUCommandBuffer(commands));
+        try(.ok) check(SDL_WaitForGPUIdle(self.device));
+        const .some(bytes) = SDL_MapGPUTransferBuffer(self.device, space, false) else { return .err(last_error()); };
+        return .ok(@ptrCast([*]const [4]u8, bytes)[0..count]);
+    };
+};
+
+pub const Window = struct {
+    device: Device,
+    window: *void,
+    format: u32,
+    // How far away each pixel is, for a window of this size.
+    depth: ?struct { texture: *void, width: u32, height: u32 } = .none,
+
+    // This waits until the screen is ready for the next picture.
+    pub const draw = fn(self: *Window, comptime Program: type, drawing: Drawing(Program)) Result(void) {
+        const commands = try(.ok) need(SDL_AcquireGPUCommandBuffer(self.device.device));
+        var texture: ?*void = .none;
+        var width: u32 = 0;
+        var height: u32 = 0;
+        try(.ok) check(SDL_WaitAndAcquireGPUSwapchainTexture(commands, self.window, &texture, .some(&width), .some(&height)));
+        // There is none while the window can't be seen.
+        if const .some(color) = texture { draw_to(commands, color, try(.ok) self.depth_for(width, height), Program, drawing); }
+        return check(SDL_SubmitGPUCommandBuffer(commands));
+    };
+
+    const depth_for = fn(self: *Window, width: u32, height: u32) Result(*void) {
+        if const .some(old) = self.depth {
+            if old.width == width && old.height == height { return .ok(old.texture); }
+            SDL_ReleaseGPUTexture(self.device.device, old.texture);
+            self.depth = .none;
+        }
+        const made = try(.ok) self.device.target(width, height, depth_format, for_depth);
+        self.depth = .some(.{ .texture = made, .width = width, .height = height });
+        return .ok(made);
+    };
+};
+
+const draw_to = fn(commands: *void, color: *void, depth: *void, comptime Program: type, drawing: Drawing(Program)) void {
+    const pass = SDL_BeginGPURenderPass(commands, &.{ .texture = color, .clear = drawing.background }, 1, &.{ .texture = depth });
+    SDL_BindGPUGraphicsPipeline(pass, drawing.pipeline.pipeline);
+    SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = drawing.corners.buffer }, 1);
+    bind(commands, pass, Program, drawing.inputs);
+    SDL_DrawGPUPrimitives(pass, drawing.corners.len, @cast(u32, drawing.copies), 0, 0);
+    SDL_EndGPURenderPass(pass);
+};
+
+// Where each field of a vertex is, in the order that the code of a shader expects.
+const attributes_of = fn(comptime Vertex: type) []const Attribute {
+    const .@"struct"(info) = @typeInfo(Vertex) else { @compileError("a vertex has to be a struct"); };
+    var attributes: []const Attribute = &.{};
+    var offset: u32 = 0;
+    comptime for field in info.fields {
+        const one: struct { len: usize, Item: type } = if const .vector(vector) = @typeInfo(field.type) {
+            .{ .len = vector.len, .Item = vector.child }
+        } else {
+            .{ .len = 1, .Item = field.type }
+        };
+        // For each of these, there are formats for 1 to 4 of them.
+        const before: u32 = if one.Item == i32 { 0 } else if one.Item == u32 { 4 } else if one.Item == f32 { 8 } else {
+            @compileError("'" ++ field.name ++ "' has to be made of numbers with 32 bits")
+        };
+        attributes = attributes ++ &.{Attribute.{ .location = @cast(u32, attributes.len), .format = before + @cast(u32, one.len), .offset = offset }};
+        offset += @cast(u32, @sizeOf(field.type));
+    }
+    return attributes;
+};
+
+// Saves a picture as a PPM file: a line of text, and then three bytes for each pixel.
+pub const save = fn(path: []const u8, pixels: []const [4]u8, width: usize, height: usize) Result(void) {
+    const gpa = std.heap.default;
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(gpa);
+    try(.ok) bytes.append_slice(gpa, try(.ok) std.fmt.alloc(gpa, "P6 {d} {d} 255\n", .{ width, height }));
+    for pixel in pixels { try(.ok) bytes.append_slice(gpa, pixel[0..3]); }
+    if const .err(problem) = std.fs.write(path, bytes.items) {
+        std.debug.print("can't write {s}: {any}\n", .{ path, problem });
+        std.process.exit(1);
+    }
+    return .ok;
+};

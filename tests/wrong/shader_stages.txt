@@ -13,12 +13,24 @@ tests/wrong/shader_stages.omen:18:11: error: a vertex shader takes only one vert
 tests/wrong/shader_stages.omen:19:11: error: the vertex shader has to be a function
     const e = shader.Program(.{ .vertex = 5, .fragment = shade });
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shader_stages.omen:21:16: error: this only works when the program runs, not while compiling
+tests/wrong/shader_stages.omen:31:11: error: both shaders have to read from the same struct, but one takes Scene and the other Other
+    const f = shader.Program(.{ .vertex = place_in, .fragment = shade_other });
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shader_stages.omen:32:11: error: a shader reads from only one struct, so put what's in Other there too
+    const g = shader.Program(.{ .vertex = place_in, .fragment = shade_both });
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shader_stages.omen:33:11: error: a shader can't read 'time' like this. Each field is a '*const T', a '[]const T' or a 'shader.Texture2D'
+    const h = shader.Program(.{ .vertex = place, .fragment = shade_plain });
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shader_stages.omen:34:11: error: what a shader reads has to be in a struct, not in *const f32
+    const i = shader.Program(.{ .vertex = place, .fragment = shade_pointer });
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/wrong/shader_stages.omen:37:16: error: this only works when the program runs, not while compiling
     const length = shader.Program(.{ .vertex = place, .fragment = shade }).code(.metal).len;
                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shader_stages.omen:22:23: error: this only works when the program runs, not while compiling
+tests/wrong/shader_stages.omen:38:23: error: this only works when the program runs, not while compiling
     const code = comptime shader.Program(.{ .vertex = place, .fragment = shade }).code(.metal);
                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-tests/wrong/shader_stages.omen:23:15: error: there are no shaders for 'glsl', only for 'metal'
+tests/wrong/shader_stages.omen:39:15: error: there are no shaders for 'glsl', only for 'metal'
     const other = @shaderCode("glsl", place, shade);
                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

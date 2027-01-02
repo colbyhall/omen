@@ -1307,8 +1307,7 @@ The standard library so far:
   can end with its own: `"rb\0".ptr`.
 - `std.mem` also has `eql` and `copy`.
 - `std.shader` is for functions that run on a graphics card. They are ordinary functions,
-  which a test can call too. Only Metal for now, and only what a colored triangle needs:
-  numbers, vectors, structs, arrays, `if`, loops and calls.
+  which a test can call too. Only Metal for now, and without `switch`, enums and unions.
 
   ```zig
   const place = fn(corner: Corner) shader.Placed(Vec3) {
@@ -1323,7 +1322,21 @@ The standard library so far:
   - `code` is text in the program. It is written after everything is checked, so
     nothing can read it while compiling.
   - There are no notes on fields. What a parameter is for comes from its type, such as
-    `shader.VertexInfo`.
+    `shader.VertexInfo`. What a shader reads from the program is a struct, where a
+    `*const T` is one value, a `[]const T` is a list and a `shader.Texture2D` is a
+    picture with how to look at it. Both shaders take the same one:
+
+    ```zig
+    const Scene = struct { camera: *const Camera, models: []const Mat4, color: shader.Texture2D };
+
+    const shade = fn(surface: Surface, scene: Scene) Vec4 { return scene.color.sample(surface.uv); };
+    ```
+
+  - Where each of them goes comes from the order of the fields. `Program.resources` has
+    the list, for the code that talks to the graphics card.
+  - Memory is the same on both sides, so a `Vec3` has 12 bytes there too.
+  - A pointer or a list can't be chosen while a shader runs. The compiler has to know
+    where each one leads.
   - A shader can't stop. Whole numbers wrap, dividing by 0 gives 0, and an index stays
     inside its list.
   - `std.math.sin` and `cos` are those of the graphics card, since ours need `f64`.

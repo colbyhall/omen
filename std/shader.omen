@@ -30,10 +30,56 @@ pub const Placed = fn(comptime Out: type) type {
     };
 };
 
+/// A picture that a shader can look at, together with how: what happens between two pixels
+/// and at the edges. The program decides that.
+///
+/// Only a graphics card can do this. A program that calls one of these itself stops.
+pub const Texture2D = struct {
+    /// The color at a place. `at` goes from 0 to 1, where `x` starts at the left and `y` at the
+    /// top, which is the first row of pixels. If the picture looks small, this takes a
+    /// smaller version of it. Only for a fragment shader.
+    pub const sample = fn(self: Texture2D, at: math.Vec2) math.Vec4 { _ = self; _ = at; only_there(); };
+
+    /// The same, but this takes the version that you say. 0 is the whole picture, and each
+    /// one after it has half the width and height.
+    pub const sample_level = fn(self: Texture2D, at: math.Vec2, level: f32) math.Vec4 { _ = self; _ = at; _ = level; only_there(); };
+
+    /// The color of one pixel. A position outside of the picture becomes the closest one
+    /// inside.
+    pub const load = fn(self: Texture2D, at: @Vector(2, u32), level: u32) math.Vec4 { _ = self; _ = at; _ = level; only_there(); };
+
+    /// How many pixels it has in each direction.
+    pub const size = fn(self: Texture2D) @Vector(2, u32) { _ = self; only_there(); };
+
+    const only_there = fn() noreturn { @panic("only a graphics card can look at a texture"); };
+};
+
+/// Something that a shader reads from the program.
+pub const Resource = struct {
+    /// Of the field.
+    name: []const u8,
+    kind: Kind,
+    /// The first of each kind has a 0, the next one a 1, and so on.
+    slot: u32,
+
+    pub const Kind = enum {
+        /// A `*const T`.
+        value,
+        /// A `[]const T`.
+        list,
+        /// A `Texture2D`.
+        texture,
+    };
+};
+
 /// What the code of a shader is for.
 pub const Target = enum {
     /// The Metal Shading Language, for Apple's systems. The functions in the code are
     /// called `vertex_main` and `fragment_main`.
+    ///
+    /// For what they read, the numbers are those that SDL wants. A value has the number of its
+    /// slot, `[[buffer(0)]]` and so on. The next buffer is for the lengths of all lists, each
+    /// a `u32`, and then come the lists. Textures and samplers have their slot.
     metal,
 };
 
@@ -43,21 +89,37 @@ pub const Target = enum {
 ///
 /// The vertex shader can take a vertex, a `VertexInfo` or both. A vertex is a number, a
 /// vector, or a struct with these.
+///
+/// Both can also take a struct with what they read from the program. The type of each field
+/// says what it is: `*const T` is a single value, `[]const T` is a list, and `Texture2D` is
+/// a picture.
 pub const Program = fn(comptime stages: any) type {
     const .function(vertex) = info_of(stages.vertex) else { @compileError("the vertex shader has to be a function"); };
     const .function(fragment) = info_of(stages.fragment) else { @compileError("the fragment shader has to be a function"); };
-    if fragment.params.len > 1 { @compileError("a fragment shader takes one value, from the vertex shader"); }
-    const In = if fragment.params.len == 0 { void } else { fragment.params[0] };
+    const In = input_of(fragment.params, "a fragment shader takes only one value from the vertex shader");
     if vertex.return_type != Placed(In) {
         @compileError("the vertex shader returns " ++ @typeName(vertex.return_type) ++ ", but for this fragment shader it has to be " ++ @typeName(Placed(In)));
     }
     if fragment.return_type != math.Vec4 { @compileError("a fragment shader returns a color, as a 'Vec4', not " ++ @typeName(fragment.return_type)); }
 
-    // Here, so that a mistake in it is found even if nothing uses `Vertex`.
-    const Corner = vertex_of(vertex.params);
+    // Here, so that mistakes in these are found even if nothing uses them.
+    const Corner = input_of(vertex.params, "a vertex shader takes only one vertex");
+    const Scene = resources_of(vertex.params);
+    const Other = resources_of(fragment.params);
+    if Scene != Other && Scene != void && Other != void {
+        @compileError("both shaders have to read from the same struct, but one takes " ++ @typeName(Scene) ++ " and the other " ++ @typeName(Other));
+    }
+    const Both = if Scene == void { Other } else { Scene };
+    _ = comptime list_of(Both);
     return struct {
         /// What the vertex shader takes for each corner. It is `void` if it takes none.
         pub const Vertex = Corner;
+
+        /// The struct with what both read from the program. It is `void` if there is none.
+        pub const Resources = Both;
+
+        /// Each field of `Resources`, and where the program has to put it.
+        pub const resources: []const Resource = list_of(Both);
 
         /// The code of both functions, which the graphics card gets from the program. It
         /// isn't known yet while compiling.
@@ -68,17 +130,86 @@ pub const Program = fn(comptime stages: any) type {
 // The result is the type of `@typeInfo`, whatever it is given.
 const info_of = fn(comptime f: any) @TypeOf(@typeInfo(void)) { return @typeInfo(@TypeOf(f)); };
 
-const vertex_of = fn(comptime params: []const type) type {
+// What a shader gets for each corner or pixel.
+const input_of = fn(comptime params: []const type, comptime rule: []const u8) type {
     var found: type = void;
     comptime for T in params {
-        if T == VertexInfo { continue; }
-        if found != void { @compileError("a vertex shader takes only one vertex, so put " ++ @typeName(T) ++ " in the same struct"); }
+        if T == VertexInfo || leads_elsewhere(T) { continue; }
+        if found != void { @compileError(rule ++ ", so put " ++ @typeName(T) ++ " in the same struct"); }
         found = T;
     }
     return found;
 };
 
+// What it reads from the program.
+const resources_of = fn(comptime params: []const type) type {
+    var found: type = void;
+    comptime for T in params {
+        if !leads_elsewhere(T) { continue; }
+        if found != void { @compileError("a shader reads from only one struct, so put what's in " ++ @typeName(T) ++ " there too"); }
+        found = T;
+    }
+    return found;
+};
+
+const leads_elsewhere = fn(comptime T: type) bool {
+    if T == Texture2D { return true; }
+    switch @typeInfo(T) {
+        .pointer(_) | .slice(_) => return true,
+        .@"struct"(info) => {
+            comptime for field in info.fields { if leads_elsewhere(field.type) { return true; } }
+            return false;
+        },
+        _ => return false,
+    }
+};
+
+const list_of = fn(comptime Resources: type) []const Resource {
+    if Resources == void { return &.{}; }
+    const .@"struct"(info) = @typeInfo(Resources) else { @compileError("what a shader reads has to be in a struct, not in " ++ @typeName(Resources)); };
+    var found: []const Resource = &.{};
+    comptime for field in info.fields {
+        const kind: Resource.Kind = switch @typeInfo(field.type) {
+            .pointer(_) => .value,
+            .slice(_) => .list,
+            _ => if field.type == Texture2D { .texture } else {
+                @compileError("a shader can't read '" ++ field.name ++ "' like this. Each field is a '*const T', a '[]const T' or a 'shader.Texture2D'");
+            },
+        };
+        var slot: u32 = 0;
+        for other in found { if other.kind == kind { slot += 1; } }
+        found = found ++ &.{Resource.{ .name = field.name, .kind = kind, .slot = slot }};
+    }
+    return found;
+};
+
 // ---- Examples ----
+
+test Resource {
+    const Camera = struct { view: math.Mat4 };
+    const Light = struct { place: math.Vec3, color: math.Vec3 };
+    const Scene = struct { camera: *const Camera, lights: []const Light, wall: Texture2D, floor: Texture2D };
+    const shaders = struct {
+        const place = fn(corner: math.Vec3, scene: Scene) Placed(math.Vec2) {
+            return .{ .position = scene.camera.view.apply(math.join(corner, 1.0)), .out = corner.xy };
+        };
+
+        const shade = fn(at: math.Vec2, scene: Scene) math.Vec4 {
+            var light: math.Vec3 = .{ 0, 0, 0 };
+            for one in scene.lights { light += one.color / math.distance(one.place, math.join(at, 0.0)); }
+            return scene.wall.sample(at) * math.join(light, 1.0);
+        };
+    };
+    const room = Program(.{ .vertex = shaders.place, .fragment = shaders.shade });
+    @expectEqual(room.resources[1], .{ .name = "lights", .kind = .list, .slot = 0 });
+    @expectEqual(room.resources[3], .{ .name = "floor", .kind = .texture, .slot = 1 });
+    @expect(room.code(.metal).len > 0);
+
+    // A test can give a shader what it reads, except for textures.
+    const camera: Camera = .{ .view = .translation(.{ 1, 0, 0 }) };
+    const scene: Scene = .{ .camera = &camera, .lights = &.{}, .wall = .{}, .floor = .{} };
+    @expectEqual(shaders.place(.{ 2, 3, 4 }, scene).position, .{ 3, 3, 4, 1 });
+}
 
 test Program {
     const Point = struct { position: math.Vec2, color: math.Vec3 };

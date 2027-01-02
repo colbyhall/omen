@@ -1,0 +1,183 @@
+// What a shader reads from the program, and everything that pointers and lists can do. A
+// program can draw one pixel for each `k` and compare it with what `value` returns without
+// a graphics card. From `only_there` on, `wanted` has the answer, since a program would stop.
+const std = @import("std");
+const math = std.math;
+const shader = std.shader;
+const Vec2 = math.Vec2;
+const Vec3 = math.Vec3;
+const Vec4 = math.Vec4;
+
+// Everything that could be stored in another way.
+pub const Mixed = struct {
+    small: u8,
+    way: Vec3,
+    yes: bool,
+    middle: i16,
+    large: u64,
+    flags: packed struct(u32) { low: u8, high: u16, yes: bool },
+    inside: struct { a: Vec2, b: [3]Vec3, c: i8 },
+    five: @Vector(5, f32),
+    last: f32,
+
+    const sum = fn(self: *const Mixed) f32 { return self.way.x + self.way.y * 2 + self.way.z * 4 + self.last; };
+    const grow = fn(self: *Mixed, by: f32) void {
+        self.way *= by;
+        for *way in self.inside.b { way.* += by; }
+        self.inside.b[1].y = by;
+    };
+};
+
+pub const Scene = struct {
+    mixed: *const Mixed,
+    all: []const Mixed,
+    numbers: []const f32,
+    offset: *const i32,
+    ways: []const Vec3,
+    bytes: []const u8,
+    picture: shader.Texture2D,
+    grid: *const [2][3]f32,
+    // Nothing uses this one, and the next one has the number after it.
+    unused: []const u32,
+    other: shader.Texture2D,
+    after: []const Vec2,
+};
+
+const table: [6]f32 = .{ 1, 2, 4, 8, 16, 32 };
+
+const total = fn(items: []const f32) f32 {
+    var sum: f32 = 0;
+    for x in items { sum += x; }
+    return sum;
+};
+const length_of = fn(way: *const Vec3) f32 { return way.x * way.x + way.y * way.y + way.z * way.z; };
+const turn = fn(way: *Vec3) void { way.* = way.zxy; way.x += 1; };
+const swap = fn(a: *f32, b: *f32) void {
+    const old = a.*;
+    a.* = b.*;
+    b.* = old;
+};
+const largest = fn(items: []f32) void {
+    for i in 1..items.len { if items[i - 1] > items[i] { swap(&items[i - 1], &items[i]); } }
+};
+const halves = fn(scene: Scene) Scene2 { return .{ .first = scene.numbers.len / 2 }; };
+const Scene2 = struct { first: usize };
+
+// A struct with pointers that a shader makes for itself.
+const View = struct {
+    scale: f32,
+    numbers: []const f32,
+    ways: []const Vec3,
+
+    const at = fn(self: View, i: usize) f32 { return self.numbers[i] * self.scale + self.ways[i].y; };
+    const rest = fn(self: View) f32 {
+        const less: View = .{ .scale = self.scale * 2, .numbers = self.numbers[1..], .ways = self.ways };
+        return less.at(0);
+    };
+};
+
+pub const only_there = 24;
+pub const count = 36;
+pub const wanted: [count - only_there]Vec4 = .{
+    // Past the end, or before the start.
+    .{ 6, 6, 6, 1 }, .{ 9, 9, 9, 9 }, .{ 0, 0, 0, 5 }, .{ 12, 0, 0, 0 },
+    // Pixels of both pictures, and some outside of them.
+    .{ 1, 0, 0, 1 }, .{ 0, 1, 0, 1 }, .{ 0, 0, 1, 1 }, .{ 1, 1, 1, 1 },
+    .{ 2, 2, 4, 1 }, .{ 0, 0, 1, 1 }, .{ 1, 0, 0, 1 }, .{ 0, 1, 0, 1 },
+};
+
+pub const value = fn(k: u32, scene: Scene) Vec4 {
+    const mixed = scene.mixed;
+    if k == 0 { return .{ @cast(f32, mixed.small), mixed.way.x, mixed.way.y, mixed.way.z }; }
+    if k == 1 { return .{ if mixed.yes { 1 } else { 0 }, @cast(f32, mixed.middle), @cast(f32, mixed.large >> 32), @cast(f32, mixed.large & 0xffffffff) }; }
+    if k == 2 { return .{ @cast(f32, mixed.flags.low), @cast(f32, mixed.flags.high), mixed.inside.a.y, @cast(f32, mixed.inside.c) }; }
+    if k == 3 { return math.join(mixed.inside.b[2] + mixed.inside.b[0], mixed.last); }
+    if k == 4 { return .{ mixed.five[0], mixed.five[4], mixed.sum(), 0 }; }
+    if k >= 5 && k < 8 {
+        const one = &scene.all[k - 5];
+        return .{ one.sum(), length_of(&one.way), length_of(&one.inside.b[1]), one.last };
+    }
+    if k == 8 {
+        var result: Vec4 = .{ 0, 0, 0, 0 };
+        for one, i in scene.all, 0.. { result += math.join(one.way, one.last) * @cast(f32, i + 1); }
+        return result;
+    }
+    if k == 9 {
+        var result: f32 = 0;
+        for *one in scene.all { for way in one.inside.b { result += way.y; } }
+        return .{ result, total(scene.numbers), total(scene.numbers[2..]), total(scene.numbers[1..4]) };
+    }
+    if k == 10 { return .{ total(&table), total(table[2..4]), total(&.{ 5, 6 }), @cast(f32, table.len) }; }
+    if k == 11 {
+        var copy = scene.all[1];
+        copy.grow(3);
+        return .{ copy.sum(), copy.inside.b[0].x, copy.inside.b[1].y, scene.all[1].sum() };
+    }
+    if k == 12 {
+        var way = scene.ways[1];
+        turn(&way);
+        var inside = scene.all[0].inside;
+        turn(&inside.b[2]);
+        return math.join(way, length_of(&inside.b[2]));
+    }
+    if k == 13 {
+        var items: [4]f32 = .{ 4, 3, 2, 1 };
+        largest(&items);
+        largest(items[1..3]);
+        return .{ items[0], items[1], items[2], items[3] };
+    }
+    if k == 14 {
+        // What is read before something changes stays the same.
+        var items: [3]f32 = .{ 1, 2, 3 };
+        const list = items[0..];
+        const before = list[1];
+        const place_ = &items[2];
+        const old = place_.*;
+        items[1] = 20;
+        place_.* = 30;
+        return .{ before, list[1], old, place_.* };
+    }
+    if k == 15 { return .{ @cast(f32, scene.numbers.len), @cast(f32, scene.numbers[1..3].len), @cast(f32, halves(scene).first), @cast(f32, scene.ways.len) }; }
+    if k == 16 {
+        const view: View = .{ .scale = 10, .numbers = scene.numbers, .ways = scene.ways };
+        return .{ view.at(1), view.rest(), 0, 0 };
+    }
+    if k == 17 { return .{ @cast(f32, scene.offset.*), scene.grid[1][2], scene.grid[0][1], @cast(f32, scene.bytes[3]) }; }
+    if k == 18 { return .{ scene.after[0].x, scene.after[1].y, 0, 0 }; }
+    if k == 19 {
+        var sum: u32 = 0;
+        for byte in scene.bytes { sum += byte; }
+        return .{ @cast(f32, sum), 0, 0, 0 };
+    }
+    if k == 20 {
+        for x, i in scene.numbers, 0.. { if x > 3 { return .{ x, @cast(f32, i), 0, 0 }; } }
+        return .{ 0, 0, 0, 0 };
+    }
+    if k == 21 { return math.join(scene.ways[0] * scene.ways[1] + scene.ways[2].zzz, math.dot(scene.ways[0], scene.ways[2])); }
+    if k < only_there { return .{ 0, 0, 0, 0 }; }
+
+    const big = k * 1000;
+    if k == 24 { return .{ scene.numbers[big], scene.numbers[scene.numbers.len], total(scene.numbers[scene.numbers.len - 1..big]), total(scene.numbers[0..1]) }; }
+    if k == 25 { return @splat(scene.ways[big].z); }
+    if k == 26 { return .{ total(scene.numbers[big..big + 1]), total(scene.numbers[3..k - 24]), 0, @cast(f32, scene.numbers[1..big].len) }; }
+    if k == 27 { return .{ total(table[big - 27000..3]) + 5, 0, 0, 0 }; }
+    const picture = scene.picture;
+    if k == 28 { return picture.load(.{ 0, 0 }, 0); }
+    if k == 29 { return picture.load(.{ 1, 0 }, 0); }
+    if k == 30 { return picture.sample_level(.{ 0.25, 0.75 }, 0); }
+    if k == 31 { return picture.load(.{ big, big }, 99); }
+    if k == 32 { return .{ @cast(f32, picture.size().x), @cast(f32, picture.size().y), @cast(f32, scene.other.size().x), 1 }; }
+    if k == 33 { return scene.other.load(.{ 0, 0 }, 0); }
+    if k == 34 { return picture.sample(.{ 0.25, 0.25 }); }
+    return first(.{ .picture = scene.other, .other = scene.picture });
+};
+
+const Pair = struct { picture: shader.Texture2D, other: shader.Texture2D };
+const first = fn(pair: Pair) Vec4 { return pair.other.sample_level(.{ 0.75, 0.25 }, 0); };
+
+pub const Corner = struct { position: Vec2, which: f32 };
+const place = fn(scene: Scene, corner: Corner) shader.Placed(u32) {
+    // Nothing but the offset is used here.
+    return .{ .position = math.join(corner.position, Vec2.{ @cast(f32, scene.offset.*) * 0, 1 }), .out = @cast(u32, corner.which) };
+};
+pub const memory = shader.Program(.{ .vertex = place, .fragment = value });
