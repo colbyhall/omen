@@ -1,5 +1,5 @@
-// What a shader can calculate. Each `k` tries something else, so that a program can draw one
-// pixel for each of them and compare it with what `value` returns without a graphics card.
+// What a shader can calculate. Each `k` tries something else. tests/gpu/compare.omen draws one
+// pixel for each of them and compares it with what `value` returns without a graphics card.
 const std = @import("std");
 const math = std.math;
 const shader = std.shader;
@@ -8,6 +8,7 @@ const Vec3 = math.Vec3;
 const Vec4 = math.Vec4;
 const IVec3 = @Vector(3, i32);
 
+pub const count = 52;
 pub const Corner = struct { position: Vec2, which: f32 };
 
 // A whole number as two decimal ones, which hold it exactly.
@@ -72,7 +73,8 @@ const labeled = fn(n: u32) f32 {
 // `n` is never known while compiling, so neither is what comes from it.
 pub const value = fn(which: u32) Vec4 {
     const n = which + 1;
-    const x = @cast(f32, n) / 7;
+    // Exact on both sides. A graphics card can round a division in another way.
+    const x = @cast(f32, n) / 8;
     const i = @cast(i32, n) - 20;
     const v: Vec3 = .{ x, x - 2, 1 / x };
     const w: IVec3 = .{ i, -i, i * 3 + 1 };
@@ -134,6 +136,8 @@ pub const value = fn(which: u32) Vec4 {
         }
         if k == 17 { return math.join(@cast(Vec3, w), x % 0.3); }
         if k == 18 { return two(bits(@cast(i32, -x * 10)), halves(@cast(u32, x * 100))); }
+        // These are the graphics card's own.
+        if k == 19 { return .{ math.sin(x), math.cos(x), math.sin(v.xy).y, math.length(math.normalize(v)) }; }
         return one(0);
     }
     if k == 0 { return two(bits(i * 1000), bits(-i)); }

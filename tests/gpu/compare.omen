@@ -1,0 +1,175 @@
+// Draws with the shaders in tests/metal, and compares what the graphics card calculates with
+// the same functions on the CPU. There is one pixel for each case. This needs a Mac with SDL 3:
+//
+//   ./omen-out/omen run tests/gpu/compare.omen -L/opt/homebrew/lib -lSDL3
+//
+//== numbers: all 52 are right
+//== limits: all 10 are right
+//== memory: all 36 are right
+//== choices: all 50 are right
+
+const std = @import("std");
+const gpu = @import("../../examples/shared/gpu.omen");
+const numbers = @import("../metal/numbers.omen");
+const limits = @import("../metal/limits.omen");
+const memory = @import("../metal/memory.omen");
+const choices = @import("../metal/choices.omen");
+const math = std.math;
+const Vec2 = math.Vec2;
+const Vec3 = math.Vec3;
+const Vec4 = math.Vec4;
+const Result = fn(comptime T: type) type { return std.Result(T, gpu.Error); };
+
+// No case has this as its answer, so it says that nothing was drawn.
+const background: Vec4 = @splat(-7);
+
+const main = fn() Result(void) {
+    gpu.stay_in_background();
+    const device = try(.ok) gpu.Device.open();
+    // How many cases are wrong.
+    var wrong = try(.ok) compare_numbers(device);
+    wrong += try(.ok) compare_limits(device);
+    wrong += try(.ok) compare_memory(device);
+    wrong += try(.ok) compare_choices(device);
+    if wrong > 0 { std.process.exit(1); }
+    return .ok;
+};
+
+// `slack` is how far a number can be off, as a part of it. A graphics card multiplies and adds
+// in one step, without rounding in between, so the last digit of decimals can differ.
+const compare = fn(device: gpu.Device, name: []const u8, comptime Program: type, inputs: gpu.Inputs(Program.Resources), wanted: []const Vec4, slack: f32) Result(usize) {
+    const gpa = std.heap.default;
+    const count = wanted.len;
+    const corners = try(.ok) gpa.alloc(Program.Vertex, count * 3);
+    defer gpa.free(corners);
+    for i in 0..count {
+        // A triangle that covers the middle of its pixel, and of no other one.
+        const which = @cast(f32, i);
+        const middle = (which + 0.5) / @cast(f32, count) * 2 - 1;
+        const side = 0.9 / @cast(f32, count);
+        corners[i * 3] = .{ .position = .{ middle, 0.9 }, .which = which };
+        corners[i * 3 + 1] = .{ .position = .{ middle + side, -0.9 }, .which = which };
+        corners[i * 3 + 2] = .{ .position = .{ middle - side, -0.9 }, .which = which };
+    }
+    const pixels = try(.ok) device.picture(Program, Vec4, @cast(u32, count), 1, .{
+        .pipeline = try(.ok) device.pipeline(Program, gpu.format_of(Vec4)),
+        .corners = try(.ok) device.buffer(Program.Vertex, corners, .corners),
+        .inputs = inputs,
+        .background = background,
+    });
+    var wrong: usize = 0;
+    for found, right, k in pixels, wanted, 0.. {
+        if is_close(found, right, slack) { continue; }
+        wrong += 1;
+        std.io.print("{s}, k = {d}: the graphics card has {any} instead of {any}\n", .{ name, k, found, right });
+    }
+    if wrong == 0 { std.io.print("{s}: all {d} are right\n", .{ name, count }); } else { std.io.print("{s}: {d} of {d} are wrong\n", .{ name, wrong, count }); }
+    return .ok(wrong);
+};
+
+const is_close = fn(found: Vec4, right: Vec4, slack: f32) bool {
+    for i in 0..4 {
+        const most = slack * if right[i] < 0 { -right[i] } else { right[i] };
+        // Written so that a number that isn't one is never close.
+        if !(found[i] == right[i] || found[i] - right[i] <= most && right[i] - found[i] <= most) { return false; }
+    }
+    return true;
+};
+
+// ---- What the program gives to the shaders ----
+
+const compare_numbers = fn(device: gpu.Device) Result(usize) {
+    var wanted: [numbers.count]Vec4 = undefined;
+    for *right, k in wanted, 0.. { right.* = numbers.value(@cast(u32, k)); }
+    return compare(device, "numbers", numbers.cases, .{}, &wanted, 0.000001);
+};
+
+const compare_limits = fn(device: gpu.Device) Result(usize) { return compare(device, "limits", limits.limits, .{}, &limits.wanted, 0); };
+
+const mixed = fn(a: f32) memory.Mixed {
+    return .{
+        .small = 200,
+        .way = .{ a, a + 1, a + 2 },
+        .yes = true,
+        .middle = -1234,
+        .large = (77 << 32) + 99,
+        .flags = .{ .low = 5, .high = 19, .yes = true },
+        .inside = .{ .a = .{ 3, a * 2 }, .b = .{ .{ a, 1, 2 }, .{ 3, a, 5 }, .{ 6, 7, a } }, .c = -9 },
+        .five = .{ 1, 2, 3, 4, a },
+        .last = a + 0.5,
+    };
+};
+
+const compare_memory = fn(device: gpu.Device) Result(usize) {
+    const one = mixed(100);
+    const all: [3]memory.Mixed = .{ mixed(1), mixed(2), mixed(3) };
+    const some: [6]f32 = .{ 1, 2, 3, 4, 5, 6 };
+    const offset: i32 = -42;
+    const ways: [3]Vec3 = .{ .{ 1, 2, 3 }, .{ 4, 5, 6 }, .{ 7, 8, 9 } };
+    const bytes: [5]u8 = .{ 10, 20, 30, 255, 5 };
+    const grid: [2][3]f32 = .{ .{ 1, 2, 3 }, .{ 4, 5, 6 } };
+    const unused: [1]u32 = .{7};
+    const after: [2]Vec2 = .{ .{ 11, 12 }, .{ 13, 14 } };
+    const colors: [4][4]u8 = .{ .{ 255, 0, 0, 255 }, .{ 0, 255, 0, 255 }, .{ 0, 0, 255, 255 }, .{ 255, 255, 255, 255 } };
+    const blue: [4][4]u8 = @splat(colors[2]);
+
+    // The CPU can't look at a texture, so those cases have their answers in the file.
+    const scene: memory.Scene = .{
+        .mixed = &one, .all = &all, .numbers = &some, .offset = &offset, .ways = &ways, .bytes = &bytes,
+        .picture = undefined, .grid = &grid, .unused = &unused, .other = undefined, .after = &after,
+    };
+    var wanted: [memory.count]Vec4 = undefined;
+    for *right, k in wanted, 0.. {
+        right.* = if k < memory.only_there { memory.value(@cast(u32, k), scene) } else { memory.wanted[k - memory.only_there] };
+    }
+    return compare(device, "memory", memory.memory, .{
+        .mixed = one,
+        .all = try(.ok) device.buffer(memory.Mixed, &all, .list),
+        .numbers = try(.ok) device.buffer(f32, &some, .list),
+        .offset = offset,
+        .ways = try(.ok) device.buffer(Vec3, &ways, .list),
+        .bytes = try(.ok) device.buffer(u8, &bytes, .list),
+        .picture = try(.ok) device.texture(2, 2, &colors),
+        .grid = grid,
+        .unused = try(.ok) device.buffer(u32, &unused, .list),
+        .other = try(.ok) device.texture(4, 1, &blue),
+        .after = try(.ok) device.buffer(Vec2, &after, .list),
+    }, &wanted, 0);
+};
+
+const compare_choices = fn(device: gpu.Device) Result(usize) {
+    const shapes: [7]choices.Shape = .{
+        .ball(.{ .at = .{ 1, 2, 3 }, .size = 4 }), .box(.{ 2, 3, 4 }), .nothing, .plane(3.5), .far(9 << 32),
+        .points(.{ .{ 1, 2 }, .{ 3, 4 }, .{ 5, 6 } }), .tag(.glass),
+    };
+    const lights: [2]choices.Light = .{
+        .{ .kind = .glass, .level = .half, .reach = .some(2.5), .color = .none, .shape = .some(.box(.{ 1, 2, 30 })) },
+        .{ .kind = .dark, .level = .float, .reach = .none, .color = .some(.{ 5, 6, 7 }), .shape = .some(.tag(.glass)) },
+    };
+    const kind: choices.Kind = .glass;
+    const maybe: ?Vec4 = .some(.{ 1, 2, 3, 4 });
+    const only: choices.Only = .all(.{ 5, 6, 7, 8 });
+    const some: [5]?u8 = .{ .some(0), .some(200), .none, .some(5), .none };
+    const packets: [6]choices.Packet = .{
+        .bytes(.{ 1, 2, 3, 4, 255 }), .gap(.{ .a = 7, .b = 70000 }), .inner(.one(.{ 10, 20, 30 })),
+        .inner(.two(.{ .x = 200, .y = 50000 })), .inner(.three), .empty,
+    };
+
+    const scene: choices.Scene = .{
+        .shapes = &shapes, .lights = &lights, .kind = &kind, .maybe = &maybe, .only = &only, .numbers = &some, .packets = &packets,
+    };
+    var wanted: [choices.count]Vec4 = undefined;
+    for *right, k in wanted, 0.. {
+        // The vertex shader turns `.glass` into `.light`.
+        right.* = if const .some(color) = choices.value(@cast(u32, k), .light, scene) { color } else { background };
+    }
+    return compare(device, "choices", choices.choices, .{
+        .shapes = try(.ok) device.buffer(choices.Shape, &shapes, .list),
+        .lights = try(.ok) device.buffer(choices.Light, &lights, .list),
+        .kind = kind,
+        .maybe = maybe,
+        .only = only,
+        .numbers = try(.ok) device.buffer(?u8, &some, .list),
+        .packets = try(.ok) device.buffer(choices.Packet, &packets, .list),
+    }, &wanted, 0);
+};

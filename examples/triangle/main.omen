@@ -23,8 +23,8 @@ const main = fn() std.Result(void, gpu.Error) {
     const buffer = try(.ok) device.buffer(shaders.Vertex, &corners, .corners);
 
     if args.len > 1 {
-        const pipeline = try(.ok) device.pipeline(shaders.triangle, gpu.picture_format);
-        const pixels = try(.ok) device.picture(shaders.triangle, 640, 480, .{ .pipeline = pipeline, .corners = buffer, .inputs = .{}, .background = background });
+        const pipeline = try(.ok) device.pipeline(shaders.triangle, gpu.format_of([4]u8));
+        const pixels = try(.ok) device.picture(shaders.triangle, [4]u8, 640, 480, .{ .pipeline = pipeline, .corners = buffer, .inputs = .{}, .background = background });
         return gpu.save(args[1], pixels, 640, 480);
     }
 

@@ -35,6 +35,8 @@ const time_limit_ms = 300000;
 
 const Text = union(enum) {
     exactly: []const u8,
+    // Whatever it is. It is only shown if the test ends in another way than it should.
+    anything,
     // Each of these is somewhere in it.
     contains: []const []const u8,
     // It is in this file.
@@ -158,7 +160,7 @@ const add_all = fn(self: *Tests) Result(void) {
     // Programs without the standard library, which are only compiled.
     for path in try(.ok) self.files("tests/bare") { try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "c", path, "--bare" }), .prints_c = true }); }
 
-    // Shaders. They are only compared as text, and nothing draws with them.
+    // Shaders, as text.
     for path in try(.ok) self.files("tests/metal") {
         const wanted = try(.ok) std.fmt.alloc(gpa, "{s}.metal", .{path[0..path.len - ".omen".len]});
         try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "metal", path }), .stdout = .saved(wanted), .prints_metal = true });
@@ -168,6 +170,17 @@ const add_all = fn(self: *Tests) Result(void) {
         try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "metal", shaders }), .stdout = .contains(&.{"vertex_main("}), .prints_metal = true });
         try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "test", shaders }), .stdout = .exactly("1 passed\n") });
         try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "c", try(.ok) std.fmt.alloc(gpa, "examples/{s}/main.omen", .{name}) }), .prints_c = true });
+    }
+    // What they calculate, if there is something to draw them with. macOS has messages of its
+    // own on stderr.
+    if builtin.os == .macos {
+        if const .some(folder) = sdl_folder() {
+            const path = "tests/gpu/compare.omen";
+            const libraries = try(.ok) std.fmt.alloc(gpa, "-L{s}", .{folder});
+            try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "run", path, libraries, "-lSDL3" }), .stdout = try(.ok) self.comments(path), .stderr = .anything });
+        } else {
+            std.io.print("there is no SDL 3, so no graphics card runs the shaders\n", .{});
+        }
     }
     try(.ok) self.add(.{
         .arguments = &.{ "metal", "examples/hello.omen" },
@@ -397,6 +410,13 @@ const has_linker = fn() bool {
     return false;
 };
 
+// Where SDL 3 is, which the shaders are drawn with.
+const sdl_folder = fn() ?[]const u8 {
+    if const .ok(_) = std.fs.info("/opt/homebrew/lib/libSDL3.dylib") { return .some("/opt/homebrew/lib"); }
+    if const .ok(_) = std.fs.info("/usr/local/lib/libSDL3.dylib") { return .some("/usr/local/lib"); }
+    return .none;
+};
+
 // Where the programs of LLVM are. They print the same thing differently in each version.
 const llvm_folder = fn() ?[]const u8 {
     for folder in &.{ "/opt/homebrew/opt/llvm@21/bin", "/usr/local/opt/llvm@21/bin", "/usr/lib/llvm-21/bin" } {
@@ -622,6 +642,13 @@ const Tests = struct {
     const compare = fn(self: *Tests, one: Test, name: []const u8, found: []const u8, wanted: Text, can_save: bool) Result(void) {
         const text = switch wanted {
             .exactly(text) => text,
+            .anything => {
+                if !can_save && found.len > 0 {
+                    std.io.print("    {s}:\n", .{name});
+                    print_indented(found);
+                }
+                return .ok;
+            },
             .contains(parts) => {
                 for part in parts {
                     if string.contains(found, part) { continue; }

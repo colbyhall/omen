@@ -17,6 +17,7 @@ const Result = fn(comptime T: type) type { return std.Result(T, Error); };
 // ---- From SDL ----
 
 const SDL_Init = extern fn(flags: u32) bool;
+const SDL_SetHint = extern fn(name: [*]const u8, value: [*]const u8) bool;
 const SDL_GetError = extern fn() [*]const u8;
 const SDL_GetTicks = extern fn() u64;
 const SDL_PollEvent = extern fn(event: *RawEvent) bool;
@@ -110,8 +111,10 @@ const depth_format = 60;
 const for_sampling = 1;
 const for_target = 2;
 const for_depth = 4;
-// Four bytes for each pixel: red, green, blue and how solid it is.
-pub const picture_format = 4;
+// How pixels of this type are stored: red, green, blue and how solid each is.
+pub const format_of = fn(comptime Pixel: type) u32 {
+    return if Pixel == [4]u8 { 4 } else if Pixel == Vec4 { 32 } else { @compileError("a pixel is a '[4]u8' or a 'Vec4'") };
+};
 
 const last_error = fn() Error { return .sdl(std.c.text(SDL_GetError())); };
 
@@ -125,6 +128,9 @@ pub const wants_to_quit = fn() bool {
     while SDL_PollEvent(&event) { if event.kind == quit_event { return true; } }
     return false;
 };
+
+// For a program without a window, which shouldn't come to the front. Before `Device.open`.
+pub const stay_in_background = fn() void { _ = SDL_SetHint("SDL_MAC_BACKGROUND_APP\0".ptr, "1\0".ptr); };
 
 // In seconds, since the program has started.
 pub const time = fn() f32 { return @cast(f32, SDL_GetTicks()) / 1000; };
@@ -230,7 +236,7 @@ pub const Device = struct {
 
     // With a copy of these pixels, row by row from the top.
     pub const texture = fn(self: Device, width: u32, height: u32, pixels: []const [4]u8) Result(Texture) {
-        const made = try(.ok) need(SDL_CreateGPUTexture(self.device, &.{ .format = picture_format, .usage = for_sampling, .width = width, .height = height }));
+        const made = try(.ok) need(SDL_CreateGPUTexture(self.device, &.{ .format = format_of([4]u8), .usage = for_sampling, .width = width, .height = height }));
         const space = try(.ok) self.space_with(@ptrCast([*]const u8, pixels.ptr)[0..pixels.len * 4]);
         const commands = try(.ok) need(SDL_AcquireGPUCommandBuffer(self.device));
         const pass = SDL_BeginGPUCopyPass(commands);
@@ -288,22 +294,22 @@ pub const Device = struct {
         return need(SDL_CreateGPUTexture(self.device, &.{ .format = format, .usage = usage, .width = width, .height = height }));
     };
 
-    // Draws into memory instead of a window.
-    pub const picture = fn(self: Device, comptime Program: type, width: u32, height: u32, drawing: Drawing(Program)) Result([]const [4]u8) {
-        const color = try(.ok) self.target(width, height, picture_format, for_target);
+    // Draws into memory instead of a window. The pipeline has to be for the same `Pixel`.
+    pub const picture = fn(self: Device, comptime Program: type, comptime Pixel: type, width: u32, height: u32, drawing: Drawing(Program)) Result([]const Pixel) {
+        const color = try(.ok) self.target(width, height, format_of(Pixel), for_target);
         const depth = try(.ok) self.target(width, height, depth_format, for_depth);
         const commands = try(.ok) need(SDL_AcquireGPUCommandBuffer(self.device));
         draw_to(commands, color, depth, Program, drawing);
 
         const count: usize = width * height;
-        const space = try(.ok) need(SDL_CreateGPUTransferBuffer(self.device, &.{ .usage = 1, .size = width * height * 4 }));
+        const space = try(.ok) need(SDL_CreateGPUTransferBuffer(self.device, &.{ .usage = 1, .size = width * height * @cast(u32, @sizeOf(Pixel)) }));
         const pass = SDL_BeginGPUCopyPass(commands);
         SDL_DownloadFromGPUTexture(pass, &.{ .texture = color, .width = width, .height = height }, &.{ .space = space });
         SDL_EndGPUCopyPass(pass);
         try(.ok) check(SDL_SubmitGPUCommandBuffer(commands));
         try(.ok) check(SDL_WaitForGPUIdle(self.device));
         const .some(bytes) = SDL_MapGPUTransferBuffer(self.device, space, false) else { return .err(last_error()); };
-        return .ok(@ptrCast([*]const [4]u8, bytes)[0..count]);
+        return .ok(@ptrCast([*]const Pixel, bytes)[0..count]);
     };
 };
 

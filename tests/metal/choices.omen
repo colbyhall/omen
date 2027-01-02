@@ -1,6 +1,6 @@
-// Everything that a shader can choose between: enums, unions, optionals and `switch`. A
-// program can draw one pixel for each `k` and compare it with what `value` returns without
-// a graphics card. Where that is `.none`, the pixel has to stay as it was.
+// Everything that a shader can choose between: enums, unions, optionals and `switch`.
+// tests/gpu/compare.omen draws one pixel for each `k` and compares it with what `value`
+// returns without a graphics card. Where that is `.none`, the pixel has to stay as it was.
 const std = @import("std");
 const math = std.math;
 const shader = std.shader;

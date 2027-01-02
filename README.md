@@ -128,6 +128,7 @@ None of this is needed to build the compiler or to use it with a C compiler.
 | `omen llvm` | `llvm-dis` from LLVM 21 | `brew install llvm@21` | the package `llvm-21`, or LLVM's own if there is none |
 | LLVM inside `omen` | CMake 3.20, Ninja, Python 3, a C++ compiler, and about 2 GB of disk space | `brew install cmake ninja python` | `sudo apt install cmake ninja-build python3 g++ curl xz-utils` |
 | running the tests as WebAssembly too | Node | `brew install node` | `sudo apt install nodejs` |
+| comparing shaders on a graphics card with the CPU | SDL 3 | `brew install sdl3` | not on Linux yet |
 
 ### More about the commands
 

@@ -1,0 +1,71 @@
+// Where the CPU would stop: numbers that don't fit, dividing by 0, and an index past the end.
+// A graphics card can't stop, so a shader goes on with an answer that is always the same.
+// tests/gpu/compare.omen draws one pixel for each `k` and compares it with `wanted`.
+const std = @import("std");
+const math = std.math;
+const shader = std.shader;
+const Vec2 = math.Vec2;
+const Vec3 = math.Vec3;
+const Vec4 = math.Vec4;
+
+pub const Corner = struct { position: Vec2, which: f32 };
+
+// A whole number as two decimal ones, which hold it exactly.
+const halves = fn(x: u32) Vec2 { return .{ @cast(f32, x & 0xffff), @cast(f32, x >> 16) }; };
+const bits = fn(x: i32) Vec2 { return halves(@bitCast(u32, x)); };
+const two = fn(a: Vec2, b: Vec2) Vec4 { return math.join(a, b); };
+const list: [4]f32 = .{ 1, 2, 3, 4 };
+
+const value = fn(k: u32) Vec4 {
+    // Nothing here is known while compiling, or that would be a mistake in the code.
+    const zero = k - k;
+    const none = @bitCast(i32, zero);
+    const most = 0x7fffffff + none;
+    const least = -most - 1;
+    if k == 0 { return two(bits(most + 1), bits(least - 1)); }
+    if k == 1 { return two(bits(most * 2), halves(zero - 1)); }
+    if k == 2 { return two(bits(most / none), bits(most % none)); }
+    if k == 3 { return two(bits(least / (none - 1)), bits(least % (none - 1))); }
+    if k == 4 { return two(halves(k / zero), halves(k % zero)); }
+    if k == 5 {
+        var changed = list;
+        changed[k + 50] = 9;
+        const v: Vec3 = .{ 5, 6, 7 };
+        return .{ list[k + 100], changed[3], v[k + 70], changed[0] };
+    }
+    if k == 6 {
+        const v: @Vector(3, i32) = .{ least, 10, 7 };
+        const by: @Vector(3, i32) = .{ -1, none, 2 };
+        const done = v / by;
+        const rest = v % by;
+        return .{ @cast(f32, done.x), @cast(f32, done.y), @cast(f32, done.z), @cast(f32, rest.x * 100 + rest.y * 10 + rest.z) };
+    }
+    if k == 7 { return two(halves(@cast(u32, 1) << (zero + 33)), bits(least >> (zero + 31))); }
+    if k == 8 { return two(halves(@cast(u8, k * 100)), halves(@cast(u16, most))); }
+    if k == 9 {
+        // Both end before they start.
+        var rounds: f32 = 0;
+        for _ in k..zero { rounds += 1; }
+        for _ in k..=zero + 8 - 1 { rounds += 10; }
+        return .{ rounds, 0, 0, 0 };
+    }
+    return @splat(-1);
+};
+
+pub const count = 10;
+pub const wanted: [count]Vec4 = .{
+    // One more than the largest `i32` is the smallest one.
+    .{ 0, 0x8000, 0xffff, 0x7fff }, .{ 0xfffe, 0xffff, 0xffff, 0xffff },
+    .{ 0, 0, 0, 0 }, .{ 0, 0x8000, 0, 0 }, .{ 0, 0, 0, 0 },
+    // The last item, whether it is read or written.
+    .{ 4, 9, 7, 1 },
+    .{ -2147483648, 0, 3, 1 },
+    // Only the lowest 5 bits say how far a number moves.
+    .{ 2, 0, 0xffff, 0xffff },
+    .{ 800 % 256, 0, 0xffff, 0 }, .{ 0, 0, 0, 0 },
+};
+
+const place = fn(corner: Corner) shader.Placed(u32) {
+    return .{ .position = math.join(corner.position, Vec2.{ 0, 1 }), .out = @cast(u32, corner.which) };
+};
+pub const limits = shader.Program(.{ .vertex = place, .fragment = value });

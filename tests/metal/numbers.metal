@@ -414,6 +414,18 @@ static float thread_(float half_, float uint_) {
     return half_ - uint_;
 }
 
+static float length_sq(float3 v) {
+    return dot(v, v);
+}
+
+static float length(float3 v) {
+    return metal::sqrt(length_sq(v));
+}
+
+static float3 normalize(float3 v) {
+    return v / float3(length(v));
+}
+
 static float4 long_(ulong x) {
     const float2 t2 = halves(uint(x));
     return two(t2, halves(uint(ulong(x >> ulong(32ul)))));
@@ -447,7 +459,7 @@ static float4 join_4(float3 a) {
 
 static float4 value(uint which) {
     const uint t1 = which + 1u;
-    const float t3 = float(t1) / 7.0f;
+    const float t3 = float(t1) / 8.0f;
     const int t5 = int(uint(int(t1)) - uint(20));
     const float t6 = t3 - 2.0f;
     const float t7 = 1.0f / t3;
@@ -624,84 +636,90 @@ static float4 value(uint which) {
             const float2 t367 = bits(int((-t3) * 10.0f));
             return two(t367, halves(uint(t3 * 100.0f)));
         }
+        if (t13 == 19u) {
+            const float t375 = metal::sin(t3);
+            const float t376 = metal::cos(t3);
+            const float2 t378 = metal::sin(float2(t3, t6));
+            return float4(t375, t376, t378[1], length(normalize(t8)));
+        }
         return one(0.0f);
     }
     if (t13 == 0u) {
-        const float2 t378 = bits(int(uint(t5) * uint(1000)));
-        return two(t378, bits(int(uint(0) - uint(t5))));
+        const float2 t389 = bits(int(uint(t5) * uint(1000)));
+        return two(t389, bits(int(uint(0) - uint(t5))));
     }
     if (t13 == 1u) {
-        const float2 t386 = bits(divide(t5, 3));
-        return two(t386, bits(remainder(t5, 3)));
+        const float2 t397 = bits(divide(t5, 3));
+        return two(t397, bits(remainder(t5, 3)));
     }
     if (t13 == 2u) {
-        const float2 t394 = halves(divide(t1, 3u));
-        return two(t394, halves(remainder(t1, 5u)));
+        const float2 t405 = halves(divide(t1, 3u));
+        return two(t405, halves(remainder(t1, 5u)));
     }
     if (t13 == 3u) {
-        const float2 t402 = bits(int(t5 >> uint(2ul)));
-        return two(t402, bits(int(uint(t5) << uint(5ul))));
+        const float2 t413 = bits(int(t5 >> uint(2ul)));
+        return two(t413, bits(int(uint(t5) << uint(5ul))));
     }
     if (t13 == 4u) {
-        const float2 t410 = halves(t1 * 2654435769u);
-        return two(t410, halves(t1 - 100u));
+        const float2 t421 = halves(t1 * 2654435769u);
+        return two(t421, halves(t1 - 100u));
     }
     if (t13 == 5u) {
-        const float2 t418 = bits(int(uint(t5) * uint(124076833)));
-        return two(t418, bits(int(uint(2147483647) + uint(t5))));
+        const float2 t429 = bits(int(uint(t5) * uint(124076833)));
+        return two(t429, bits(int(uint(2147483647) + uint(t5))));
     }
     if (t13 == 6u) {
-        const float2 t426 = halves(t1 ^ 16711935u);
-        return two(t426, halves((uint(~t1) & 4095u) | 3u));
+        const float2 t437 = halves(t1 ^ 16711935u);
+        return two(t437, halves((uint(~t1) & 4095u) | 3u));
     }
     if (t13 == 7u) {
-        const uchar t436 = uchar(t1 * 30u);
-        const float2 t439 = halves(uint(uchar(uint(t436) + uint(uchar(200)))));
-        return two(t439, halves(uint(uchar(uint(t436) * uint(uchar(7)))) + uint(uchar(t436 >> uint(3ul)))));
+        const uchar t447 = uchar(t1 * 30u);
+        const float2 t450 = halves(uint(uchar(uint(t447) + uint(uchar(200)))));
+        return two(t450, halves(uint(uchar(uint(t447) * uint(uchar(7)))) + uint(uchar(t447 >> uint(3ul)))));
     }
     if (t13 == 8u) {
-        const char t450 = char(t5);
-        const float2 t453 = bits(int(char(uint(t450) - uint(char(120)))));
-        return two(t453, bits(int(char(~t450))));
+        const char t461 = char(t5);
+        const float2 t464 = bits(int(char(uint(t461) - uint(char(120)))));
+        return two(t464, bits(int(char(~t461))));
     }
     if (t13 == 9u) {
-        const ushort t462 = ushort(t1 * 6000u);
-        const float2 t465 = halves(uint(ushort(uint(t462) * uint(t462))));
-        return two(t465, halves(uint(metal::addsat(t462, ushort(60000)))));
+        const ushort t473 = ushort(t1 * 6000u);
+        const float2 t476 = halves(uint(ushort(uint(t473) * uint(t473))));
+        return two(t476, halves(uint(metal::addsat(t473, ushort(60000)))));
     }
     if (t13 == 10u) {
         return long_(ulong(t1) * 4886718345ul);
     }
     if (t13 == 11u) {
-        const long t482 = long(ulong(long(int(uint(0) - uint(int(t1))))) * ulong(4886718345l));
-        return long_(ulong(divide(t482, 7l)));
+        const long t493 = long(ulong(long(int(uint(0) - uint(int(t1))))) * ulong(4886718345l));
+        return long_(ulong(divide(t493, 7l)));
     }
     if (t13 == 12u) {
         return long_(ulong(ulong(remainder(ulong(t1) * 81985529216486895ul, 1000000007ul)) << ulong(20ul)));
     }
     if (t13 == 13u) {
-        const float2 t499 = bits(divide(t12, int3(2))[0]);
-        return two(t499, bits(remainder(t12, int3(2, 3, 4))[2]));
+        const float2 t510 = bits(divide(t12, int3(2))[0]);
+        return two(t510, bits(remainder(t12, int3(2, 3, 4))[2]));
     }
     if (t13 == 14u) {
-        const float2 t509 = bits(int3(uint3(t12) << (uint3(ulong3(3ul)) & 31))[1]);
-        return two(t509, bits(int3(t12 >> int3(uint3(ulong3(1ul)) & 31))[0]));
+        const float2 t520 = bits(int3(uint3(t12) << (uint3(ulong3(3ul)) & 31))[1]);
+        return two(t520, bits(int3(t12 >> int3(uint3(ulong3(1ul)) & 31))[0]));
     }
     if (t13 == 15u) {
-        const float2 t519 = bits(int3(uint3(t12) * uint3(int3(124076833)))[2]);
-        return two(t519, bits(int3(uint3(int3(0)) - uint3(t12))[0]));
+        const float2 t530 = bits(int3(uint3(t12) * uint3(int3(124076833)))[2]);
+        return two(t530, bits(int3(uint3(int3(0)) - uint3(t12))[0]));
     }
     if (t13 == 16u) {
-        const float2 t528 = halves(metal::subsat(0u, t1));
-        return two(t528, halves(metal::addsat(4294967290u, t1)));
+        const float2 t539 = halves(metal::subsat(0u, t1));
+        return two(t539, halves(metal::addsat(4294967290u, t1)));
     }
     if (t13 == 17u) {
-        const float2 t537 = bits(metal::addsat(2147483640, int(uint(t5) * uint((-100)))));
-        return two(t537, bits(metal::subsat((-2147483640), int(uint(t5) * uint(100)))));
+        const float2 t548 = bits(metal::addsat(2147483640, int(uint(t5) * uint((-100)))));
+        return two(t548, bits(metal::subsat((-2147483640), int(uint(t5) * uint(100)))));
     }
     if (t13 == 18u) {
-        const float2 t546 = halves(as_type<uint>(t3));
-        return two(t546, halves(as_type<uint>(-t3)));
+        const float2 t557 = halves(as_type<uint>(t3));
+        return two(t557, halves(as_type<uint>(-t3)));
     }
     if (t13 == 19u) {
         return one(as_type<float>(1065353216u + t1));
@@ -713,18 +731,18 @@ static float4 value(uint which) {
         } else {
             result_9 = 7u;
         }
-        const float2 t568 = halves(result_9);
+        const float2 t579 = halves(result_9);
         uint result_10;
         if ((t5 > 0) != (t3 > 1.0f)) {
             result_10 = 1u;
         } else {
             result_10 = 2u;
         }
-        return two(t568, halves(result_10));
+        return two(t579, halves(result_10));
     }
     if (t13 == 21u) {
-        const uchar4 t584 = uchar4(uchar(250), uchar(3), uchar(100), uchar(t1)) + uchar4(uchar(10));
-        return float4(t584 * uchar4(uchar(2), uchar(2), uchar(1), uchar(1)));
+        const uchar4 t595 = uchar4(uchar(250), uchar(3), uchar(100), uchar(t1)) + uchar4(uchar(10));
+        return float4(t595 * uchar4(uchar(2), uchar(2), uchar(1), uchar(1)));
     }
     if (t13 == 22u) {
         return float4(t3 + 1.0f, t3 - 1.0f, t3 * 3.0f, -t3);

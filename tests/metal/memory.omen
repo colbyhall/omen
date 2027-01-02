@@ -1,6 +1,6 @@
-// What a shader reads from the program, and everything that pointers and lists can do. A
-// program can draw one pixel for each `k` and compare it with what `value` returns without
-// a graphics card. From `only_there` on, `wanted` has the answer, since a program would stop.
+// What a shader reads from the program, and everything that pointers and lists can do.
+// tests/gpu/compare.omen draws one pixel for each `k` and compares it with what `value`
+// returns without a graphics card. From `only_there` on, `wanted` has the answer, since a program would stop.
 const std = @import("std");
 const math = std.math;
 const shader = std.shader;

@@ -30,8 +30,8 @@ const main = fn() std.Result(void, gpu.Error) {
     const picture = try(.ok) device.texture(8, 8, &checks);
 
     if args.len > 1 {
-        const pixels = try(.ok) device.picture(shaders.box, width, height, .{
-            .pipeline = try(.ok) device.pipeline(shaders.box, gpu.picture_format),
+        const pixels = try(.ok) device.picture(shaders.box, [4]u8, width, height, .{
+            .pipeline = try(.ok) device.pipeline(shaders.box, gpu.format_of([4]u8)),
             .corners = buffer,
             .copies = models.len,
             .inputs = .{ .camera = camera(0), .models = list, .color = picture },
