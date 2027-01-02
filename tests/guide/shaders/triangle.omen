@@ -1,0 +1,18 @@
+const std = @import("std");
+const math = std.math;
+const shader = std.shader;
+const Vec2 = math.Vec2;
+const Vec3 = math.Vec3;
+const Vec4 = math.Vec4;
+
+pub const Corner = struct { position: Vec2, color: Vec3 };
+
+// Runs for each corner of a triangle.
+const place = fn(corner: Corner) shader.Placed(Vec3) {
+    return .{ .position = .{ corner.position.x, corner.position.y, 0, 1 }, .out = corner.color };
+};
+
+// Runs for each pixel inside of it, and returns its color.
+const shade = fn(color: Vec3) Vec4 { return math.join(color, 1.0); };
+
+pub const triangle = shader.Program(.{ .vertex = place, .fragment = shade });

@@ -608,7 +608,8 @@ and `math.cos` are written in Omen, so they give the same result on every system
 compiling.
 
 A matrix is a struct in `std.math`, made of columns. `m.apply(v)` is the matrix times a
-vector on its right, and `a.mul(b)` does `b` first. There is no `*` for it.
+vector on its right, and `a.mul(b)` does `b` first. There is no `*` for it. `Mat4` is also
+made with `scaling`, `translation`, `rotation` and `perspective`.
 
 ### `undefined`
 

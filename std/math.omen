@@ -246,11 +246,17 @@ pub const select = fn(mask: any, a: any, b: @TypeOf(a)) @TypeOf(a) {
     return result;
 };
 
-/// The smaller one of each pair of items.
-pub const min = fn(a: any, b: @TypeOf(a)) @TypeOf(a) { return select(a < b, a, b); };
+/// The smaller one of two numbers, or of each pair of items in two vectors.
+pub const min = fn(a: any, b: @TypeOf(a)) @TypeOf(a) {
+    if @typeInfo(@TypeOf(a)) == .vector { return select(a < b, a, b); }
+    return if a < b { a } else { b };
+};
 
-/// The larger one of each pair of items.
-pub const max = fn(a: any, b: @TypeOf(a)) @TypeOf(a) { return select(a > b, a, b); };
+/// The larger one of two numbers, or of each pair of items in two vectors.
+pub const max = fn(a: any, b: @TypeOf(a)) @TypeOf(a) {
+    if @typeInfo(@TypeOf(a)) == .vector { return select(a > b, a, b); }
+    return if a > b { a } else { b };
+};
 
 /// A longer vector, with the items of `a` first. `b` is another vector or a single item.
 pub const join = fn(a: any, b: any) Joined(@TypeOf(a), @TypeOf(b)) {
@@ -307,6 +313,40 @@ pub const Matrix = fn(comptime width: usize, comptime height: usize, comptime T:
             var result = identity;
             for i in 0..by.len { result.columns[width - 1][i] = by[i]; }
             return result;
+        };
+
+        /// Turns a point around a line from the origin in this direction, of any length. If
+        /// the line points at you, a positive angle turns counterclockwise. A full turn is
+        /// `2 * pi`. Only for a `Mat3` or a `Mat4`, or the same with other decimal numbers.
+        pub const rotation = fn(around: @Vector(3, T), angle: T) @This() {
+            if width != height || width != 3 && width != 4 { @compileError("only a matrix with 3 or 4 rows and columns has this"); }
+            const way = normalize(around);
+            const s = sin(angle);
+            const c = cos(angle);
+            // The part along the line stays, and the part across it turns.
+            const along = way * (1 - c);
+            const turned_axes: [3]@Vector(3, T) = .{
+                way * along.x + @Vector(3, T).{ c, way.z * s, -way.y * s },
+                way * along.y + @Vector(3, T).{ -way.z * s, c, way.x * s },
+                way * along.z + @Vector(3, T).{ way.y * s, -way.x * s, c },
+            };
+            var result = identity;
+            for axis, x in turned_axes, 0.. { for y in 0..3 { result.columns[x][y] = axis[y]; } }
+            return result;
+        };
+
+        /// What a camera sees, for the position that a vertex shader returns. What is twice as
+        /// far away looks half as large. The camera is at the origin and looks along `-z`, with
+        /// `y` up.
+        ///
+        /// `angle` is how much it sees from the bottom to the top, and `ratio` is the width of
+        /// the picture divided by its height. What is closer than `near` or further away than
+        /// `far` isn't drawn. Both are more than 0. Only for a `Mat4`.
+        pub const perspective = fn(angle: T, ratio: T, near: T, far: T) @This() {
+            if width != 4 || height != 4 { @compileError("only a matrix with 4 rows and columns has this"); }
+            const size = cos(angle / 2) / sin(angle / 2);
+            const depth = far / (near - far);
+            return .{ .columns = .{ .{ size / ratio, 0, 0, 0 }, .{ 0, size, 0, 0 }, .{ 0, 0, depth, -1 }, .{ 0, 0, depth * near, 0 } } };
         };
 
         /// The matrix times a vector, which is on its right.
@@ -401,6 +441,20 @@ test select {
     @expectEqual(select(numbers < 0, -numbers, numbers), .{ 3, 1, 4, 5 });
 }
 
+test min {
+    const age: u32 = 70;
+    @expectEqual(min(age, 65), 65);
+    const size: Vec2 = .{ 300, 20 };
+    @expectEqual(min(size, .{ 100, 100 }), .{ 100, 20 });
+}
+
+test max {
+    const light: f32 = -0.3;
+    @expectEqual(max(light, 0.1), 0.1);
+    const size: Vec2 = .{ 300, 20 };
+    @expectEqual(max(size, .{ 100, 100 }), .{ 300, 100 });
+}
+
 test join {
     const point: Vec3 = .{ 1, 2, 3 };
     @expectEqual(join(point, 1.0), .{ 1, 2, 3, 1 });
@@ -408,6 +462,11 @@ test join {
 }
 
 test Matrix {
+    // What is two steps in front of the camera, after a quarter of a turn to the left.
+    const turned_left = Mat4.rotation(.{ 0, 1, 0 }, pi / 2).apply(.{ 0, 0, -2, 1 });
+    @expect(distance(turned_left.xyz, .{ -2, 0, 0 }) < 0.00001);
+
+
     const grow = Mat4.scaling(.{ 2, 2, 2, 1 });
     const move = Mat4.translation(.{ 10, 0, 0 });
     const point: Vec4 = .{ 1, 2, 3, 1 };
@@ -530,6 +589,43 @@ test "matrices" {
     @expectEqual(Mat3.identity.mul(Mat3.identity), Mat3.identity);
     @expectEqual(Mat4.identity.apply(.{ 1, 2, 3, 4 }), .{ 1, 2, 3, 4 });
     @expect(@sizeOf(Mat3) == 36 && @sizeOf(Mat4) == 64);
+}
+
+test "rotation" {
+    const is_close = fn(a: Vec3, b: Vec3) bool { return distance(a, b) < 0.00001; };
+    const right: Vec3 = .{ 1, 0, 0 };
+    const up: Vec3 = .{ 0, 1, 0 };
+    const near: Vec3 = .{ 0, 0, 1 };
+    const quarter: f32 = pi / 2;
+    @expect(is_close(Mat3.rotation(near, quarter).apply(right), up));
+    @expect(is_close(Mat3.rotation(right, quarter).apply(up), near));
+    @expect(is_close(Mat3.rotation(up, quarter).apply(near), right));
+    // Around the diagonal, a third of a turn moves each axis to the next one.
+    @expect(is_close(Mat3.rotation(.{ 5, 5, 5 }, pi / 1.5).apply(.{ 1, 2, 3 }), .{ 3, 1, 2 }));
+    @expectEqual(Mat4.rotation(up, 0), Mat4.identity);
+
+    // Back is the same as rows for columns, and nothing gets longer.
+    const turn = Mat3.rotation(.{ 1, -2, 0.5 }, 0.8);
+    const point: Vec3 = .{ 3, 1, -2 };
+    @expect(is_close(turn.transpose().apply(turn.apply(point)), point));
+    @expect(is_close(turn.apply(.{ 1, -2, 0.5 }), .{ 1, -2, 0.5 }));
+    @expectEqual(Mat4.rotation(.{ 1, -2, 0.5 }, 0.8).apply(join(point, 1.0)).xyz, turn.apply(point));
+}
+
+test "perspective" {
+    const camera = Mat4.perspective(pi / 2, 2, 1, 101);
+    const seen = fn(matrix: Mat4, point: Vec3) Vec3 {
+        const at = matrix.apply(join(point, 1.0));
+        return at.xyz / at.w;
+    };
+    // An angle of a quarter turn sees as far up as forward, and twice as far to the side.
+    @expect(distance(seen(camera, .{ 20, 10, -10 }), .{ 1, 1, seen(camera, .{ 0, 0, -10 }).z }) < 0.00001);
+    // Depth goes from 0 at `near` to 1 at `far`.
+    const nearest = seen(camera, .{ 0, 0, -1 }).z;
+    const farthest = seen(camera, .{ 0, 0, -101 }).z;
+    @expect(nearest > -0.00001 && nearest < 0.00001 && farthest > 0.9999 && farthest < 1.0001);
+    // Twice as far away is half as large.
+    @expect(distance(seen(camera, .{ 1, 1, -4 }).xy, seen(camera, .{ 2, 2, -8 }).xy) < 0.00001);
 }
 
 test "vectors and matrices while compiling" {

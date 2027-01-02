@@ -40,13 +40,13 @@ pub const parts: [_]Part = .{
     .{ .name = "Memory", .chapters = &.{ "pointers", "allocators", "defer" } },
     .{ .name = "Library", .chapters = &.{ "text-lists-maps", "files-imports", "tests" } },
     .{ .name = "Compile time", .chapters = &.{ "comptime", "generics" } },
-    .{ .name = "Beyond Omen", .chapters = &.{ "calling-c", "web" } },
+    .{ .name = "Beyond Omen", .chapters = &.{ "calling-c", "web", "shaders" } },
 };
 
 pub const Part = struct { name: []const u8, chapters: []const []const u8 };
 
 // What the reference is about, in the order of the page.
-pub const topics: [_][]const u8 = .{ "names", "types", "operators", "statements", "functions", "comptime", "calling-c", "at-functions", "formats" };
+pub const topics: [_][]const u8 = .{ "names", "types", "operators", "statements", "functions", "comptime", "calling-c", "shaders", "at-functions", "formats" };
 
 pub const Chapter = struct {
     // The name of its file, without `.md`.
@@ -637,6 +637,17 @@ test "the programs in the guide are the ones in tests/guide" {
     check_has(web, @embedFile("../tests/guide/web/index.html"));
     check_has(web, @embedFile("../tests/guide/web/words.omen"));
     check_has(web, @embedFile("../tests/guide/web/words.js"));
+
+    const shaders = @embedFile("guide/shaders.md");
+    check_has(shaders, @embedFile("../tests/guide/shaders/triangle.omen"));
+    const room = @embedFile("../tests/guide/shaders/room.omen");
+    const .some(program) = string.cut(room, "further down.\n") else { @panic("it starts with a comment"); };
+    const .some(halves) = string.cut(program.after, "\n\ntest ") else { @panic("it has a test"); };
+    check_has(shaders, halves.before);
+    check_has(shaders, halves.after);
+    const .some(leaf) = string.cut(@embedFile("../tests/guide/shaders/leaf.omen"), "const shade = ") else { @panic("it has the function"); };
+    const .some(shade) = string.cut(leaf.after, "\n\n") else { @panic("the function has an end"); };
+    check_has(shaders, shade.before);
 }
 
 test "the reference has every type that C knows" {

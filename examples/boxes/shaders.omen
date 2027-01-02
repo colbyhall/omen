@@ -34,8 +34,7 @@ const place = fn(vertex: Vertex, at: shader.VertexInfo, scene: Scene) shader.Pla
 
 // Runs for each pixel, and returns its color.
 const shade = fn(surface: Surface, scene: Scene) Vec4 {
-    const toward_sun = math.dot(math.normalize(surface.normal), scene.camera.sun);
-    const light = if toward_sun > scene.camera.ambient { toward_sun } else { scene.camera.ambient };
+    const light = math.max(math.dot(math.normalize(surface.normal), scene.camera.sun), scene.camera.ambient);
     const color = scene.color.sample(surface.uv);
     return math.join(color.xyz * light, color.w);
 };

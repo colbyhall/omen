@@ -57,7 +57,7 @@ const main = fn() std.Result(void, gpu.Error) {
 // `around` is how far it has gone around the boxes.
 const camera = fn(around: f32) shaders.Camera {
     return .{
-        .view = perspective(0.9, 16.0 / 9.0, 0.1, 100).mul(Mat4.translation(.{ 0, -0.2, -6 })).mul(tilt(0.45)).mul(turn(around)),
+        .view = Mat4.perspective(0.9, 16.0 / 9.0, 0.1, 100).mul(Mat4.translation(.{ 0, -0.2, -6 })).mul(Mat4.rotation(.{ 1, 0, 0 }, 0.45)).mul(turn(around)),
         .ambient = 0.15,
         .sun = math.normalize(Vec3.{ 0.5, 1, 0.8 }),
     };
@@ -86,24 +86,5 @@ const corners: [36]shaders.Vertex = comptime {
     all
 };
 
-// Turns around the y axis.
-const turn = fn(angle: f32) Mat4 {
-    const c = math.cos(angle);
-    const s = math.sin(angle);
-    return .{ .columns = .{ .{ c, 0, -s, 0 }, .{ 0, 1, 0, 0 }, .{ s, 0, c, 0 }, .{ 0, 0, 0, 1 } } };
-};
-
-// Turns around the x axis, toward the camera.
-const tilt = fn(angle: f32) Mat4 {
-    const c = math.cos(angle);
-    const s = math.sin(angle);
-    return .{ .columns = .{ .{ 1, 0, 0, 0 }, .{ 0, c, s, 0 }, .{ 0, -s, c, 0 }, .{ 0, 0, 0, 1 } } };
-};
-
-// What is twice as far away looks half as large. `angle` is how much the camera sees from
-// top to bottom.
-const perspective = fn(angle: f32, ratio: f32, near: f32, far: f32) Mat4 {
-    const size = math.cos(angle / 2) / math.sin(angle / 2);
-    const depth = far / (near - far);
-    return .{ .columns = .{ .{ size / ratio, 0, 0, 0 }, .{ 0, size, 0, 0 }, .{ 0, 0, depth, -1 }, .{ 0, 0, depth * near, 0 } } };
-};
+// Turns to the side.
+const turn = fn(angle: f32) Mat4 { return .rotation(.{ 0, 1, 0 }, angle); };

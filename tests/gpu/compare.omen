@@ -3,7 +3,7 @@
 //
 //   ./omen-out/omen run tests/gpu/compare.omen -L/opt/homebrew/lib -lSDL3
 //
-//== numbers: all 52 are right
+//== numbers: all 55 are right
 //== limits: all 10 are right
 //== memory: all 36 are right
 //== choices: all 50 are right

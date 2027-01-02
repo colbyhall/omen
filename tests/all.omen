@@ -165,6 +165,11 @@ const add_all = fn(self: *Tests) Result(void) {
         const wanted = try(.ok) std.fmt.alloc(gpa, "{s}.metal", .{path[0..path.len - ".omen".len]});
         try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "metal", path }), .stdout = .saved(wanted), .prints_metal = true });
     }
+    for name in .{ "triangle", "room", "leaf" } {
+        const path = try(.ok) std.fmt.alloc(gpa, "tests/guide/shaders/{s}.omen", .{name});
+        try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "metal", path }), .stdout = .contains(&.{"fragment_main("}), .prints_metal = true });
+    }
+    try(.ok) self.add(.{ .arguments = &.{ "test", "tests/guide/shaders/room.omen" }, .stdout = .exactly("1 passed\n") });
     for name in .{ "triangle", "boxes" } {
         const shaders = try(.ok) std.fmt.alloc(gpa, "examples/{s}/shaders.omen", .{name});
         try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "metal", shaders }), .stdout = .contains(&.{"vertex_main("}), .prints_metal = true });

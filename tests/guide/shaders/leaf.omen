@@ -1,0 +1,16 @@
+// What is around the only function in the guide that leaves pixels out.
+const std = @import("std");
+const shader = std.shader;
+const Vec2 = std.math.Vec2;
+const Vec4 = std.math.Vec4;
+
+const Scene = struct { leaf: shader.Texture2D };
+const place = fn(corner: Vec2) shader.Placed(Vec2) { return .{ .position = .{ corner.x, corner.y, 0, 1 }, .out = corner }; };
+
+const shade = fn(at: Vec2, scene: Scene) ?Vec4 {
+    const color = scene.leaf.sample(at);
+    // Around the leaf, the picture is empty.
+    return if color.w < 0.5 { .none } else { .some(color) };
+};
+
+pub const leaves = shader.Program(.{ .vertex = place, .fragment = shade });

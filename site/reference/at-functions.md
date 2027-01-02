@@ -99,9 +99,7 @@ const main = fn() void {
 #include <metal_stdlib>
 ```
 
-The compiler writes the code after everything else is checked. So the program can read it when it runs, but nothing can while compiling.
-
-In these functions, whole numbers wrap around, dividing one by 0 gives 0, and an index past the end of a list becomes the last one. A graphics card has no way to stop a program. What doesn't work there is a mistake in the code: `f64`, `@panic` and functions from C. Pointers and slices work if the compiler can tell where they lead. So a shader can't choose between two of them while it runs, and a union can't hold one.
+What the two functions can do is in [Shaders](#shaders).
 
 ## Conversions
 

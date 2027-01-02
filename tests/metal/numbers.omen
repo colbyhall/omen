@@ -8,7 +8,7 @@ const Vec3 = math.Vec3;
 const Vec4 = math.Vec4;
 const IVec3 = @Vector(3, i32);
 
-pub const count = 52;
+pub const count = 55;
 pub const Corner = struct { position: Vec2, which: f32 };
 
 // A whole number as two decimal ones, which hold it exactly.
@@ -138,6 +138,9 @@ pub const value = fn(which: u32) Vec4 {
         if k == 18 { return two(bits(@cast(i32, -x * 10)), halves(@cast(u32, x * 100))); }
         // These are the graphics card's own.
         if k == 19 { return .{ math.sin(x), math.cos(x), math.sin(v.xy).y, math.length(math.normalize(v)) }; }
+        if k == 20 { return .{ math.min(x, 3), math.max(x, 3), @cast(f32, math.min(i, -5)), @cast(f32, math.max(n, 7)) }; }
+        if k == 21 { return math.Mat4.rotation(.{ 1, x, 3 }, x).apply(math.join(v, 1.0)); }
+        if k == 22 { return math.Mat4.perspective(1, x, 1, 100).apply(math.join(v, 1.0)); }
         return one(0);
     }
     if k == 0 { return two(bits(i * 1000), bits(-i)); }

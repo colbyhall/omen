@@ -1,0 +1,51 @@
+// The room in the guide, with the test that it has further down.
+const std = @import("std");
+const math = std.math;
+const shader = std.shader;
+const Vec3 = math.Vec3;
+const Vec4 = math.Vec4;
+
+const Camera = struct { view: math.Mat4 };
+const Light = struct { at: Vec3, kind: enum { lamp, sun }, color: Vec3 };
+
+const Scene = struct {
+    camera: *const Camera,
+    lights: []const Light,
+};
+
+const place = fn(corner: Vec3, scene: Scene) shader.Placed(Vec3) {
+    return .{ .position = scene.camera.view.apply(math.join(corner, 1.0)), .out = corner };
+};
+
+const shade = fn(at: Vec3, scene: Scene) Vec4 {
+    var light: Vec3 = .{ 0, 0, 0 };
+    for one in scene.lights {
+        light += switch one.kind {
+            .sun => one.color,
+            // A lamp is weaker when it's further away.
+            .lamp => one.color / math.max(math.length_sq(one.at - at), 1),
+        };
+    }
+    return math.join(light, 1.0);
+};
+
+pub const room = shader.Program(.{ .vertex = place, .fragment = shade });
+
+const main = fn() void {
+    const camera: Camera = .{ .view = .translation(.{ 0, 0, -5 }) };
+    const scene: Scene = .{
+        .camera = &camera,
+        .lights = &.{
+            .{ .at = .{ 0, 2, 0 }, .kind = .lamp, .color = .{ 1, 0.5, 0 } },
+            .{ .at = .{ 0, 0, 0 }, .kind = .sun, .color = .{ 0.25, 0.25, 0.25 } },
+        },
+    };
+    std.io.print("{any}\n", .{shade(.{ 0, 0, 0 }, scene)});
+    std.io.print("{any}\n", .{place(.{ 1, 2, 0 }, scene).position});
+};
+
+test "a lamp is as bright as it gets up close" {
+    const lamp: Light = .{ .at = .{ 0, 0, 0 }, .kind = .lamp, .color = .{ 1, 1, 1 } };
+    const scene: Scene = .{ .camera = &.{ .view = .identity }, .lights = &.{lamp} };
+    @expectEqual(shade(.{ 0, 0, 0 }, scene), .{ 1, 1, 1, 1 });
+}
