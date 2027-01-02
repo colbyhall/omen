@@ -1,0 +1,75 @@
+// What `omen build`, `omen run` and `omen test` do in this folder. `omen build --list` shows all
+// of it. The first omen comes from ./bootstrap.sh.
+
+const std = @import("std");
+const Build = std.Build;
+
+pub const build = fn(b: *Build) void {
+    // ---- The compiler ----
+
+    const with_lld = b.option(bool, "lld", false, "put LLVM's linker inside omen");
+    const omen = b.program("omen", if with_lld { "src/with_lld.omen" } else { "src/main.omen" });
+    omen.about = "the compiler";
+    if with_lld { add_linker(b, omen); }
+    b.default(omen);
+
+    const compiler = b.program("compiler", "src/web.omen");
+    compiler.about = "the compiler for web pages";
+    compiler.target = .web;
+
+    // ---- The website ----
+
+    const make_site = b.program("make-site", "site/make.omen");
+    const site = b.command("site", .{make_site});
+    site.about = "the website, in omen-out/site";
+    site.after(omen);
+
+    // ---- Examples ----
+
+    for name in &.{ "calc", "collatz", "fib", "hello", "words" } { _ = b.program(name, b.text("examples/{s}.omen", .{name})); }
+
+    const breakout = b.program("breakout", "examples/breakout/main.omen");
+    breakout.about = "a game, with SDL 3";
+    breakout.link("SDL3");
+
+    // Shaders only work with Metal for now.
+    if b.target.os == .macos {
+        const gpu = b.module("gpu", "examples/shared/gpu.omen");
+        gpu.about = "graphics with SDL 3";
+        gpu.link("SDL3");
+        for name in &.{ "triangle", "boxes" } {
+            const example = b.program(name, b.text("examples/{s}/main.omen", .{name}));
+            example.about = "drawn with shaders";
+            example.use(gpu);
+        }
+        const compare = b.program("compare-shaders", "tests/gpu/compare.omen");
+        compare.about = "compares shaders on the graphics card with the CPU";
+        compare.use(gpu);
+    }
+
+    // ---- Tests ----
+
+    const all = b.program("all-tests", "tests/all.omen");
+    const tests = b.command("tests", .{all});
+    tests.about = "everything in tests/, with the new compiler";
+    tests.after(omen);
+    tests.is_test = true;
+};
+
+// The first time, this downloads LLVM and builds it, which takes a while.
+const add_linker = fn(b: *Build, omen: *Build.Program) void {
+    const lld = b.command("lld", .{"src/llvm/lld/build.sh"});
+    lld.makes("omen-out/lld/libomen_lld.a");
+
+    omen.after(lld);
+    omen.link_folder("omen-out/lld");
+    omen.link("omen_lld");
+    if b.target.os == .macos {
+        omen.link("c++");
+        omen.pass("-Wl,-dead_strip");
+    } else {
+        // The C++ library goes into omen too, since not every system has it.
+        omen.pass("-l:libstdc++.a");
+        omen.pass("-Wl,--gc-sections");
+    }
+};

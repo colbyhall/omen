@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const build = @import("build.omen");
+const make = @import("make.omen");
 const files = @import("files.omen");
 const linux = @import("link/linux.omen");
 const macos = @import("link/macos.omen");
@@ -13,7 +13,7 @@ const string = std.string;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const ArrayList = std.ArrayList;
-const stop = build.stop;
+const stop = make.stop;
 const Result = std.mem.Result;
 
 pub const Input = struct {
@@ -59,7 +59,7 @@ pub const program = fn(gpa: Allocator, input: Input) Result(bool) {
 
 // The one inside only looks at the name, which says what system it is for.
 pub const linker = fn(gpa: Allocator, name: []const u8) Result([]const u8) {
-    return if inside == .none { build.tool(gpa, name) } else { .ok(name) };
+    return if inside == .none { make.tool(gpa, name) } else { .ok(name) };
 };
 
 // A library, or a framework of macOS, on the command line.
@@ -145,7 +145,7 @@ pub const Linking = struct {
     // if the linker is another program.
     pub const add_file = fn(self: *Linking, ending: []const u8, bytes: []const u8) Result([]const u8) {
         const gpa = self.gpa;
-        if inside == .none { return build.save(gpa, self.input.program_path, ending, bytes); }
+        if inside == .none { return make.save(gpa, self.input.program_path, ending, bytes); }
         // No file on the command line is called that.
         const name = try(.ok) std.fmt.alloc(gpa, "<{s}{s}>", .{ files.base_name(self.input.program_path), ending });
         try(.ok) self.in_memory.append(gpa, .{ .path = try(.ok) with_zero(gpa, name), .bytes = try(.ok) with_zero(gpa, bytes), .size = bytes.len });
@@ -167,7 +167,7 @@ pub const Linking = struct {
     pub const compile_c = fn(self: *const Linking, to: *ArrayList([]const u8), options: []const []const u8) Result(void) {
         const gpa = self.gpa;
         for source in self.sources.items {
-            const object = try(.ok) build.cache_path(gpa, self.input.program_path, try(.ok) std.fmt.alloc(gpa, "-{s}.o", .{files.base_name(source)}));
+            const object = try(.ok) make.cache_path(gpa, self.input.program_path, try(.ok) std.fmt.alloc(gpa, "-{s}.o", .{files.base_name(source)}));
             var all: ArrayList([]const u8) = .empty;
             // Warnings are about code that isn't from here, just as when all of it is C.
             try(.ok) all.append_slice(gpa, &.{ "cc", "-w", switch self.input.optimize { .none => "-O0", .speed => "-O2", .size => "-Os" } });

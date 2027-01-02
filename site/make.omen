@@ -1,6 +1,6 @@
 // Makes the website in omen-out/site, with the omen-out/omen that is there:
 //
-//   ./omen-out/omen run site/build.omen
+//   ./omen-out/omen run site
 //
 // `guide/` has the chapters in site/guide/, `reference/` is one page with everything in
 // site/reference/, `std/` has the pages of `omen docs`, and `play/` is the sandbox. They all

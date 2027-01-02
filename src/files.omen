@@ -30,6 +30,7 @@ pub const std_files: [_]StdFile = .{
     .{ .path = std_folder ++ "/algo.omen", .source = @embedFile("../std/algo.omen") },
     .{ .path = std_folder ++ "/array_list.omen", .source = @embedFile("../std/array_list.omen") },
     .{ .path = std_folder ++ "/build.omen", .source = @embedFile("../std/build.omen"), .needs = .system },
+    .{ .path = std_folder ++ "/build_plan.omen", .source = @embedFile("../std/build_plan.omen"), .needs = .system },
     .{ .path = std_folder ++ "/c.omen", .source = @embedFile("../std/c.omen") },
     .{ .path = std_folder ++ "/debug.omen", .source = @embedFile("../std/debug.omen") },
     .{ .path = std_folder ++ "/float.omen", .source = @embedFile("../std/float.omen") },
@@ -110,6 +111,8 @@ pub const Files = struct {
     is_bare: bool = false,
     // Where the standard library is, if it isn't the one in the compiler.
     std_from: ?[]const u8 = .none,
+    // The paths of what has a name for `@import`, from `--module`.
+    modules: std.HashMap([]const u8, []const u8) = .empty,
     // What was read, by path. None if that failed.
     contents: std.HashMap([]const u8, ?[]const u8) = .empty,
 
@@ -191,7 +194,15 @@ pub const Files = struct {
     pub const resolve = fn(self: *Files, from: *const File, name: []const u8) Result([]const u8) {
         if std.mem.eql(u8, name, "std") { return .ok(std_path); }
         if std.mem.eql(u8, name, "builtin") { return .ok(builtin_path); }
+        if const .some(path) = self.modules.get(name) { return .ok(path); }
         return self.resolve_path(from, name);
+    };
+
+    // Lets every file import this one by its name. Returns whether nothing has that name yet.
+    pub const add_module = fn(self: *Files, name: []const u8, path: []const u8) Result(bool) {
+        if std.mem.eql(u8, name, "std") || std.mem.eql(u8, name, "builtin") || self.modules.contains(name) { return .ok(false); }
+        try(.ok) self.modules.put(self.gpa, name, try(.ok) join_path(self.gpa, "", path));
+        return .ok(true);
     };
 
     // The same, for a file that isn't necessarily a program.
@@ -273,6 +284,19 @@ test "std from a folder" {
     files.std_from = .some("no/such/folder");
     @expect(files.read_file(std_path) == .err);
     @expect(files.read_file(type_info_path) == .ok);
+}
+
+test "modules" {
+    var arena: std.heap.Arena = .init(std.testing.gpa);
+    defer arena.deinit();
+    var files: Files = .{ .gpa = arena.allocator() };
+    @expect(try(.ok) files.add_module("gpu", "./libs//gpu/main.omen"));
+    @expect(!try(.ok) files.add_module("gpu", "other.omen"));
+    @expect(!try(.ok) files.add_module("std", "other.omen"));
+    const .some(file) = try(.ok) files.add("src/a.omen", "") else { @panic("there is room"); };
+    @expectEqual(try(.ok) files.resolve(file, "gpu"), "libs/gpu/main.omen");
+    @expectEqual(try(.ok) files.resolve(file, "gpu.omen"), "src/gpu.omen");
+    @expectEqual(try(.ok) files.resolve(file, "../libs/gpu/main.omen"), "libs/gpu/main.omen");
 }
 
 test "a file of the standard library" {

@@ -1,0 +1,14 @@
+const std = @import("std");
+const shapes = @import("shapes");
+const info = @import("build");
+const words = @import("../omen-out/words.omen");
+
+const main = fn() std.mem.Result(void) {
+    const args = try(.ok) std.process.args(std.heap.default);
+    std.io.print("version {s}, {d} lives, {d}, {any}, {any}\n", .{ info.version, info.lives, info.speed, info.fast, info.level });
+    std.io.print("{s} {d} {any}\n", .{ words.word, shapes.square(27), args[1..] });
+    if args.len > 1 { std.process.exit(7); }
+    return .ok;
+};
+
+test "level" { @expect(info.level == .easy); }

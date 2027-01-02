@@ -4,7 +4,7 @@
 // the same version of it or a later one.
 
 const std = @import("std");
-const build = @import("../build.omen");
+const make = @import("../make.omen");
 const files = @import("../files.omen");
 const link = @import("../link.omen");
 const string = std.string;
@@ -14,7 +14,7 @@ const ArrayList = std.ArrayList;
 const Library = link.Library;
 const Linking = link.Linking;
 const exists = link.exists;
-const stop = build.stop;
+const stop = make.stop;
 const Result = std.mem.Result;
 
 pub const System = struct {

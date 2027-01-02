@@ -19,7 +19,7 @@ const omen = (...options) => {
 };
 const paths = process.argv.slice(2).filter((option) => option !== '--save');
 const saves = process.argv.includes('--save');
-omen('run', 'site/build.omen');
+omen('run', 'site/make.omen');
 const site = 'omen-out/site';
 const wasm = `${site}/std/compiler.wasm`;
 const compiler = await load_compiler(readFileSync(wasm));

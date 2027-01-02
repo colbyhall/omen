@@ -1,0 +1,5 @@
+const std = @import("std");
+const sizes = @import("sizes");
+
+// This is compiled with '--module sizes=...'.
+const main = fn() void { std.io.print("{d}\n", .{sizes.side(27)}); };

@@ -1,13 +1,13 @@
 // Three boxes on the graphics card, with SDL 3. This only works on macOS for now.
 //
-//   ./omen-out/omen run examples/boxes/main.omen -L/opt/homebrew/lib -lSDL3
+//   ./omen-out/omen run boxes
 //
 // With the name of a file, it saves a picture there instead of opening a window:
 //
-//   ./omen-out/omen run examples/boxes/main.omen -L/opt/homebrew/lib -lSDL3 -- boxes.ppm
+//   ./omen-out/omen run boxes -- boxes.ppm
 
 const std = @import("std");
-const gpu = @import("../shared/gpu.omen");
+const gpu = @import("gpu");
 const shaders = @import("shaders.omen");
 const math = std.math;
 const Mat4 = math.Mat4;

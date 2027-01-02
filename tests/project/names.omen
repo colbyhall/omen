@@ -1,0 +1,65 @@
+// Builds, runs and tests what has a name in tests/project/game. tests/all.omen compares what this
+// prints with names.txt.
+
+const std = @import("std");
+const fs = std.fs;
+const process = std.process;
+const string = std.string;
+const Allocator = std.mem.Allocator;
+const Result = std.mem.Result;
+
+const root = "tests/project/game";
+
+const commands: [_][]const u8 = .{
+    "build",
+    "build --list",
+    "build version=2 --release",
+    "run game",
+    "run game level=easy -- a b",
+    "build page",
+    "build app",
+    "run copied",
+    "run inside -- more words",
+    "build lazy",
+    "build after-broken",
+    "run broken",
+    "test",
+    "test shapes",
+    "test game check",
+    // What doesn't work.
+    "build level=hard",
+    "build shapes more-tests nothing",
+    "run page",
+    "run",
+    "run game page",
+    "test page",
+};
+
+const main = fn() Result(void) {
+    var arena: std.heap.Arena = .init(std.heap.default);
+    defer arena.deinit();
+    const gpa = arena.allocator();
+    const .ok(omen) = fs.full_path(gpa, "omen-out/omen") else { @panic("there is no omen-out/omen"); };
+    try(.ok) clear(gpa, root ++ "/omen-out");
+    for command in commands {
+        var arguments: std.ArrayList([]const u8) = .empty;
+        try(.ok) arguments.append(gpa, omen);
+        var words = string.split(command, " ");
+        while const .some(word) = words.next() { try(.ok) arguments.append(gpa, word); }
+        const .ok(output) = process.capture(gpa, arguments.items, .{ .folder = .some(root) }) else { @panic("can't run omen"); };
+        std.io.print("$ omen {s}\n{s}{s}", .{ command, output.stdout, output.stderr });
+        if const .exited(0) = output.ended {} else { std.io.print("{any}\n", .{output.ended}); }
+        std.io.print("\n", .{});
+    }
+    return .ok;
+};
+
+const clear = fn(gpa: Allocator, folder: []const u8) Result(void) {
+    const .ok(entries) = fs.list(gpa, folder) else { return .ok; };
+    for entry in entries {
+        const path = try(.ok) std.fmt.alloc(gpa, "{s}/{s}", .{ folder, entry.name });
+        if entry.kind == .directory { try(.ok) clear(gpa, path); }
+        if fs.remove(path) != .ok { @panic("can't clear the folder"); }
+    }
+    return .ok;
+};

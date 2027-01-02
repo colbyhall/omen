@@ -1,0 +1,522 @@
+//! Does what `build` in a `build.omen` has described. Only `std.Build` uses this.
+//!
+//! First comes a list of everything that is needed, in an order where nothing waits for
+//! something later. That finds the mistakes too, so nothing starts if there is one.
+
+const algo = @import("algo.omen");
+const array_list = @import("array_list.omen");
+const builtin = @import("builtin");
+const fmt = @import("fmt.omen");
+const fs = @import("fs.omen");
+const heap = @import("heap.omen");
+const io = @import("io.omen");
+const mem = @import("mem.omen");
+const process = @import("process.omen");
+const string = @import("string.omen");
+const testing = @import("testing.omen");
+const ArrayList = array_list.ArrayList;
+const Build = @import("build.omen").Build;
+const Module = Build.Module;
+const Program = Build.Program;
+const Step = Build.Step;
+
+pub const folder = "omen-out";
+const cache = folder ++ "/cache";
+
+/// One thing in the list of a command.
+pub const Item = union(enum) { text: []const u8, program: *Program, step: *Step };
+
+/// Something with a name.
+pub const Thing = union(enum) { program: *Program, module: *Module, step: *Step };
+
+/// Whether something is in the list yet.
+pub const Mark = enum { missing, looking, there };
+
+pub const Define = struct { name: []const u8, source: []const u8 };
+
+/// What a program or a module is linked with, and what it imports by name.
+pub const Links = struct {
+    modules: ArrayList(*Module) = .empty,
+    folders: ArrayList([]const u8) = .empty,
+    libraries: ArrayList([]const u8) = .empty,
+    frameworks: ArrayList([]const u8) = .empty,
+};
+
+pub const StepKind = union(enum) {
+    command: []const Item,
+    copy: struct { from: Item, to: []const u8 },
+    write: struct { to: []const u8, contents: []const u8 },
+};
+
+pub const Action = enum { build, run, @"test", list };
+
+const Work = union(enum) { program: *Program, step: *Step, test_: *Program };
+
+pub const Plan = struct {
+    b: *Build,
+    action: Action,
+    work: ArrayList(Work) = .empty,
+
+    // ---- What is needed ----
+
+    const add = fn(self: *Plan, work: Work) void {
+        if self.work.append(self.b.gpa, work) != .ok { self.b.state.ran_out = true; }
+    };
+
+    pub const need = fn(self: *Plan, item: Item) void {
+        switch item { .text(_) => {}, .program(program) => self.need_program(program), .step(step) => self.need_step(step) }
+    };
+
+    pub const need_program = fn(self: *Plan, program: *Program) void {
+        if !self.begin(&program.state.mark, program.state.name) { return; }
+        self.check_program(program);
+        program.state.mark = .there;
+        self.add(.program(program));
+    };
+
+    // Only its tests, so the program itself doesn't have to be there.
+    pub const need_tests = fn(self: *Plan, program: *Program) void {
+        self.check_program(program);
+        self.add(.test_(program));
+    };
+
+    pub const need_step = fn(self: *Plan, step: *Step) void {
+        if !self.begin(&step.state.mark, step.state.name) { return; }
+        for item in step.state.after.items { self.need(item); }
+        switch step.state.kind {
+            .command(list) => for item in list { self.need_path(step, item); },
+            .copy(c) => self.need_path(step, c.from),
+            .write(_) => {},
+        }
+        step.state.mark = .there;
+        self.add(.step(step));
+    };
+
+    // Returns false if there is nothing left to do for it.
+    const begin = fn(self: *Plan, mark: *Mark, name: []const u8) bool {
+        switch mark.* {
+            .there => return false,
+            .looking => {
+                self.b.fail("'{s}' has to come before itself", .{name});
+                return false;
+            },
+            .missing => {},
+        }
+        mark.* = .looking;
+        return true;
+    };
+
+    const need_path = fn(self: *Plan, step: *Step, item: Item) void {
+        self.need(item);
+        const .step(other) = item else { return; };
+        const count = other.state.made.items.len;
+        if count == 1 { return; }
+        const how = if count == 0 { "doesn't say what it makes" } else { "makes more than one file" };
+        self.b.fail("'{s}' needs the path of '{s}', which {s}", .{ step.state.name, other.state.name, how });
+    };
+
+    const check_program = fn(self: *Plan, program: *Program) void {
+        const state = &program.state;
+        for step in state.after.items { self.need_step(step); }
+        // A step could still make it.
+        if state.after.items.len == 0 { self.check_file(state.name, state.path); }
+        const modules = self.modules_of(program);
+        for module in modules { self.check_file(module.state.name, module.state.path); }
+        if program.target.os != .web { return; }
+        var is_linked = has_links(&state.links) || state.passed.items.len > 0;
+        for module in modules { if has_links(&module.state.links) { is_linked = true; } }
+        if is_linked { self.b.fail("'{s}' is for the web, so it can't be linked with a library", .{state.name}); }
+    };
+
+    const check_file = fn(self: *Plan, name: []const u8, path: []const u8) void {
+        if const .err(problem) = fs.info(path) { self.b.fail("can't find {s}, which is '{s}': {any}", .{ path, name, problem }); }
+    };
+
+    // Those of a program, and what they use. Each is there once.
+    pub const modules_of = fn(self: *Plan, program: *const Program) []const *Module {
+        var found: ArrayList(*Module) = .empty;
+        self.add_modules(&found, &program.state.links);
+        // This one gets longer meanwhile.
+        var i: usize = 0;
+        while i < found.items.len {
+            self.add_modules(&found, &found.items[i].state.links);
+            i += 1;
+        }
+        return found.items;
+    };
+
+    const add_modules = fn(self: *Plan, found: *ArrayList(*Module), links: *const Links) void {
+        for module in links.modules.items {
+            var is_known = false;
+            for other in found.items { if other == module { is_known = true; } }
+            if !is_known { self.b.remember(found, module); }
+        }
+    };
+
+    // ---- The work ----
+
+    /// Does all of it in order. Returns whether everything worked. Nothing comes after something
+    /// that didn't, except for other tests.
+    pub const do_all = fn(self: *Plan) bool {
+        var all_passed = true;
+        for work in self.work.items {
+            switch work {
+                .program(program) => if !self.make(program) { return false; },
+                .step(step) => if !self.do_step(step, &.{}) {
+                    if self.action != .@"test" || !step.is_test { return false; }
+                    all_passed = false;
+                },
+                .test_(program) => if !self.test_one(program) { all_passed = false; },
+            }
+            if self.b.state.ran_out { return false; }
+        }
+        return all_passed;
+    };
+
+    const make = fn(self: *Plan, program: *Program) bool {
+        const b = self.b;
+        const out = path_of(b, program);
+        // A running program can't always be written to, and has to stay if this fails.
+        const is_omen = is_same_file(b, out, b.omen);
+        const to = if is_omen { b.text("{s}/{s}-new", .{ cache, program.state.name }) } else { out };
+        if !self.make_folder(cache) { return false; }
+        const .some(arguments) = self.compile(program, "build", &.{ "-o", to }) else { return false; };
+        self.show(arguments);
+        // For the web, omen prints where the program is.
+        const ended = if program.target.os == .web {
+            const .ok(output) = process.capture(b.gpa, arguments, .{}) else .err(problem) { return self.cant_run(arguments[0], problem); };
+            io.write_all(.stderr, output.stderr);
+            output.ended
+        } else {
+            const .ok(ended) = process.run(arguments, .{}) else .err(problem) { return self.cant_run(arguments[0], problem); };
+            ended
+        };
+        if code_of(ended) != 0 { return self.failed("can't build '{s}'", .{program.state.name}); }
+        if is_omen { if const .err(problem) = fs.rename(to, out) { return self.failed("can't move {s} to {s}: {any}", .{ to, out, problem }); } }
+        return true;
+    };
+
+    // The command that compiles a program.
+    const compile = fn(self: *Plan, program: *Program, command: []const u8, more: []const []const u8) ?[]const []const u8 {
+        const b = self.b;
+        const state = &program.state;
+        var list: ArrayList([]const u8) = .empty;
+        for one in &.{ b.omen, command, state.path } { b.remember(&list, one); }
+        for one in more { b.remember(&list, one); }
+        const modules = self.modules_of(program);
+        for module in modules { add_option(b, &list, "--module", b.text("{s}={s}", .{ module.state.name, module.state.path })); }
+        if state.defines.items.len > 0 {
+            const path = b.text("{s}/{s}-build.omen", .{ cache, state.name });
+            var source: []const u8 = "// What 'build.omen' has defined for this program.\n\n";
+            for one in state.defines.items { source = b.text("{s}pub const @\"{s}\" {s};\n", .{ source, one.name, one.source }); }
+            if !self.make_folder(cache) || !self.write(path, source) { return .none; }
+            add_option(b, &list, "--module", b.text("build={s}", .{path}));
+        }
+        if b.state.std_from.len > 0 { add_option(b, &list, "--std", b.state.std_from); }
+        if program.target.os == .web {
+            add_option(b, &list, "--target", "wasm32-web");
+            return .some(list.items);
+        }
+        switch program.mode.optimize {
+            .none => {},
+            .speed => b.remember(&list, "--release"),
+            .size => add_option(b, &list, "--optimize", "size"),
+        }
+        if b.state.backend.len > 0 { b.remember(&list, b.text("--{s}", .{b.state.backend})); }
+
+        // The folders come first, since they are for every library.
+        add_folders(b, &list, &state.links);
+        for module in modules { add_folders(b, &list, &module.state.links); }
+        add_libraries(b, &list, &state.links);
+        for one in state.passed.items { b.remember(&list, one); }
+        for module in modules { add_libraries(b, &list, &module.state.links); }
+        return .some(list.items);
+    };
+
+    /// Runs a step. `more` comes after what is in the list of a command.
+    pub const do_step = fn(self: *Plan, step: *Step, more: []const []const u8) bool {
+        const .some(code) = self.code_of_step(step, more) else { return false; };
+        return code == 0 || self.failed("'{s}' ended with {d}", .{ step.state.name, code });
+    };
+
+    /// The same, but returns how a command ended. None if it didn't start, which is reported.
+    pub const code_of_step = fn(self: *Plan, step: *Step, more: []const []const u8) ?u8 {
+        const b = self.b;
+        for path in step.state.made.items { if !self.make_folder(folder_of(path)) { return .none; } }
+        switch step.state.kind {
+            .write(w) => {
+                if self.action == .build { io.print("write {s}\n", .{w.to}); }
+                return if self.write(w.to, w.contents) { .some(0) } else { .none };
+            },
+            .copy(c) => return if self.copy(path_of_item(b, c.from), c.to) { .some(0) } else { .none },
+            .command(items) => {
+                var list: ArrayList([]const u8) = .empty;
+                for item in items {
+                    const path = path_of_item(b, item);
+                    // It runs somewhere else, so only a whole path works there.
+                    if item != .text && step.folder != .none {
+                        const .ok(whole) = fs.full_path(b.gpa, path) else .err(problem) {
+                            _ = self.failed("can't find {s}: {any}", .{ path, problem });
+                            return .none;
+                        };
+                        b.remember(&list, whole);
+                    } else {
+                        b.remember(&list, path);
+                    }
+                }
+                for one in more { b.remember(&list, one); }
+                self.show(list.items);
+                const .ok(ended) = process.run(list.items, .{ .folder = step.folder }) else .err(problem) {
+                    _ = self.cant_run(list.items[0], problem);
+                    return .none;
+                };
+                const code = code_of(ended);
+                if code != 0 { return .some(code); }
+                for path in step.state.made.items {
+                    if fs.info(path) == .ok { continue; }
+                    _ = self.failed("'{s}' worked, but there is no {s}", .{ step.state.name, path });
+                    return .none;
+                }
+                return .some(0);
+            },
+        }
+    };
+
+    // The programs for this keep who may run a file, and know what to do with links.
+    const copy = fn(self: *Plan, from: []const u8, to: []const u8) bool {
+        if self.action == .build { io.print("copy {s} to {s}\n", .{ from, to }); }
+        const .ok(about) = fs.info(from) else .err(problem) { return self.failed("can't copy {s}: {any}", .{ from, problem }); };
+        const arguments: []const []const u8 = if about.kind == .directory {
+            if !self.make_folder(to) { return false; }
+            // With a `.` it is what is in there, also if `to` exists.
+            &.{ "cp", "-R", self.b.text("{s}/.", .{from}), to }
+        } else {
+            // macOS stops a signed program that was written to, so this has to be a new file.
+            if const .err(problem) = fs.remove(to) { if problem != .not_found { return self.failed("can't replace {s}: {any}", .{ to, problem }); } }
+            &.{ "cp", from, to }
+        };
+        const .ok(ended) = process.run(arguments, .{}) else .err(problem) { return self.cant_run("cp", problem); };
+        return code_of(ended) == 0 || self.failed("can't copy {s} to {s}", .{ from, to });
+    };
+
+    const test_one = fn(self: *Plan, program: *Program) bool {
+        const b = self.b;
+        const .some(arguments) = self.compile(program, "test", &.{}) else { return false; };
+        const .ok(output) = process.capture(b.gpa, arguments, .{}) else .err(problem) { return self.cant_run(arguments[0], problem); };
+        const name = program.state.name;
+        if code_of(output.ended) == 0 {
+            if !mem.eql(u8, output.stdout, "there are no tests\n") { io.print("{s}: {s}", .{ name, output.stdout }); }
+            return true;
+        }
+        io.print("{s}:\n{s}", .{ name, output.stdout });
+        io.write_all(.stderr, output.stderr);
+        io.flush();
+        return false;
+    };
+
+    // ---- What those need ----
+
+    // Prints a command before it runs, so that someone can run it too.
+    const show = fn(self: *Plan, arguments: []const []const u8) void {
+        if self.action != .build { return; }
+        for one, i in arguments, 0.. {
+            const word = if i == 0 && mem.eql(u8, one, self.b.omen) { "omen" } else { one };
+            if i > 0 { io.print(" ", .{}); }
+            if needs_quotes(word) { io.print("'{s}'", .{word}); } else { io.print("{s}", .{word}); }
+        }
+        io.print("\n", .{});
+    };
+
+    const make_folder = fn(self: *Plan, path: []const u8) bool {
+        if path.len == 0 { return true; }
+        const .err(problem) = fs.make_path(path) else { return true; };
+        return self.failed("can't create {s}: {any}", .{ path, problem });
+    };
+
+    const write = fn(self: *Plan, path: []const u8, contents: []const u8) bool {
+        const .err(problem) = fs.write(path, contents) else { return true; };
+        return self.failed("can't write {s}: {any}", .{ path, problem });
+    };
+
+    const cant_run = fn(self: *Plan, name: []const u8, problem: process.Error) bool {
+        return self.failed("can't run '{s}': {any}", .{ name, problem });
+    };
+
+    // Says what went wrong. Always false.
+    const failed = fn(self: *Plan, comptime format: []const u8, args: any) bool {
+        // Without memory the texts are empty, and that is reported in the end.
+        if !self.b.state.ran_out { io.write(.stderr, "build.omen: " ++ format ++ "\n", args); }
+        return false;
+    };
+};
+
+/// Where a program goes.
+pub const path_of = fn(b: *Build, program: *const Program) []const u8 {
+    return b.text("{s}/{s}{s}", .{ folder, program.state.name, if program.target.os == .web { ".wasm" } else { "" } });
+};
+
+const path_of_item = fn(b: *Build, item: Item) []const u8 {
+    return switch item {
+        .text(text) => text,
+        .program(program) => path_of(b, program),
+        .step(step) => step.state.made.items[0],
+    };
+};
+
+/// The number that a program ended with. A signal gets the one that a shell gives it.
+pub const code_of = fn(ended: process.Ended) u8 {
+    return switch ended {
+        .exited(code) => code,
+        .signal(number) => 128 +| number,
+        .timed_out => @panic("there is no timeout"),
+    };
+};
+
+const folder_of = fn(path: []const u8) []const u8 {
+    const .some(slash) = string.find_last(path, "/") else { return ""; };
+    return path[0..slash];
+};
+
+const is_same_file = fn(b: *Build, one: []const u8, other: []const u8) bool {
+    const .ok(a) = fs.full_path(b.gpa, one) else { return false; };
+    const .ok(c) = fs.full_path(b.gpa, other) else { return false; };
+    return mem.eql(u8, a, c);
+};
+
+const has_links = fn(links: *const Links) bool {
+    return links.folders.items.len > 0 || links.libraries.items.len > 0 || links.frameworks.items.len > 0;
+};
+
+const add_option = fn(b: *Build, list: *ArrayList([]const u8), name: []const u8, value: []const u8) void {
+    b.remember(list, name);
+    b.remember(list, value);
+};
+
+const add_folders = fn(b: *Build, list: *ArrayList([]const u8), links: *const Links) void {
+    for path in links.folders.items { b.remember(list, b.text("-L{s}", .{path})); }
+    if builtin.os != .macos { return; }
+    // Homebrew has its own folder, where the linker doesn't look.
+    for start in &.{ "/opt/homebrew/lib", "/usr/local/lib" } {
+        var is_needed = false;
+        for name in links.libraries.items {
+            for ending in &.{ "dylib", "a" } { if fs.info(b.text("{s}/lib{s}.{s}", .{ start, name, ending })) == .ok { is_needed = true; } }
+        }
+        if is_needed { b.remember(list, b.text("-L{s}", .{start})); }
+    }
+};
+
+const add_libraries = fn(b: *Build, list: *ArrayList([]const u8), links: *const Links) void {
+    for name in links.libraries.items { b.remember(list, b.text("-l{s}", .{name})); }
+    for name in links.frameworks.items { add_option(b, list, "-framework", name); }
+};
+
+// Whether a shell would do something with it.
+const needs_quotes = fn(word: []const u8) bool {
+    if word.len == 0 { return true; }
+    for c in word {
+        switch c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '/' | '.' | '-' | '_' | '=' | '+' | ',' | ':' | '@' | '%' => {},
+            _ => return true,
+        }
+    }
+    return false;
+};
+
+// ---- Tests ----
+
+// Each thing in order, for comparing it.
+const order_of = fn(plan: *Plan) []const u8 {
+    const b = plan.b;
+    var text: []const u8 = "";
+    for work in plan.work.items {
+        const name = switch work { .program(p) => p.state.name, .step(s) => s.state.name, .test_(p) => b.text("test {s}", .{p.state.name}) };
+        text = b.text("{s}{s}{s}", .{ text, if text.len > 0 { ", " } else { "" }, name });
+    }
+    return text;
+};
+
+test "what comes first" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    var b: Build = .{ .gpa = arena.allocator() };
+    // Any file that is there.
+    const here = "/bin/sh";
+    const tool = b.program("tool", here);
+    const made = b.command("make-code", .{ tool, "code.omen" });
+    made.makes("omen-out/code.omen");
+    const game = b.program("game", "omen-out/code.omen");
+    game.after(made);
+    const app = b.command("app", .{ "codesign", "omen-out/Game.app" });
+    app.after(b.copy(game, "omen-out/Game.app/game"));
+    app.after(b.write("omen-out/Game.app/about.txt", "a game"));
+    var plan: Plan = .{ .b = &b, .action = .build };
+    plan.need_step(app);
+    // It is there already.
+    plan.need_program(tool);
+    @expectEqual(b.state.mistakes.items.len, 0);
+    @expectEqual(order_of(&plan), "tool, make-code, game, omen-out/Game.app/game, omen-out/Game.app/about.txt, app");
+
+    var tests: Plan = .{ .b = &b, .action = .@"test" };
+    made.state.mark = .missing;
+    tests.need_tests(game);
+    @expectEqual(order_of(&tests), "make-code, test game");
+}
+
+test "mistakes in a plan" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    var b: Build = .{ .gpa = arena.allocator() };
+    const first = b.command("first", .{"true"});
+    const second = b.command("second", .{ "echo", first });
+    first.after(second);
+    const web = b.program("page", "no/such/page.omen");
+    web.target = .web;
+    web.link("SDL3");
+    var plan: Plan = .{ .b = &b, .action = .build };
+    plan.need_step(second);
+    plan.need_program(web);
+    const wanted: [_][]const u8 = .{
+        "'second' has to come before itself",
+        "'second' needs the path of 'first', which doesn't say what it makes",
+        "can't find no/such/page.omen, which is 'page': .not_found",
+        "'page' is for the web, so it can't be linked with a library",
+    };
+    @expectEqual(b.state.mistakes.items.len, wanted.len);
+    for mistake, text in b.state.mistakes.items, wanted { @expectEqual(mistake, text); }
+}
+
+test "how a program is compiled" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    var b: Build = .{ .gpa = arena.allocator(), .mode = .release };
+    const math = b.module("shapes", "libs/shapes.omen");
+    math.link("shapes_c");
+    const gpu = b.module("gpu", "libs/gpu.omen");
+    gpu.use(math);
+    gpu.framework("Metal");
+    const game = b.program("game", "src/main.omen");
+    game.use(gpu);
+    game.use(math);
+    game.link_folder("libs/c");
+    game.link("sound");
+    game.pass("src/helper.c");
+    const line = fn(from: *Build, program: *Program) []const u8 {
+        var plan: Plan = .{ .b = from, .action = .build };
+        const .some(arguments) = plan.compile(program, "build", &.{ "-o", "game" }) else { @panic("it writes nothing"); };
+        const .ok(joined) = string.join(from.gpa, arguments, " ") else { @panic("there is enough memory"); };
+        return joined;
+    };
+    const start = "omen build src/main.omen -o game --module gpu=libs/gpu.omen --module shapes=libs/shapes.omen ";
+    @expectEqual(line(&b, game), start ++ "--release -Llibs/c -lsound src/helper.c -framework Metal -lshapes_c");
+    game.mode.optimize = .size;
+    b.state.backend = "llvm";
+    @expectEqual(line(&b, game), start ++ "--optimize size --llvm -Llibs/c -lsound src/helper.c -framework Metal -lshapes_c");
+    game.target = .web;
+    @expectEqual(line(&b, game), start ++ "--target wasm32-web");
+}
+
+test "quotes" {
+    @expect(!needs_quotes("--module"));
+    @expect(!needs_quotes("gpu=libs/gpu.omen"));
+    @expect(needs_quotes("two words") && needs_quotes("") && needs_quotes("$HOME"));
+}

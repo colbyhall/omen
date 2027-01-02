@@ -24,8 +24,10 @@ omen works: true
 
 ---- the options ----
 options:
-  lld=false  put LLVM's linker inside omen; 'true' or 'false'
-  level=easy  how hard it is; 'easy' or 'hard'
+  lld               put LLVM's linker inside omen
+                    'true' or 'false'; it is false without this
+  level             how hard it is
+                    'easy' or 'hard'; it is easy without this
 one: lld false, .easy, .{ .optimize = .none }, for the web false
 omen works: true
 [the same program]

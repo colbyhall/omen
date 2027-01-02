@@ -2,7 +2,7 @@
 // or into bitcode for LLVM. For the web it writes WebAssembly by itself.
 
 const std = @import("std");
-const build = @import("build.omen");
+const make = @import("make.omen");
 const c = @import("c.omen");
 const checker = @import("checker.omen");
 const deep = @import("deep.omen");
@@ -27,13 +27,15 @@ const wasm = @import("wasm.omen");
 const Tokenizer = @import("tokenizer.omen").Tokenizer;
 const mem = std.mem;
 const Files = files_.Files;
-const stop = build.stop;
+const stop = make.stop;
 const Optimize = std.Build.Optimize;
 const Result = std.mem.Result;
 
 const usage =
     "usage: omen <command> <file> [options] [for the C compiler or linker...] [-- arguments...]\n"
-    "       omen build [names] [name=value] [options]\n"
+    "       omen build [names] [name=value...] [options]\n"
+    "       omen run <name> [name=value...] [options] [-- arguments...]\n"
+    "       omen test [names] [name=value...] [options]\n"
     "       omen lsp [options]\n"
     "\n"
     "  run     compile the file and run it\n"
@@ -48,7 +50,8 @@ const usage =
     "  tokens  print the tokens\n"
     "  lsp     tell an editor about mistakes while you type; the editor starts this\n"
     "\n"
-    "Without a file, 'build' runs the 'build.omen' in this folder or in one that it is in.\n"
+    "The ones without a file are about what has a name in 'build.omen', which is in this\n"
+    "folder or in one that it is in.\n"
     "'test' and 'docs' also take 'std' as the file, which is the standard library.\n"
     "\n"
     "  --std <folder>     read the standard library from there, instead of from the compiler\n"
@@ -65,6 +68,7 @@ const usage =
     "  --release          for the same: make a faster program, which takes longer\n"
     "  --optimize <goal>  for the same: 'speed', which is part of '--release', 'size' for a\n"
     "                     small program, or 'none'\n"
+    "  --module <name=path>  lets '@import(\"name\")' find this file\n"
     "  --list             for 'build' without a file: print what there is in 'build.omen'\n"
     "  --bare             for 'c': leave out what the standard library adds to every program,\n"
     "                     such as the messages when a check fails\n"
@@ -109,6 +113,7 @@ const Option = enum {
     c,
     release,
     optimize,
+    module,
     list,
 
     const parse = fn(text: []const u8) ?Option {
@@ -117,7 +122,7 @@ const Option = enum {
 
     const works_with = fn(self: Option, command: Command) bool {
         return switch self {
-            .std | .target => true,
+            .std | .target | .module => true,
             .live => command == .docs,
             .tests => command.only_prints() || command == .build,
             .bare => command.only_prints(),
@@ -133,6 +138,7 @@ const Option = enum {
             .target => .some("system"),
             .live => .some("file"),
             .optimize => .some("goal"),
+            .module => .some("name and a path, as in 'gpu=libs/gpu.omen',"),
             .tests | .bare | .llvm | .c | .release | .list => .none,
         };
     };
@@ -145,7 +151,7 @@ pub const main = fn() Result(void) {
     if args.len < 2 { fail_usage(); }
     const .some(command) = Target.variant_of(Command, args[1]) else { fail_usage(); };
     // The editor says which files.
-    const is_project = command == .build && (args.len < 3 || !names_file(args[2]));
+    const is_project = (command == .build || command == .run || command == .@"test") && (args.len < 3 || !names_file(args[2]));
     const takes_file = command != .lsp && !is_project;
     if takes_file && args.len < 3 { fail_usage(); }
     var files: Files = .{ .gpa = gpa, .for_tests = command == .@"test", .for_shaders = command == .metal };
@@ -204,6 +210,10 @@ pub const main = fn() Result(void) {
                 goal = Target.variant_of(Optimize, given);
                 if goal == .none { stop(2, "'--optimize' needs 'none', 'speed' or 'size', not '{s}'\n", .{given}); }
             },
+            .module => {
+                const .some(parts) = std.string.cut(given, "=") else { stop(2, "'--module' needs a name and a path, as in 'gpu=libs/gpu.omen', not '{s}'\n", .{given}); };
+                if !try(.ok) files.add_module(parts.before, parts.after) { stop(2, "there is already a module called '{s}'\n", .{parts.before}); }
+            },
             .list => only_lists = true,
         }
     }
@@ -219,8 +229,17 @@ pub const main = fn() Result(void) {
     const optimize: Optimize = if const .some(this) = goal { this } else if is_release { .speed } else { .none };
     const for_cc = others.items;
     if is_project {
-        if files.for_tests { stop(2, "'--tests' only works with a file, and that goes before it\n", .{}); }
-        return build_project(gpa, &files, output, optimize, for_cc, only_lists);
+        if command == .build && files.for_tests { stop(2, "'--tests' only works with a file, and that goes before it\n", .{}); }
+        if files.modules.count > 0 { stop(2, "'--module' only works with a file, and that goes before it\n", .{}); }
+        const job: Project = .{
+            .action = if only_lists { "list" } else { @tagName(command) },
+            .output = output,
+            .wanted = if const .some(this) = wanted { @tagName(this) } else { "" },
+            .optimize = optimize,
+            .names = for_cc,
+            .for_program = for_program,
+        };
+        return job.run(gpa, &files);
     }
     if only_lists { stop(2, "'--list' is about 'build.omen', so it doesn't work with a file\n", .{}); }
     if files.target.is_web() && (wanted != .none || is_release || goal != .none) {
@@ -273,8 +292,8 @@ pub const main = fn() Result(void) {
     for mistake in job.mistakes { try(.ok) print_diagnostic(gpa, &files, mistake); }
     if job.mistakes.len > 0 { std.process.exit(1); }
     if command == .llvm {
-        const place = try(.ok) build.path_of(gpa, path, files.for_tests, "");
-        std.io.print("{s}", .{try(.ok) build.llvm_text(gpa, place, job.code)});
+        const place = try(.ok) make.path_of(gpa, path, files.for_tests, "");
+        std.io.print("{s}", .{try(.ok) make.llvm_text(gpa, place, job.code)});
         return .ok;
     }
     if command.only_prints() || command == .metal {
@@ -282,9 +301,9 @@ pub const main = fn() Result(void) {
         return .ok;
     }
     if files.target.is_web() {
-        const saved = if gives_path { for_cc[1] } else { try(.ok) build.path_of(gpa, path, files.for_tests, ".wasm") };
-        if !gives_path { build.make_folder_for(saved); }
-        build.write(saved, job.code);
+        const saved = if gives_path { for_cc[1] } else { try(.ok) make.path_of(gpa, path, files.for_tests, ".wasm") };
+        if !gives_path { make.make_folder_for(saved); }
+        make.write(saved, job.code);
         std.io.print("{s}\n", .{saved});
         return .ok;
     }
@@ -292,14 +311,14 @@ pub const main = fn() Result(void) {
         std.io.print("there are no tests\n", .{});
         return .ok;
     }
-    const program = try(.ok) build.path_of(gpa, path, files.for_tests, "");
-    try(.ok) build.program(gpa, program, if output == .llvm {
+    const program = try(.ok) make.path_of(gpa, path, files.for_tests, "");
+    try(.ok) make.program(gpa, program, if output == .llvm {
         .bitcode(.{ .bytes = job.code, .externs = job.externs })
     } else {
         .c(job.code)
     }, optimize, for_cc);
-    if command == .run { std.process.exit(try(.ok) build.run(gpa, program, for_program)); }
-    if command == .@"test" && !try(.ok) build.run_tests(gpa, program, job.tests) { std.process.exit(1); }
+    if command == .run { std.process.exit(try(.ok) make.run(gpa, program, for_program)); }
+    if command == .@"test" && !try(.ok) make.run_tests(gpa, program, job.tests) { std.process.exit(1); }
     return .ok;
 };
 
@@ -310,45 +329,62 @@ const names_file = fn(path: []const u8) bool {
     return found.kind == .file;
 };
 
-// Runs the `build.omen` of the project, and ends like it. `names` is for it: the names of what
-// to build, and values for its options.
-const build_project = fn(gpa: mem.Allocator, files: *Files, output: Output, optimize: Optimize, names: []const []const u8, only_lists: bool) Result(void) {
-    for one in names { if std.string.starts_with(one, "-") { stop(2, "'{s}' only works with a file, and that goes before it\n", .{one}); } }
-    const .ok(omen) = std.process.own_path(gpa) else .err(problem) { stop(1, "can't find omen itself: {any}\n", .{problem}); };
-    // The folder is about to change.
-    if const .some(folder) = files.std_from {
-        const .ok(whole) = std.fs.full_path(gpa, folder) else .err(problem) { stop(1, "can't find {s}: {any}\n", .{ folder, problem }); };
-        files.std_from = .some(whole);
-    }
-    if !try(.ok) project.enter(gpa) {
-        if names.len > 0 { stop(1, "can't find {s}, and there is no build.omen here or in a folder above\n", .{names[0]}); }
-        stop(1, "there is no build.omen here or in a folder above\n", .{});
-    }
-    const asked = try(.ok) files.target.to_text(gpa);
-    files.target = .host;
+// A command without a file, which is for the `build.omen` of the project.
+const Project = struct {
+    action: []const u8,
+    // How the program from `build.omen` itself is made.
+    output: Output,
+    // `llvm` or `c` if there was an option for that, and otherwise empty.
+    wanted: []const u8,
+    optimize: Optimize,
+    // The names of what to build, and values for its options.
+    names: []const []const u8,
+    for_program: []const []const u8,
 
-    const made = try(.ok) project.Made.init(gpa, omen, @tagName(output), files.std_from);
-    if !made.is_right(files) {
-        _ = try(.ok) files.add(project.start_path, project.start_source);
-        var job: Compiling = .{ .files = files, .output = output };
-        deep.run(Compiling.start, &job);
-        try(.ok) job.ended;
-        for mistake in job.mistakes { try(.ok) print_diagnostic(gpa, files, mistake); }
-        if job.mistakes.len > 0 { std.process.exit(1); }
-        // The one from before could still be running.
-        const path = try(.ok) std.fmt.alloc(gpa, "{s}-new", .{made.program_path});
-        const code: build.Code = if output == .llvm { .bitcode(.{ .bytes = job.code, .externs = job.externs }) } else { .c(job.code) };
-        try(.ok) build.program(gpa, path, code, .none, &.{});
-        try(.ok) made.keep(path, files);
-    }
-    var arguments: std.ArrayList([]const u8) = .empty;
-    try(.ok) arguments.append_slice(gpa, &.{ omen, if only_lists { "list" } else { "build" }, asked, @tagName(optimize) });
-    try(.ok) arguments.append_slice(gpa, names);
-    std.process.exit(try(.ok) build.run(gpa, made.program_path, arguments.items));
+    // Runs the `build.omen`, and ends like it.
+    const run = fn(self: *const Project, gpa: mem.Allocator, files: *Files) Result(void) {
+        for one in self.names { if std.string.starts_with(one, "-") { stop(2, "'{s}' only works with a file, and that goes before it\n", .{one}); } }
+        const .ok(omen) = std.process.own_path(gpa) else .err(problem) { stop(1, "can't find omen itself: {any}\n", .{problem}); };
+        // The folder is about to change.
+        if const .some(folder) = files.std_from {
+            const .ok(whole) = std.fs.full_path(gpa, folder) else .err(problem) { stop(1, "can't find {s}: {any}\n", .{ folder, problem }); };
+            files.std_from = .some(whole);
+        }
+        if !try(.ok) project.enter(gpa) {
+            if self.names.len > 0 { stop(1, "can't find {s}, and there is no build.omen here or in a folder above\n", .{self.names[0]}); }
+            stop(1, "there is no build.omen here or in a folder above\n", .{});
+        }
+        const asked = try(.ok) files.target.to_text(gpa);
+        files.target = .host;
+        files.for_tests = false;
+
+        const made = try(.ok) project.Made.init(gpa, omen, @tagName(self.output), files.std_from);
+        if !made.is_right(files) {
+            _ = try(.ok) files.add(project.start_path, project.start_source);
+            var job: Compiling = .{ .files = files, .output = self.output };
+            deep.run(Compiling.start, &job);
+            try(.ok) job.ended;
+            for mistake in job.mistakes { try(.ok) print_diagnostic(gpa, files, mistake); }
+            if job.mistakes.len > 0 { std.process.exit(1); }
+            // The one from before could still be running.
+            const path = try(.ok) std.fmt.alloc(gpa, "{s}-new", .{made.program_path});
+            const code: make.Code = if self.output == .llvm { .bitcode(.{ .bytes = job.code, .externs = job.externs }) } else { .c(job.code) };
+            try(.ok) make.program(gpa, path, code, .none, &.{});
+            try(.ok) made.keep(path, files);
+        }
+        var arguments: std.ArrayList([]const u8) = .empty;
+        try(.ok) arguments.append_slice(gpa, &.{ omen, self.action, asked, @tagName(self.optimize), self.wanted, if const .some(folder) = files.std_from { folder } else { "" } });
+        try(.ok) arguments.append_slice(gpa, self.names);
+        if self.for_program.len > 0 {
+            try(.ok) arguments.append(gpa, "--");
+            try(.ok) arguments.append_slice(gpa, self.for_program);
+        }
+        std.process.exit(try(.ok) make.run(gpa, made.program_path, arguments.items));
+    };
 };
 
 const write_pages = fn(gpa: mem.Allocator, files: *const Files, found: docs.Docs, web_compiler: ?[]const u8) Result(void) {
-    const folder = try(.ok) std.fmt.alloc(gpa, "{s}/{s}-docs", .{ build.folder, found.modules[0].name });
+    const folder = try(.ok) std.fmt.alloc(gpa, "{s}/{s}-docs", .{ make.folder, found.modules[0].name });
     if const .err(problem) = std.fs.make_path(folder) { stop(1, "can't create {s}: {any}\n", .{ folder, problem }); }
     var live: ?Live = .none;
     if const .some(bytes) = web_compiler {

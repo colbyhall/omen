@@ -1,13 +1,13 @@
 // A triangle on the graphics card, with SDL 3. This only works on macOS for now.
 //
-//   ./omen-out/omen run examples/triangle/main.omen -L/opt/homebrew/lib -lSDL3
+//   ./omen-out/omen run triangle
 //
 // With the name of a file, it saves a picture there instead of opening a window:
 //
-//   ./omen-out/omen run examples/triangle/main.omen -L/opt/homebrew/lib -lSDL3 -- triangle.ppm
+//   ./omen-out/omen run triangle -- triangle.ppm
 
 const std = @import("std");
-const gpu = @import("../shared/gpu.omen");
+const gpu = @import("gpu");
 const shaders = @import("shaders.omen");
 
 const corners: [3]shaders.Vertex = .{

@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
-const build = @import("../build.omen");
+const make = @import("../make.omen");
 const link = @import("../link.omen");
 const process = std.process;
 const string = std.string;
@@ -15,7 +15,7 @@ const ArrayList = std.ArrayList;
 const Library = link.Library;
 const Linking = link.Linking;
 const exists = link.exists;
-const stop = build.stop;
+const stop = make.stop;
 const Result = std.mem.Result;
 
 // What LLVM can use without being asked to. Not every system has all of them.

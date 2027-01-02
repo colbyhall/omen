@@ -94,7 +94,7 @@ Then use it:
 | `omen run file.omen` | compiles the file and runs it |
 | `omen test file.omen` | runs the `test` blocks in the file and its imports |
 | `omen build file.omen` | compiles the file to `omen-out/` |
-| `omen build` | runs the `build.omen` of the project |
+| `omen build`, `omen run name`, `omen test` | the same, for what has a name in the `build.omen` of a project |
 | `omen build file.omen --target wasm32-web` | compiles the file to WebAssembly in `omen-out/` |
 | `omen docs file.omen` | writes web pages about what is `pub` in the file to `omen-out/` |
 | `omen c file.omen` | prints the generated C |
@@ -113,9 +113,29 @@ Then use it:
 With `--release`, both take longer and make a faster program. `--optimize size` makes a small one
 instead.
 
-`build.omen` is an Omen program with a `pub const build = fn(b: *std.Build) void`. So far it can
-only ask other programs, offer options and report mistakes. `omen` looks for it in this folder and
-the ones above, and only compiles it again after something in it changed.
+### Projects
+
+A project has a `build.omen`. It is an Omen program that says what there is to build:
+
+```zig
+const std = @import("std");
+
+pub const build = fn(b: *std.Build) void {
+    const gpu = b.module("gpu", "libs/gpu.omen");
+    gpu.link("SDL3");
+
+    const game = b.program("game", "src/main.omen");
+    game.use(gpu);
+    game.define("version", b.ask_or("unknown", .{ "git", "describe", "--always" }));
+
+    if b.target.os == .macos { _ = b.command("sign", .{ "codesign", "--force", "--sign", "-", game }); }
+};
+```
+
+`omen build` makes the game, `omen run game` also starts it, `omen build sign` signs it, and
+`omen test` runs all tests. In the game, `@import("gpu")` is the module and
+`@import("build").version` is what git said. `omen build --list` shows what there is, also for the
+[`build.omen`](build.omen) of this repository.
 
 LLVM and its linker can also be inside `omen`. Then nothing has to be installed, and LLVM is
 the default. The first command downloads LLVM's source and builds it, which takes a while:
@@ -160,13 +180,13 @@ The website is a guide to the language, a reference, the documentation of std, a
 where you can write programs and run them. This makes all of it in `omen-out/site`:
 
 ```sh
-./omen-out/omen run site/build.omen
+./omen-out/omen run site
 ```
 
 There is also a Breakout game, which needs SDL 3. With Homebrew on an Apple silicon Mac:
 
 ```sh
-./omen-out/omen run examples/breakout/main.omen -L/opt/homebrew/lib -lSDL3
+./omen-out/omen run breakout
 ```
 
 And two programs that draw on the graphics card, with shaders that are written in Omen.
@@ -174,8 +194,8 @@ And two programs that draw on the graphics card, with shaders that are written i
 work on a Mac for now:
 
 ```sh
-./omen-out/omen run examples/triangle/main.omen -L/opt/homebrew/lib -lSDL3
-./omen-out/omen run examples/boxes/main.omen -L/opt/homebrew/lib -lSDL3
+./omen-out/omen run triangle
+./omen-out/omen run boxes
 ```
 
 ## Editors
@@ -201,6 +221,7 @@ web, start `omen lsp --target wasm32-web`.
 |---|---|
 | `docs/syntax.md` | the whole language, and why it is the way it is |
 | `examples/` | programs to read and run |
+| `build.omen` | what there is to build, run and test |
 | `src/` | the compiler |
 | `std/` | the standard library |
 | `site/` | the website, with the guide, the reference and the sandbox |
@@ -211,8 +232,8 @@ web, start `omen lsp --target wasm32-web`.
 Run every test, or only those with a word in their name:
 
 ```sh
-./omen-out/omen run tests/all.omen
-./omen-out/omen run tests/all.omen -- panic
+./omen-out/omen run tests
+./omen-out/omen run tests -- panic
 ```
 
 What a program should print is in its comments, and what the compiler should say about
@@ -223,7 +244,7 @@ about that. If Node is installed, the programs run as WebAssembly too.
 After changing the compiler, build it again with `./bootstrap.sh`, or with itself:
 
 ```sh
-./omen-out/omen build src/main.omen -o omen-out/omen
+./omen-out/omen build
 ```
 
 The compiler and the standard library can only use what the compiler in `bootstrap/`

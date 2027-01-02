@@ -1,0 +1,130 @@
+$ omen build
+omen build src/make_words.omen -o omen-out/make-words
+omen-out/make-words omen-out/words.omen
+omen build src/main.omen -o omen-out/game --module shapes=libs/shapes.omen --module sizes=libs/sizes.omen --module build=omen-out/cache/game-build.omen -lm
+
+$ omen build --list
+programs:
+  make-words
+  game              the game itself
+  page
+
+tests:
+  more-tests
+
+modules:
+  sizes
+  shapes            circles and squares
+  lonely
+
+commands:
+  words
+  app               the game with everything it needs
+  copied
+  inside
+  broken
+  after-broken
+  lazy
+  check
+
+options:
+  version           what the game says it is
+                    text; it is 1 "beta" without this
+  level             how hard it is
+                    'easy' or 'very hard'; it is easy without this
+
+$ omen build version=2 --release
+omen build src/make_words.omen -o omen-out/make-words --release
+omen-out/make-words omen-out/words.omen
+omen build src/main.omen -o omen-out/game --module shapes=libs/shapes.omen --module sizes=libs/sizes.omen --module build=omen-out/cache/game-build.omen --release -lm
+
+$ omen run game
+version 1 "beta", 3 lives, 1.5, true, .easy
+made 9 &.{}
+
+$ omen run game level=easy -- a b
+version 1 "beta", 3 lives, 1.5, true, .easy
+made 9 &.{ "a", "b" }
+.exited(7)
+
+$ omen build page
+omen build src/page.omen -o omen-out/page.wasm --target wasm32-web
+
+$ omen build app
+omen build src/make_words.omen -o omen-out/make-words
+omen-out/make-words omen-out/words.omen
+omen build src/main.omen -o omen-out/game --module shapes=libs/shapes.omen --module sizes=libs/sizes.omen --module build=omen-out/cache/game-build.omen -lm
+copy omen-out/game to omen-out/Game.app/bin/Game
+copy assets to omen-out/Game.app/assets
+write omen-out/Game.app/about.txt
+cat omen-out/Game.app/about.txt omen-out/Game.app/assets/more/two.txt
+a game
+two
+
+$ omen run copied
+a game
+two
+version 1 "beta", 3 lives, 1.5, true, .easy
+made 9 &.{}
+
+$ omen run inside -- more words
+more
+one.txt
+more words
+
+$ omen build lazy
+true
+build.omen: 'lazy' worked, but there is no omen-out/nothing.txt
+.exited(1)
+
+$ omen build after-broken
+sh -c 'exit 3'
+build.omen: 'broken' ended with 3
+.exited(1)
+
+$ omen run broken
+.exited(3)
+
+$ omen test
+game: 2 passed
+more-tests:
+failed: more
+    tests/more.omen:2:15: expected 1 + 1 == 3
+0 passed, 1 failed
+lonely: 1 passed
+checked
+.exited(1)
+
+$ omen test shapes
+shapes: 1 passed
+
+$ omen test game check
+game: 2 passed
+checked
+
+$ omen build level=hard
+build.omen: 'level' has to be 'easy' or 'very hard', not 'hard'
+.exited(1)
+
+$ omen build shapes more-tests nothing
+build.omen: there is nothing called 'nothing'
+build.omen: 'shapes' is a module, so there is nothing to build
+build.omen: 'more-tests' only has tests, and 'omen test' runs those
+.exited(1)
+
+$ omen run page
+build.omen: 'page' is for the web, so it can't run here
+.exited(1)
+
+$ omen run
+build.omen: 'omen run' needs the name of one program or command
+.exited(1)
+
+$ omen run game page
+build.omen: 'omen run' needs the name of one program or command
+.exited(1)
+
+$ omen test page
+build.omen: 'page' is for the web, so its tests can't run here
+.exited(1)
+

@@ -55,6 +55,7 @@ const birds = @import("zoo/birds.omen");
 ```
 
 - `"std"` is the standard library. `"builtin"` has `os` and `arch`, the system and the processor that the program is for.
+- Any other name without `.omen` is a module. A project gives those names in its `build.omen`, and for a single file `--module gpu=libs/gpu.omen` does. Every file of the program can import it, wherever it is.
 - Importing a file twice gives the same type, and two files can import each other.
 - A file that can't be read is an error, even if nothing uses it.
 

@@ -7,6 +7,7 @@ const fmt = @import("fmt.omen");
 const heap = @import("heap.omen");
 const io = @import("io.omen");
 const mem = @import("mem.omen");
+const plans = @import("build_plan.omen");
 const process = @import("process.omen");
 const string = @import("string.omen");
 const testing = @import("testing.omen");
@@ -19,10 +20,11 @@ const testing = @import("testing.omen");
 ///
 /// Paths start at the folder of `build.omen`, and programs run there.
 ///
-/// Nothing here returns an error. What goes wrong is remembered, and all of it is reported
-/// after `build` returns.
+/// Everything here only describes, and the work starts after `build` returns. Then only what was
+/// asked for is done. `ask` and `ask_or` are the exceptions.
 ///
-/// So far this can only decide and report things. Programs and commands come next.
+/// Nothing returns an error. What goes wrong is remembered, and all of it is reported before any
+/// work starts.
 pub const Build = struct {
     /// For whatever `build` needs itself. Nothing has to be freed.
     gpa: mem.Allocator,
@@ -40,11 +42,123 @@ pub const Build = struct {
         typed: []const []const u8 = &.{},
         options: array_list.ArrayList(Option) = .empty,
         mistakes: array_list.ArrayList([]const u8) = .empty,
+        programs: array_list.ArrayList(*Program) = .empty,
+        modules: array_list.ArrayList(*Module) = .empty,
+        steps: array_list.ArrayList(*Step) = .empty,
+        defaults: array_list.ArrayList(plans.Item) = .empty,
+        // `llvm` or `c` if someone asked for it, and the folder of `--std`. Otherwise empty.
+        backend: []const u8 = "",
+        std_from: []const u8 = "",
         // The rest goes on with empty text, so that `build` doesn't have to look for this.
         ran_out: bool = false,
     };
 
     const Option = struct { name: []const u8, otherwise: []const u8, values: []const u8, about: []const u8 };
+
+    // ---- What to build ----
+
+    /// A program, which ends up in `omen-out/` with this name. `path` is the file with `main`.
+    /// `omen build name` makes it, and `omen run name` also starts it.
+    pub const program = fn(self: *Build, name: []const u8, path: []const u8) *Program {
+        return self.new_program(name, path, false);
+    };
+
+    /// Tests in a file that no program or module imports. `omen test` runs them with the
+    /// others.
+    pub const tests = fn(self: *Build, name: []const u8, path: []const u8) *Program {
+        return self.new_program(name, path, true);
+    };
+
+    const new_program = fn(self: *Build, name: []const u8, path: []const u8, is_tests: bool) *Program {
+        self.check_name(name);
+        const made = self.keep(Program.{ .target = self.target, .mode = self.mode, .state = .{ .build = self, .name = name, .path = path, .is_tests = is_tests } });
+        self.remember(&self.state.programs, made);
+        return made;
+    };
+
+    /// Code that others import as `@import("name")`, after `use`.
+    pub const module = fn(self: *Build, name: []const u8, path: []const u8) *Module {
+        self.check_name(name);
+        const made = self.keep(Module.{ .state = .{ .build = self, .name = name, .path = path } });
+        self.remember(&self.state.modules, made);
+        return made;
+    };
+
+    /// Runs a program. `list` is a tuple with the program and its arguments. Each can be:
+    ///
+    /// - text, which is passed on as it is
+    /// - a `*Program`, which is built first. The command gets its path.
+    /// - a `*Step` that makes one file, which runs first. The command gets the path of that.
+    ///
+    /// There is no shell in between, so spaces and quotes mean nothing.
+    pub const command = fn(self: *Build, name: []const u8, list: any) *Step {
+        self.check_name(name);
+        const .@"struct"(info) = @typeInfo(@TypeOf(list)) else { @compileError(needs_tuple); };
+        if comptime (info.fields.len == 0) { @compileError(needs_tuple); }
+        var items: array_list.ArrayList(plans.Item) = .empty;
+        comptime for field in info.fields { self.remember(&items, item_from(@field(list, field.name))); }
+        const made = self.new_step(name, .command(items.items));
+        self.remember(&self.state.steps, made);
+        return made;
+    };
+
+    /// Copies a file or a folder to `to`. `from` can be the same as in the list of a command.
+    /// It has no name, so something else has to come `after` it.
+    pub const copy = fn(self: *Build, from: any, to: []const u8) *Step {
+        const made = self.new_step(to, .copy(.{ .from = item_from(from), .to = to }));
+        made.makes(to);
+        return made;
+    };
+
+    /// Makes a file with these contents. It has no name, so something else has to come `after` it.
+    pub const write = fn(self: *Build, to: []const u8, contents: []const u8) *Step {
+        const made = self.new_step(to, .write(.{ .to = to, .contents = contents }));
+        made.makes(to);
+        return made;
+    };
+
+    const new_step = fn(self: *Build, name: []const u8, kind: plans.StepKind) *Step {
+        return self.keep(Step.{ .state = .{ .build = self, .name = name, .kind = kind } });
+    };
+
+    /// What `omen build` does without a name: this program or step, and whatever else gets a
+    /// `default`. Without any, it builds every program.
+    pub const default = fn(self: *Build, what: any) void { self.remember(&self.state.defaults, thing_from(what)); };
+
+    // Puts something where it stays.
+    const keep = fn(self: *Build, value: any) *@TypeOf(value) {
+        const .ok(made) = self.gpa.create(@TypeOf(value)) else {
+            self.state.ran_out = true;
+            // Nothing is done after this, so they can all be the same one.
+            const spare = &Spare(@TypeOf(value)).one;
+            spare.* = value;
+            return spare;
+        };
+        made.* = value;
+        return made;
+    };
+
+    /// Only for the library.
+    pub const remember = fn(self: *Build, list: any, item: any) void {
+        if list.append(self.gpa, item) != .ok { self.state.ran_out = true; }
+    };
+
+    const check_name = fn(self: *Build, name: []const u8) void {
+        const is_taken = self.find(name) != .none;
+        if is_taken { self.fail("there are two things called '{s}'", .{name}); }
+        for other in &.{ "", "std", "builtin", "build", "cache" } { if mem.eql(u8, name, other) { self.fail("nothing can be called '{s}'", .{name}); } }
+        const is_odd = string.starts_with(name, "-") || string.ends_with(name, ".omen") || string.contains(name, "/") || string.contains(name, "=");
+        if is_odd { self.fail("'{s}' can't be a name, since it looks like a file or an option", .{name}); }
+    };
+
+    const find = fn(self: *const Build, name: []const u8) ?plans.Thing {
+        for one in self.state.programs.items { if mem.eql(u8, one.state.name, name) { return .some(.program(one)); } }
+        for one in self.state.modules.items { if mem.eql(u8, one.state.name, name) { return .some(.module(one)); } }
+        for one in self.state.steps.items { if mem.eql(u8, one.state.name, name) { return .some(.step(one)); } }
+        return .none;
+    };
+
+    // ---- What to decide from ----
 
     /// A choice for whoever builds this, like `omen build lld=true`. Returns `otherwise` if it
     /// isn't on the command line. `T` can be `bool`, a whole number, an enum or `[]const u8`.
@@ -112,7 +226,7 @@ pub const Build = struct {
 
     const run_now = fn(self: *Build, list: any) Answer {
         const .@"struct"(info) = @typeInfo(@TypeOf(list)) else {
-            @compileError("the program and its arguments have to be a tuple, such as '.{ \"git\", \"status\" }'");
+            @compileError(needs_tuple);
         };
         var arguments: [info.fields.len][]const u8 = undefined;
         comptime for field, i in info.fields, 0.. { arguments[i] = @field(list, field.name); }
@@ -136,53 +250,304 @@ pub const Build = struct {
         return .failed(self.text("'{s}' {s}{s}{s}", .{ line, how, if said.len > 0 { ":\n" } else { "" }, said }));
     };
 
+    // ---- After that ----
+
     /// What `omen` calls. The arguments of this program are from `omen` too.
     pub const start = fn(build: fn(b: *Build) void) mem.Result(void) {
         var arena: heap.Arena = .init(heap.default);
         defer arena.deinit();
         const gpa = arena.allocator();
         const args = try(.ok) process.args(gpa);
-        if args.len < 5 {
+        if args.len < 7 {
             io.write(.stderr, "'omen build' starts this program\n", .{});
             process.exit(2);
         }
+        const .some(action) = value_from(plans.Action, args[2]) else { @panic("omen knows this name"); };
         const .some(target) = Target.parse(args[3]) else { @panic("omen knows this system"); };
         const .some(optimize) = value_from(Optimize, args[4]) else { @panic("omen knows this name"); };
-        var self: Build = .{ .gpa = gpa, .omen = args[1], .target = target, .mode = .{ .optimize = optimize }, .state = .{ .typed = args[5..] } };
+        // What comes after a '--' is for what runs.
+        var typed = args[7..];
+        var for_program: []const []const u8 = &.{};
+        for arg, i in typed, 0.. {
+            if !mem.eql(u8, arg, "--") { continue; }
+            for_program = typed[i + 1..];
+            typed = typed[0..i];
+            break;
+        }
+        var self: Build = .{
+            .gpa = gpa,
+            .omen = args[1],
+            .target = target,
+            .mode = .{ .optimize = optimize },
+            .state = .{ .typed = typed, .backend = args[5], .std_from = args[6] },
+        };
         build(&self);
 
-        const only_lists = mem.eql(u8, args[2], "list");
-        self.check_typed();
+        var plan: plans.Plan = .{ .b = &self, .action = action };
+        const running = self.choose(&plan);
         if self.state.ran_out { return .err(.out_of_memory); }
         for mistake in self.state.mistakes.items { io.write(.stderr, "build.omen: {s}\n", .{mistake}); }
         if self.state.mistakes.items.len > 0 { process.exit(1); }
-        if only_lists { self.list_all(); } else { io.print("there is nothing to build\n", .{}); }
+        if action == .list { self.list_all(); return .ok; }
+        if action == .build && plan.work.items.len == 0 {
+            const has_more = self.state.modules.items.len > 0 || self.state.steps.items.len > 0 || self.state.programs.items.len > 0;
+            io.print("there is nothing to build{s}\n", .{if has_more { " without a name; 'omen build --list' shows what there is" } else { "" }});
+            return .ok;
+        }
+
+        const worked = plan.do_all();
+        var code: u8 = if worked { 0 } else { 1 };
+        if const .some(item) = running { if worked { code = self.run_last(&plan, item, for_program); } }
+        if self.state.ran_out { return .err(.out_of_memory); }
+        if code != 0 { process.exit(code); }
         return .ok;
     };
 
-    // Whether everything that was typed is there.
-    const check_typed = fn(self: *Build) void {
+    // Puts what was asked for in the plan. Returns what `omen run` is about.
+    const choose = fn(self: *Build, plan: *plans.Plan) ?plans.Item {
+        var things: array_list.ArrayList(plans.Thing) = .empty;
         for one in self.state.typed {
             const .some(parts) = string.cut(one, "=") else {
-                self.fail("there is nothing called '{s}'", .{one});
+                const .some(thing) = self.find(one) else {
+                    self.fail("there is nothing called '{s}'", .{one});
+                    continue;
+                };
+                self.remember(&things, thing);
                 continue;
             };
             var is_known = false;
             for other in self.state.options.items { if mem.eql(u8, other.name, parts.before) { is_known = true; } }
             if !is_known { self.fail("there is no option called '{s}'", .{parts.before}); }
         }
+        const names_any = things.items.len > 0;
+        switch plan.action {
+            .list => {},
+            .build => {
+                for thing in things.items {
+                    switch thing {
+                        .program(one) => if one.state.is_tests {
+                            self.fail("'{s}' only has tests, and 'omen test' runs those", .{one.state.name});
+                        } else {
+                            plan.need_program(one);
+                        },
+                        .module(one) => self.fail("'{s}' is a module, so there is nothing to build", .{one.state.name}),
+                        .step(one) => plan.need_step(one),
+                    }
+                }
+                if names_any { return .none; }
+                for item in self.state.defaults.items { plan.need(item); }
+                if self.state.defaults.items.len == 0 {
+                    for one in self.state.programs.items { if !one.state.is_tests { plan.need_program(one); } }
+                }
+            },
+            .run => {
+                if things.items.len != 1 {
+                    if self.state.mistakes.items.len == 0 { self.fail("'omen run' needs the name of one program or command", .{}); }
+                    return .none;
+                }
+                switch things.items[0] {
+                    .program(one) => {
+                        if one.state.is_tests { self.fail("'{s}' only has tests, and 'omen test' runs those", .{one.state.name}); }
+                        if one.target.os == .web { self.fail("'{s}' is for the web, so it can't run here", .{one.state.name}); }
+                        plan.need_program(one);
+                        return .some(.program(one));
+                    },
+                    .module(one) => self.fail("'{s}' is a module, so it can't run", .{one.state.name}),
+                    .step(one) => {
+                        // All but the last one, which gets what follows the '--'.
+                        plan.need_step(one);
+                        if plan.work.items.len > 0 { plan.work.items.len -= 1; }
+                        return .some(.step(one));
+                    },
+                }
+            },
+            .@"test" => {
+                for thing in things.items {
+                    switch thing {
+                        .program(one) => if one.target.os == .web {
+                            self.fail("'{s}' is for the web, so its tests can't run here", .{one.state.name});
+                        } else {
+                            plan.need_tests(one);
+                        },
+                        .module(one) => plan.need_tests(self.tests_of(one)),
+                        .step(one) => plan.need_step(one),
+                    }
+                }
+                if !names_any { self.choose_tests(plan); }
+            },
+        }
+        return .none;
+    };
+
+    const choose_tests = fn(self: *Build, plan: *plans.Plan) void {
+        for one in self.state.programs.items {
+            if one.target.os == .web { continue; }
+            plan.need_tests(one);
+            for used in plan.modules_of(one) { used.state.is_tested = true; }
+        }
+        // The others are tested with a program that imports them.
+        for one in self.state.modules.items { if !one.state.is_tested { plan.need_tests(self.tests_of(one)); } }
+        for one in self.state.steps.items { if one.is_test { plan.need_step(one); } }
+        if plan.work.items.len == 0 { self.fail("there is nothing to test", .{}); }
+    };
+
+    // A module as if it was a program, for its tests.
+    const tests_of = fn(self: *Build, one: *Module) *Program {
+        return self.keep(Program.{
+            .target = self.target,
+            .mode = self.mode,
+            .state = .{ .build = self, .name = one.state.name, .path = one.state.path, .is_tests = true, .links = one.state.links },
+        });
+    };
+
+    const run_last = fn(self: *Build, plan: *plans.Plan, item: plans.Item, args: []const []const u8) u8 {
+        switch item {
+            .text(_) => @panic("only a program or a command can run"),
+            .step(one) => return if const .some(code) = plan.code_of_step(one, args) { code } else { 1 },
+            .program(one) => {
+                var list: array_list.ArrayList([]const u8) = .empty;
+                self.remember(&list, plans.path_of(self, one));
+                for arg in args { self.remember(&list, arg); }
+                const .ok(ended) = process.run(list.items, .{}) else .err(problem) {
+                    io.write(.stderr, "build.omen: can't run '{s}': {any}\n", .{ list.items[0], problem });
+                    return 1;
+                };
+                return plans.code_of(ended);
+            },
+        }
     };
 
     const list_all = fn(self: *const Build) void {
-        if self.state.options.items.len == 0 {
-            io.print("there is nothing to build, and there are no options\n", .{});
-            return;
+        var is_first = true;
+        const start_part = fn(name: []const u8, first: *bool) void {
+            io.print("{s}{s}:\n", .{ if first.* { "" } else { "\n" }, name });
+            first.* = false;
+        };
+        for want_tests in &.{ false, true } {
+            var has_any = false;
+            for one in self.state.programs.items {
+                if one.state.is_tests != want_tests { continue; }
+                if !has_any { start_part(if want_tests { "tests" } else { "programs" }, &is_first); }
+                has_any = true;
+                list_one(one.state.name, one.about);
+            }
         }
-        io.print("options:\n", .{});
-        for one in self.state.options.items { io.print("  {s}={s}  {s}; {s}\n", .{ one.name, one.otherwise, one.about, one.values }); }
+        if self.state.modules.items.len > 0 { start_part("modules", &is_first); }
+        for one in self.state.modules.items { list_one(one.state.name, one.about); }
+        if self.state.steps.items.len > 0 { start_part("commands", &is_first); }
+        for one in self.state.steps.items { list_one(one.state.name, one.about); }
+        if self.state.options.items.len > 0 { start_part("options", &is_first); }
+        for one in self.state.options.items {
+            list_one(one.name, one.about);
+            io.print("{s}{s}; it is {s} without this\n", .{ "                    ", one.values, if one.otherwise.len > 0 { one.otherwise } else { "empty" } });
+        }
+        if is_first { io.print("there is nothing in build.omen\n", .{}); }
     };
 
     // ---- What those need ----
+
+    /// A program that `omen` compiles.
+    pub const Program = struct {
+        /// What `omen build --list` says about it.
+        about: []const u8 = "",
+        /// `.web` makes WebAssembly, in `omen-out/name.wasm`.
+        target: Target,
+        /// How it is compiled. What is set here comes before what is on the command line.
+        mode: Mode,
+        /// Only for the library.
+        state: ProgramState,
+
+        /// Lets it import a module, and what that module uses.
+        pub const use = fn(self: *Program, other: *Module) void { self.state.build.remember(&self.state.links.modules, other); };
+
+        /// A value that it gets from `@import("build").name`. It can be a `bool`, a number, an
+        /// enum or text.
+        pub const define = fn(self: *Program, name: []const u8, value: any) void {
+            const b = self.state.build;
+            for other in self.state.defines.items { if mem.eql(u8, other.name, name) { b.fail("'{s}' has two values for '{s}'", .{ self.state.name, name }); } }
+            if string.contains(name, "\"") || string.contains(name, "\n") || name.len == 0 { b.fail("'{s}' can't be the name of a value", .{name}); }
+            b.remember(&self.state.defines, plans.Define.{ .name = name, .source = source_of(b, value) });
+        };
+
+        /// A library, without the `lib` in front. It is looked for in every `link_folder`, where
+        /// Homebrew has its libraries, and where the system has them.
+        pub const link = fn(self: *Program, name: []const u8) void { self.state.build.remember(&self.state.links.libraries, name); };
+        /// Where a library can be.
+        pub const link_folder = fn(self: *Program, path: []const u8) void { self.state.build.remember(&self.state.links.folders, path); };
+        /// One of Apple's, such as `Metal`.
+        pub const framework = fn(self: *Program, name: []const u8) void { self.state.build.remember(&self.state.links.frameworks, name); };
+        /// Something else for the C compiler or the linker, such as `helper.c`.
+        pub const pass = fn(self: *Program, argument: []const u8) void { self.state.build.remember(&self.state.passed, argument); };
+
+        /// Does this step first, for example because it writes code that this program imports.
+        pub const after = fn(self: *Program, step: *Step) void { self.state.build.remember(&self.state.after, step); };
+    };
+
+    const ProgramState = struct {
+        build: *Build,
+        name: []const u8,
+        path: []const u8,
+        is_tests: bool,
+        links: plans.Links = .{},
+        defines: array_list.ArrayList(plans.Define) = .empty,
+        passed: array_list.ArrayList([]const u8) = .empty,
+        after: array_list.ArrayList(*Step) = .empty,
+        mark: plans.Mark = .missing,
+    };
+
+    /// Code with a name. What it links goes to every program that uses it.
+    pub const Module = struct {
+        /// What `omen build --list` says about it.
+        about: []const u8 = "",
+        /// Only for the library.
+        state: ModuleState,
+
+        /// Lets it import another module. So can every program that uses this one.
+        pub const use = fn(self: *Module, other: *Module) void { self.state.build.remember(&self.state.links.modules, other); };
+        /// The same as for a `Program`.
+        pub const link = fn(self: *Module, name: []const u8) void { self.state.build.remember(&self.state.links.libraries, name); };
+        /// The same as for a `Program`.
+        pub const link_folder = fn(self: *Module, path: []const u8) void { self.state.build.remember(&self.state.links.folders, path); };
+        /// The same as for a `Program`.
+        pub const framework = fn(self: *Module, name: []const u8) void { self.state.build.remember(&self.state.links.frameworks, name); };
+    };
+
+    const ModuleState = struct {
+        build: *Build,
+        name: []const u8,
+        path: []const u8,
+        links: plans.Links = .{},
+        // Whether it is part of a program whose tests run.
+        is_tested: bool = false,
+    };
+
+    /// A command, or a file that is copied or written.
+    pub const Step = struct {
+        /// What `omen build --list` says about it.
+        about: []const u8 = "",
+        /// Where a command runs, if not in the folder of `build.omen`.
+        folder: ?[]const u8 = .none,
+        /// Whether `omen test` also runs it. It failed if it doesn't end with 0.
+        is_test: bool = false,
+        /// Only for the library.
+        state: StepState,
+
+        /// Does something else first: a `*Step`, or building a `*Program`. What is in the list of
+        /// a command always comes first, so this is for what isn't there.
+        pub const after = fn(self: *Step, what: any) void { self.state.build.remember(&self.state.after, thing_from(what)); };
+
+        /// A file or a folder that a command makes. The folder that it is in is made before.
+        pub const makes = fn(self: *Step, path: []const u8) void { self.state.build.remember(&self.state.made, path); };
+    };
+
+    const StepState = struct {
+        build: *Build,
+        name: []const u8,
+        kind: plans.StepKind,
+        after: array_list.ArrayList(plans.Item) = .empty,
+        made: array_list.ArrayList([]const u8) = .empty,
+        mark: plans.Mark = .missing,
+    };
 
     /// How to compile a program.
     pub const Mode = struct {
@@ -216,6 +581,60 @@ pub const Build = struct {
             });
         };
     };
+};
+
+// For when there is no memory for it.
+const Spare = fn(comptime T: type) type {
+    return struct { var one: T = undefined; };
+};
+
+const needs_tuple = "the program and its arguments have to be a tuple, such as '.{ \"git\", \"status\" }'";
+
+const item_from = fn(value: any) plans.Item {
+    const T = @TypeOf(value);
+    if comptime (T == *Build.Program || T == *Build.Step) { return thing_from(value); }
+    if comptime (T != []const u8 && T != []u8) { @compileError("this can be text, a '*Program' or a '*Step', but not " ++ @typeName(T)); }
+    return .text(value);
+};
+
+const thing_from = fn(value: any) plans.Item {
+    const T = @TypeOf(value);
+    if comptime (T == *Build.Program) { return .program(value); }
+    if comptime (T != *Build.Step) { @compileError("this can be a '*Program' or a '*Step', but not " ++ @typeName(T)); }
+    return .step(value);
+};
+
+// The type and the value of a constant, as source.
+const source_of = fn(b: *Build, value: any) []const u8 {
+    const T = @TypeOf(value);
+    switch @typeInfo(T) {
+        .bool | .comptime_int | .comptime_float => return b.text("= {any}", .{value}),
+        .int(_) | .float(_) => return b.text(": {s} = {any}", .{ @typeName(T), value }),
+        .@"enum"(info) => {
+            const names = comptime names_in(info.fields);
+            return b.text(": enum {{ {s} }} = .@\"{s}\"", .{ names, @tagName(value) });
+        },
+        _ => {
+            if comptime (T != []const u8 && T != []u8) { @compileError("a program can get a 'bool', a number, an enum or text, but not " ++ @typeName(T)); }
+            const text: []const u8 = value;
+            return b.text(": []const u8 = {any}", .{text});
+        },
+    }
+};
+
+const names_in = fn(fields: any) []const u8 {
+    var names: []const u8 = "";
+    for field, i in fields, 0.. { names = names ++ (if i > 0 { ", " } else { "" }) ++ "@\"" ++ field.name ++ "\""; }
+    return names;
+};
+
+const list_one = fn(name: []const u8, about: []const u8) void {
+    io.print("  {s}", .{name});
+    if about.len > 0 {
+        for _ in name.len..16 { io.print(" ", .{}); }
+        io.print("  {s}", .{about});
+    }
+    io.print("\n", .{});
 };
 
 // What someone typed, as a `T`.
@@ -285,7 +704,8 @@ test "options" {
     @expectEqual(b.option(u8, "level", 7, ""), 7);
     @expectEqual(b.option(bool, "fast", false, ""), false);
     @expectEqual(b.option(Color, "color", .red, ""), .green);
-    b.check_typed();
+    var plan: plans.Plan = .{ .b = &b, .action = .list };
+    _ = b.choose(&plan);
     const wanted: [_][]const u8 = .{
         "'level' has to be a whole number that fits in u8, not '300'",
         "'fast' has to be 'true' or 'false', not 'yes'",
@@ -296,6 +716,49 @@ test "options" {
     @expectEqual(b.state.mistakes.items.len, wanted.len);
     for mistake, text in b.state.mistakes.items, wanted { @expectEqual(mistake, text); }
     @expectEqual(comptime values_of(Color), "'red', 'green' or 'blue'");
+}
+
+test "names" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    var b: Build = .{ .gpa = arena.allocator() };
+    const game = b.program("game", "src/main.omen");
+    _ = b.module("game", "src/game.omen");
+    _ = b.module("std", "src/std.omen");
+    _ = b.command("a/b", .{"true"});
+    game.define("lives", 3);
+    game.define("lives", 4);
+    const wanted: [_][]const u8 = .{
+        "there are two things called 'game'",
+        "nothing can be called 'std'",
+        "'a/b' can't be a name, since it looks like a file or an option",
+        "'game' has two values for 'lives'",
+    };
+    @expectEqual(b.state.mistakes.items.len, wanted.len);
+    for mistake, text in b.state.mistakes.items, wanted { @expectEqual(mistake, text); }
+}
+
+test "values for a program" {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    var b: Build = .{ .gpa = arena.allocator() };
+    const number: u16 = 5;
+    const Level = enum { easy, @"very hard" };
+    @expectEqual(source_of(&b, true), "= true");
+    @expectEqual(source_of(&b, 1.5), "= 1.5");
+    @expectEqual(source_of(&b, number), ": u16 = 5");
+    @expectEqual(source_of(&b, "a \"b\"\n"), ": []const u8 = \"a \\\"b\\\"\\n\"");
+    @expectEqual(source_of(&b, Level.@"very hard"), ": enum { @\"easy\", @\"very hard\" } = .@\"very hard\"");
+}
+
+test Build.command {
+    var arena: heap.Arena = .init(testing.gpa);
+    defer arena.deinit();
+    var b: Build = .{ .gpa = arena.allocator() };
+    const game = b.program("game", "src/main.omen");
+    // The game is built first, and the command gets its path.
+    const sign = b.command("sign", .{ "codesign", "--force", "--sign", "-", game });
+    sign.about = "the game, signed";
 }
 
 test "ask for what doesn't work" {
@@ -319,6 +782,12 @@ test "no memory for a build" {
     b.fail("this is wrong", .{});
     @expectEqual(b.text("{d}", .{5}), "");
     @expect(b.state.ran_out);
+    // All of this goes on as if nothing happened.
+    const game = b.program("game", "src/main.omen");
+    game.use(b.module("gpu", "libs/gpu.omen"));
+    game.define("lives", 3);
+    b.command("sign", .{ "codesign", game }).after(b.copy(game, "here"));
+    b.default(game);
 }
 
 test "systems" {

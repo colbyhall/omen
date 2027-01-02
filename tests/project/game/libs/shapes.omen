@@ -1,0 +1,5 @@
+const sizes = @import("sizes");
+
+pub const square = fn(volume: f64) f64 { return sizes.side(volume) * sizes.side(volume); };
+
+test "square" { @expectEqual(square(8), 4); }

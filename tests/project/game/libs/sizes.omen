@@ -1,0 +1,2 @@
+const cbrt = extern fn(x: f64) f64;
+pub const side = fn(volume: f64) f64 { return cbrt(volume); };

@@ -1,7 +1,7 @@
 // Draws with the shaders in tests/metal, and compares what the graphics card calculates with
 // the same functions on the CPU. There is one pixel for each case. This needs a Mac with SDL 3:
 //
-//   ./omen-out/omen run tests/gpu/compare.omen -L/opt/homebrew/lib -lSDL3
+//   ./omen-out/omen run compare-shaders
 //
 //== numbers: all 55 are right
 //== limits: all 10 are right
@@ -9,7 +9,7 @@
 //== choices: all 50 are right
 
 const std = @import("std");
-const gpu = @import("../../examples/shared/gpu.omen");
+const gpu = @import("gpu");
 const numbers = @import("../metal/numbers.omen");
 const limits = @import("../metal/limits.omen");
 const memory = @import("../metal/memory.omen");

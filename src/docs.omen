@@ -81,7 +81,7 @@ pub const Code = struct {
 pub const collect = fn(files: *Files) Result(Docs) {
     const file = files.list.items[0];
     var self: Collector = .{ .gpa = files.gpa, .files = files, .is_std = file.is_std() };
-    const root = try(.ok) self.source_of(file, try(.ok) files.resolve(file, files_.base_name(file.path)));
+    const root = try(.ok) self.source_of(file, try(.ok) files.resolve_path(file, files_.base_name(file.path)));
     try(.ok) self.names.put(self.gpa, file.base, file.name());
     try(.ok) self.module(root, file.name());
     return .ok(.{ .modules = self.modules.items, .names = self.names, .mistakes = self.mistakes.items });

@@ -1,0 +1,5 @@
+const std = @import("std");
+const main = fn() void {
+    const .ok(args) = std.process.args(std.heap.default) else { return; };
+    if std.fs.write(args[1], "pub const word = \"made\";\n") != .ok { @panic("can't write"); }
+};

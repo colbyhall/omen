@@ -203,8 +203,8 @@ Two examples in the [repository](https://github.com/colbyhall/omen) do that. Wit
 
 ```sh
 brew install sdl3
-./omen-out/omen run examples/triangle/main.omen -L/opt/homebrew/lib -lSDL3
-./omen-out/omen run examples/boxes/main.omen -L/opt/homebrew/lib -lSDL3
+./omen-out/omen run triangle
+./omen-out/omen run boxes
 ```
 
 The first one draws a triangle with three colors. In the second one, a camera goes around three boxes with a picture on them. Both use `examples/shared/gpu.omen`, which tells SDL what a shader needs by looking at its types. You can copy that file.

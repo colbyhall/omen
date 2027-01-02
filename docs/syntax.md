@@ -666,6 +666,9 @@ const std = @import("std");
 pub const parse = fn(src: []const u8) Result(Ast, ParseError) { ... };
 ```
 
+A module is a file with a name, and `@import("gpu")` works in every file of the program. The names
+come from `build.omen`, or from `--module gpu=libs/gpu.omen`.
+
 ### Calling C
 
 `extern fn` declares a function whose body is in C. The name in C is the name of
@@ -987,9 +990,15 @@ Files:
 
 Projects:
 
-- `omen build` without a file runs `build` in the closest `build.omen`, which is an ordinary
-  program. It gets a `*std.Build`. What isn't an option of `omen` is for that, such as
-  `omen build lld=true` for `b.option(bool, "lld", false, "...")`.
+- `omen build`, `omen run` and `omen test` without a file run `build` in the closest
+  `build.omen`, which is an ordinary program. It gets a `*std.Build`. What isn't an option of
+  `omen` is for that: names, and values such as `lld=true` for
+  `b.option(bool, "lld", false, "...")`. What ends in `.omen` is always a file.
+- `build` only describes programs, modules and commands. The work starts after it returns, and
+  `std.Build` calls `omen` again for each program. Only `b.ask` runs something right away.
+- These are objects with methods, and not chains, since an unused result is an error.
+- `program.define("version", ...)` is for values that the program gets from
+  `@import("build").version`.
 - `--release` is short for everything that a release needs. `--optimize` with `none`, `speed` or
   `size` only changes that one part, whichever comes first.
 

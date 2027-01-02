@@ -1,0 +1,49 @@
+// A small project with one of everything. tests/project/names.omen builds it.
+
+const std = @import("std");
+
+pub const build = fn(b: *std.Build) void {
+    const sizes = b.module("sizes", "libs/sizes.omen");
+    sizes.link("m");
+    const shapes = b.module("shapes", "libs/shapes.omen");
+    shapes.about = "circles and squares";
+    shapes.use(sizes);
+    _ = b.module("lonely", "libs/lonely.omen");
+
+    // A program that writes a part of another one.
+    const make_words = b.program("make-words", "src/make_words.omen");
+    const words = b.command("words", .{ make_words, "omen-out/words.omen" });
+    words.makes("omen-out/words.omen");
+
+    const game = b.program("game", "src/main.omen");
+    game.about = "the game itself";
+    game.use(shapes);
+    game.after(words);
+    game.define("version", b.option([]const u8, "version", "1 \"beta\"", "what the game says it is"));
+    game.define("lives", 3);
+    game.define("speed", 1.5);
+    game.define("fast", true);
+    game.define("level", b.option(enum { easy, @"very hard" }, "level", .easy, "how hard it is"));
+    b.default(game);
+
+    const page = b.program("page", "src/page.omen");
+    page.target = .web;
+
+    const app = b.command("app", .{ "cat", b.write("omen-out/Game.app/about.txt", "a game\n"), "omen-out/Game.app/assets/more/two.txt" });
+    app.about = "the game with everything it needs";
+    app.after(b.copy(game, "omen-out/Game.app/bin/Game"));
+    app.after(b.copy("assets", "omen-out/Game.app/assets"));
+    const copied = b.command("copied", .{"omen-out/Game.app/bin/Game"});
+    copied.after(app);
+
+    const inside = b.command("inside", .{ "sh", "-c", "ls; test -x \"$0\" && echo \"$@\"", game });
+    inside.folder = .some("assets");
+    const broken = b.command("broken", .{ "sh", "-c", "exit 3" });
+    b.command("after-broken", .{ "echo", "never" }).after(broken);
+    const lazy = b.command("lazy", .{"true"});
+    lazy.makes("omen-out/nothing.txt");
+
+    const check = b.command("check", .{ "echo", "checked" });
+    check.is_test = true;
+    _ = b.tests("more-tests", "tests/more.omen");
+};

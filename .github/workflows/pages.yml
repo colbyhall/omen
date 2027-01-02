@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - run: ./bootstrap.sh
-      - run: ./omen-out/omen run site/build.omen
+      - run: ./omen-out/omen run site
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: omen-out/site

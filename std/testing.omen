@@ -131,7 +131,7 @@ pub const chosen = fn() usize {
     @panic("this program is for 'omen test'");
 };
 
-// What the exit code is if the test got to its end. src/build.omen knows this number too.
+// What the exit code is if the test got to its end. src/make.omen knows this number too.
 const passed = 86;
 
 /// Ends a test that went well, unless it didn't free everything.

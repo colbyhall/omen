@@ -178,7 +178,7 @@ const add_all = fn(self: *Tests) Result(void) {
         const shaders = try(.ok) std.fmt.alloc(gpa, "examples/{s}/shaders.omen", .{name});
         try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "metal", shaders }), .stdout = .contains(&.{"vertex_main("}), .prints_metal = true });
         try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "test", shaders }), .stdout = .exactly("1 passed\n") });
-        try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "c", try(.ok) std.fmt.alloc(gpa, "examples/{s}/main.omen", .{name}) }), .prints_c = true });
+        try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "c", try(.ok) std.fmt.alloc(gpa, "examples/{s}/main.omen", .{name}), "--module", "gpu=examples/shared/gpu.omen" }), .prints_c = true });
     }
     // What they calculate, if there is something to draw them with. macOS has messages of its
     // own on stderr.
@@ -186,7 +186,7 @@ const add_all = fn(self: *Tests) Result(void) {
         if const .some(folder) = sdl_folder() {
             const path = "tests/gpu/compare.omen";
             const libraries = try(.ok) std.fmt.alloc(gpa, "-L{s}", .{folder});
-            try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "run", path, libraries, "-lSDL3" }), .stdout = try(.ok) self.comments(path), .stderr = .anything });
+            try(.ok) self.add(.{ .arguments = try(.ok) self.list(&.{ "run", path, "--module", "gpu=examples/shared/gpu.omen", libraries, "-lSDL3" }), .stdout = try(.ok) self.comments(path), .stderr = .anything });
         } else {
             std.io.print("there is no SDL 3, so no graphics card runs the shaders\n", .{});
         }
@@ -365,6 +365,25 @@ const add_all = fn(self: *Tests) Result(void) {
 
     // A project with a 'build.omen'.
     try(.ok) self.add(.{ .arguments = &.{ "run", "tests/project/changes.omen" }, .stdout = .saved("tests/project/changes.txt") });
+    try(.ok) self.add(.{ .arguments = &.{ "run", "tests/project/names.omen" }, .stdout = .saved("tests/project/names.txt") });
+    try(.ok) self.add(.{ .arguments = &.{ "run", "tests/project/by_name.omen", "--module", "sizes=tests/project/game/libs/sizes.omen" }, .stdout = .exactly("3\n") });
+    try(.ok) self.add(.{
+        .arguments = &.{ "c", "tests/project/by_name.omen" },
+        .exit_code = 1,
+        .stderr = .contains(&.{"tests/project/by_name.omen:2:15: error: there is no module called 'sizes'; 'build.omen' or '--module' can add one"}),
+    });
+    for wrong in &.{ "sizes", "std=a.omen" } {
+        try(.ok) self.add(.{
+            .arguments = try(.ok) self.list(&.{ "c", "tests/project/by_name.omen", "--module", wrong }),
+            .exit_code = 2,
+            .stderr = .exactly(if string.contains(wrong, "=") { "there is already a module called 'std'\n" } else { "'--module' needs a name and a path, as in 'gpu=libs/gpu.omen', not 'sizes'\n" }),
+        });
+    }
+    try(.ok) self.add(.{
+        .arguments = &.{ "build", "--module", "a=b.omen" },
+        .exit_code = 2,
+        .stderr = .exactly("'--module' only works with a file, and that goes before it\n"),
+    });
     try(.ok) self.add(.{
         .arguments = &.{ "build", "--tests" },
         .exit_code = 2,

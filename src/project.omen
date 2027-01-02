@@ -3,13 +3,13 @@
 
 const std = @import("std");
 const files_ = @import("files.omen");
-const build = @import("build.omen");
+const make = @import("make.omen");
 const Files = files_.Files;
 const string = std.string;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 const Result = std.mem.Result;
-const stop = build.stop;
+const stop = make.stop;
 
 pub const name = "build.omen";
 
@@ -58,8 +58,8 @@ pub const Made = struct {
         const from = if const .some(folder) = std_from { folder } else { "" };
         return .ok(.{
             .gpa = gpa,
-            .program_path = try(.ok) build.cache_path(gpa, "build-program", ""),
-            .list_path = try(.ok) build.cache_path(gpa, "build-program", ".txt"),
+            .program_path = try(.ok) make.cache_path(gpa, "build-program", ""),
+            .list_path = try(.ok) make.cache_path(gpa, "build-program", ".txt"),
             .compiler = try(.ok) std.fmt.alloc(gpa, "{s} {d} {d} {s} {s}", .{ omen, about.size, about.modified, how, from }),
         });
     };
@@ -100,7 +100,7 @@ pub const Made = struct {
             const .some(source) = entry.value.* else { continue; };
             try(.ok) list.append_slice(self.gpa, try(.ok) std.fmt.alloc(self.gpa, "{d} {s}\n", .{ std.hash.of(source), entry.key }));
         }
-        build.write(self.list_path, list.items);
+        make.write(self.list_path, list.items);
         return .ok;
     };
 };

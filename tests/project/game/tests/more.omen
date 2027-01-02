@@ -1,0 +1,2 @@
+// This one fails on purpose.
+test "more" { @expect(1 + 1 == 3); }
